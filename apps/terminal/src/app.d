@@ -206,10 +206,15 @@ int launchDesktop(ref CommandNode!TerminalCli node)
             return false;
         }
         // Rex (`TRX`): connect when an endpoint is named by the flag, REX_SERVER or the first saved host.
-        import rex_setup : makeRexController, resolveRexLaunch, rexEnvironmentEndpoint;
+        import rex_setup : applySavedRexSession, makeRexController, resolveRexLaunch,
+            rexEnvironmentEndpoint;
 
+        if (!lc.effective.rex.workspace.restoreLast)
+            app.host.clearRexRestoreTarget();
         auto rex = resolveRexLaunch(lc.effective, launch.rexEndpoint, launch.rexSession,
             rexEnvironmentEndpoint());
+        applySavedRexSession(rex, lc.effective, app.host.rexRestoreHostId,
+            app.host.rexRestoreSessionId);
         foreach (w; rex.warnings)
             lc.warnings ~= w;
         if (rex.enabled)

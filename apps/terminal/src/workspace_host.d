@@ -308,6 +308,18 @@ struct WorkspaceHost
     /// The local workspace saved when Rex took over (`TRX8`).
     SavedWorkspace localSaved;
     bool hasLocalSaved;
+    /// Last selected Rex target saved in workspace state.
+    string rexRestoreHostId, rexRestoreSessionId;
+    string rexRestoreWindowId, rexRestoreFocusedBlockId;
+
+    /// Drops the saved Rex target when `rex.workspace.restoreLast` is off.
+    void clearRexRestoreTarget() @safe pure nothrow @nogc
+    {
+        rexRestoreHostId = null;
+        rexRestoreSessionId = null;
+        rexRestoreWindowId = null;
+        rexRestoreFocusedBlockId = null;
+    }
 
     @disable this(this);
 
@@ -326,11 +338,6 @@ struct WorkspaceHost
     /// Whether a structural change happened since the last $(LREF takeDirty).
     bool takeDirty() @safe pure nothrow @nogc
     {
-        if (rexAttached)
-        {
-            dirty = false;
-            return false;
-        }
         const d = dirty;
         dirty = false;
         return d;
@@ -352,6 +359,10 @@ struct WorkspaceHost
     /// prompt instead of running it. False when nothing usable was saved.
     bool restore(SavedWorkspace s) @system
     {
+        rexRestoreHostId = s.rexHostId;
+        rexRestoreSessionId = s.rexSessionId;
+        rexRestoreWindowId = s.rexWindowId;
+        rexRestoreFocusedBlockId = s.rexFocusedBlockId;
         auto w = restored(s);
         if (w.empty)
             return false;
@@ -370,9 +381,23 @@ struct WorkspaceHost
     SavedWorkspace snapshot() @system
     {
         if (rexAttached)
-            return hasLocalSaved ? localSaved : SavedWorkspace.init;
-        refreshCwds();
-        return saved(ws);
+        {
+            SavedWorkspace out_ = hasLocalSaved ? localSaved : SavedWorkspace.init;
+            out_.rexHostId = rex !is null ? rex.hostId : rexRestoreHostId;
+            out_.rexSessionId = rexSessionId.length ? rexSessionId : rexRestoreSessionId;
+            if (auto spec = ws.spec(ws.focused))
+            {
+                out_.rexWindowId = spec.rexWindowId;
+                out_.rexFocusedBlockId = spec.rexBlockId;
+            }
+            return out_;
+        }
+        auto out_ = saved(ws);
+        out_.rexHostId = rexRestoreHostId;
+        out_.rexSessionId = rexRestoreSessionId;
+        out_.rexWindowId = rexRestoreWindowId;
+        out_.rexFocusedBlockId = rexRestoreFocusedBlockId;
+        return out_;
     }
     /// `TRX8`: attaches a Rex controller; its view replaces the workspace while
     /// the local snapshot stays untouched.
@@ -592,9 +617,30 @@ struct WorkspaceHost
         next.tabs ~= Tab(w.label, layout, focused, zoomed);
     }
 
+    /// Records the focused Rex pane as the target to restore on reconnect.
+    private void rememberRexTarget() @system
+    {
+        if (!rexAttached)
+            return;
+        rexRestoreHostId = rex !is null ? rex.hostId : rexRestoreHostId;
+        if (rexSessionId.length)
+            rexRestoreSessionId = rexSessionId;
+        if (auto spec = ws.spec(ws.focused))
+        {
+            rexRestoreWindowId = spec.rexWindowId;
+            rexRestoreFocusedBlockId = spec.rexBlockId;
+        }
+        else
+        {
+            rexRestoreWindowId = null;
+            rexRestoreFocusedBlockId = null;
+        }
+    }
+
     /// `TRX8`: maps a server session view onto the workspace, preserving pane
-    /// ids for blocks that remain.
-    void applyRexView(const ref RexSessionView view) @system
+    /// ids for blocks that remain. `restoreTarget` applies the saved target on
+    /// connect; ordinary view updates follow the server's active window.
+    void applyRexView(const ref RexSessionView view, bool restoreTarget = false) @system
     {
         Workspace next;
         next.lastId = ws.lastId;
@@ -604,20 +650,40 @@ struct WorkspaceHost
             oldIds ~= p.id;
 
         const hostId = rex !is null ? rex.hostId : null;
+        const restoring = restoreTarget && rexRestoreSessionId.length
+            && view.sessionId == rexRestoreSessionId;
+        string wantWindow = restoring ? rexRestoreWindowId : null;
+        string wantBlock = restoring ? rexRestoreFocusedBlockId : null;
         size_t current;
-        bool haveCurrent;
+        size_t restoreTab;
+        bool haveCurrent, haveRestoreTab;
         foreach (i, ref w; view.windows)
         {
             const before = next.tabs.length;
             applyRexWindow(next, hostId, view.sessionId, w, paneByBlock);
-            if (next.tabs.length > before && w.windowId == view.activeWindowId)
+            if (next.tabs.length > before)
             {
-                current = next.tabs.length - 1;
-                haveCurrent = true;
+                if (w.windowId == view.activeWindowId)
+                {
+                    current = next.tabs.length - 1;
+                    haveCurrent = true;
+                }
+                if (restoring && wantWindow.length && w.windowId == wantWindow)
+                {
+                    restoreTab = next.tabs.length - 1;
+                    haveRestoreTab = true;
+                }
             }
         }
         next.current = next.tabs.length ? (haveCurrent ? current : 0) : 0;
-
+        if (restoring)
+        {
+            if (haveRestoreTab)
+                next.current = restoreTab;
+            if (wantBlock.length)
+                if (auto p = wantBlock in paneByBlock)
+                    cast(void) next.focusPane(*p);
+        }
         if (rexSessionId != view.sessionId)
         {
             rexTakePending = null;
@@ -628,6 +694,27 @@ struct WorkspaceHost
         rexSessionId = view.sessionId;
         rexSessionLabel = view.label;
         rexAttached = true;
+        rememberRexTarget();
+        if (restoring && rex !is null)
+        {
+            if (auto spec = ws.spec(ws.focused))
+                if (spec.remote)
+                {
+                    string serverWindow = view.activeWindowId;
+                    string serverBlock;
+                    foreach (ref w; view.windows)
+                        if (w.windowId == serverWindow)
+                        {
+                            serverBlock = w.focusedBlockId;
+                            break;
+                        }
+                    if (spec.rexWindowId.length && spec.rexWindowId != serverWindow)
+                        rex.focusWindow(spec.rexWindowId);
+                    if (spec.rexBlockId.length && spec.rexBlockId != serverBlock)
+                        rex.focus(spec.rexBlockId);
+                }
+        }
+        dirty = true;
         foreach (id; oldIds)
             if (ws.spec(id) is null)
                 closePane(id);
@@ -784,7 +871,7 @@ struct WorkspaceHost
                 if (u.sessions.length)
                     rexSessions = u.sessions;
                 if (u.view.sessionId.length || u.view.windows.length)
-                    applyRexView(u.view);
+                    applyRexView(u.view, true);
                 break;
             case RexUpdateKind.sessions:
                 rexSessions = u.sessions;
@@ -1431,7 +1518,10 @@ struct WorkspaceHost
         {
             pointerOwner = under;
             if (under != ws.focused)
+            {
                 cast(void) ws.focusPane(under);
+                focusRemoteFocused();
+            }
         }
         return under;
     }
@@ -2362,9 +2452,12 @@ struct WorkspaceHost
         auto self = &this;
         auto tree = new TabTree(() => self.treeTabs(), (size_t tab, PaneId pane) {
             if (pane)
+            {
                 cast(void) self.ws.focusPane(pane);
+                self.focusRemoteFocused();
+            }
             else
-                cast(void) self.ws.selectTab(tab);
+                self.selectTabRex(tab);
             self.repaint = true;
         }, () {
             Refusal why;
@@ -2784,7 +2877,7 @@ struct WorkspaceHost
                         break;
                 }
             else if (ids.tabs.indexOf(hit, i) && i < ws.tabs.length)
-                cast(void) ws.selectTab(i);
+                selectTabRex(i);
             repaint = true;
             return true;
         }
@@ -2797,6 +2890,7 @@ struct WorkspaceHost
             {
                 const pane = toolbarPane;
                 cast(void) ws.focusPane(pane);
+                focusRemoteFocused();
                 final switch (cast(ToolAction) action)
                 {
                     case ToolAction.splitRight:
@@ -2848,6 +2942,7 @@ struct WorkspaceHost
                 continue;
             const hit = l.hitAt(x, y);
             cast(void) ws.focusPane(id);
+            focusRemoteFocused();
             size_t control;
             if (hits.find(exitBannerKey(id)).indexOf(hit, control))
                 final switch (cast(ExitControl) control)
@@ -2937,12 +3032,15 @@ struct WorkspaceHost
     A tap on a pane (touch): it is focused and, under `reveal`, its toolbar
     shows until the next tap elsewhere (`TSS9`, `TSS11`). Returns the pane.
     */
-    PaneId tapPane(int x, int y) @safe
+    PaneId tapPane(int x, int y) @system
     {
         int left, top;
         const id = paneAt(x, y, left, top);
         if (id && id != ws.focused)
+        {
             cast(void) ws.focusPane(id);
+            focusRemoteFocused();
+        }
         if (paneChrome == PaneChrome.reveal)
             revealed = revealed == id ? 0 : id;
         repaint = true;
@@ -2982,13 +3080,32 @@ struct WorkspaceHost
                 tv.handle(h, Event(k));
     }
 
+    /// Selects tab `i` and asks the server to focus its window (`TRX8`).
+    private void selectTabRex(size_t i) @system
+    {
+        if (!ws.selectTab(i))
+            return;
+        if (rexAttached && rex !is null)
+        {
+            rememberRexTarget();
+            if (auto spec = ws.spec(ws.focused))
+                if (spec.remote && spec.rexWindowId.length)
+                    rex.focusWindow(spec.rexWindowId);
+        }
+        dirty = true;
+        repaint = true;
+    }
+
     private void focusRemoteFocused() @system
     {
         if (!rexAttached || rex is null)
             return;
+        rememberRexTarget();
         if (auto spec = ws.spec(ws.focused))
             if (spec.remote && spec.rexBlockId.length)
                 rex.focus(spec.rexBlockId);
+        dirty = true;
+        repaint = true;
     }
 
     /**
@@ -3034,14 +3151,7 @@ struct WorkspaceHost
                 if (rexAttached && rex !is null)
                 {
                     if (ws.tabs.length > 1)
-                    {
-                        const next = (ws.current + 1) % ws.tabs.length;
-                        const ids = ws.panesOf(next);
-                        if (ids.length)
-                            if (auto spec = ws.spec(ids[0]))
-                                if (spec.rexWindowId.length)
-                                    rex.focusWindow(spec.rexWindowId);
-                    }
+                        selectTabRex((ws.current + 1) % ws.tabs.length);
                     break;
                 }
                 cast(void) ws.cycleTab(1);
@@ -3050,14 +3160,7 @@ struct WorkspaceHost
                 if (rexAttached && rex !is null)
                 {
                     if (ws.tabs.length > 1)
-                    {
-                        const prev = (ws.current + ws.tabs.length - 1) % ws.tabs.length;
-                        const ids = ws.panesOf(prev);
-                        if (ids.length)
-                            if (auto spec = ws.spec(ids[0]))
-                                if (spec.rexWindowId.length)
-                                    rex.focusWindow(spec.rexWindowId);
-                    }
+                        selectTabRex((ws.current + ws.tabs.length - 1) % ws.tabs.length);
                     break;
                 }
                 cast(void) ws.cycleTab(-1);
@@ -3066,13 +3169,7 @@ struct WorkspaceHost
                 if (rexAttached && rex !is null)
                 {
                     if (c.arg < ws.tabs.length)
-                    {
-                        const ids = ws.panesOf(c.arg);
-                        if (ids.length)
-                            if (auto spec = ws.spec(ids[0]))
-                                if (spec.rexWindowId.length)
-                                    rex.focusWindow(spec.rexWindowId);
-                    }
+                        selectTabRex(c.arg);
                     break;
                 }
                 cast(void) ws.selectTab(c.arg);
@@ -3763,6 +3860,17 @@ version (unittest)
     import std.conv : text;
     assert(layout.nodes[n1].weight == 250 && layout.nodes[n2].weight == 750,
         text("weights ", layout.nodes[n1].weight, " ", layout.nodes[n2].weight));
+    assert(h.rexRestoreSessionId == "session:1");
+    assert(h.rexRestoreWindowId == "window:2" && h.rexRestoreFocusedBlockId == "block:3");
+    h.rexRestoreWindowId = "window:1";
+    h.rexRestoreFocusedBlockId = "block:1";
+    h.applyRexView(view, true);
+    assert(h.ws.current == 0 && h.ws.focused == id1, "saved target restored on connect");
+    assert(h.rexRestoreWindowId == "window:1" && h.rexRestoreFocusedBlockId == "block:1");
+    h.applyRexView(view);
+    assert(h.ws.current == 1 && h.ws.focused == h.rexPane["block:3"],
+        "ordinary view update follows the server");
+    assert(h.rexRestoreWindowId == "window:2" && h.rexRestoreFocusedBlockId == "block:3");
 
     RexSessionView next;
     next.revision = 8;

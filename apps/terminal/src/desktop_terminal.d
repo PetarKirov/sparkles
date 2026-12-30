@@ -350,10 +350,14 @@ struct DesktopTerminal
     private void syncRex() @system
     {
         import about_page : processBuild;
-        import rex_setup : makeRexController, matchesRexController, resolveRexLaunch,
-            rexEnvironmentEndpoint;
+        import rex_setup : applySavedRexSession, makeRexController, matchesRexController,
+            resolveRexLaunch, rexEnvironmentEndpoint;
 
+        if (!config.effective.rex.workspace.restoreLast)
+            host.clearRexRestoreTarget();
         auto launch = resolveRexLaunch(config.effective, null, null, rexEnvironmentEndpoint());
+        applySavedRexSession(launch, config.effective, host.rexRestoreHostId,
+            host.rexRestoreSessionId);
         if (!launch.enabled)
         {
             if (host.rex !is null)

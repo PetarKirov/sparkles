@@ -16,6 +16,7 @@ import std.path : dirName;
 import sparkles.ui.components.dock : DividerFrame, Axis, DockFrames, dockFrames,
     DockLayout, DockZone, PaneId;
 import sparkles.ui.geometry : Rect;
+import sparkles.wired.policy : WireOptional;
 
 /// The workspace's limits (`TSS6`).
 enum size_t maxTabs = 32;
@@ -539,6 +540,15 @@ struct SavedWorkspace
     Tab[] tabs;
     size_t current;
     PaneSpec[] panes;
+    /// `TRX8`: last selected Rex host, session, window and focused block.
+    @WireOptional()
+    string rexHostId;
+    @WireOptional()
+    string rexSessionId;
+    @WireOptional()
+    string rexWindowId;
+    @WireOptional()
+    string rexFocusedBlockId;
 }
 
 /// The saved form of `w`.
@@ -727,6 +737,11 @@ version (unittest)
     assert(partial.panesOf(0).length == 1 && partial.focused != 0);
     s.format = 99;
     assert(restored(s).empty);
+
+    auto legacy = fromJSON!SavedWorkspace(
+        `{"format":1,"tabs":[],"current":0,"panes":[]}`);
+    assert(!legacy.hasError, legacy.error.toString);
+    assert(legacy.value.rexHostId.length == 0 && legacy.value.rexSessionId.length == 0);
 }
 
 @("workspace.resizeSplit.movesTheDivider")
