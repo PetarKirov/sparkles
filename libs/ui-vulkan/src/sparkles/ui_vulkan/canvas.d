@@ -29,11 +29,11 @@ import sparkles.base.term_color : RgbColor;
 import sparkles.profiling.zones : cpuZone;
 import sparkles.shaders : v2, v4, vec4;
 import sparkles.shaders.layout : Rule, writeLayout;
-import sparkles.ui.canvas : isCanvas;
+import sparkles.ui.canvas : GlyphLine, GlyphRecord, isCanvas;
 import sparkles.ui.effect : EffectImpl, EffectRegistry;
-import sparkles.ui.geometry : Size;
+import sparkles.ui.geometry : Rect, Size;
 import sparkles.ui.image : ImageHandle, ImageRegistry;
-import sparkles.ui.style : TypeStep;
+import sparkles.ui.style : TypeStep, Visual;
 import sparkles.ui_vulkan.effect_chain : EffectChain;
 import sparkles.ui_vulkan.frame_buffers : BufferSlice, FrameBuffers;
 import sparkles.ui_vulkan.glyph_atlas : AtlasGlyph, AtlasOutcome, coverageKey, DirtyRegion, GlyphAtlas,
@@ -1455,11 +1455,34 @@ struct VulkanCanvas(B)
     direction are already in the places. False, and nothing drawn, for a step
     that is not a live flow step. Only between `beginFrame` and `endFrame`.
     */
-    bool flowGlyphsPx(int step, scope const(FlowGlyph)[] glyphs, float x, int baseline, vec4 colour) @system
+    bool flowGlyphsPx(int step, scope const(GlyphRecord)[] glyphs, float x, int baseline, vec4 colour) @system
     in (inFrame_, "drawing outside a frame")
     {
         mixin(recordOwn!("flowGlyphsPx", 0));
         return isFlowStep(step) && painter_.flowGlyphsPx(step, glyphs, x, baseline, colour);
+    }
+
+    /**
+    A paragraph's run (`STX16`): its glyphs by id, in its own face at its own
+    size, where layout measured them. The face is bound on first use and
+    found again by its storage. One that cannot be bound counts as
+    `missingFace` and shows the run's text in the cell font.
+    */
+    void glyphRun(in Rect rect, in GlyphLine line, in Visual v) @system
+    in (inFrame_, "drawing outside a frame")
+    {
+        mixin(recordOwn!("glyphRun", 0));
+        import sparkles.font.errors : Tag;
+
+        UserCoordinate[maxFlowAxes] axes;
+        const n = line.face.axes.length < axes.length ? line.face.axes.length : axes.length;
+        foreach (i, ref a; line.face.axes[0 .. n])
+            axes[i] = UserCoordinate(Tag(a.tag), a.value);
+        const face = flowFace(line.face.bytes, line.face.index, axes[0 .. n]);
+        if (painter_.glyphRunIn(flowSizeStep(face, line.face.size64), rect, line, v))
+            return;
+        painter_.report.count(Degradation.missingFace);
+        painter_.textRun(rect.origin, line.text, v);
     }
 
     /// How many times this canvas has called the shaper: runs it had cached

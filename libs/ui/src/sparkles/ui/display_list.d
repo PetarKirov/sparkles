@@ -13,11 +13,12 @@ import sparkles.ui.canvas : DrawOp, OpKind, RuleEdge;
 import sparkles.ui.cmd_buffer : CmdBuffer, GcCmdBuffer;
 import sparkles.ui.geometry : Point, Rect;
 import sparkles.ui.overlay.arena : eachOverlay, floats;
+import sparkles.ui.paragraph : hasParagraphs;
 import sparkles.ui.overlay.arrow : facingEdge;
 import sparkles.ui.layout : CellMeasure, childClipOf, clipsX, cullClipOf, clipsY, Frame,
     measureWidth, unclipped, spanStyle;
 import sparkles.ui.style : Palette, resolveVisual, ScrollbarGlyphs, Slot, StateSet, TextStyle, Visual;
-import sparkles.ui.widget : Align, Visibility, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, TextSpan, Visibility, Widget, WidgetKind, WidgetTree;
 import sparkles.base.term_color : RgbColor;
 import sparkles.base.text.width : codepointWidth;
 
@@ -157,6 +158,28 @@ private const(char)[] fitEllipsis(TM)(ref TM tm, return scope const(char)[] text
     return fit; // no room for a letter and the ellipsis: the bare cut
 }
 
+// How a rich node's `span` looks.
+private Visual spanVisual(in Widget node, in TextSpan span, in Palette pal, in RgbColor pageFg, in RgbColor pageBg)
+    @safe pure nothrow @nogc
+{
+    // A span that inherits the node's slot inherits its states too; one that
+    // names its own slot is its own role, at rest — a selected row's `gutter`
+    // guides are not a selected tab label (D46).
+    auto vis = resolveVisual(pal, span.slot == Slot.inherit ? node.slot : span.slot, node.decoration,
+        spanStyle(span, node.textStyle), pageFg, pageBg, span.slot == Slot.inherit ? node.states : StateSet.init);
+    vis.styleBits = cast(ushort)(vis.styleBits | span.ansiAttributes);
+    if (span.hasFg) // the syntax channel: a resolved color
+        vis.fg = span.fg;
+    vis.hasBg = span.paintBackground && vis.hasBg;
+    if (span.hasBg) // resolved bg (pre-styled ANSI content)
+    {
+        vis.bg = span.bg;
+        vis.hasBg = true;
+    }
+    vis.linkId = span.linkId; // the terminal hyperlink channel
+    return vis;
+}
+
 /+
 `overflowX`: whether a rich row here may run past its frame — it may when
 something on the way down contains it on x: an ancestor that clips on that
@@ -245,6 +268,35 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
     if (vis.hasBg || vis.border.any || vis.shadow.any || vis.arrow)
         ops.fillRect(rect, node.slot, vis);
 
+    // A paragraph the host set in its own faces: its glyphs where it measured
+    // them, each run in its span's ink, clipped to the frame where a word is
+    // wider than it (`STX17`).
+    static if (hasParagraphs!TM && __traits(hasMember, Sink, "glyphRun"))
+        if (frames[idx].paragraph)
+        {
+            import sparkles.ui.canvas : GlyphLine;
+
+            const inner = rect.deflate(node.padding);
+            bool clipped;
+            tm.paragraphs.eachRun(frames[idx].paragraph, inner.width, inner.height, node.alignX,
+                (size_t item, in GlyphLine run) {
+                if (!clipped)
+                    ops.pushClip(inner);
+                clipped = true;
+                if (node.kind == WidgetKind.text)
+                    ops.glyphRun(inner, run, node.slot, vis);
+                else
+                {
+                    ref const span = node.spans[item];
+                    const slot = span.slot == Slot.inherit ? node.slot : span.slot;
+                    ops.glyphRun(inner, run, slot, spanVisual(node, span, pal, pageFg, pageBg));
+                }
+            });
+            if (clipped)
+                ops.popClip();
+            return;
+        }
+
     final switch (node.kind) with (WidgetKind)
     {
         case text:
@@ -302,7 +354,6 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
             // nothing would stop them painting over the row's neighbours, and
             // they are cut to the frame like a plain run (`LAY16`).
 
-            import sparkles.ui.widget : TextSpan;
             import sparkles.base.text.wrap_plan : ProvenanceKind;
 
             const inner = rect.deflate(node.padding);
@@ -370,25 +421,8 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
                     }
                     const w = cast(int) advance;
                     const slot = span.slot == Slot.inherit ? node.slot : span.slot;
-                    const style = spanStyle(span, node.textStyle);
                     i = end;
-                    // A span that inherits the node's slot inherits its states
-                    // too; one that names its own slot is its own role, at rest
-                    // — a selected row's `gutter` guides are not a selected tab
-                    // label (D46).
-                    auto vis = resolveVisual(pal, slot, node.decoration, style,
-                        pageFg, pageBg,
-                        span.slot == Slot.inherit ? node.states : StateSet.init);
-                    vis.styleBits = cast(ushort)(vis.styleBits | span.ansiAttributes);
-                    if (span.hasFg) // the syntax channel: a resolved color
-                        vis.fg = span.fg;
-                    vis.hasBg = span.paintBackground && vis.hasBg;
-                    if (span.hasBg) // resolved bg (pre-styled ANSI content)
-                    {
-                        vis.bg = span.bg;
-                        vis.hasBg = true;
-                    }
-                    vis.linkId = span.linkId; // the terminal hyperlink channel
+                    const vis = spanVisual(node, span, pal, pageFg, pageBg);
                     const r = Rect(x, y, w, pitch);
                     if (vis.hasBg)
                         ops.fillRect(r, slot, vis);

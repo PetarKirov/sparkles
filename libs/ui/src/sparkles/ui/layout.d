@@ -1999,6 +1999,7 @@ struct StyledMeasure
 @("ui.layout.paragraphs.areMeasuredByTheirHost")
 @safe unittest
 {
+    import sparkles.ui.canvas : GlyphLine;
     import sparkles.ui.widget : Builder;
 
     // A host that sets every wrapping text itself: half a cell a byte, two
@@ -2024,6 +2025,7 @@ struct StyledMeasure
         int naturalCells(ParagraphId id) => cast(int)(texts[id.slot].length + 1) / 2;
         int rows(ParagraphId id, int cells)
             => 2 * (cells > 0 ? (naturalCells(id) + cells - 1) / cells : 1);
+        void eachRun(ParagraphId, int, int, Align, scope void delegate(size_t, in GlyphLine) @safe) {}
     }
 
     auto b = Builder();

@@ -9,7 +9,7 @@ interpreters are later siblings under `interp/`.
 */
 module sparkles.ui.interp.immediate;
 
-import sparkles.ui.canvas : DrawOp, FillAxis, FillRect, FillSpan, Glyph, ImageDraw, isCanvas, Line,
+import sparkles.ui.canvas : DrawOp, FillAxis, FillRect, FillSpan, Glyph, GlyphRun, ImageDraw, isCanvas, Line,
     LineStyle, match, OpKind, PopClip, PopEffect, PopShift, PushClip, PushEffect,
     PushShift, Rule,
     RuleEdge, ruleSpan, Scrollbar, scrollbarCell, scrollbarCellCount, TextRun,
@@ -138,6 +138,17 @@ if (isCanvas!Canvas)
                     canvas.fillSpan(s);
                 else
                     paintFillSpanCells(canvas, s);
+            },
+            (in GlyphRun g)
+            {
+                // Optional. A canvas that draws no glyph ids is not meant to
+                // be handed one (`STX18`); one that is shows the run's text in
+                // its own font, in the row its line starts at.
+                static if (__traits(compiles, canvas.glyphRun(g.rect, *g.line, visualOf(g.ink))))
+                    canvas.glyphRun(g.rect, *g.line, visualOf(g.ink));
+                else
+                    canvas.textRun(Point(g.rect.x + g.line.cell.x, g.rect.y + g.line.cell.y), g.line.text,
+                        visualOf(g.ink));
             },
         );
 }

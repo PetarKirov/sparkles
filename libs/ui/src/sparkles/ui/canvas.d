@@ -146,6 +146,7 @@ enum OpKind : ubyte
     pushShift,  /// move what follows by a fraction of a cell (`LAY7`)
     popShift,   /// undo the matching `pushShift`
     fillSpan,   /// fill part of `rect`, between two fractions of it (`GLY8`)
+    glyphRun,   /// draw a face's glyphs by id at the places layout measured (`STX13`)
 }
 
 /// The direction a $(LREF FillSpan) is measured in: its fractions run from
@@ -330,6 +331,77 @@ struct FillSpan
     Slot slot = Slot.inherit;
 }
 
+/// A variation axis set for a face: its tag's four bytes, and its value in
+/// 1/65,536ths.
+struct FaceAxis
+{
+    uint tag;  ///
+    int value; ///
+}
+
+/**
+The face and size a glyph run draws in: all a backend needs to open it
+(`STX15`). `bytes` are the host's, which keeps a face it laid text out in for
+as long as anything may draw it (`STX23`).
+*/
+struct GlyphFace
+{
+    const(ubyte)[] bytes;    /// the font file
+    const(FaceAxis)[] axes;  /// the instance of a variable font
+    uint index;              /// the member of a collection
+    int size64;              /// 1/64 px per em
+}
+
+/// One glyph of a run.
+struct GlyphRecord
+{
+    uint glyph;  /// its id in the run's face
+    float x = 0; /// its origin, in pixels right of the run's
+    float y = 0; /// and up from the baseline
+    uint at;     /// where its cluster's source starts in the paragraph (`STX25`)
+}
+
+/// A run of one line of a paragraph, in pixels from its operation's rect.
+struct GlyphLine
+{
+    GlyphFace face;                ///
+    const(GlyphRecord)[] glyphs;   /// left to right
+    const(char)[] text;            /// what they show, for a canvas that draws no glyph ids
+    float x = 0;                   /// the run's left edge
+    float width = 0;               /// how far it advances
+    float baseline = 0;            /// its baseline
+    float top = 0;                 /// its line's top edge
+    float height = 0;              /// its line's height
+    Point cell;                    /// the cell of its rect a canvas that shows `text` starts it in
+}
+
+/**
+Glyphs drawn by id where layout measured them (`STX13`): no backend shapes or
+measures them again. `rect` is the paragraph's, in cells.
+*/
+struct GlyphRun
+{
+    Rect rect;
+    const(GlyphLine)* line; /// in the arena of the buffer that built this
+    Ink ink;
+    Slot slot = Slot.inherit;
+}
+
+/// Copies `line` and what it refers to, the font's bytes aside, into `arena`.
+const(GlyphLine)* keepGlyphLine(Arena)(ref Arena arena, in GlyphLine line)
+{
+    // What it refers to is copied into the same arena, and a face's bytes are
+    // the host's for as long as it draws (`STX23`).
+    return () @trusted {
+        const kept = GlyphLine(
+            GlyphFace(cast(const(ubyte)[]) line.face.bytes, arena.storeAll(line.face.axes), line.face.index,
+                line.face.size64),
+            arena.storeAll(line.glyphs), arena.intern(line.text), line.x, line.width, line.baseline, line.top,
+            line.height, line.cell);
+        return arena.storeRooted(kept);
+    }();
+}
+
 /**
 Draw the registered image `handle` into `rect` under `fit` (`IMG1`).
 
@@ -439,7 +511,7 @@ private const(char)[] launder(scope const(char)[] s) @trusted pure nothrow @nogc
 
 /// The sum itself: exactly one of the payloads above.
 alias Payload = SumType!(FillRect, TextRun, Glyph, Line, Rule, Scrollbar,
-    ImageDraw, PushClip, PopClip, PushEffect, PopEffect, PushShift, PopShift, FillSpan);
+    ImageDraw, PushClip, PopClip, PushEffect, PopEffect, PushShift, PopShift, FillSpan, GlyphRun);
 
 /**
 One reified drawing command in abstract cell space.
@@ -539,6 +611,7 @@ struct DrawOp
             (ref PushShift _) {},
             (ref PopShift _) {},
             (ref FillSpan s) { s.rect = moved(s.rect, dx, dy); },
+            (ref GlyphRun r) { r.rect = moved(r.rect, dx, dy); },
         );
     }
 
@@ -561,6 +634,7 @@ struct DrawOp
             (in PushShift _) => OpKind.pushShift,
             (in PopShift _) => OpKind.popShift,
             (in FillSpan _) => OpKind.fillSpan,
+            (in GlyphRun _) => OpKind.glyphRun,
         );
 
     /**
@@ -586,6 +660,7 @@ struct DrawOp
             (in PushShift _) => Rect.init,
             (in PopShift _) => Rect.init,
             (in FillSpan s) => s.rect,
+            (in GlyphRun r) => r.rect,
         );
 
     /**
@@ -634,6 +709,7 @@ struct DrawOp
             (in Scrollbar s) => s.slot,
             (in ImageDraw i) => i.slot,
             (in FillSpan s) => s.slot,
+            (in GlyphRun r) => r.slot,
             _ => Slot.inherit,
         );
 
@@ -666,6 +742,13 @@ struct DrawOp
     float fillTo() => payload.match!((in FillSpan s) => s.to, _ => 0f);
     /// ditto
     FillAxis fillAxis() => payload.match!((in FillSpan s) => s.axis, _ => FillAxis.across);
+
+    /// The glyphs a glyph run draws, or null for every other kind. The arena's,
+    /// like `text`, and `@trusted` for the same reason.
+    const(GlyphLine)* glyphLine() @trusted
+        => payload.match!(
+            (ref const GlyphRun r) => cast(const(GlyphLine)*) cast(size_t) r.line,
+            _ => cast(const(GlyphLine)*) null);
 
     /// The image this operation draws, or the null handle (`IMG1`).
     ImageHandle imageHandle()
@@ -712,6 +795,7 @@ struct DrawOp
             (in Scrollbar s) => visualOf(s),
             (in ImageDraw i) => visualOf(i),
             (in FillSpan s) => visualOf(s),
+            (in GlyphRun r) => visualOf(r.ink),
             _ => Visual.init,
         );
 }
@@ -1106,6 +1190,12 @@ struct RecordingCanvas
     void pushShift(float dx, float dy)
     {
         ops ~= pushShiftOp(dx, dy);
+    }
+
+    /// Records the run and its glyphs, which outlive the buffer it came from.
+    void glyphRun(in Rect rect, in GlyphLine line, in Visual v)
+    {
+        ops ~= DrawOp(GlyphRun(rect: rect, line: keepGlyphLine(_arena, line), ink: inkOf(v)));
     }
 
     /// Records the span as given: the recorder keeps the fractions, which is

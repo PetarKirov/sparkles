@@ -33,7 +33,7 @@ import sparkles.base.text.grapheme : byGraphemeCluster, ClusterMeasure, emojiPre
 import sparkles.base.text.utf : convertPrefix, UtfMode;
 import sparkles.base.text.width : codepointWidth;
 import sparkles.shaders : v4, vec4;
-import sparkles.ui.canvas : FillSpan, isCanvas, LineStyle, RuleEdge, Scrollbar;
+import sparkles.ui.canvas : GlyphLine, GlyphRecord, FillSpan, isCanvas, LineStyle, RuleEdge, Scrollbar;
 import sparkles.ui.effect : EffectId;
 import sparkles.ui.geometry : Point, Rect, Size;
 import sparkles.ui.image : fitRect, ImageFit, ImageHandle;
@@ -340,14 +340,6 @@ enum bool hasInterfaceFace(S) = shapesClusters!S && is(typeof((ref S s) {
     InterfaceStep st = s.interfaceStep(0);
     bool mapped = s.interfaceMaps(0, false, dchar('a'));
 }));
-
-/// A glyph drawn by its id in a flow face, at its place in a run.
-struct FlowGlyph
-{
-    uint glyph;  /// its id in the face
-    float x = 0; /// its origin, pixels right of the run's
-    float y = 0; /// and up from the baseline
-}
 
 /**
 Whether `S` draws a face's glyphs by id: `resolveGlyphId(glyph, request,
@@ -853,7 +845,49 @@ if (isImageSource!Images)
     rounded once to the pixel. Nothing is shaped. False where the source
     has no such step or draws no glyph ids: nothing is drawn.
     */
-    bool flowGlyphsPx(int step, scope const(FlowGlyph)[] glyphs, float x, int baseline, vec4 colour)
+    bool flowGlyphsPx(int step, scope const(GlyphRecord)[] glyphs, float x, int baseline, vec4 colour)
+        => placeGlyphs(step, glyphs, double(m_.originX + shiftX_) + x, m_.originY + shiftY_ + baseline, colour,
+            v4(0));
+
+    /**
+    A paragraph's run (`GlyphRun`) in flow step `step`'s face: its background
+    over its line's height, its glyphs, and its underline and strike at the
+    cell font's distances from its baseline. False, and nothing drawn, where
+    `flowGlyphsPx` draws nothing.
+    */
+    bool glyphRunIn(int step, in Rect r, in GlyphLine line, in Visual v)
+    {
+        static if (drawsText && drawsGlyphIds!GlyphSource)
+        {
+            if (!textReady || step < 0 || !images.interfaceStep(step).present)
+                return false;
+            static int nearest(double v) => cast(int)(v >= 0 ? v + 0.5 : v - 0.5);
+            const box = pixelsOf(r);
+            const left = nearest(double(box.x) + line.x), right = nearest(double(box.x) + line.x + line.width);
+            const baseline = box.y + nearest(line.baseline);
+            const colour = rgba(v.fg, v.fgAlpha);
+            if (v.hasBg)
+            {
+                const top = box.y + nearest(line.top);
+                solid(Rect(left, top, right - left, box.y + nearest(line.top + line.height) - top),
+                    rgba(v.bg, v.bgAlpha));
+            }
+            cast(void) placeGlyphs(step, line.glyphs, double(box.x) + line.x, baseline, colour, backgroundOf(v));
+            const metrics = images.textMetrics;
+            if (v.underline != UnderlineStyle.none)
+                solid(Rect(left, baseline + metrics.underlineY - metrics.ascent, right - left,
+                    metrics.underlineHeight), colour);
+            if (v.styleBits & TextAttr.strikethrough.bits)
+                solid(Rect(left, baseline - line.face.size64 / 256, right - left, metrics.underlineHeight), colour);
+            return true;
+        }
+        else
+            return false;
+    }
+
+    // `glyphs` from the pixel (`x`, `baseline`) of the target.
+    private bool placeGlyphs(int step, scope const(GlyphRecord)[] glyphs, double x, int baseline, vec4 colour,
+        vec4 background)
     {
         static if (drawsText && drawsGlyphIds!GlyphSource)
         {
@@ -863,9 +897,9 @@ if (isImageSource!Images)
             if (!s.present)
                 return false;
             static int nearest(double v) => cast(int)(v >= 0 ? v + 0.5 : v - 0.5);
-            auto request = GlyphRequest(cp: 0, style: FaceStyle.regular, emoji: false, colour: colour);
+            auto request = GlyphRequest(cp: 0, style: FaceStyle.regular, emoji: false, colour: colour,
+                background: background);
             request.interfaceStep = cast(short) step;
-            const top = m_.originY + shiftY_ + baseline - s.ascent;
             foreach (ref g; glyphs)
             {
                 GlyphQuad q;
@@ -873,7 +907,7 @@ if (isImageSource!Images)
                 if (outcome == GlyphOutcome.drawn)
                 {
                     q.dy = nearest(g.y);
-                    emitQuad(m_.originX + shiftX_ + nearest(double(x) + g.x), top, s.size, q, request, s.ascent);
+                    emitQuad(nearest(x + g.x), baseline - s.ascent, s.size, q, request, s.ascent);
                 }
                 else
                     countUndrawn(outcome);

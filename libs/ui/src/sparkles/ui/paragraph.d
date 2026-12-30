@@ -14,7 +14,8 @@ them.
 */
 module sparkles.ui.paragraph;
 
-import sparkles.ui.widget : WidgetTree;
+import sparkles.ui.canvas : GlyphLine;
+import sparkles.ui.widget : Align, WidgetTree;
 
 /**
 A paragraph in its host's store: a slot, and the generation that says whose
@@ -46,6 +47,14 @@ interface Paragraphs
     int naturalCells(ParagraphId id);
     /// The rows the paragraph takes broken at `cells`, never more at a wider one.
     int rows(ParagraphId id, int cells);
+    /**
+    The runs of the lines that start within its first `rows` rows, broken at
+    `cells`, top to bottom and each line left to right. `item` is the index of
+    the span the run shows (0 for a text node). What a run refers to is the
+    host's, valid during the call.
+    */
+    void eachRun(ParagraphId id, int cells, int rows, Align align_,
+        scope void delegate(size_t item, in GlyphLine run) @safe sink);
 }
 
 /// Whether a measurer of type `TM` may carry a $(LREF Paragraphs) (null: none).

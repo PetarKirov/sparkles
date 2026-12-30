@@ -217,6 +217,12 @@ void paintGrid(ref Grid grid, in RgbColor pageBg, in DrawOp[] ops,
             case fillSpan:
                 op.payload.match!((in FillSpan s) => canvas.fillSpan(s), (_) {});
                 break;
+            case glyphRun:
+                // A grid's host sets no paragraphs (`STX18`): one handed a
+                // list laid out for a window shows its text.
+                const at = op.glyphLine.cell;
+                canvas.textRun(Point(op.rect.x + at.x, op.rect.y + at.y), op.glyphLine.text, op.visual);
+                break;
             case pushShift:
             case popShift:
                 // A cell has no fraction to move by: the content stays on

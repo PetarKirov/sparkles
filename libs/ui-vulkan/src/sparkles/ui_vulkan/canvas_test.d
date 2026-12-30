@@ -2508,7 +2508,8 @@ private ubyte[] twoColourImage()
     import sparkles.font.cluster_shaping : closeClusterShaper, ClusterDirection, ClusterGlyph, maxClusterGlyphs,
         openClusterShaper, shapeCluster;
     import sparkles.shaders : v4;
-    import sparkles.ui_vulkan.painter : FlowGlyph, TextMetrics;
+    import sparkles.ui.canvas : GlyphRecord;
+    import sparkles.ui_vulkan.painter : TextMetrics;
 
     const dir = environment.get("SPARKLES_FONTS_PATH");
     assert(dir !is null, "SPARKLES_FONTS_PATH is unset: run inside `nix develop`");
@@ -2523,7 +2524,7 @@ private ubyte[] twoColourImage()
         Run("NotoColorEmoji.ttf", "\U0001F600", ClusterDirection.ltr, 200, 80)];
     enum W = 300, H = 110, size = 21;
     const(ubyte)[][3] bytes;
-    FlowGlyph[][3] glyphs;
+    GlyphRecord[][3] glyphs;
     foreach (i, ref r; runs)
     {
         bytes[i] = cast(const(ubyte)[]) read(dir.buildPath(r.file));
@@ -2538,7 +2539,7 @@ private ubyte[] twoColourImage()
         double pen = 0;
         foreach (ref g; shaped[0 .. n])
         {
-            glyphs[i] ~= FlowGlyph(g.glyph, cast(float) (pen + g.xOffset), cast(float) g.yOffset);
+            glyphs[i] ~= GlyphRecord(g.glyph, cast(float) (pen + g.xOffset), cast(float) g.yOffset);
             pen += g.advance;
         }
     }
