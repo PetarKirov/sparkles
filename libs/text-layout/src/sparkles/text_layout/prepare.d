@@ -208,6 +208,15 @@ struct ItemInfo
     /// Position in the item font's stack of the face the hyphen is measured,
     /// and so drawn, in.
     ubyte hyphenFace;
+    // The length of the text it was given.
+    package uint sourceLength;
+}
+
+// Bytes of `Prepared.text` from `at` on that stand for the bytes of their
+// item's own text from `source` on, one for one, up to the next run.
+package struct SourceRun
+{
+    uint at, source;
 }
 
 /**
@@ -250,6 +259,7 @@ struct Prepared
     package const(Chunk)[] chunks_;
     package const(uint)[] chunkSegment_;
     package const(uint)[] chunkOf_;
+    package const(SourceRun)[] sourceRuns_;
     package float tabStop_ = 0;
     package float tabMinAdvance_ = 0;
     package ubyte baseLevel_;
@@ -298,6 +308,41 @@ struct Prepared
 
     /// The normalized text; every byte range below is into it.
     const(char)[] text() const return => text_;
+
+    /**
+    The bytes of the text item `item` was given (`InlineItem.text`) that the
+    bytes `from .. to` of `text` show, a part of that item's: white space that
+    collapsed into one space is not in it past its first byte.
+    */
+    uint[2] sourceOf(size_t item, uint from, uint to) const
+    in (item < itemInfo_.length && itemInfo_[item].start <= from && from <= to && to <= itemInfo_[item].end)
+    {
+        uint at(uint byte_)
+        {
+            // The last run that starts at or before it: an empty item's
+            // starts where the next one's does.
+            size_t lo = 0, hi = sourceRuns_.length;
+            while (lo < hi)
+            {
+                const mid = (lo + hi) / 2;
+                if (sourceRuns_[mid].at <= byte_)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo && sourceRuns_[lo - 1].at >= itemInfo_[item].start
+                ? sourceRuns_[lo - 1].source + (byte_ - sourceRuns_[lo - 1].at) : 0;
+        }
+        // A scalar cut off at the item's end shows as U+FFFD, which is longer.
+        uint within(uint byte_)
+            => byte_ < itemInfo_[item].sourceLength ? byte_ : itemInfo_[item].sourceLength;
+        if (from < to)
+            return [within(at(from)), within(at(to - 1) + 1)];
+        if (from < itemInfo_[item].end)
+            return [within(at(from)), within(at(from))];
+        const end = from > itemInfo_[item].start ? within(at(from - 1) + 1) : 0;
+        return [end, end];
+    }
     /// Segment count.
     size_t length() const => widths_.length;
     /// Per segment: start byte; one more entry for the text's end.
@@ -644,12 +689,12 @@ private enum Column : ubyte
 {
     text, starts, widths, kinds, flags, items, clusterIndex, clusterEnds, endSegments, endStarts, pieceSegments,
     pieceStarts, clusterAdvances, joined, seams, pieces, segFaces, segLevels, itemInfo, levelSegments, levelChanges,
-    chunks, chunkSegment, chunkOf,
+    chunks, chunkSegment, chunkOf, sourceRuns,
 }
 
 private enum columnCount = Column.max + 1;
 private alias ColumnTypes = AliasSeq!(char, uint, float, SegmentKind, ubyte, ushort, uint, uint, uint, uint, uint,
-    uint, float, ulong, ulong, Piece, ubyte, ubyte, ItemInfo, uint, ubyte, Chunk, uint, uint);
+    uint, float, ulong, ulong, Piece, ubyte, ubyte, ItemInfo, uint, ubyte, Chunk, uint, uint, SourceRun);
 private alias columnNames = __traits(allMembers, Column);
 private static immutable size_t[columnCount] columnSizes = () {
     size_t[columnCount] sizes;
@@ -751,6 +796,7 @@ package struct PreparedColumns
     Vec!Chunk chunks_;
     Vec!uint chunkSegment_;
     Vec!uint chunkOf_;
+    Vec!SourceRun sourceRuns_;
     float tabStop_ = 0;
     float tabMinAdvance_ = 0;
     ubyte baseLevel_;
@@ -1176,23 +1222,26 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         info.box = it.box;
         info.atomic = it.atomic;
         info.start = cast(uint) p.text_.length;
+        info.sourceLength = it.box ? cast(uint) "￼".length : cast(uint) it.text.length;
         if (it.box)
         {
             p.text_ ~= "￼";
+            p.sourceRuns_ ~= SourceRun(info.start, 0);
             afterCr = false;
         }
         else if (newlines)
         {
-            const t = afterCr && it.text.length && it.text[0] == '\n' ? it.text[1 .. $] : it.text;
+            const skipped = afterCr && it.text.length && it.text[0] == '\n';
+            const t = it.text[skipped .. $];
             if (pre)
-                appendPreWrap(p.text_, t);
+                appendPreWrap(p, t, skipped);
             else
-                appendCollapsed!true(p.text_, t, it.atomic);
+                appendCollapsed!true(p, t, it.atomic, skipped);
             if (it.text.length)
                 afterCr = t.length && t[$ - 1] == '\r';
         }
         else
-            appendCollapsed!false(p.text_, it.text, it.atomic);
+            appendCollapsed!false(p, it.text, it.atomic, 0);
         // Items are decoded apart: one ending inside a sequence must not
         // borrow the next one's bytes to finish it.
         if (i + 1 < items.length)
@@ -1597,19 +1646,38 @@ private void buildChunks(ref PreparedColumns p) @safe pure nothrow @nogc
     p.chunkSegment_ ~= cast(uint) n;
 }
 
-// Appends `s` with its white space collapsed, after what `buf` holds; with
-// `newlines`, those are kept and take the white space beside them, but what an
-// earlier item ended with: its range is settled, and at a line's end it hangs.
-private void appendCollapsed(bool newlines)(ref Vec!char buf, scope const(char)[] s, bool atomic)
+// Appends byte `c`, which stands at `source` in its item's text; `ahead` is how
+// far that text runs ahead of what it became, from the last byte appended on.
+private void appendByte(ref PreparedColumns p, char c, size_t source, ref ptrdiff_t ahead) @safe pure nothrow @nogc
 {
-    const from = buf.length;
+    pragma(inline, true);
+    const at = p.text_.length;
+    if (cast(ptrdiff_t) (source - at) != ahead)
+    {
+        ahead = cast(ptrdiff_t) (source - at);
+        p.sourceRuns_ ~= SourceRun(cast(uint) at, cast(uint) source);
+    }
+    p.text_ ~= c;
+}
+
+// Appends `s`, `offset` bytes into its item's text, with its white space
+// collapsed, after what `p.text_` holds; with `newlines`, those are kept and
+// take the white space beside them, but what an earlier item ended with: its
+// range is settled, and at a line's end it hangs.
+private void appendCollapsed(bool newlines)(ref PreparedColumns p, scope const(char)[] s, bool atomic, size_t offset)
+{
+    const from = p.text_.length;
+    ptrdiff_t ahead = ptrdiff_t.min; // no byte yet
     static bool collapsible(char c)
         => c == ' ' || c == '\t' || c == '\f' || !newlines && (c == '\n' || c == '\r');
 
     if (atomic)
     {
         while (s.length && collapsible(s[0]))
+        {
             s = s[1 .. $];
+            ++offset;
+        }
         while (s.length && collapsible(s[$ - 1]))
             s = s[0 .. $ - 1];
     }
@@ -1619,29 +1687,38 @@ private void appendCollapsed(bool newlines)(ref Vec!char buf, scope const(char)[
         {
             if (c == '\r' && i + 1 < s.length && s[i + 1] == '\n')
                 continue;
-            if (buf.length > from && buf[$ - 1] == ' ')
-                buf.length = buf.length - 1;
-            buf ~= '\n';
+            if (p.text_.length > from && p.text_[$ - 1] == ' ')
+            {
+                p.text_.length = p.text_.length - 1;
+                // Nor a run that no byte is left of.
+                if (p.sourceRuns_.length && p.sourceRuns_[$ - 1].at == p.text_.length)
+                {
+                    p.sourceRuns_.length = p.sourceRuns_.length - 1;
+                    ahead = ptrdiff_t.min;
+                }
+            }
+            appendByte(p, '\n', offset + i, ahead);
         }
         else if (!collapsible(c))
-            buf ~= c;
-        else if (buf.length && buf[$ - 1] != ' ' && (!newlines || buf[$ - 1] != '\n')) // never leading, never doubled
-            buf ~= ' ';
+            appendByte(p, c, offset + i, ahead);
+        else if (p.text_.length && p.text_[$ - 1] != ' ' && (!newlines || p.text_[$ - 1] != '\n'))
+            appendByte(p, ' ', offset + i, ahead); // never leading, never doubled
     }
 }
 
-private void appendPreWrap(ref Vec!char buf, scope const(char)[] s) @safe pure nothrow @nogc
+private void appendPreWrap(ref PreparedColumns p, scope const(char)[] s, size_t offset) @safe pure nothrow @nogc
 {
+    ptrdiff_t ahead = ptrdiff_t.min;
     foreach (i, c; s)
     {
         if (c == '\r')
         {
             if (i + 1 < s.length && s[i + 1] == '\n')
                 continue;
-            buf ~= '\n';
+            appendByte(p, '\n', offset + i, ahead);
         }
         else
-            buf ~= c == '\f' ? ' ' : c;
+            appendByte(p, c == '\f' ? ' ' : c, offset + i, ahead);
     }
 }
 
@@ -2342,6 +2419,43 @@ version (unittest)
     InlineItem[2] both = [InlineItem("a b", f, nowrap: true), InlineItem(" c d", f, nowrap: true)];
     assert(prepareInline(e, p, both[]).hasValue);
     assert(p.minContent == 35 && countLines(p, 35) == 1 && countLines(p, 30) == 2);
+}
+
+@("text_layout.prepare.sourceOf")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    const(char)[][3] texts = ["  a \t b ", " ", " c\r\n d"];
+    InlineItem[3] items = [InlineItem.of(texts[0], f), InlineItem.of(texts[1], f), InlineItem.of(texts[2], f)];
+    foreach (ws; [WhiteSpace.normal, WhiteSpace.preLine, WhiteSpace.preWrap])
+    {
+        assert(prepareInline(e, p, items[], PrepareOptions(whiteSpace: ws)).hasValue);
+        // Every letter is found where it was written, whatever went before it.
+        size_t letters;
+        foreach (i, ref info; p.itemInfo)
+            foreach (at; info.start .. info.end)
+            {
+                const from = p.sourceOf(i, at, at + 1);
+                assert(from[1] == from[0] + 1 && from[1] <= texts[i].length);
+                if (p.text[at] > ' ')
+                {
+                    ++letters;
+                    assert(texts[i][from[0]] == p.text[at]);
+                }
+                assert(p.sourceOf(i, info.start, at + 1)[1] == from[1]);
+                assert(p.sourceOf(i, at, at)[0] == from[0]);
+            }
+        assert(letters == 4);
+    }
+    // One space for several: the first of them.
+    assert(prepare(e, p, "a \t b", f).hasValue && p.sourceOf(0, 1, 2) == [1u, 2] && p.sourceOf(0, 2, 3) == [4u, 5]);
+    assert(p.sourceOf(0, 3, 3) == [5u, 5]);
+    // A sequence cut off at its item's end shows as U+FFFD, longer than itself.
+    assert(prepareInline(e, p, [InlineItem.of("a\xE2", f), InlineItem.of("x", f)]).hasValue);
+    assert(p.sourceOf(0, 1, 4) == [1u, 2] && p.sourceOf(0, 4, 4) == [2u, 2] && p.sourceOf(1, 4, 5) == [0u, 1]);
 }
 
 @("text_layout.prepare.preLine")

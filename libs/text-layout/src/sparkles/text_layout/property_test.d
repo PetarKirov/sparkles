@@ -33,6 +33,7 @@ module sparkles.text_layout.property_test;
 
 version (unittest):
 
+import std.algorithm.sorting : sort;
 import std.array : appender;
 import std.conv : to;
 import std.file : exists, read;
@@ -45,6 +46,7 @@ import sparkles.base.text.bidi : BidiDirection;
 import sparkles.base.text.grapheme : byGraphemeCluster;
 import sparkles.base.text.unicode_tables : GeneralCategory, generalCategory;
 import sparkles.base.text.utf : decodeToken, UtfMode, UtfTokenKind;
+import sparkles.base.text.wrap : WrapAffinity;
 import sparkles.font.cluster_shaping : ClusterGlyph;
 import sparkles.test_runner.attributes : slow;
 import sparkles.test_runner.skip : skipTest;
@@ -524,6 +526,8 @@ private string walk(ref const Prepared p, ref const Prepared general, const ref 
                 literal(lineText(p, a)));
         if (k > clusters + p.length + 1)
             return format!"progress: more lines (%s) than clusters and segments"(k);
+        if (auto wrong = interaction(p, a))
+            return format!"interaction: line %s at %s: %s: %s"(k, w, show(a), wrong);
         lines ~= a;
         at = a.end;
     }
@@ -532,6 +536,46 @@ private string walk(ref const Prepared p, ref const Prepared general, const ref 
     foreach (s; at.segment .. p.length)
         if (p.kinds[s] != SegmentKind.space)
             return format!"coverage: segment %s (%s) after the last line %s"(s, p.kinds[s], at);
+    return null;
+}
+
+// The clusters of `line` are what is painted, each once, and each edge of one
+// is a caret stop that is found by its offset and from its place.
+private string interaction(ref const Prepared p, in LineRange line)
+{
+    float shown = 0, drawn = 0;
+    CaretCluster[] all;
+    caretClusters!((CaretCluster c) { drawn += c.width; all ~= c; })(p, line);
+    lineRuns!((LineRun r) { shown += r.hyphen ? 0 : r.width; })(p, line, PaintOptions(keepSpaces: true));
+    const eps = 1e-4f * (1 + abs(shown)) + 1e-3f * all.length;
+    if (!(abs(shown - drawn) <= eps))
+        return format!"clusters take %s px, runs %s"(drawn, shown);
+    auto logical = all.dup;
+    logical.sort!((a, b) => a.start < b.start);
+    foreach (i, ref c; logical)
+    {
+        if (c.start >= c.end || i && c.start < logical[i - 1].end)
+            return format!"cluster %s after %s"(c, i ? logical[i - 1] : CaretCluster.init);
+        const source = p.sourceOf(c.item, c.start, c.end);
+        if (source[0] >= source[1] || i && logical[i - 1].item == c.item
+                && source[0] < p.sourceOf(c.item, logical[i - 1].start, logical[i - 1].end)[1])
+            return format!"cluster %s from %s of its item's text"(c, source);
+    }
+    // Every edge of a long line costs its square: a few of them, spread out.
+    const step = all.length / 8 + 1;
+    for (size_t i; i < all.length; i += step)
+    {
+        const c = all[i];
+        bool found;
+        const from = caretStop(p, line, c.start, WrapAffinity.after, found);
+        if (!found || from.at != c.start || from.x != c.leading)
+            return format!"the stop before %s is %s"(c, from);
+        const to = caretStop(p, line, c.end, WrapAffinity.before, found);
+        if (!found || to.at != c.end || to.x != c.trailing)
+            return format!"the stop after %s is %s"(c, to);
+        if (nearestStop(p, line, c.leading).x != c.leading)
+            return format!"nearest %s is %s"(c.leading, nearestStop(p, line, c.leading));
+    }
     return null;
 }
 

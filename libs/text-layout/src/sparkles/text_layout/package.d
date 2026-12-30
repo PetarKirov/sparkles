@@ -21,6 +21,8 @@ $(OL
     $(LI $(REF ParagraphGlyphs, sparkles,text_layout,glyphs) keeps the glyphs
     preparation measured with, and $(REF placedGlyphs, sparkles,text_layout,glyphs)
     places a run's, so a painter shapes nothing.)
+    $(LI $(REF caretClusters, sparkles,text_layout,interaction) says where each
+    cluster of a line is, for hit tests, carets and selections.)
 )
 
 Everything is `nothrow @nogc`; failures are `LayoutResult`s.
@@ -31,6 +33,7 @@ module sparkles.text_layout;
 public import sparkles.text_layout.errors;
 public import sparkles.text_layout.font;
 public import sparkles.text_layout.glyphs;
+public import sparkles.text_layout.interaction;
 public import sparkles.text_layout.justify;
 public import sparkles.text_layout.layout;
 public import sparkles.text_layout.paint;
