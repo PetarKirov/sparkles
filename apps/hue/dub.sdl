@@ -66,6 +66,12 @@ dependency "sparkles:ui" path="../.."
 // the pipeline every sink below paints. hue keeps its policy (the tree, the
 // picker, the diff session's writes, settings).
 dependency "sparkles:doc-view" path="../.."
+// `hue export`: Markdown on pages, as PDF. Its fonts are found by
+// sparkles:raylib-text's discovery half, which links no raylib; the raylib
+// configurations take the whole of it.
+dependency "sparkles:paged" path="../.."
+dependency "sparkles:font" path="../.."
+dependency "sparkles:raylib-text" path="../.."
 
 // On Android, hue on the native arm (BLD5) is the shared library a
 // NativeActivity loads: the window, its input and its frames `sparkles:wsi`'s,
@@ -76,6 +82,7 @@ dependency "sparkles:doc-view" path="../.."
 configuration "android" {
     platforms "android"
     targetType "dynamicLibrary"
+    subConfiguration "sparkles:raylib-text" "discovery"
     // dub drops a library's main source file from its sources, and app.d,
     // the package's, must stay in: this one names no file.
     mainSourceFile "android/no-main.d"
@@ -96,6 +103,7 @@ configuration "android" {
 // the terminal runs (hue plan `H4`). Pulls libghostty-vt.
 configuration "application" {
     targetType "executable"
+    subConfiguration "sparkles:raylib-text" "discovery"
 
     // `DPR1`: the forge client fetches over libcurl (std.net.curl).
     // Phobos dlopens libcurl at runtime; we do not link it at compile time.
@@ -177,6 +185,7 @@ configuration "android-raylib" {
 // `dub build :hue -c no-gui`.
 configuration "no-gui" {
     targetType "executable"
+    subConfiguration "sparkles:raylib-text" "discovery"
 
     versions "HueCurl"
 
@@ -194,6 +203,7 @@ configuration "no-gui" {
 
 configuration "unittest" {
     targetType "library"
+    subConfiguration "sparkles:raylib-text" "discovery"
     // app.d (the program) is excluded, and no window arm is linked. The
     // document pipeline is sparkles:doc-view's (tested there); its
     // ansi-fence decoder drives an off-screen VT, so the test build links

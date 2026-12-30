@@ -44,6 +44,9 @@ hue pr owner/repo#123                    # by repo and number
 # Build static HTML syntax galleries
 hue gallery ./fixtures --out ./html
 
+# Set a Markdown file on pages, as PDF
+hue export README.md -o readme.pdf
+
 # Inspect themes and configuration
 hue theme --list                         # list 36+ built-in color themes
 hue config show                          # display resolved settings and origins
@@ -157,6 +160,24 @@ HTML syntax gallery.
 hue gallery ./examples --out ./dist/gallery
 hue gallery ./docs --markdown --theme catppuccin-mocha
 ```
+
+---
+
+### `hue export`
+
+Sets a Markdown file on pages and writes it as PDF: filled paragraphs, highlighted
+code, tables whose heads repeat, page numbers and an outline. Its text can be searched
+and copied, and the same input gives the same bytes.
+
+```bash
+hue export README.md                                # README.pdf, on A4
+hue export notes.md -o /tmp/notes.pdf --paper letter
+hue export notes.md --text-font "Noto Serif" --ragged
+```
+
+Color emoji, callouts and task lists look as they do in the preview. Images appear as
+their description and raw HTML is left out; `hue` says so when it happens. The design is in the
+[paged specification](../../specs/paged/SPEC.md).
 
 ---
 
