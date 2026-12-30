@@ -16,6 +16,7 @@ import core.time : MonoTime;
 
 import sparkles.diff.model : DiffDoc, RowKind;
 import sparkles.input.events : KeyEvent;
+import sparkles.input.gesture : PointF;
 import sparkles.ui.editor.field : EditorField;
 import sparkles.ui.editor.keys : EditorTarget;
 import sparkles.ui.editor.state : EditorOptions;
@@ -47,9 +48,10 @@ import sparkles.ui.geometry : Constraints, Point, Rect;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.layout : CellMeasure, DelegateMeasure, Frame, layout, LayoutStore;
 import sparkles.ui.components.scroll_view : ScrollView;
+import sparkles.ui.paragraph : Paragraphs;
+import sparkles.ui.paragraph_state : CellSpan, keepParagraphs, selectionSpans, sourceBoundaryAt, sourceOffsetAt;
 import sparkles.ui.state : Axis, ScrollbarState, DisclosureState, DocRow, DocRowStore, documentRows, ElementStore,
-    HoverTarget, hoverTargets, KeyedRect, keyedRects, selectionRects,
-    sourceOffsetAt;
+    HoverTarget, hoverTargets, KeyedRect, keyedRects;
 import sparkles.base.term_control : PointerShape;
 import sparkles.base.term_color : Color;
 import sparkles.ui.style : defaultTwoslashPalette, FontRole, Palette,
@@ -330,6 +332,48 @@ struct ViewerModel
             : layout(t, c, measure, store);
     private LayoutStore layoutStore, scratchLayout;
 
+    /**
+    Sets the preview's prose in `role` by the paragraphs of `host`: a window's
+    (`STX4`, `docs/specs/ui/shaped-text.md`). A null host, and a view that is no
+    preview, stays in cells. Lays the document out again when either changed.
+    */
+    void setProse(FontRole role, DelegateMeasure host)
+    {
+        const same = proseRole == role && measure.paragraphs is host.paragraphs;
+        proseRole = host.paragraphs is null ? FontRole.inherit : role;
+        measure = host;
+        if (same)
+            return;
+        segmentKey = SegmentKey.init; // other fonts, other heights
+        rebuild();
+    }
+
+    /// Before each frame that shows the document: names its paragraphs to
+    /// their host, and lays it out again where any is gone. True if it did.
+    bool keepProse()
+    {
+        if (!built || keepParagraphs(frames, paragraphs))
+            return false;
+        rebuild();
+        return true;
+    }
+
+    // Who set the prose, null for cells. The host is no part of the model:
+    // asking it where a letter is changes nothing here.
+    private Paragraphs paragraphs() const @trusted pure nothrow @nogc
+        => proseRole == FontRole.inherit ? null : cast(Paragraphs) measure.paragraphs;
+
+    /// The source byte of what is shown at (`x`, `y`), in cells and parts of
+    /// cells of the document, or -1.
+    long sourceAt(float x, float y) const @safe => sourceOffsetAt(tree, frames, paragraphs, x, y);
+
+    /// The boundary a drag at (`x`, `y`) selects to: the nearest edge of a
+    /// letter in prose, a cell's character elsewhere; or -1.
+    long boundaryAt(float x, float y) const @safe => sourceBoundaryAt(tree, frames, paragraphs, x, y);
+
+    /// Where the source bytes `[lo, hi)` are shown.
+    CellSpan[] spansOf(size_t lo, size_t hi) const @safe => selectionSpans(tree, frames, paragraphs, lo, hi);
+
     // ditto, for its display list: built in the thread's scratch, then copied
     // into `opsStore`, the block every rebuild overwrites.
     private DrawOp[] displayListOf(in WidgetTree t, in Frame[] f)
@@ -604,7 +648,7 @@ struct ViewerModel
 
     Match[] matches;
     size_t curMatch;
-    Rect[][] matchRects;            /// per-match rects via the identity channel
+    CellSpan[][] matchRects;        /// per-match boxes via the identity channel
     CoveragePlan coverage;          /// code coverage overlay plan
     bool hasCoverage;
 
@@ -746,7 +790,8 @@ struct ViewerModel
         b.nodes[docRoot].scrollsX = true;
         auto pass1 = b.finish(docRoot);
         const rows1 = documentRows(pass1,
-            layoutDoc(pass1, Constraints(maxW: widthCols - chrome), scratchLayout), gutterRowStore);
+            layoutDoc(pass1, Constraints(maxW: widthCols - chrome), scratchLayout), gutterRowStore,
+            paragraphs: paragraphs);
         if (channels.length == 0)
             return pass1;
         fillChannels(channels, rows1);
@@ -1970,7 +2015,8 @@ struct ViewerModel
         }
         else if (cast(long) contentCols <= widthCols)
             hsb = hsb.scrolledTo(0);
-        rows = documentRows(tree, frames, rowStore, minRows: windowLive ? cast(size_t) windowDocRows() : 0);
+        rows = documentRows(tree, frames, rowStore, minRows: windowLive ? cast(size_t) windowDocRows() : 0,
+            paragraphs: paragraphs);
         targets = withTargets ? hoverTargets(tree, frames) : null;
         rebuildMatchRects();
         rebuildInspectRects();
@@ -2196,14 +2242,14 @@ struct ViewerModel
     {
         matchRects.length = matches.length;
         foreach (i, ref const m; matches)
-            matchRects[i] = built ? selectionRects(tree, frames, m.start, m.end) : null;
+            matchRects[i] = built ? spansOf(m.start, m.end) : null;
     }
 
     // ── The inspector's extent tint (`TSI2` / `INS6`) ───────────────────────
 
     /// The selected CST node's extent, as visual rects (same identity
     /// channel as the search matches). Empty = no inspector selection.
-    Rect[] inspectRects;
+    CellSpan[] inspectRects;
     private size_t inspStart = size_t.max, inspEnd;
 
     /// Sets / clears the tinted extent; rects recompute here and on every
@@ -2234,7 +2280,7 @@ struct ViewerModel
     private void rebuildInspectRects()
     {
         inspectRects = built && inspStart != size_t.max && inspEnd > inspStart
-            ? selectionRects(tree, frames, inspStart, inspEnd) : null;
+            ? spansOf(inspStart, inspEnd) : null;
     }
 
     /// Whether any part of the tinted extent is inside the viewport — the
@@ -2258,8 +2304,8 @@ struct ViewerModel
             return;
         long first = long.max;
         foreach (ref const r; inspectRects)
-            if (r.y < first)
-                first = r.y;
+            if (r.cells.y < first)
+                first = r.cells.y;
         // A reveal fills the pane where it can — the caller asked to SEE the
         // extent, so the bottom clamp is right here (`NAV6`, unlike a resize).
         const want = first - visRows / 3;
@@ -2546,11 +2592,11 @@ struct ViewerModel
     works inside a table cell (whose spans keep their source identity) as well
     as in prose.
     */
-    const(MdLinkRange)* linkAt(Point p) const @trusted
+    const(MdLinkRange)* linkAt(Point p, PointF within = PointF(0, 0)) const @trusted
     {
         if (mdLinks.length == 0)
             return null;
-        const off = sourceOffsetAt(tree, frames, p);
+        const off = sourceAt(p.x + within.x, p.y + within.y);
         if (off < 0)
             return null;
         foreach (ref const r; mdLinks)
@@ -2562,8 +2608,8 @@ struct ViewerModel
     /// The pointer shape the document content wants at `p` — the link hand
     /// over a link, the default elsewhere. The hosts compose this beneath
     /// every bar and divider shape (`DCK9`: chrome outranks content).
-    PointerShape linkShape(Point p) const @safe
-        => linkAt(p) !is null ? PointerShape.pointer : PointerShape.default_;
+    PointerShape linkShape(Point p, PointF within = PointF(0, 0)) const @safe
+        => linkAt(p, within) !is null ? PointerShape.pointer : PointerShape.default_;
 
     /// Whether any bar grab owns the pointer.
     bool barGrabbing() const @safe pure nothrow @nogc
@@ -5902,4 +5948,123 @@ unittest
     assert(vm.conflictSave() == "1 conflict remains");
     assert(vm.conflictPick(Pick.theirs) && vm.conflict.remaining == 0);
     assert(vm.conflictSave() is null && readText(path) == "a\nc\n");
+}
+
+version (unittest)
+{
+    // A window's prose: every wrapping run with text in the body role, half a
+    // cell a byte, broken anywhere, a row a line.
+    private final class HalfCellProse : Paragraphs
+    {
+        import sparkles.ui.canvas : GlyphLine;
+        import sparkles.ui.paragraph : ParagraphCluster, ParagraphId;
+        import sparkles.ui.widget : Align;
+        import sparkles.ui.wrap : TextWrap;
+
+        uint generation = 1;
+        size_t prepared;
+        private const(TextSpan)[][] held;
+        private ParagraphId[] ids;
+
+        const(ParagraphId)[] prepare(in WidgetTree tree) @trusted
+        {
+            ids = new ParagraphId[tree.nodes.length];
+            foreach (i, ref n; tree.nodes)
+            {
+                bool prose;
+                foreach (ref const s; n.spans)
+                    prose = prose || s.textStyle.fontRole == FontRole.body;
+                if (!prose || n.wrap == TextWrap.none)
+                    continue;
+                ids[i] = ParagraphId(cast(uint) held.length, generation);
+                held ~= n.spans;
+                ++prepared;
+            }
+            return ids;
+        }
+
+        private int bytes(ParagraphId id) const @safe
+        {
+            int n;
+            foreach (ref const s; held[id.slot])
+                n += cast(int) s.text.length;
+            return n;
+        }
+        int naturalCells(ParagraphId id) => (bytes(id) + 1) / 2;
+        int rows(ParagraphId id, int cells) => (bytes(id) + 2 * cells - 1) / (2 * cells);
+        void eachRun(ParagraphId, int, int, Align, scope void delegate(size_t, in GlyphLine) @safe) {}
+        void eachCluster(ParagraphId id, int cells, int, Align, scope void delegate(in ParagraphCluster) @safe sink)
+        {
+            uint n;
+            foreach (item, ref const s; held[id.slot])
+                foreach (uint k; 0 .. cast(uint) s.text.length)
+                {
+                    const line = n / (2 * cells);
+                    sink(ParagraphCluster(item, k, k + 1, line, n % (2 * cells) / 2f, 0.5f, line, 1));
+                    ++n;
+                }
+        }
+        bool keep(ParagraphId id) => id.generation == generation;
+    }
+}
+
+@("viewer_model.setProse.readsTheHostsParagraphs")
+@system unittest
+{
+    import sparkles.syntax : extractMarkdown, GrammarRegistry;
+    import sparkles.test_runner.skip : skipTest;
+    import std.process : environment;
+    import std.string : indexOf;
+
+    if (environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length == 0)
+        skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
+
+    const src = "Prose set in a proportional face, with [a link](http://x) in it.\n\n"
+        ~ "A second paragraph, which goes on for longer than the first one does.\n\nThe last.\n";
+    auto reg = GrammarRegistry.fromEnvironment();
+    auto labels = LabelSet.standard();
+    ViewerModel vm;
+    vm.themes = [builtinDark];
+    vm.names = ["d"];
+    vm.labels = labels;
+    vm.widthCols = 20;
+    vm.applyTheme(0);
+    PreviewModel pm;
+    pm.doc = extractMarkdown(reg, src);
+    pm.present = true;
+    vm.setDocument("t.md", "", src, [HighlightEvent.sourceSpan(0, src.length)], pm, TwoslashReturn.init);
+    const inCells = vm.rows.length;
+
+    auto host = new HalfCellProse;
+    DelegateMeasure m;
+    m.styledWidth = (scope const(char)[] s, in TextStyle) => cast(int) s.length;
+    m.paragraphs = host;
+    vm.setProse(FontRole.body, m);
+    assert(host.prepared && vm.rows.length < inCells, "twice as much on a row");
+    const prepared = host.prepared;
+    vm.setProse(FontRole.body, m);
+    assert(!vm.keepProse && host.prepared == prepared, "nothing changed: nothing is laid out");
+
+    // The rows, the search and the link read it.
+    const at = src.indexOf("second");
+    vm.search("second");
+    assert(vm.matchRects.length == 1 && vm.matchRects[0].length == 1 && vm.matchRects[0][0].width == 3);
+    const box = vm.matchRects[0][0];
+    assert(vm.sourceAt(box.x + 0.1f, box.y) == at && vm.sourceAt(box.x + 0.6f, box.y) == at + 1);
+    assert(vm.boundaryAt(box.x + 0.4f, box.y) == at + 1, "a drag, to the nearest edge");
+    assert(vm.rows[cast(size_t) box.y].srcStart <= at && at < vm.rows[cast(size_t) box.y].srcEnd);
+    const label = vm.spansOf(src.indexOf("a link"), src.indexOf("a link") + 1)[0];
+    assert(vm.linkAt(Point(cast(int) label.x, cast(int) label.y), PointF(label.x - cast(int) label.x, 0)) !is null);
+
+    // The host let it go: the document is laid out again, the reader's place kept.
+    vm.viewRows = 3;
+    vm.scrollTo(cast(long) box.y);
+    const top = vm.rows[cast(size_t) vm.top].srcStart;
+    ++host.generation;
+    assert(vm.keepProse && !vm.keepProse);
+    assert(vm.rows[cast(size_t) vm.top].srcStart == top);
+
+    // Without a host, cells again.
+    vm.setProse(FontRole.body, DelegateMeasure.init);
+    assert(vm.proseRole == FontRole.inherit && vm.rows.length == inCells);
 }

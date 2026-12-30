@@ -48,14 +48,14 @@ import sparkles.ui.display_list : buildDisplayList;
 import sparkles.ui.editor.soft_keyboard : KeyboardAsk, SoftKeyboard;
 import sparkles.ui.hit_ids : HitKey, HitRegistry;
 import sparkles.ui.state : HoverState, hoverTargets, PressState;
-import sparkles.ui.layout : Frame, layout;
+import sparkles.ui.layout : DelegateMeasure, Frame, layout;
 import sparkles.ui.widget : Builder, Visibility, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.crt : CrtEffect, crtUiContextOf;
 import sparkles.ui.frame_list : FrameList;
 import sparkles.ui.effect : EffectId, EffectRegistry;
 import sparkles.ui.geometry : Point, Rect, Size, SizeSpec;
 import crt_config : applyCrtCapture, applyCrtConfig;
-import sparkles.ui.style : Slot;
+import sparkles.ui.style : FontRole, Slot;
 
 import sparkles.doc_view.ansi_model : BackgroundMode;
 import review_store : ReviewSession;
@@ -2713,6 +2713,15 @@ struct WorkspaceTui
             dirty = true;
         }
 
+        // A window sets the preview's prose in the theme's body face, from the
+        // fonts and size it has this frame.
+        static if (__traits(hasMember, H, "textMeasure"))
+        {
+            viewer.vm.setProse(FontRole.body, measureOf(h));
+            if (viewer.vm.keepProse())
+                dirty = true;
+        }
+
         // The document is laid out around the pane (`ViewerModel.windowed`):
         // the window follows the scroll, and the segments still estimated are
         // measured a slice a pass. A pass that moved either redraws.
@@ -2900,6 +2909,25 @@ struct WorkspaceTui
         }
     }
 
+    // How `h` measures text. One that draws faces of its own measures in them
+    // (`GLY10`), so a run wraps where its face runs out, and sets prose itself
+    // (`GLY7`); any other counts cells.
+    private static DelegateMeasure measureOf(H)(ref H h)
+    {
+        DelegateMeasure m;
+        static if (__traits(hasMember, H, "textMeasure"))
+        {
+            import sparkles.ui.style : TextStyle;
+
+            auto tm = h.textMeasure();
+            m.styledWidth = (scope const(char)[] s, in TextStyle st) @trusted => tm.width(s, st);
+            m.styledRows = (in TextStyle st) @trusted => tm.rows(st);
+            static if (__traits(hasMember, typeof(tm), "paragraphs"))
+                m.paragraphs = tm.paragraphs;
+        }
+        return m;
+    }
+
     /// The renderer, inside the frame the host opened (`HST13`): hue's own
     /// cells, painted through the host's grid, or through its canvas where it
     /// has no grid (a window, the recorder).
@@ -2934,20 +2962,7 @@ struct WorkspaceTui
                 target.cellW = h.cellWidth;
                 target.cellH = h.cellHeight;
             }
-            // A host that draws faces of its own measures text in them
-            // (`GLY10`): the popup's docs wrap where its face runs out.
-            static if (__traits(hasMember, H, "textMeasure"))
-            {
-                import sparkles.ui.style : TextStyle;
-
-                auto tm = h.textMeasure();
-                target.measure.styledWidth = (scope const(char)[] s, in TextStyle st) @trusted
-                    => tm.width(s, st);
-                target.measure.styledRows = (in TextStyle st) @trusted => tm.rows(st);
-                // Prose it sets itself: a popup's documentation (`GLY7`).
-                static if (__traits(hasMember, typeof(tm), "paragraphs"))
-                    target.measure.paragraphs = tm.paragraphs;
-            }
+            target.measure = measureOf(h);
             // `EFX21`: the CRT brackets the frame's root, every cell of
             // the window, the partial one at the edge included.
             const crtOn = hostRunsEffects && crt.enabled;
