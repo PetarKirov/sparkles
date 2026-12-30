@@ -2524,8 +2524,24 @@ void pushProse(const(char)[] text, TextStyle style, Slot slot,
         norm = null;
     }
 
-    if (marking)
+    const sourced = srcStart != size_t.max;
+    size_t wsFrom;
+    if (sourced)
         runStart = srcStart;
+
+    // A run of white space shown as one space takes its first byte; the text
+    // after it is a span of its own, so that every span has a byte for each of
+    // its source's, and says where each of its letters is written.
+    void space(size_t end)
+    {
+        norm ~= ' ';
+        ws = false;
+        if (sourced && end - wsFrom > 1)
+        {
+            flush(srcStart + wsFrom + 1, inEmph);
+            runStart = srcStart + end;
+        }
+    }
 
     foreach (i, char c; text)
     {
@@ -2545,27 +2561,21 @@ void pushProse(const(char)[] text, TextStyle style, Slot slot,
         }
         if (c == ' ' || c == '\t' || c == '\n')
         {
+            if (!ws)
+                wsFrom = i;
             ws = true;
             continue;
         }
         if (ws)
-        {
-            norm ~= ' ';
-            ws = false;
-        }
+            space(i);
         norm ~= c;
     }
     if (ws)
-        norm ~= ' ';
-    if (marking)
-    {
+        space(text.length);
+    if (sourced)
         flush(srcStart + text.length, inEmph);
-        return;
-    }
-    if (norm.length)
+    else if (norm.length)
         spans ~= TextSpan(norm, slot, style, // freshly allocated, never mutated
-            srcStart: srcStart,
-            srcEnd: srcStart != size_t.max ? srcStart + text.length : 0,
             sourceRelation: norm == text ? ProvenanceKind.original : ProvenanceKind.replacement);
 }
 

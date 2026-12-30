@@ -71,7 +71,7 @@ import sparkles.ui.geometry : Constraints, Point, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitRegistry;
 import sparkles.ui.layout : Frame, layout;
 import sparkles.ui.paragraph : Paragraphs;
-import sparkles.ui.paragraph_state : CellSpan, selectionSpans, sourceBoundaryAt;
+import sparkles.ui.paragraph_state : CellSpan, clampParagraphs, keepParagraphs, selectionSpans, sourceBoundaryAt;
 import sparkles.ui.state : DisclosureState, DocRow, HoverTarget,
     ScrollbarState, scrollbarThumb,
     Timeline;
@@ -1497,7 +1497,6 @@ struct PreviewTui
         // character and a copy takes what it shows.
         popText = ownTextDomain(tree);
         auto frames = layout(tree, Constraints.init, tm);
-        auto ops = buildDisplayList(tree, frames, pal, pageFg, pageBg, tm);
 
         // Keep it inside the pane on both axes: slide left rather than shrink
         // when it would overhang the right edge (a narrower popup would only
@@ -1506,11 +1505,19 @@ struct PreviewTui
         // canvas-local cells, so the rect is expressed relative to the origin.
         // The popup sits one row below the anchor's row (`PLC4`: the slide
         // stops at the pane's edge).
-        const box = frames[tree.root].rect;
         // Anchored to the part of the token that shows.
-        const at = place(PlaceRequest(anchor: Rect(shownFrom + padX, cast(int)(rs[0].y - top),
+        auto placed() => place(PlaceRequest(anchor: Rect(shownFrom + padX, cast(int)(rs[0].y - top),
             shownTo - shownFrom, 1),
-            content: box.size, gap: 1, adjust: Adjust.slide), Rect(0, 0, width, height));
+            content: frames[tree.root].rect.size, gap: 1, adjust: Adjust.slide), Rect(0, 0, width, height));
+        auto at = placed();
+        // Taller than the rows there, it is cut at the pane's edge: the
+        // paragraph the edge crosses ends in an ellipsis over it.
+        if (clampParagraphs(tree, frames, height - at.rect.y))
+        {
+            frames = layout(tree, Constraints.init, tm);
+            at = placed();
+        }
+        auto ops = buildDisplayList(tree, frames, pal, pageFg, pageBg, tm);
         const ox = at.rect.x, oy = at.rect.y;
         // Pane-local, as the pointer events the dock delivers are.
         hoverPopupRect = Rect(ox, oy, at.rect.width, at.rect.height);
@@ -2848,7 +2855,8 @@ struct PreviewTui
     private SelectionHit popupHitAt(Point p) @system
     {
         SelectionHit h;
-        if (!popTree.nodes.length)
+        // Nothing until it is painted again, where its fonts changed since.
+        if (!popTree.nodes.length || !keepParagraphs(popFrames, popHost))
             return h;
         const box = popFrames[popTree.root].rect;
         const local = Point(
@@ -3875,6 +3883,8 @@ version (unittest)
     private final class NarrowProse : Paragraphs
     {
         const(char)[][] texts;
+        int tall = 1;  // its rows
+        int given;     // those it was last drawn in
 
         const(ParagraphId)[] prepare(in WidgetTree tree) @trusted
         {
@@ -3891,8 +3901,8 @@ version (unittest)
             return ids;
         }
         int naturalCells(ParagraphId id) => cast(int)(texts[id.slot].length + 1) / 2;
-        int rows(ParagraphId, int) => 1;
-        void eachRun(ParagraphId, int, int, Align, scope void delegate(size_t, in GlyphLine) @safe) {}
+        int rows(ParagraphId, int) => tall;
+        void eachRun(ParagraphId, int, int rows, Align, scope void delegate(size_t, in GlyphLine) @safe) { given = rows; }
         void eachMark(ParagraphId, int, int, Align, size_t, size_t, size_t, scope void delegate(in GlyphLine) @safe) {}
         void eachCluster(ParagraphId id, int, int, Align, scope void delegate(in ParagraphCluster) @safe sink)
         {
@@ -3955,7 +3965,8 @@ unittest
     auto target = CanvasTarget!(PixelCanvas*)(&canvas, 60, 14, RgbColor(0, 0, 0), RgbColor(255, 255, 255));
     target.cellW = 10;
     target.cellH = 20;
-    target.measure.paragraphs = new NarrowProse;
+    auto prose = new NarrowProse;
+    target.measure.paragraphs = prose;
     t.handle(Event(KeyEvent(key: Key.char_, ch: 'p')));
     t.paint(target);
     int docs = -1;
@@ -3981,6 +3992,13 @@ unittest
     assert(canvas.filled == [Rect(at.x * 10 + 5, at.y * 20, 30, 20)], "as wide as the letters");
     t.copySelection();
     assert(t.takeClipboard() == "oubles");
+
+    // Taller than the pane, the docs are given the rows that show, so that
+    // their last line there ends in an ellipsis.
+    assert(prose.given == 1);
+    prose.tall = 40;
+    t.paint(target);
+    assert(prose.given == t.height - t.popAt.y - t.popFrames[docs].rect.y && prose.given > 0);
 }
 
 @("tui.twoslash.noHoverUnderThePinnedGutter")

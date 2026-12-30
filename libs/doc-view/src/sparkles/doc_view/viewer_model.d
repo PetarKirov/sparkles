@@ -2241,8 +2241,13 @@ struct ViewerModel
     private void rebuildMatchRects()
     {
         matchRects.length = matches.length;
+        matchRects[] = null;
+        if (!built)
+            return;
+        auto ranges = new size_t[2][matches.length];
         foreach (i, ref const m; matches)
-            matchRects[i] = built ? spansOf(m.start, m.end) : null;
+            ranges[i] = [m.start, m.end];
+        selectionSpans(tree, frames, paragraphs, ranges, matchRects);
     }
 
     // ── The inspector's extent tint (`TSI2` / `INS6`) ───────────────────────
