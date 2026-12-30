@@ -174,8 +174,10 @@ delivers step 2's renderer half: the native canvas draws the captured glyphs.
 **State of steps 1 and 2.** Step 1's harness runs in CI: a quick tier in every
 test run and a `@slow` deep tier (`text_layout.property.realFonts`). Step 2's
 library half is delivered: preparation hands a painter the glyphs it measured
-with (`TextEngine.glyphCapture`, `FlowFace.glyphs`). Its renderer half is open:
-`sparkles:ui-vulkan` still shapes each run again (TL-059's row above).
+with (`TextEngine.glyphCapture`, `FlowFace.glyphs`), `ParagraphGlyphs` keeps them
+and `placedGlyphs` places a line's. Its renderer half has begun:
+`VulkanCanvas.flowGlyphsPx` draws glyphs by id, shaping nothing, and the demos draw
+through it, except the Markdown chat, whose workers do not keep glyphs yet.
 
 **Step 5.** SPEC §2 assigns hyphenation dictionaries to the document host, and
 base owns UAX #14 and its tailorings; the [browser comparison](../../research/text-layout/browser-oracle.md#what-would-match-the-vote)
