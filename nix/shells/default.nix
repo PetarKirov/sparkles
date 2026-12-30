@@ -122,6 +122,9 @@
         pkgs.gitMinimal
         # `unzip -l`, the cross-check of the cosmopolitan-ape ZIP example.
         pkgs.unzip
+        # `pdftotext`, `pdftoppm`, `pdfinfo`, `pdffonts`: sparkles:pdf's and
+        # sparkles:paged's tests read what they wrote back; without them they skip.
+        pkgs.poppler-utils
 
         # ghostty — the slim repack (shared lib + headers + .pc), NOT the
         # upstream `.dev` output: its static archive embeds zig store
