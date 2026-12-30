@@ -955,7 +955,7 @@ struct VulkanCanvas(B)
     where the family has one, `bold`, each's bytes outliving the canvas or the
     next call, drawn at each type step `stepPx[step]` pixels from ascender to
     descender — the rule the cell font's size names its line by. Interface
-    runs (`FontRole.ui`, `FontRole.docs`) then draw in it, by its advances,
+    runs (`FontRole.ui`, `FontRole.body`) then draw in it, by its advances,
     shaped by the font library's engine. An empty `regular` unbinds it. False,
     with interface runs back in the cell font, when the regular face cannot be
     opened or no engine is linked to shape it.

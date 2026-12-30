@@ -293,7 +293,7 @@ final class ParagraphStore : Paragraphs
             if (f.isNull)
                 return false;
             const r = f.get;
-            prose = prose || style.fontRole == FontRole.docs;
+            prose = prose || style.fontRole == FontRole.body;
             lineHeight = r.lineHeight > lineHeight ? r.lineHeight : lineHeight;
             // Read while this call lasts: the engine keeps none of it.
             items_ ~= InlineItem.of(() @trusted { return cast(const(char)[]) text; }(), r.font, atomic);
@@ -418,7 +418,7 @@ version (unittest)
     private ParagraphStore testStore() @safe
     {
         RoleFont docs;
-        auto s = new ParagraphStore((in TextStyle st) => st.fontRole == FontRole.docs
+        auto s = new ParagraphStore((in TextStyle st) => st.fontRole == FontRole.body
             ? Nullable!RoleFont(docs) : Nullable!RoleFont.init);
         docs = RoleFont(Font(FontStack(s.engine.fixedFace(500).value), 10), 15);
         s.cell(8, 16);
@@ -431,7 +431,7 @@ version (unittest)
         uint[] ids;
         foreach (t; texts)
             ids ~= b.add(Widget(kind: WidgetKind.text, text: t.idup, wrap: TextWrap.greedy,
-                textStyle: TextStyle(fontRole: FontRole.docs)));
+                textStyle: TextStyle(fontRole: FontRole.body)));
         return b.finish(b.container(WidgetKind.column, ids));
     }
 }
@@ -506,7 +506,7 @@ version (unittest)
     auto s = testStore();
     Widget rich(TextSpan[] spans, int hang = 0)
         => Widget(kind: WidgetKind.rich, spans: spans, wrap: TextWrap.greedy, hangIndent: hang,
-            textStyle: TextStyle(fontRole: FontRole.docs));
+            textStyle: TextStyle(fontRole: FontRole.body));
     ParagraphId only(Widget w)
     {
         auto b = Builder();

@@ -99,6 +99,19 @@ private void writeDocumentProperties(W)(ref W w, const DtcgJson doc, string inde
         }
         auto value = tokens.value.resolved(path);
         assert(value.hasValue, path);
+        // Of a role's typography the theme owns the line height (D66).
+        if (tok.type == "typography")
+        {
+            if (auto height = value.value.get("lineHeight"))
+            {
+                put(w, indent);
+                writeCssPropertyName(w, path ~ ".line-height");
+                put(w, ": ");
+                put(w, height.text);
+                put(w, ";\n");
+            }
+            continue;
+        }
         const css = cssValue(tok.type, value.value, path);
         if (css.length == 0)
             continue;
@@ -237,10 +250,12 @@ private string fontStack(const DtcgJson v) @safe
 
     Theme t = Theme(name: "typed");
     t.fonts.faces[FontFace.sans] = ["Inter", "sans-serif"];
+    t.fonts.lineHeights.of[FontRole.body] = 1.5;
     const css = formatted!writeThemeProperties(t).toString;
     assert(css.canFind("  --spk-font-family-sans: 'Inter', sans-serif;\n"), css);
     // A role is a reference to its face, so retargeting it is one line.
     assert(css.canFind("  --spk-font-body: var(--spk-font-family-sans);\n"), css);
+    assert(css.canFind("  --spk-typography-body-line-height: 1.5;\n"), css);
     // A role whose face is empty is the target's default: nothing emitted.
     assert(!css.canFind("--spk-font-code"), css);
 }

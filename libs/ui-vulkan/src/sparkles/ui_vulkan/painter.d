@@ -617,7 +617,7 @@ if (isImageSource!Images)
 
     /**
     ditto, in its cell rect `r`. An interface run (`FontRole.ui`, and
-    `FontRole.docs`) draws in the source's interface face at its type step
+    `FontRole.body`) draws in the source's interface face at its type step
     where the source has one (`UVK20`, design-system `GLY10`): placed by the
     face's advances, aligned across the rect as the run asks, its glyph box
     centred in the rows the layout gave it. A cluster the face lacks draws
@@ -636,7 +636,7 @@ if (isImageSource!Images)
             if (interfaceRunIn(r, text, v))
                 return;
         if (text.length && (v.fontRole == FontRole.ui || v.fontRole == FontRole.uiMono
-                || v.fontRole == FontRole.docs))
+                || v.fontRole == FontRole.body))
             report.count(Degradation.missingFace);
         const dy = r.height > 1 ? (r.height - 1) * m_.cellH / 2 : 0;
         cellText(px(r.x), py(r.y) + dy, text, v);
@@ -2409,7 +2409,7 @@ unittest
     assert(p.instances[4].box.array[0] == p.instances[3].box.array[0] + 1);
 
     // A docs run draws in it too; a value (`uiMono`) stays in the cell font.
-    p.textRunIn(Rect(0, 2, 8, 1), "W", Visual(fontRole: FontRole.docs));
+    p.textRunIn(Rect(0, 2, 8, 1), "W", Visual(fontRole: FontRole.body));
     assert(p.report[Degradation.missingFace] == 0);
     p.textRunIn(Rect(0, 3, 8, 1), "W", Visual(fontRole: FontRole.uiMono));
     assert(p.report[Degradation.missingFace] == 1);

@@ -11,7 +11,8 @@ attributes and underline in the group's `$extensions`, so a rule that only
 sets attributes is a group with no color token. Metrics keep their role-first
 paths: cells as `number` tokens, px as `dimension` tokens, font scales as
 `number` percentages. Fonts are two layers (D63): `font.family.<face>`
-`fontFamily` stacks, and `font.<role>` aliases of a face. The project's own
+`fontFamily` stacks, and `font.<role>` aliases of a face. A role's line height
+is the `lineHeight` of a `typography.<role>` composite (D66). The project's own
 data lives under the $(LREF extensionKey) namespace.
 
 $(B Overlay.) A file may name a $(I base): a built-in theme or another file.
@@ -43,7 +44,7 @@ import sparkles.base.text.wire_names : enumNames;
 import sparkles.ui.dtcg : collectTokens, colorValue, dimensionValue, Dtcg, DtcgColor,
     DtcgError, DtcgJson, DtcgMember, DtcgResult, DtcgToken, DtcgTokens, parseColor,
     numberOf, parseDimension, parseDtcg, aliasTarget;
-import sparkles.ui.style : InteractionState, Palette, Slot;
+import sparkles.ui.style : InteractionState, Palette, Slot, TypeStep, typeStepDp;
 import sparkles.ui.theme : FontFace, FontRole, GlyphSet, StyleSpec, TextAttr, Theme,
     ThemeRule, UnderlineStyle;
 import sparkles.ui.tokens : stateNames, tokenPath;
@@ -92,9 +93,14 @@ private enum string fgPath = "." ~ fgLeaf;
 private enum string bgPath = "." ~ bgLeaf;
 private static immutable string[2] colorLeaves = [fgLeaf, bgLeaf];
 
-// The font channel's path segments (`WEB6`): `font.family.<face>`, `font.<role>`.
+// The font channel's path segments (`WEB6`): `font.family.<face>`, `font.<role>`,
+// `typography.<role>`. `inherit` is a run's way to name no role: no token.
 private alias faceNames = familyNames!FontFace;
 private alias roleNames = familyNames!FontRole;
+
+// What a face is called where a theme names no family for it.
+private string genericFamily(FontFace f) pure nothrow @nogc
+    => f == FontFace.mono ? "monospace" : "sans-serif";
 
 /// px-typed metrics (`dimension`); the rest are cells (`number`), except the
 /// font scales, which are percentages.
@@ -204,11 +210,30 @@ DtcgJson exportTheme(const Theme t, bool resolvedPalette = false)
             ]));
         }
     foreach (r, name; roleNames)
-        if (t.fonts.faces[t.fonts.roles[r]].length)
+        if (r != FontRole.inherit && t.fonts.faces[t.fonts.roles[r]].length)
             put("font." ~ name, DtcgJson.object([
                 DtcgMember("$type", DtcgJson.str("fontFamily")),
                 DtcgMember("$value", DtcgJson.str("{font.family." ~ faceNames[t.fonts.roles[r]] ~ "}")),
             ]));
+
+    // Typography (D66): a composite whose size, weight and spacing are the
+    // body step's, a run's own step and style deciding all three.
+    foreach (r, name; roleNames)
+        if (r != FontRole.inherit && t.fonts.lineHeights.of[r] > 0)
+        {
+            const face = t.fonts.roles[r];
+            put("typography." ~ name, DtcgJson.object([
+                DtcgMember("$type", DtcgJson.str("typography")),
+                DtcgMember("$value", DtcgJson.object([
+                    DtcgMember("fontFamily", DtcgJson.str(t.fonts.faces[face].length ? "{font." ~ name ~ "}"
+                        : genericFamily(face))),
+                    DtcgMember("fontSize", dimensionValue(typeStepDp(TypeStep.body))),
+                    DtcgMember("fontWeight", DtcgJson.num("400")),
+                    DtcgMember("letterSpacing", dimensionValue(0)),
+                    DtcgMember("lineHeight", DtcgJson.num(t.fonts.lineHeights.of[r])),
+                ])),
+            ]));
+        }
 
     if (auto tok = colorToken(t.defaultFg))
         put("page.fg", *tok);
@@ -700,7 +725,7 @@ private struct Mapper
         {
             const path = "font." ~ name;
             auto t = path in *toks;
-            if (t is null)
+            if (t is null || i == FontRole.inherit)
                 continue;
             used[path] = true;
             auto target = aliasTarget(t.value);
@@ -720,6 +745,51 @@ private struct Mapper
                 return new DtcgError(t.jsonPath ~ ".$value",
                     "a font role names a face: one of " ~ faces);
             }
+        }
+        return typography();
+    }
+
+    // A role's line height. Its face is `font.<role>`'s to name and its size a
+    // run's type step's, so a composite that says otherwise is refused rather
+    // than read in part.
+    DtcgError* typography()
+    {
+        foreach (i, name; roleNames)
+        {
+            const path = "typography." ~ name;
+            auto t = path in *toks;
+            if (t is null || i == FontRole.inherit)
+                continue;
+            used[path] = true;
+            if (t.type != "typography")
+                return new DtcgError(t.jsonPath ~ ".$type", "expected typography, found " ~ t.type);
+            auto v = toks.resolved(path);
+            if (v.hasError)
+                return boxed(v.error);
+            const at = t.jsonPath ~ ".$value";
+            if (auto family = t.value.get("fontFamily"))
+                if (!family.isString || (family.text != "{font." ~ name ~ "}"
+                        && family.text != genericFamily(theme.fonts.roles[i])))
+                    return new DtcgError(at ~ ".fontFamily", "a role's face is the one font." ~ name ~ " names");
+            if (auto weight = v.value.get("fontWeight"))
+                if (weight.text != "400" && weight.text != "normal")
+                    return new DtcgError(at ~ ".fontWeight", "a role has no weight of its own; a run is bold or not");
+            static immutable string[2] sized = ["fontSize", "letterSpacing"];
+            static immutable double[2] px = [typeStepDp(TypeStep.body), 0];
+            foreach (k, key; sized)
+                if (auto size = v.value.get(key))
+                {
+                    auto d = parseDimension(*size, at ~ "." ~ key);
+                    if (d.hasError)
+                        return boxed(d.error);
+                    if (d.value.value != px[k])
+                        return new DtcgError(at ~ "." ~ key, format("a role has none of its own: %s px", px[k]));
+                }
+            auto height = v.value.get("lineHeight");
+            const x = height !is null && height.kind == DtcgJson.Kind.number ? numberOf(height.text) : double.nan;
+            if (!(x > 0 && x <= 10))
+                return new DtcgError(at ~ ".lineHeight", "a line height is a multiple of the size, over 0 and up to 10");
+            theme.fonts.lineHeights.of[i] = x;
         }
         return null;
     }
@@ -1029,6 +1099,35 @@ version (unittest)
     assert(loaded.hasValue, loaded.error.message);
     assert(loaded.value.theme.fonts == t.fonts);
     assert(loaded.value.warnings.length == 0, loaded.value.warnings[0]);
+}
+
+@("theme_file.typography.lineHeightsRoundTrip")
+@safe unittest
+{
+    Theme t = Theme(name: "typed");
+    t.fonts.faces[FontFace.sans] = ["Inter"];
+    t.fonts.lineHeights.of[FontRole.body] = 1.5;
+    t.fonts.lineHeights.of[FontRole.code] = 1.25; // its face the target's default
+    const text = formatted!writeDtcg(exportTheme(t)).toString;
+    auto loaded = loadTheme(text);
+    assert(loaded.hasValue, loaded.error.message);
+    assert(loaded.value.theme.fonts == t.fonts, text);
+    assert(loaded.value.warnings.length == 0, loaded.value.warnings[0]);
+    const heights = loaded.value.theme.fonts.lineHeights;
+    assert(heights(FontRole.body, 20, 17) == 30 && heights(FontRole.ui, 20, 17) == 17, "else the face's own");
+
+    static string refused(string value) @safe
+    {
+        auto r = loadTheme(`{"typography": {"body": {"$type": "typography", "$value": ` ~ value ~ `}}}`);
+        assert(r.hasError, value);
+        return r.error.path;
+    }
+    assert(refused(`{}`) == "$.typography.body.$value.lineHeight");
+    assert(refused(`{"lineHeight": 0}`) == "$.typography.body.$value.lineHeight");
+    assert(refused(`{"lineHeight": 1.5, "fontFamily": "Inter"}`) == "$.typography.body.$value.fontFamily");
+    assert(refused(`{"lineHeight": 1.5, "fontWeight": 700}`) == "$.typography.body.$value.fontWeight");
+    assert(refused(`{"lineHeight": 1.5, "fontSize": {"value": 20, "unit": "px"}}`)
+        == "$.typography.body.$value.fontSize");
 }
 
 @("theme_file.fonts.aRoleMustNameAFace")

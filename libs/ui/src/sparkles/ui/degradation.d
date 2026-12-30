@@ -178,7 +178,7 @@ DegradationReport degradationsOf(in DrawOp[] ops, in TargetCapabilities caps)
             r.note(Substitution.plainUnderline);
         if (!caps.textSizing && k.fontScale != 100)
             r.note(Substitution.textSizeIgnored);
-        if (!caps.proportionalText && k.fontRole == FontRole.docs)
+        if (!caps.proportionalText && k.fontRole == FontRole.body)
             r.note(Substitution.monospaceDocs);
         if (!caps.proportionalText && k.fontRole == FontRole.ui)
             r.note(Substitution.monospaceUi);
@@ -479,7 +479,7 @@ unittest
     t.ink.linkId = 3;
     t.ink.underline = UnderlineStyle.curly;
     t.ink.fontScale = 150;
-    t.ink.fontRole = FontRole.docs;
+    t.ink.fontRole = FontRole.body;
     Line squiggle;
     squiggle.from = Point(0, 1);
     squiggle.to = Point(4, 1);

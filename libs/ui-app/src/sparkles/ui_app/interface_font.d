@@ -185,7 +185,7 @@ float xHeightRatio(scope const(ubyte)[] interfaceFace, scope const(ubyte)[] cell
 The text measurer for a target that draws interface runs in a face of its
 own (`LAY5`, design-system `GLY10`) — the native arm's Vulkan canvas: a cell
 font run is as wide as its cells; an interface run (`FontRole.ui`,
-`FontRole.docs`) as wide as `faces` draws it at its type step, rounded up to
+`FontRole.body`) as wide as `faces` draws it at its type step, rounded up to
 whole cells, and as many rows as that step's glyph box needs. A `uiMono` run,
 which the canvas draws in the cell font, and any run where `faces` has no
 face at its step, keeps the cell font's extent. So layout, the display list
@@ -341,7 +341,7 @@ unittest
     const title = TextStyle(fontRole: FontRole.ui, typeStep: TypeStep.title);
     assert(m.rows(title) == 2, "a 30 px box takes two 20 px rows");
     // Docs runs draw in the interface face too; uiMono and code in the cells.
-    assert(m.width("Wii", TextStyle(fontRole: FontRole.docs)) == 2);
+    assert(m.width("Wii", TextStyle(fontRole: FontRole.body)) == 2);
     assert(m.width("Wii", TextStyle(fontRole: FontRole.uiMono)) == 3);
     assert(m.width("Wii", TextStyle.init) == 3);
     // A step without a face keeps the cell font's extent.

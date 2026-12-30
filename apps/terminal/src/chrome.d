@@ -259,7 +259,7 @@ private int[6] facesFingerprint() @safe
     int[6] faces;
     if (!haveChromeMeasure)
         return faces;
-    static immutable FontRole[3] roles = [FontRole.ui, FontRole.uiMono, FontRole.docs];
+    static immutable FontRole[3] roles = [FontRole.ui, FontRole.uiMono, FontRole.body];
     foreach (i, role; roles)
     {
         const st = TextStyle(fontRole: role, typeStep: TypeStep.body);
