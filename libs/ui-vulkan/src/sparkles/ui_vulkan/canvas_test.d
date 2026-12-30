@@ -2493,6 +2493,91 @@ private ubyte[] twoColourImage()
         format("Arabic ink %s .. %s for [220, %s)", r[0], r[2], 220 + arW));
 }
 
+/// Glyphs drawn by id at the places they were shaped to are the pixels the
+/// shaped run is, in a coverage and a colour face and right to left, and the
+/// canvas shapes nothing for them.
+@("ui_vulkan.canvas.flowGlyphsDrawTheRunWithoutShaping")
+@system unittest
+{
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    import std.file : read;
+    import std.path : buildPath;
+    import std.process : environment;
+    import sparkles.font : Instance, openFace;
+    import sparkles.font.cluster_shaping : closeClusterShaper, ClusterDirection, ClusterGlyph, maxClusterGlyphs,
+        openClusterShaper, shapeCluster;
+    import sparkles.shaders : v4;
+    import sparkles.ui_vulkan.painter : FlowGlyph, TextMetrics;
+
+    const dir = environment.get("SPARKLES_FONTS_PATH");
+    assert(dir !is null, "SPARKLES_FONTS_PATH is unset: run inside `nix develop`");
+    static struct Run
+    {
+        string file, text;
+        ClusterDirection direction;
+        int x, baseline;
+    }
+    static immutable Run[3] runs = [Run("NotoSans.ttf", "AVA office, Wavy", ClusterDirection.ltr, 10, 30),
+        Run("NotoSansArabic.ttf", "\u0627\u0644\u0633\u0644\u0627\u0645", ClusterDirection.rtl, 10, 80),
+        Run("NotoColorEmoji.ttf", "\U0001F600", ClusterDirection.ltr, 200, 80)];
+    enum W = 300, H = 110, size = 21;
+    const(ubyte)[][3] bytes;
+    FlowGlyph[][3] glyphs;
+    foreach (i, ref r; runs)
+    {
+        bytes[i] = cast(const(ubyte)[]) read(dir.buildPath(r.file));
+        auto instance = new Instance(openFace(bytes[i]).value);
+        auto shaper = openClusterShaper(instance);
+        assert(shaper !is null);
+        scope (exit)
+            closeClusterShaper(shaper);
+        ClusterGlyph[maxClusterGlyphs] shaped;
+        const n = shapeCluster(shaper, r.text, size, 1, shaped[], r.direction);
+        assert(n);
+        double pen = 0;
+        foreach (ref g; shaped[0 .. n])
+        {
+            glyphs[i] ~= FlowGlyph(g.glyph, cast(float) (pen + g.xOffset), cast(float) g.yOffset);
+            pen += g.advance;
+        }
+    }
+    const fg = v4(1, 1, 1, 1);
+    ulong calls;
+    // A canvas of its own each time, so nothing one drew is cached for the other.
+    auto frame(bool byId)
+    {
+        auto rig = new Rig;
+        rig.open("ui-vulkan-flow-glyphs", W, H);
+        scope (success)
+            rig.close();
+        assert(rig.canvas.cellFont(cast(const(ubyte)[]) read(dir.buildPath("DejaVuSansMono.ttf")), 18,
+            TextMetrics(ascent: 16)));
+        FrameReport report;
+        return rig.draw((ref Canvas c) {
+            foreach (i, ref r; runs)
+            {
+                const step = c.flowSizeStep(c.flowFace(bytes[i], 0, null, 0), size * 64);
+                if (byId)
+                    assert(c.flowGlyphsPx(step, glyphs[i], r.x, r.baseline, fg));
+                else
+                    c.flowTextAtBaselinePx(step, r.text, r.x, r.baseline, fg, r.direction);
+            }
+            assert(!c.flowGlyphsPx(-1, glyphs[0], 0, 0, fg), "no such step");
+            calls = c.shapingCalls;
+        }, FrameMetrics(cellW: 11, cellH: 22), black, report).dup;
+    }
+    const shapedFrame = frame(byId: false);
+    assert(calls == runs.length);
+    const drawnFrame = frame(byId: true);
+    assert(calls == 0, "glyphs drawn by id shape nothing");
+    assert(drawnFrame == shapedFrame, "the same pixels");
+    size_t inked;
+    foreach (i; 0 .. W * H)
+        inked += pixel(drawnFrame, W, i % W, i / W)[0] > 0;
+    assert(inked > 300, "something drew");
+}
+
 /// Measuring an interface run (`interfaceWidthPx`, a host's layout) shapes
 /// into the canvas's malloc-backed caches and allocates no GC memory — the
 /// fact a host relies on to hand the measurement to a `@nogc` wrap solver.

@@ -341,6 +341,24 @@ enum bool hasInterfaceFace(S) = shapesClusters!S && is(typeof((ref S s) {
     bool mapped = s.interfaceMaps(0, false, dchar('a'));
 }));
 
+/// A glyph drawn by its id in a flow face, at its place in a run.
+struct FlowGlyph
+{
+    uint glyph;  /// its id in the face
+    float x = 0; /// its origin, pixels right of the run's
+    float y = 0; /// and up from the baseline
+}
+
+/**
+Whether `S` draws a face's glyphs by id: `resolveGlyphId(glyph, request,
+quad)` in the face of the step `request.interfaceStep` names, the glyphs a
+layout measured with, never shaped here.
+*/
+enum bool drawsGlyphIds(S) = hasInterfaceFace!S && is(typeof((ref S s) {
+    GlyphQuad q;
+    GlyphOutcome o = s.resolveGlyphId(0u, GlyphRequest.init, q);
+}));
+
 /// Whether `cp` shows ink of its own: not a scalar the shaper hides
 /// (`hiddenByShaping`: a joiner, a variation selector, a tag, a bidi
 /// control, …), which only joins glyphs, picks their face or steers
@@ -829,6 +847,43 @@ if (isImageSource!Images)
         return -1;
     }
 
+    /**
+    `glyphs` of flow step `step`'s face, each at its own place from (`x`,
+    `baseline`) device pixels from the frame origin plus any open offset,
+    rounded once to the pixel. Nothing is shaped. False where the source
+    has no such step or draws no glyph ids: nothing is drawn.
+    */
+    bool flowGlyphsPx(int step, scope const(FlowGlyph)[] glyphs, float x, int baseline, vec4 colour)
+    {
+        static if (drawsText && drawsGlyphIds!GlyphSource)
+        {
+            if (!textReady || step < 0)
+                return false;
+            const s = images.interfaceStep(step);
+            if (!s.present)
+                return false;
+            static int nearest(double v) => cast(int)(v >= 0 ? v + 0.5 : v - 0.5);
+            auto request = GlyphRequest(cp: 0, style: FaceStyle.regular, emoji: false, colour: colour);
+            request.interfaceStep = cast(short) step;
+            const top = m_.originY + shiftY_ + baseline - s.ascent;
+            foreach (ref g; glyphs)
+            {
+                GlyphQuad q;
+                const outcome = images.resolveGlyphId(g.glyph, request, q);
+                if (outcome == GlyphOutcome.drawn)
+                {
+                    q.dy = nearest(g.y);
+                    emitQuad(m_.originX + shiftX_ + nearest(double(x) + g.x), top, s.size, q, request, s.ascent);
+                }
+                else
+                    countUndrawn(outcome);
+            }
+            return true;
+        }
+        else
+            return false;
+    }
+
     /// A label in device pixels from (`x`, `y`), one cell per cluster.
     void labelPx(scope const(char)[] text, int x, int y, vec4 colour, vec4 background = v4(0, 0, 0, 0))
     {
@@ -988,11 +1043,19 @@ if (isImageSource!Images)
             int ascent = int.min)
         {
             GlyphQuad q;
-            final switch (images.resolveGlyph(request, q))
+            const outcome = images.resolveGlyph(request, q);
+            if (outcome == GlyphOutcome.drawn)
+                emitQuad(penX, top, boxH, q, request, ascent);
+            else
+                countUndrawn(outcome);
+        }
+
+        // What a glyph that did not draw counts as.
+        private void countUndrawn(GlyphOutcome outcome)
+        {
+            final switch (outcome)
             {
                 case GlyphOutcome.drawn:
-                    emitQuad(penX, top, boxH, q, request, ascent);
-                    break;
                 case GlyphOutcome.blank:
                     break;
                 case GlyphOutcome.noGlyph:

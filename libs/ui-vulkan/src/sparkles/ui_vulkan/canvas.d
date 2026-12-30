@@ -170,6 +170,7 @@ struct CanvasImages
     private GlyphOutcome delegate(in ClusterRequest, scope GlyphQuad[], out size_t) @system cluster_;
     private InterfaceStep delegate(int) @system step_;
     private bool delegate(int, bool, dchar) @system maps_;
+    private GlyphOutcome delegate(uint, in GlyphRequest, out GlyphQuad) @system glyphId_;
 
     /// See `isImageSource`.
     ImageOutcome resolve(ImageHandle handle, out uint slot, out Size size) @system
@@ -191,11 +192,16 @@ struct CanvasImages
 
     /// ditto
     bool interfaceMaps(int step, bool bold, dchar cp) @system => maps_ !is null && maps_(step, bold, cp);
+
+    /// See `drawsGlyphIds`.
+    GlyphOutcome resolveGlyphId(uint glyph, in GlyphRequest r, out GlyphQuad quad) @system
+        => glyphId_ is null ? GlyphOutcome.noGlyph : glyphId_(glyph, r, quad);
 }
 
 static assert(isGlyphSource!CanvasImages);
 static assert(shapesClusters!CanvasImages);
 static assert(hasInterfaceFace!CanvasImages);
+static assert(drawsGlyphIds!CanvasImages);
 
 // Whether the font library's shaping engine (HarfBuzz, its `engine`
 // configuration) is linked: clusters are shaped where it is.
@@ -353,6 +359,7 @@ struct VulkanCanvas(B)
     private enum flowSizes = 64;
     private UniqueBuffer!FlowBinding flowFaces_;
     private size_t flowFaceCount_;
+    private ulong shapingCalls_;
     private UniqueBuffer!CellFace flowStepFaces_;
     private FlowStep[flowSizes] flowSteps_;
     private uint flowClock_;
@@ -449,7 +456,8 @@ struct VulkanCanvas(B)
         c.config_ = config;
         c.registry_ = registry;
         c.painter_.images = CanvasImages(&c.resolveImage, &c.resolveGlyph, &c.textMetrics_, &c.resolveCluster,
-            &c.interfaceStep, &c.interfaceMaps);
+            &c.interfaceStep, &c.interfaceMaps,
+            &c.resolveGlyphId);
         foreach (_; 0 .. config.frameSlots)
             c.inFlight_.put(0);
         auto made = c.createAll();
@@ -1439,6 +1447,25 @@ struct VulkanCanvas(B)
             direction, spacing) : -1;
     }
 
+    /**
+    `glyphs` of flow step `step`'s face by id, each at its own place from
+    (`x`, `baseline`) in device pixels from the frame origin (plus any open
+    offset), rounded once to the pixel: what a layout that kept the glyphs it
+    measured with draws them by. Nothing is shaped, and letter spacing and
+    direction are already in the places. False, and nothing drawn, for a step
+    that is not a live flow step. Only between `beginFrame` and `endFrame`.
+    */
+    bool flowGlyphsPx(int step, scope const(FlowGlyph)[] glyphs, float x, int baseline, vec4 colour) @system
+    in (inFrame_, "drawing outside a frame")
+    {
+        mixin(recordOwn!("flowGlyphsPx", 0));
+        return isFlowStep(step) && painter_.flowGlyphsPx(step, glyphs, x, baseline, colour);
+    }
+
+    /// How many times this canvas has called the shaper: runs it had cached
+    /// and glyphs drawn by id (`flowGlyphsPx`) count for nothing.
+    ulong shapingCalls() const @safe pure nothrow @nogc => shapingCalls_;
+
     /// Whether flow face `face` has a glyph for `cp`: false for an unbound
     /// handle. For an application picking the face a cluster draws in.
     bool flowMaps(int face, dchar cp) @system
@@ -1759,6 +1786,18 @@ struct VulkanCanvas(B)
         return work;
     }
 
+    // A glyph by its id in the face of the step the request names.
+    private GlyphOutcome resolveGlyphId(uint glyph, in GlyphRequest r, out GlyphQuad quad) @system
+    {
+        auto face = interfaceFace(r.interfaceStep, false);
+        if (face is null)
+            return GlyphOutcome.noGlyph;
+        auto outcome = glyphFrom(face, glyph, r, quad);
+        if (outcome == GlyphOutcome.full && atlas_.reclaimColdPages())
+            outcome = glyphFrom(face, glyph, r, quad);
+        return outcome;
+    }
+
     // Shape using the first face covering the entire run, then resolve its
     // glyphs. Unsupported runs remain available to the painter's grid fallback.
     private GlyphOutcome resolveCluster(in ClusterRequest r, scope GlyphQuad[] quads, out size_t count) @system
@@ -1893,6 +1932,7 @@ struct VulkanCanvas(B)
 
                 auto shaper = shaperFor(face);
                 if (shaper is null) return shapeFailed;
+                ++shapingCalls_;
                 char[maxClusterQuads * 4] text;
                 const encoded = convertPrefix(cast(const(dchar)[]) r.cps, text[], UtfMode.replacement);
                 ClusterShapeStatus status;
@@ -3713,7 +3753,8 @@ version (unittest) static if (canShape)
     private void wireForMeasuring(B)(ref VulkanCanvas!B c) @system
     {
         c.painter_.images = CanvasImages(&c.resolveImage, &c.resolveGlyph, &c.textMetrics_,
-            &c.resolveCluster, &c.interfaceStep, &c.interfaceMaps);
+            &c.resolveCluster, &c.interfaceStep, &c.interfaceMaps,
+            &c.resolveGlyphId);
     }
 
     private const(ubyte)[] testFont(string name) @system
