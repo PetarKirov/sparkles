@@ -17,7 +17,8 @@ $(UL
 )
 And invariants of every line: it makes progress, the lines cover the text
 once, a line that wraps shows something (and a hyphen never alone), and a
-line wider than its width is one piece that cannot break.
+line wider than its width is one piece that cannot break. Two cases in three
+take language data or a line-break mode, which never change the text.
 
 A failing case prints its seed and a minimised form: items and scalars
 dropped, options and widths simplified, while the same property fails.
@@ -87,6 +88,8 @@ private struct ItemSpec
     bool box;
     float boxWidth = 0;
     bool nowrap;
+    /// Hyphenated by its own patterns (1), or not at all (2).
+    ubyte hyphenation;
 }
 
 private struct Case
@@ -97,6 +100,10 @@ private struct Case
     BidiDirection direction = BidiDirection.automatic;
     bool resolveBidi = true;
     float tabSize = 8;
+    LineBreak lineBreak;
+    bool chineseOrJapanese;
+    /// With the tests' patterns, and with their word list (`languageData`).
+    bool hyphenated, words;
     /// One per line, the last repeating.
     float[] widths;
 
@@ -108,11 +115,15 @@ private struct Case
         c.direction = direction;
         c.resolveBidi = resolveBidi;
         c.tabSize = tabSize;
+        c.lineBreak = lineBreak;
+        c.chineseOrJapanese = chineseOrJapanese;
+        c.hyphenated = hyphenated;
+        c.words = words;
         c.widths = widths.dup;
         foreach (ref it; items)
         {
             ItemSpec s = ItemSpec(it.scalars.dup, it.font, it.letterSpacing, it.extra, it.atomic, it.box,
-                it.boxWidth, it.nowrap);
+                it.boxWidth, it.nowrap, it.hyphenation);
             c.items ~= s;
         }
         return c;
@@ -238,7 +249,8 @@ private Case generate(ulong seed)
 }
 
 // `generate`'s case, some of them with collapsed white space whose newlines
-// break, or items held together. A pinned seed names what `generate` made.
+// break, items held together, or language data and a line-break mode. A
+// pinned seed names what `generate` made.
 private Case generateAny(ulong seed)
 {
     auto c = generate(seed);
@@ -248,7 +260,43 @@ private Case generateAny(ulong seed)
     if (rng.chance(25))
         foreach (ref it; c.items)
             it.nowrap = !it.box && rng.chance(40);
+    if (rng.chance(30))
+    {
+        c.lineBreak = cast(LineBreak) (1 + rng.below(LineBreak.max));
+        c.chineseOrJapanese = rng.chance(50);
+    }
+    c.words = rng.chance(30);
+    c.hyphenated = rng.chance(40);
+    if (rng.chance(20))
+        foreach (ref it; c.items)
+            it.hyphenation = cast(ubyte) (it.box ? 0 : rng.below(3));
     return c;
+}
+
+// Patterns that part most of what the generator's Latin and Cyrillic words
+// hold, and a word list over its Thai letters.
+private struct LanguageData
+{
+    HyphenationId[2] hyphenation;
+    WordListId words;
+}
+
+private LanguageData languageData(ref TextEngine e)
+{
+    import sparkles.text_layout.language_compiler;
+
+    // (Per thread: an engine borrows them for as long as it lives.)
+    static ubyte[][3] bytes;
+    if (!bytes[0].length)
+    {
+        bytes[0] = compileHyphenation(PatternSource(["1b", "1f", "1l", "1m", "1t", "2ff", "1\u0436", "1w", "i1o"],
+            ["a-b", "table"], "xx", "CC0-1.0"));
+        bytes[1] = compileHyphenation(PatternSource(["a1", "e1", "o1", "\u00E91"], null, "yy", "CC0-1.0"));
+        bytes[2] = compileWordList(["\u0E2A\u0E27\u0E31\u0E2A\u0E14\u0E35", "\u0E14\u0E35", "\u0E04\u0E23\u0E31\u0E1A",
+            "\u0E2A\u0E27", "\u0E27\u0E14", "\u0E23\u0E1A", "\u0E04\u0E23", "\u0E1A"], WordListSource("thai", "CC0-1.0"));
+    }
+    return LanguageData([e.openHyphenation(bytes[0], HyphenationMinima(1, 1)).value,
+        e.openHyphenation(bytes[1], HyphenationMinima(2, 1)).value], e.openWordList(bytes[2]).value);
 }
 
 // ─── Rendering a case ───────────────────────────────────────────────────────
@@ -287,6 +335,8 @@ private string render(const ref Case c)
     auto w = appender!string;
     w ~= format!"    options: whiteSpace %s, wordBreak %s, direction %s, resolveBidi %s, tabSize %s\n"(
         c.whiteSpace, c.wordBreak, c.direction, c.resolveBidi, c.tabSize);
+    w ~= format!"    language: lineBreak %s, chineseOrJapanese %s, hyphenated %s, words %s\n"(c.lineBreak,
+        c.chineseOrJapanese, c.hyphenated, c.words);
     w ~= format!"    widths: %(%s, %)\n"(c.widths);
     foreach (i, ref it; c.items)
     {
@@ -305,6 +355,8 @@ private string render(const ref Case c)
             w ~= ", atomic";
         if (it.nowrap)
             w ~= ", nowrap";
+        if (it.hyphenation)
+            w ~= format!", hyphenation %s"(it.hyphenation);
         if (it.letterSpacing)
             w ~= format!", letterSpacing %s"(it.letterSpacing);
         if (it.extra)
@@ -692,6 +744,7 @@ private string check(ref TextEngine e, const ref Fonts fonts, const ref Case c,
 
 private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case c, Painter painter)
 {
+    const data = languageData(e);
     InlineItem[] items;
     foreach (ref it; c.items)
     {
@@ -709,9 +762,13 @@ private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case
             text ~= s;
         items ~= InlineItem.of(text, f, it.atomic, it.extra);
         items[$ - 1].nowrap = it.nowrap;
+        items[$ - 1].hyphenation = it.hyphenation == 1 ? data.hyphenation[1]
+            : it.hyphenation == 2 ? HyphenationId.off : HyphenationId.init;
     }
     const options = PrepareOptions(whiteSpace: c.whiteSpace, wordBreak: c.wordBreak, direction: c.direction,
-        tabSize: c.tabSize, resolveBidi: c.resolveBidi);
+        tabSize: c.tabSize, resolveBidi: c.resolveBidi, lineBreak: c.lineBreak,
+        chineseOrJapanese: c.chineseOrJapanese, words: c.words ? data.words : WordListId.init,
+        hyphenation: c.hyphenated ? data.hyphenation[0] : HyphenationId.init);
     auto fast = new Prepared, general = new Prepared;
     // The glyphs measurement shaped, for the painter: captured while `fast` is prepared.
     float[] inkAt;
@@ -748,6 +805,17 @@ private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case
     if (fast.text != general.text || fast.widths != general.widths)
         return "determinism: preparing twice gave different segments";
     general.dropChunkIndex();
+    if (options != PrepareOptions(whiteSpace: c.whiteSpace, wordBreak: c.wordBreak, direction: c.direction,
+            tabSize: c.tabSize, resolveBidi: c.resolveBidi))
+    {
+        // Language data change where lines may break, never the text.
+        auto plain = new Prepared;
+        foreach (ref it; items)
+            it.hyphenation = HyphenationId.init;
+        if (prepareInline(e, *plain, items, PrepareOptions(whiteSpace: c.whiteSpace)).hasError
+            || plain.text != fast.text)
+            return "languageText: the text is another without language data";
+    }
 
     // Greedy lines at the case's widths: fast against general, and the invariants.
     LineRange[] lines;
@@ -920,6 +988,13 @@ private Case shrink(ref TextEngine e, const ref Fonts fonts, Case c, string tag)
             t.tabSize = 8;
             if (c.tabSize != t.tabSize)
                 attempt(t);
+            static foreach (option; ["lineBreak", "chineseOrJapanese", "hyphenated", "words"])
+            {
+                t = c.dup;
+                __traits(getMember, t, option) = __traits(getMember, Case.init, option);
+                if (__traits(getMember, c, option) != __traits(getMember, t, option))
+                    attempt(t);
+            }
         }
         foreach (i; 0 .. c.items.length)
         {
@@ -945,6 +1020,12 @@ private Case shrink(ref TextEngine e, const ref Fonts fonts, Case c, string tag)
             if (t.items[i].nowrap)
             {
                 t.items[i].nowrap = false;
+                attempt(t);
+                t = c.dup;
+            }
+            if (t.items[i].hyphenation)
+            {
+                t.items[i].hyphenation = 0;
                 attempt(t);
                 t = c.dup;
             }

@@ -31,14 +31,19 @@ import sparkles.base.text.bidi : BidiDirection, bidiRemovedLevel, BidiWorkspace,
 import sparkles.base.text.grapheme : byGraphemeCluster, graphemeClusterStarts;
 import sparkles.base.text.line_break : lineOpportunities;
 import sparkles.base.text.unicode_algorithm : UnicodeBoundaryKind, UnicodeStatus;
-import sparkles.base.text.unicode_tables : BidiClass, bidiClass, GeneralCategory, generalCategory, Script, script;
+import sparkles.base.text.unicode_tables : BidiClass, bidiClass, GeneralCategory, generalCategory, LineBreakClass,
+    lineBreakClass, Script, script;
 import sparkles.base.text.utf : decodePrefix, decodeToken, UtfMode, UtfReason, UtfStatus, UtfToken, UtfTokenKind;
 
 import sparkles.font.cluster_shaping : ClusterGlyph;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
-import sparkles.text_layout.font : ClusterSlot, FaceId, FaceRole, Font, ignorable, scriptGroup, TextEngine;
+import sparkles.text_layout.font : ClusterSlot, FaceId, FaceRole, Font, HyphenationId, ignorable, scriptGroup,
+    TextEngine, WordListId;
+import sparkles.text_layout.hyphenate : hyphenateWords;
 import sparkles.text_layout.run_cache : ClusterFlag, RunOutcome, Vec;
+import sparkles.text_layout.tailoring : breakAnywhere, LineBreak, loosenPairs, substituteIdeographs;
+import sparkles.text_layout.word_list : breakWords;
 
 /// CSS `white-space`, as far as paragraph layout needs it.
 enum WhiteSpace : ubyte
@@ -56,7 +61,8 @@ enum WhiteSpace : ubyte
 enum WordBreak : ubyte
 {
     normal,
-    /// No break between letters (ideographs included); only at spaces and punctuation.
+    /// No break between letters (ideographs included); only at spaces and
+    /// punctuation, and between the words of `PrepareOptions.words`.
     keepAll,
 }
 
@@ -83,6 +89,18 @@ struct PrepareOptions
     right to left, holding no right-to-left scalar, is unaffected.
     */
     bool resolveBidi = true;
+    /// How strictly lines keep to East Asian line-break rules (CSS `line-break`).
+    LineBreak lineBreak;
+    /// The text is Chinese or Japanese: what `LineBreak.normal` and `loose`
+    /// allow in those languages alone.
+    bool chineseOrJapanese;
+    /// The words of the scripts written without spaces (Thai, Lao, Khmer,
+    /// Myanmar), which lines break between; none: they break only where a
+    /// word too long for a line does.
+    WordListId words;
+    /// The patterns words are hyphenated by (CSS `hyphens: auto`); none: a
+    /// word breaks only at its soft hyphens.
+    HyphenationId hyphenation;
 }
 
 /**
@@ -115,6 +133,11 @@ struct InlineItem
     /// Its white space and the breaks at its edges are the text's own, which
     /// `atomic` changes. One too long for a line is split as a long word is.
     bool nowrap;
+    /// The patterns this item's words are hyphenated by, its language
+    /// differing from the paragraph's: `PrepareOptions.hyphenation` when
+    /// unset, none when `HyphenationId.off`. Words are hyphenated in neither
+    /// an `atomic` nor a `nowrap` item, nor one that goes on in another item.
+    HyphenationId hyphenation;
 
     @safe pure nothrow @nogc:
 
@@ -137,7 +160,8 @@ enum SegmentKind : ubyte
     preservedSpace,
     /// A `pre-wrap` tab: advances to the next tab stop.
     tab,
-    /// U+00AD: invisible, unless a line breaks after it, then a hyphen.
+    /// U+00AD, or, of no bytes, a place the paragraph's patterns let a word
+    /// break: invisible, unless a line breaks after it, then a hyphen.
     softHyphen,
     /// U+200B: invisible, a break opportunity.
     zeroWidthBreak,
@@ -1197,6 +1221,11 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
             if (!engine.has(id))
                 return layoutErr!size_t(LayoutErrorKind.unknownFace, i);
     }
+    const languages = options.words != WordListId.init || options.hyphenation != HyphenationId.init
+        || options.lineBreak != LineBreak.automatic || hyphenatesItem(items);
+    if (languages)
+        if (const at = unknownLanguage(engine, items, options))
+            return layoutErr!size_t(LayoutErrorKind.unknownLanguage, at - 1);
     auto s = &engine.scratch;
     p.options_ = options;
     p.multiItem_ = items.length > 1;
@@ -1270,7 +1299,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     const tokens = s.tokens[];
     s.bounds.length = n + 1;
     s.lineBreak.length = n;
-    const lb = lineOpportunities(tokens, s.bounds[], s.lineBreak[]);
+    const lb = languages ? tailoredOpportunities(engine, options)
+        : lineOpportunities(tokens, s.bounds[], s.lineBreak[]);
     if (lb.status != UnicodeStatus.ok)
         return layoutErr!size_t(lb.status);
     const bounds = s.bounds[];
@@ -1345,8 +1375,10 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
             return SegmentKind.tab;
         if (c == '\n' && newlines || mandatorySeparator(c))
             return SegmentKind.hardBreak;
+        // `anywhere` hyphenates nothing (CSS Text 3 §5.3): a line may break
+        // here as it may beside any cluster, and shows no hyphen.
         if (c == 0xAD)
-            return SegmentKind.softHyphen;
+            return options.lineBreak == LineBreak.anywhere ? SegmentKind.zeroWidthBreak : SegmentKind.softHyphen;
         if (c == 0x200B)
             return SegmentKind.zeroWidthBreak;
         return hangingSpace(c) ? hangingText : SegmentKind.text;
@@ -1361,7 +1393,11 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
             || gc >= GeneralCategory.N && gc <= GeneralCategory.No;
     }
     bool keptAll(size_t k) => options.wordBreak == WordBreak.keepAll
-        && bounds[k].kind == UnicodeBoundaryKind.allowed && letterish(k - 1) && letterish(k);
+        && options.lineBreak != LineBreak.anywhere
+        && bounds[k].kind == UnicodeBoundaryKind.allowed && letterish(k - 1) && letterish(k)
+        // Between words a dictionary parted, a line still breaks (CSS Text 3 §5.2).
+        && !(options.words.valid && lineBreakClass(tokens[k - 1].scalar) == LineBreakClass.SA
+            && lineBreakClass(tokens[k].scalar) == LineBreakClass.SA);
 
     s.segmentTokens.clear(releaseStorage: false);
     s.segmentTokens ~= 0u;
@@ -1391,6 +1427,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     // A bidi paragraph starts a segment, so a segment has one base level.
     if (s.paraStarts.length)
         mergeCuts(s.segmentTokens, s.paraStarts[]);
+    if (languages && n)
+        placeHyphens(engine, items, options);
     const segTok = s.segmentTokens[];
     const segCount = n ? segTok.length - 1 : 0;
     // Bidi paragraphs start at the token after a separator, a segment's first.
@@ -1435,7 +1473,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         const start = cast(uint) tokens[k0].start;
         const end = k1 < n ? cast(uint) tokens[k1].start : cast(uint) text.length;
         // A hanging space separator is text, flagged.
-        const scanned = kindOf(k0);
+        const scanned = k0 == k1 ? SegmentKind.softHyphen : kindOf(k0);
         const hanging = scanned == hangingText;
         const kind = hanging ? SegmentKind.text : scanned;
         ubyte f;
@@ -1443,7 +1481,9 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         {
             const b = bounds[k1].kind;
             const itemEdge = tokenItem[k1] != item && (items[item].atomic || items[tokenItem[k1]].atomic);
-            if (b == UnicodeBoundaryKind.mandatory || kind == SegmentKind.hardBreak)
+            if (k0 == k1)
+                f |= SegmentFlag.breakAfter; // a word's hyphen
+            else if (b == UnicodeBoundaryKind.mandatory || kind == SegmentKind.hardBreak)
                 f |= SegmentFlag.breakAfter | SegmentFlag.mandatory;
             else if (items[item].nowrap && items[tokenItem[k1]].nowrap)
             {
@@ -2213,6 +2253,112 @@ private void mergeCuts(ref Vec!uint tokens, scope const(uint)[] cuts) @safe pure
     assert(tokens[] == [0u, 1, 2, 5, 7, 9]);
     mergeCuts(tokens, cuts[]);
     assert(tokens[] == [0u, 1, 2, 5, 7, 9]);
+}
+
+// Whether some item names patterns of its own (or none).
+private bool hyphenatesItem(scope const(InlineItem)[] items) @safe pure nothrow @nogc
+{
+    foreach (ref it; items)
+        if (it.hyphenation != HyphenationId.init)
+            return true;
+    return false;
+}
+
+// One more than the item that names language data `engine` does not have (or
+// than 0, for the paragraph), or 0 when all are known.
+pragma(inline, false)
+private size_t unknownLanguage(ref const TextEngine engine, scope const(InlineItem)[] items, in PrepareOptions options)
+    @safe pure nothrow @nogc
+{
+    bool known(HyphenationId id) => id == HyphenationId.init || id == HyphenationId.off || engine.has(id);
+    if (!known(options.hyphenation) || options.words.valid && !engine.has(options.words))
+        return 1;
+    foreach (i, ref it; items)
+        if (!known(it.hyphenation))
+            return i + 1;
+    return 0;
+}
+
+/*
+The line opportunities of the scratch's tokens with what the paragraph's
+language adds: the untailored algorithm's, under a line-break mode over the
+tokens as that mode sees them, then breaks between the words of a word list.
+Out of line, so a paragraph that names no language runs what it always did.
+*/
+pragma(inline, false)
+private auto tailoredOpportunities(ref TextEngine engine, in PrepareOptions options) @safe nothrow @nogc
+{
+    auto s = &engine.scratch;
+    const tokens = s.tokens[];
+    const mode = options.lineBreak;
+    bool substituted;
+    if (mode == LineBreak.normal || mode == LineBreak.loose)
+    {
+        s.tailored.length = tokens.length;
+        substituted = substituteIdeographs(tokens, s.tailored[], mode, options.chineseOrJapanese);
+    }
+    const r = lineOpportunities(substituted ? s.tailored[] : tokens, s.bounds[], s.lineBreak[]);
+    if (r.status != UnicodeStatus.ok)
+        return r;
+    if (mode == LineBreak.loose)
+        loosenPairs(s.tailored[], s.bounds[], options.chineseOrJapanese);
+    else if (mode == LineBreak.anywhere)
+        breakAnywhere(tokens, s.bounds[]);
+    if (options.words.valid)
+        breakWords(engine.wordList(options.words), tokens, s.bounds[], s.words);
+    return r;
+}
+
+// Adds a segment of no tokens, a `softHyphen`, at each place the patterns of
+// a segment's item let a word in it take a hyphen.
+pragma(inline, false)
+private void placeHyphens(ref TextEngine engine, scope const(InlineItem)[] items, in PrepareOptions options)
+    @safe nothrow @nogc
+{
+    if (options.lineBreak == LineBreak.anywhere)
+        return;
+    auto s = &engine.scratch;
+    s.hyphenTokens.clear(releaseStorage: false);
+    foreach (seg; 0 .. s.segmentTokens.length - 1)
+    {
+        const from = s.segmentTokens[seg];
+        const it = &items[s.tokenItem[from]];
+        const id = it.hyphenation == HyphenationId.init ? options.hyphenation : it.hyphenation;
+        // (A segment that holds a letter is text, but for a box or an atomic item.)
+        if (engine.has(id) && !it.atomic && !it.nowrap && !it.box)
+            hyphenateWords(engine.hyphenator(id), s.tokens[], from, s.segmentTokens[seg + 1], s.hyphens, (size_t k) {
+                s.hyphenTokens ~= cast(uint) k;
+            });
+    }
+    insertEmpty(s.segmentTokens, s.hyphenTokens[]);
+}
+
+// Adds a segment of no tokens at each of `at`, sorted tokens inside segments
+// of `cuts`: each appears twice in it.
+private void insertEmpty(ref Vec!uint cuts, scope const(uint)[] at) @safe pure nothrow @nogc
+{
+    if (!at.length)
+        return;
+    size_t from = cuts.length, to = from + 2 * at.length;
+    cuts.length = to;
+    foreach_reverse (k; at)
+    {
+        while (from && cuts[from - 1] > k)
+            cuts[--to] = cuts[--from];
+        cuts[--to] = k;
+        cuts[--to] = k;
+    }
+}
+
+@("text_layout.prepare.insertEmpty")
+@safe pure nothrow @nogc unittest
+{
+    Vec!uint cuts;
+    foreach (c; [0u, 5, 9])
+        cuts ~= c;
+    const uint[3] at = [2, 7, 8];
+    insertEmpty(cuts, at[]);
+    assert(cuts[] == [0u, 2, 2, 5, 7, 7, 8, 8, 9]);
 }
 
 // Whether `c` is a separator a line ends after in any white-space mode: one
