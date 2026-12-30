@@ -26,7 +26,8 @@ import sparkles.ui.style : FontRole, Palette, TextStyle, TypeStep;
 import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextSpan, TextWrap;
 import sparkles.text_layout : LineRun, lineRuns, PlacedGlyph, placedGlyphs;
-import sparkles.ui_app.prose_fonts : ProseFonts, testCell, testFonts;
+import sparkles.ui_app.prose_fonts : ProseFonts;
+import sparkles.ui_app.prose_fonts_test : testCell, testFonts;
 
 private immutable string[] words = ["A", "widget", "names", "AVATAR", "office", "naïve", "e\u0301tude", "To",
     "self-contained", "incompre\u00ADhensi\u00ADbility", "https://example.com/a/long/path?q=1", "שלום", "עולם",

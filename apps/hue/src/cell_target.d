@@ -6,12 +6,14 @@ nearly everything, and a handful of direct cell writes for the rest. Those
 writes used to name the terminal's `Grid`, so the component could paint
 nowhere else. They now go through a cell target: the grid's own writes
 (`clearTo`, `fillRect`, `putText`), a display list at an origin (`ops`), and
-the three operations that used to read a cell back, each named for what it
+the operations that used to read a cell back, each named for what it
 means rather than how a grid does it:
 
 $(UL
     $(LI `tintBg`: the background of one cell, for a selection, a search
         match or the inspector's extent;)
+    $(LI `tintSpan`: the same, of a stretch of a line that need not start or
+        end at a cell, as prose in a proportional face does not;)
     $(LI `ruleCell`: one cell of a vertical rule that stays readable over
         text, a `│` where the cell is blank and the rule's colour on the glyph
         where it is not;)
@@ -29,6 +31,7 @@ import sparkles.ui.canvas : DrawOp, RuleEdge;
 import sparkles.ui.geometry : Point, Rect;
 import sparkles.ui.frame_list : FrameList;
 import sparkles.ui.layout : DelegateMeasure;
+import sparkles.ui.paragraph_state : CellSpan;
 import sparkles.ui.style : Slot;
 import sparkles.ui_tui : CellStyle, Color, Grid, paintGrid;
 
@@ -40,6 +43,7 @@ enum isCellTarget(T) = is(typeof((ref T t, ref Grid src) {
     cast(void) t.putText(ushort(0), ushort(0), "x", CellStyle.init);
     t.ops(RgbColor.init, (const(DrawOp)[]).init, 0, 0, Rect.init);
     t.tintBg(0, 0, Color.init);
+    t.tintSpan(CellSpan.init, Rect.init, Color.init);
     t.ruleCell(0, 0, CellStyle.init);
     t.vrule(0, 0, 1, CellStyle.init);
     t.blit(src, 0, 0, Rect.init);
@@ -75,6 +79,15 @@ struct GridTarget
     void tintBg(int x, int y, Color bg, Slot = Slot.inherit) @safe pure nothrow @nogc
     {
         (*grid)[cast(ushort) x, cast(ushort) y].style.bg = bg;
+    }
+
+    /// The background of the cells of `clip` that `span` touches.
+    void tintSpan(in CellSpan span, in Rect clip, Color bg, Slot slot = Slot.inherit) @safe pure nothrow @nogc
+    {
+        const r = span.cells.intersection(clip);
+        foreach (y; r.y .. r.y + r.height)
+            foreach (x; r.x .. r.x + r.width)
+                tintBg(x, y, bg, slot);
     }
 
     /// One cell of a vertical rule: `│` in `st` where the cell is blank,
@@ -295,6 +308,8 @@ struct CanvasTarget(C)
     /// widget that wraps prose wraps it where the window's face runs out,
     /// not where its cells would; unset, a run is as wide as its cells.
     DelegateMeasure measure;
+    /// A cell's size in device pixels, where the canvas draws in them.
+    int cellW, cellH;
     /**
     Where the frame's operations are recorded as they are painted, when set
     (`EFX23`): what the CRT's reactions are harvested from. The cells paint
@@ -385,6 +400,37 @@ struct CanvasTarget(C)
             tint = Rect(x, y, 1, 1);
             tintSlot = slot;
         }
+    }
+
+    /**
+    A translucent band of `bg` over what of `span` lies in `clip`, to the pixel
+    on a canvas that draws in them (`cellW`, `cellH`); else over its cells.
+    */
+    void tintSpan(in CellSpan span, in Rect clip, Color bg, Slot slot = Slot.inherit)
+    {
+        const cells = span.cells.intersection(clip);
+        static if (__traits(compiles, canvas.fillPx(0, 0, 1, 1, translucent(RgbColor.init, 0))))
+            if (cellW > 0 && cellH > 0)
+            {
+                static int px(float v, int cell) => cast(int)(v * cell + (v < 0 ? -0.5f : 0.5f));
+                const box = Rect(px(span.x, cellW), px(span.y, cellH), px(span.x + span.width, cellW)
+                    - px(span.x, cellW), px(span.y + span.height, cellH) - px(span.y, cellH))
+                    .intersection(Rect(clip.x * cellW, clip.y * cellH, clip.width * cellW, clip.height * cellH));
+                if (box.empty)
+                    return;
+                canvas.fillPx(box.x, box.y, box.width, box.height, translucent(rgbOf(bg, pageBg), tintAlpha));
+                return record(fillRectOp(cells, slot));
+            }
+        foreach (y; cells.y .. cells.y + cells.height)
+            foreach (x; cells.x .. cells.x + cells.width)
+                tintBg(x, y, bg, slot);
+    }
+
+    private static auto translucent(RgbColor c, ubyte alpha) @safe pure nothrow @nogc
+    {
+        import sparkles.shaders : v4;
+
+        return v4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, alpha / 255.0f);
     }
 
     /// The rule's glyph over the cell at `(x, y)`.

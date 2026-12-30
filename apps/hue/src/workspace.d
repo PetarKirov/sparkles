@@ -2821,9 +2821,20 @@ struct WorkspaceTui
         admitted = e;
         static if (__traits(compiles, h.pointerPixels, h.pixels, h.cellWidth))
         {
+            // Where in the event's cell the pointer is; 0 for one elsewhere.
+            void within(float x, float y)
+            {
+                const cx = x / h.cellWidth, cy = y / h.cellHeight;
+                const at = admitted.match!((in PointerEvent p) => p.pos, (_) => Point(-1, -1));
+                viewer.pointerWithin = cx >= at.x && cx < at.x + 1 && cy >= at.y && cy < at.y + 1
+                    && at.x >= 0 && at.y >= 0 ? PointF(cx - at.x, cy - at.y) : PointF(0, 0);
+            }
             if (!(hostRunsEffects && crt.enabled && crt.systemPointer))
             {
                 glassCapture.reset();
+                const at = pointerOf(h);
+                if (h.cellWidth > 0 && h.cellHeight > 0)
+                    within(at.x, at.y);
                 return true;
             }
             const px = h.pixels;
@@ -2846,6 +2857,8 @@ struct WorkspaceTui
                 (in PointerEvent p) { PointerEvent q = p; q.pos = cellOf(p.pos); return Event(q); },
                 (in WheelEvent w) { WheelEvent q = w; q.pos = cellOf(w.pos); return Event(q); },
                 (_) => onGlass);
+            const seen = crt.mapPointerToUi(raw.x, raw.y, px.width, px.height);
+            within(seen.x, seen.y);
             return true;
         }
         else
@@ -2916,6 +2929,11 @@ struct WorkspaceTui
             const sz = h.size;
             auto target = CanvasTarget!(typeof(canvas))(canvas,
                 cast(ushort) sz.width, cast(ushort) sz.height, pageFg, pageBg);
+            static if (__traits(compiles, h.cellWidth, h.cellHeight))
+            {
+                target.cellW = h.cellWidth;
+                target.cellH = h.cellHeight;
+            }
             // A host that draws faces of its own measures text in them
             // (`GLY10`): the popup's docs wrap where its face runs out.
             static if (__traits(hasMember, H, "textMeasure"))

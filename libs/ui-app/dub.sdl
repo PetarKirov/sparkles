@@ -93,6 +93,9 @@ configuration "full-vulkan" {
 }
 
 configuration "unittest" {
+    // Tests that share a fixture: a dependent must not see it (BGV4).
+    sourcePaths "src" "test"
+    importPaths "src" "test"
     // The resilience catalog the suite checks itself against. `spec/` links
     // to it, so the catalog stays with the specification and the path stays
     // in this package (build-graph D24).
