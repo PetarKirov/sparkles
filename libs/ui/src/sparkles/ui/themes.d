@@ -102,6 +102,7 @@ static immutable Theme dracula = Theme(
         ThemeRule("string.regexp", StyleSpec(fg: Color.fromRgb(x"F1FA8C"))),
         ThemeRule("constant.builtin", StyleSpec(fg: Color.fromRgb(x"F8F8F2"))),
         ThemeRule("keyword.directive", StyleSpec(fg: Color.fromRgb(x"6272A4"))),
+        ThemeRule("type.builtin", StyleSpec(fg: Color.fromRgb(x"8BE9FD"))),
     ]);
 
 /// nord Theme.
@@ -209,6 +210,11 @@ static immutable Theme github_dark = Theme(
         ThemeRule("diff.plus", StyleSpec(fg: Color.fromRgb(x"85e89d"), bg: Color.fromRgb(x"144620"))),
         ThemeRule("diff.delta", StyleSpec(fg: Color.fromRgb(x"ffab70"), bg: Color.fromRgb(x"c24e00"))),
         ThemeRule("string.special.url", StyleSpec(fg: Color.fromRgb(x"dbedff"), underline: UnderlineStyle.single)),
+        ThemeRule("function", StyleSpec(fg: Color.fromRgb(x"b392f0"))),
+        ThemeRule("type", StyleSpec(fg: Color.fromRgb(x"b392f0"))),
+        ThemeRule("tag.attribute", StyleSpec(fg: Color.fromRgb(x"b392f0"))),
+        ThemeRule("function.builtin", StyleSpec(fg: Color.fromRgb(x"79b8ff"))),
+        ThemeRule("type.builtin", StyleSpec(fg: Color.fromRgb(x"79b8ff"))),
     ]);
 
 /// github-light Theme.
@@ -237,6 +243,11 @@ static immutable Theme github_light = Theme(
         ThemeRule("diff.plus", StyleSpec(fg: Color.fromRgb(x"22863a"), bg: Color.fromRgb(x"f0fff4"))),
         ThemeRule("diff.delta", StyleSpec(fg: Color.fromRgb(x"e36209"), bg: Color.fromRgb(x"ffebda"))),
         ThemeRule("string.special.url", StyleSpec(fg: Color.fromRgb(x"032f62"), underline: UnderlineStyle.single)),
+        ThemeRule("function", StyleSpec(fg: Color.fromRgb(x"6f42c1"))),
+        ThemeRule("type", StyleSpec(fg: Color.fromRgb(x"6f42c1"))),
+        ThemeRule("tag.attribute", StyleSpec(fg: Color.fromRgb(x"6f42c1"))),
+        ThemeRule("function.builtin", StyleSpec(fg: Color.fromRgb(x"005cc5"))),
+        ThemeRule("type.builtin", StyleSpec(fg: Color.fromRgb(x"005cc5"))),
     ]);
 
 /// github-dark-dimmed Theme.
@@ -271,6 +282,9 @@ static immutable Theme github_dark_dimmed = Theme(
         ThemeRule("diff.plus", StyleSpec(fg: Color.fromRgb(x"8ddb8c"), bg: Color.fromRgb(x"113417"))),
         ThemeRule("diff.delta", StyleSpec(fg: Color.fromRgb(x"f69d50"), bg: Color.fromRgb(x"682d0f"))),
         ThemeRule("string.special.url", StyleSpec(fg: Color.fromRgb(x"96d0ff"))),
+        ThemeRule("tag.attribute", StyleSpec(fg: Color.fromRgb(x"6cb6ff"))),
+        ThemeRule("function.builtin", StyleSpec(fg: Color.fromRgb(x"6cb6ff"))),
+        ThemeRule("type.builtin", StyleSpec(fg: Color.fromRgb(x"6cb6ff"))),
     ]);
 
 /// tokyo-night Theme.
@@ -448,9 +462,9 @@ static immutable Theme catppuccin_mocha = Theme(
         ThemeRule("markup.raw", StyleSpec(fg: Color.fromRgb(x"a6e3a1"))),
         ThemeRule("markup.quote", StyleSpec(fg: Color.fromRgb(x"f5c2e7"))),
         ThemeRule("markup.list", StyleSpec(fg: Color.fromRgb(x"94e2d5"))),
-        ThemeRule("error", StyleSpec(fg: Color.fromRgb(x"f38ba8"))),
         ThemeRule("keyword.control", StyleSpec(fg: Color.fromRgb(x"cba6f7"))),
         ThemeRule("string.regexp", StyleSpec(fg: Color.fromRgb(x"cdd6f4"))),
+        ThemeRule("error", StyleSpec(fg: Color.fromRgb(x"f38ba8"))),
     ]);
 
 /// catppuccin-macchiato Theme.
@@ -862,6 +876,8 @@ static immutable Theme rose_pine = Theme(
         ThemeRule("function.builtin", StyleSpec(fg: Color.fromRgb(x"eb6f92"), attrs: TextAttr.italic)),
         ThemeRule("variable", StyleSpec(fg: Color.fromRgb(x"e0def4"), attrs: TextAttr.italic)),
         ThemeRule("variable.parameter", StyleSpec(fg: Color.fromRgb(x"c4a7e7"))),
+        ThemeRule("function", StyleSpec(fg: Color.fromRgb(x"ebbcba"))),
+        ThemeRule("type.builtin", StyleSpec(fg: Color.fromRgb(x"9ccfd8"))),
     ]);
 
 /// rose-pine-moon Theme.
@@ -892,6 +908,8 @@ static immutable Theme rose_pine_moon = Theme(
         ThemeRule("function.builtin", StyleSpec(fg: Color.fromRgb(x"eb6f92"), attrs: TextAttr.italic)),
         ThemeRule("variable", StyleSpec(fg: Color.fromRgb(x"e0def4"), attrs: TextAttr.italic)),
         ThemeRule("variable.parameter", StyleSpec(fg: Color.fromRgb(x"c4a7e7"))),
+        ThemeRule("function", StyleSpec(fg: Color.fromRgb(x"ea9a97"))),
+        ThemeRule("type.builtin", StyleSpec(fg: Color.fromRgb(x"9ccfd8"))),
     ]);
 
 /// rose-pine-dawn Theme.
@@ -922,6 +940,8 @@ static immutable Theme rose_pine_dawn = Theme(
         ThemeRule("function.builtin", StyleSpec(fg: Color.fromRgb(x"b4637a"), attrs: TextAttr.italic)),
         ThemeRule("variable", StyleSpec(fg: Color.fromRgb(x"575279"), attrs: TextAttr.italic)),
         ThemeRule("variable.parameter", StyleSpec(fg: Color.fromRgb(x"907aa9"))),
+        ThemeRule("function", StyleSpec(fg: Color.fromRgb(x"d7827e"))),
+        ThemeRule("type.builtin", StyleSpec(fg: Color.fromRgb(x"56949f"))),
     ]);
 
 /// night-owl Theme.
@@ -1141,6 +1161,7 @@ static immutable Theme synthwave_84 = Theme(
         ThemeRule("keyword.directive", StyleSpec(fg: Color.fromRgb(x"72f1b8"))),
         ThemeRule("markup.italic", StyleSpec(fg: Color.fromRgb(x"2EE2FA"), attrs: TextAttr.italic)),
         ThemeRule("markup.bold", StyleSpec(fg: Color.fromRgb(x"2EE2FA"), attrs: TextAttr.bold)),
+        ThemeRule("type.builtin", StyleSpec(fg: Color.fromRgb(x"fe4450"))),
     ]);
 
 /// kanagawa-wave Theme.
@@ -1308,6 +1329,7 @@ static immutable Theme min_dark = Theme(
         ThemeRule("string.regexp", StyleSpec(fg: Color.fromRgb(x"ffab70"))),
         ThemeRule("punctuation.delimiter", StyleSpec(fg: Color.fromRgb(x"bbbbbb"))),
         ThemeRule("markup.link.url", StyleSpec(fg: Color.fromRgb(x"ffab70"))),
+        ThemeRule("type.builtin", StyleSpec(fg: Color.fromRgb(x"79b8ff"))),
     ]);
 
 /// min-light Theme.
@@ -1341,6 +1363,7 @@ static immutable Theme min_light = Theme(
         ThemeRule("punctuation.delimiter", StyleSpec(fg: Color.fromRgb(x"212121"))),
         ThemeRule("markup.link.url", StyleSpec(fg: Color.fromRgb(x"22863a"))),
         ThemeRule("string.special.url", StyleSpec(fg: Color.fromRgb(x"d32f2f"))),
+        ThemeRule("type.builtin", StyleSpec(fg: Color.fromRgb(x"1976D2"))),
     ]);
 
 /// material-theme-darker Theme.

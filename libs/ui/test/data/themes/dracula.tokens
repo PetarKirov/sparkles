@@ -359,6 +359,16 @@
           "attrs": ["italic"]
         }
       },
+      "builtin": {
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0.5451, 0.9137, 0.9922],
+            "hex": "#8be9fd"
+          }
+        }
+      },
       "fg": {
         "$type": "color",
         "$value": {

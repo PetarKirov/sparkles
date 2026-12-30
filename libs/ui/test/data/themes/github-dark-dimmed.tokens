@@ -135,6 +135,16 @@
       }
     },
     "function": {
+      "builtin": {
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0.4235, 0.7137, 1],
+            "hex": "#6cb6ff"
+          }
+        }
+      },
       "fg": {
         "$type": "color",
         "$value": {
@@ -283,6 +293,16 @@
       }
     },
     "tag": {
+      "attribute": {
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0.4235, 0.7137, 1],
+            "hex": "#6cb6ff"
+          }
+        }
+      },
       "fg": {
         "$type": "color",
         "$value": {
@@ -293,6 +313,16 @@
       }
     },
     "type": {
+      "builtin": {
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0.4235, 0.7137, 1],
+            "hex": "#6cb6ff"
+          }
+        }
+      },
       "fg": {
         "$type": "color",
         "$value": {
