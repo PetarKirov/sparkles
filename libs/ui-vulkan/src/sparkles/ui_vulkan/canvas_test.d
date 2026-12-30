@@ -2495,8 +2495,9 @@ private ubyte[] twoColourImage()
 
 /// Glyphs drawn by id at the places they were shaped to are the pixels the
 /// shaped run is, in a coverage and a colour face and right to left, and the
-/// canvas shapes nothing for them.
-@("ui_vulkan.canvas.flowGlyphsDrawTheRunWithoutShaping")
+/// canvas shapes nothing for them — asked by flow step, or by a paragraph's
+/// run that names its own face (`STX16`).
+@("ui_vulkan.canvas.glyphRunDrawsWithoutShaping")
 @system unittest
 {
     if (!readbackEnabled)
@@ -2508,7 +2509,7 @@ private ubyte[] twoColourImage()
     import sparkles.font.cluster_shaping : closeClusterShaper, ClusterDirection, ClusterGlyph, maxClusterGlyphs,
         openClusterShaper, shapeCluster;
     import sparkles.shaders : v4;
-    import sparkles.ui.canvas : GlyphRecord;
+    import sparkles.ui.canvas : GlyphFace, GlyphLine, GlyphRecord;
     import sparkles.ui_vulkan.painter : TextMetrics;
 
     const dir = environment.get("SPARKLES_FONTS_PATH");
@@ -2545,8 +2546,9 @@ private ubyte[] twoColourImage()
     }
     const fg = v4(1, 1, 1, 1);
     ulong calls;
+    enum How { shaped, byId, asRun }
     // A canvas of its own each time, so nothing one drew is cached for the other.
-    auto frame(bool byId)
+    auto frame(How how)
     {
         auto rig = new Rig;
         rig.open("ui-vulkan-flow-glyphs", W, H);
@@ -2558,8 +2560,14 @@ private ubyte[] twoColourImage()
         return rig.draw((ref Canvas c) {
             foreach (i, ref r; runs)
             {
+                if (how == How.asRun)
+                {
+                    c.glyphRun(Rect(0, 0, 27, 5), GlyphLine(GlyphFace(bytes[i], null, 0, size * 64), glyphs[i], r.text,
+                        x: r.x, baseline: r.baseline), Visual(fg: RgbColor(255, 255, 255)));
+                    continue;
+                }
                 const step = c.flowSizeStep(c.flowFace(bytes[i], 0, null, 0), size * 64);
-                if (byId)
+                if (how == How.byId)
                     assert(c.flowGlyphsPx(step, glyphs[i], r.x, r.baseline, fg));
                 else
                     c.flowTextAtBaselinePx(step, r.text, r.x, r.baseline, fg, r.direction);
@@ -2568,11 +2576,14 @@ private ubyte[] twoColourImage()
             calls = c.shapingCalls;
         }, FrameMetrics(cellW: 11, cellH: 22), black, report).dup;
     }
-    const shapedFrame = frame(byId: false);
+    const shapedFrame = frame(How.shaped);
     assert(calls == runs.length);
-    const drawnFrame = frame(byId: true);
+    const drawnFrame = frame(How.byId);
     assert(calls == 0, "glyphs drawn by id shape nothing");
     assert(drawnFrame == shapedFrame, "the same pixels");
+    const runFrame = frame(How.asRun);
+    assert(calls == 0, "nor does a paragraph's run");
+    assert(runFrame == shapedFrame, "the same pixels");
     size_t inked;
     foreach (i; 0 .. W * H)
         inked += pixel(drawnFrame, W, i % W, i / W)[0] > 0;
