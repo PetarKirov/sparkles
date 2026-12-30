@@ -241,11 +241,16 @@ struct ProseFonts
 
 version (unittest)
 {
+    import sparkles.ui.geometry : Size;
     import sparkles.ui.widget : Builder, Widget, WidgetKind, WidgetTree;
     import sparkles.ui.wrap : TextSpan, TextWrap;
 
-    private ProseFonts testFonts(in int[TypeStep.max + 1] steps = [18, 15, 16, 22],
-        FallbackFont[] fallbacks = null) @system
+    /// The cells `testFonts` is measured in.
+    package enum testCell = Size(9, 18);
+
+    /// Prose in the shell's fonts; `real`, with every one of them to fall back to.
+    package ProseFonts testFonts(in int[TypeStep.max + 1] steps = [18, 15, 16, 22],
+        FallbackFont[] fallbacks = null, bool real_ = false) @system
     {
         import std.file : read;
         import std.path : buildPath;
@@ -255,13 +260,30 @@ version (unittest)
         assert(dir !is null, "SPARKLES_FONTS_PATH is unset: run inside `nix develop`");
         CellFont cell;
         cell.bytes = cast(const(ubyte)[]) read(dir.buildPath("DejaVuSansMono.ttf"));
-        cell.fallbacks = fallbacks;
-        cell.cellW = 9;
-        cell.cellH = 18;
+        cell.fallbacks = real_ ? shellFonts() : fallbacks;
+        cell.cellW = testCell.width;
+        cell.cellH = testCell.height;
         ProseFonts f;
         f.bind(cast(const(ubyte)[]) read(dir.buildPath("NotoSans.ttf")), null, steps, cell);
         assert(f.store !is null);
         return f;
+    }
+
+    private FallbackFont[] shellFonts() @system
+    {
+        import std.algorithm.searching : endsWith;
+        import std.algorithm.sorting : sort;
+        import std.file : dirEntries, read, SpanMode;
+        import std.process : environment;
+
+        string[] names;
+        foreach (e; dirEntries(environment.get("SPARKLES_FONTS_PATH"), SpanMode.shallow))
+            if (e.name.endsWith(".ttf"))
+                names ~= e.name;
+        FallbackFont[] all;
+        foreach (name; names.sort)
+            all ~= FallbackFont(cast(const(ubyte)[]) read(name), 18, 1);
+        return all;
     }
 
     private WidgetTree prose(TypeStep step = TypeStep.body) @safe
@@ -364,16 +386,9 @@ version (unittest)
 @("ui.paragraph.host.opensOnlyTheFallbacksItsTextNeeds")
 @system unittest
 {
-    import std.file : dirEntries, read, SpanMode;
-    import std.process : environment;
-    import std.algorithm.iteration : filter;
-    import std.algorithm.searching : endsWith;
-
     // More faces than an engine has room for, as a desktop has: the fonts of
     // the shell, each many times over.
-    FallbackFont[] all;
-    foreach (e; dirEntries(environment.get("SPARKLES_FONTS_PATH"), SpanMode.shallow).filter!(e => e.name.endsWith(".ttf")))
-        all ~= FallbackFont(cast(const(ubyte)[]) read(e.name), 18, 1);
+    auto all = shellFonts();
     const kinds = all.length;
     while (all.length <= TextEngine.maxFaces * 2)
         all ~= all[0 .. kinds];
