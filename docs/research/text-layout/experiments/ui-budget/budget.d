@@ -223,8 +223,8 @@ void main(string[] args)
         lines, glyphs);
     writefln("  prepared cold in %.1f ms (%.0f ns per byte); every line counted at a new width in %.0f us", cold / 1000,
         cold * 1000 / document.length, relayout);
-    writefln("  held prepared: %.0f KiB; its glyph records at 12 bytes: %.0f KiB", bytesHeld / 1024.0,
-        glyphs * 12 / 1024.0);
+    writefln("  held prepared: %.0f KiB; its glyph records at %s bytes: %.0f KiB", bytesHeld / 1024.0,
+        MeasuredGlyph.sizeof, glyphs * MeasuredGlyph.sizeof / 1024.0);
 }
 
 string text_(int v)

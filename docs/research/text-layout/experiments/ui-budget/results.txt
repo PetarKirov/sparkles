@@ -9,4 +9,4 @@ popups: 1245, 222136 bytes; opening the faces: 273 us
   held prepared: 13.6 bytes per source byte, 2951.6 KiB in all
 document: 102400 bytes, 169 paragraphs, 735 lines at 700 px, 58847 glyphs
   prepared cold in 29.3 ms (287 ns per byte); every line counted at a new width in 41 us
-  held prepared: 801 KiB; its glyph records at 12 bytes: 690 KiB
+  held prepared: 801 KiB; its glyph records at 20 bytes: 1149 KiB
