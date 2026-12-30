@@ -70,6 +70,8 @@ import sparkles.ui.display_list : buildDisplayList;
 import sparkles.ui.geometry : Constraints, Point, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitRegistry;
 import sparkles.ui.layout : Frame, layout;
+import sparkles.ui.paragraph : Paragraphs;
+import sparkles.ui.paragraph_state : selectionSpans, sourceBoundaryAt;
 import sparkles.ui.state : DisclosureState, DocRow, HoverTarget,
     ScrollbarState, scrollbarThumb, selectionRects, sourceOffsetAt,
     Timeline;
@@ -79,6 +81,7 @@ import sparkles.ui.widget : Builder, Widget, WidgetKind, WidgetTree;
 import popup_trigger : TwoslashTrigger;
 import sparkles.input.capability : cellPointer, InputCapabilities;
 import sparkles.input.events : isDismiss, KeyAction;
+import sparkles.input.gesture : PointF;
 import sparkles.ui.overlay.policy : DismissReason, OpenCause;
 import cell_target : GridTarget, isCellTarget;
 import sparkles.ui_tui : Cell, CellStyle, Color, Grid;
@@ -416,6 +419,7 @@ struct PreviewTui
     // (pane cells), and which node it answered.
     private WidgetTree popTree;
     private Frame[] popFrames;
+    private Paragraphs popHost; // where its prose is set, in a window
     private string popText;
     private Point popAt;
     private long popNode = -1;
@@ -1534,17 +1538,20 @@ struct PreviewTui
         popNode = node;
         popTree = tree;
         popFrames = frames;
+        static if (is(typeof(tm.paragraphs) : Paragraphs))
+            popHost = tm.paragraphs;
         popAt = Point(ox, oy);
         // The popup's selection, tinted as the document's is (`SEL4`).
         if (popSel.active)
         {
             const fill = Color.fromRgb(selBg);
-            foreach (ref const r; selectionRects(tree, frames,
+            foreach (r; selectionSpans(tree, frames, popHost,
                     cast(size_t) popSel.selMin, cast(size_t) popSel.selMax))
-                foreach (y; r.y .. r.y + r.height)
-                    foreach (x; r.x .. r.x + r.width)
-                        if (ox + x >= 0 && ox + x < width && oy + y >= 0 && oy + y < height)
-                            g.tintBg(originX + ox + x, oy + y, fill, Slot.selection);
+            {
+                r.x += originX + ox;
+                r.y += oy;
+                g.tintSpan(r, Rect(originX, 0, width, height), fill, Slot.selection);
+            }
         }
     }
 
@@ -2844,6 +2851,10 @@ struct PreviewTui
     // What a selection finds at document cell `p` (`SEL1`, `TBL4`): a
     // table cell, with the character in it; else the source byte there;
     // else, over a decoration, its row's whole source span.
+    /// Where in its cell the pointer is, from 0 to 1 each way: what a letter
+    /// of a proportional face is found by. A terminal leaves it 0.
+    PointF pointerWithin;
+
     // What lies under pane cell `p` in the popup's own text: a drag there
     // past the popup's edge holds at its nearest character, as a drag
     // past a document's text does.
@@ -2858,7 +2869,8 @@ struct PreviewTui
                 ? box.x + box.width - 1 : p.x - popAt.x,
             p.y - popAt.y < box.y ? box.y : p.y - popAt.y >= box.y + box.height
                 ? box.y + box.height - 1 : p.y - popAt.y);
-        const off = sourceOffsetAt(popTree, popFrames, local);
+        const off = sourceBoundaryAt(popTree, popFrames, popHost,
+            local.x + pointerWithin.x, local.y + pointerWithin.y);
         if (off >= 0)
         {
             h.ok = true;
@@ -3864,6 +3876,117 @@ unittest
     t.handle(at(PointerAction.press, dx, docsY));
     t.handle(at(PointerAction.release, dx, docsY));
     assert(!t.popSel.active, "a click is no selection");
+}
+
+version (unittest)
+{
+    import sparkles.ui.canvas : GlyphLine;
+    import sparkles.ui.paragraph : ParagraphCluster, ParagraphId;
+    import sparkles.ui.widget : Align;
+
+    // A window's prose, half a cell a byte on one line, for the docs alone.
+    private final class NarrowProse : Paragraphs
+    {
+        const(char)[][] texts;
+
+        const(ParagraphId)[] prepare(in WidgetTree tree) @trusted
+        {
+            import std.algorithm.searching : startsWith;
+
+            auto ids = new ParagraphId[tree.nodes.length];
+            texts = new const(char)[][tree.nodes.length];
+            foreach (i, ref n; tree.nodes)
+                if (n.kind == WidgetKind.rich && n.spans.length == 1 && n.spans[0].text.startsWith("Doubles"))
+                {
+                    ids[i] = ParagraphId(cast(uint) i, 1);
+                    texts[i] = n.spans[0].text;
+                }
+            return ids;
+        }
+        int naturalCells(ParagraphId id) => cast(int)(texts[id.slot].length + 1) / 2;
+        int rows(ParagraphId, int) => 1;
+        void eachRun(ParagraphId, int, int, Align, scope void delegate(size_t, in GlyphLine) @safe) {}
+        void eachCluster(ParagraphId id, int, int, Align, scope void delegate(in ParagraphCluster) @safe sink)
+        {
+            foreach (uint k; 0 .. cast(uint) texts[id.slot].length)
+                sink(ParagraphCluster(0, k, k + 1, 0, k / 2f, 0.5f, 0, 1));
+        }
+        bool keep(ParagraphId) => true;
+    }
+
+    // A canvas that keeps where it was asked to fill in pixels.
+    private struct PixelCanvas
+    {
+        import sparkles.shaders : vec4;
+        import sparkles.ui.canvas : RecordingCanvas;
+
+        RecordingCanvas rec;
+        alias rec this;
+        Rect[] filled;
+
+        void fillPx(int x, int y, int w, int h, vec4) @safe { filled ~= Rect(x, y, w, h); }
+    }
+}
+
+@("tui.twoslash.popupSelectsProseByTheLetter")
+@system
+unittest
+{
+    import cell_target : CanvasTarget;
+    import sparkles.syntax : GrammarRegistry, LabelSet;
+    import sparkles.twoslash.protocol : Node;
+    import sparkles.test_runner.skip : skipTest;
+    import std.process : environment;
+
+    if (!environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length)
+        skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
+
+    // In a window the docs are set in a proportional face, where a cell holds
+    // more or less than a letter: a drag goes by the pointer's pixel.
+    const code = "int twice(int x) => 2 * x;\n";
+    TwoslashReturn tw = {code: code, nodes: [
+        Node(type: NodeType.hover, start: 4, length: 5, line: 0, character: 4,
+            text: "int twice(int x)", docs: "Doubles a number."),
+    ]};
+    static immutable(Theme)[1] themes = [builtinDark];
+    auto registry = GrammarRegistry.system;
+    auto cache = new TsConfigCache(&registry, new LabelSet(["keyword"]));
+    auto t = PreviewTui(themes[], ["d"], 0, ColorDepth.truecolor, cache);
+    t.resize(60, 14);
+    t.setDocument("x.twoslash.json", code,
+        [HighlightEvent.sourceSpan(0, code.length)], PreviewModel.init,
+        startPreview: true, tw);
+
+    PixelCanvas canvas;
+    auto target = CanvasTarget!(PixelCanvas*)(&canvas, 60, 14, RgbColor(0, 0, 0), RgbColor(255, 255, 255));
+    target.cellW = 10;
+    target.cellH = 20;
+    target.measure.paragraphs = new NarrowProse;
+    t.handle(Event(KeyEvent(key: Key.char_, ch: 'p')));
+    t.paint(target);
+    int docs = -1;
+    foreach (i, ref const f; t.popFrames)
+        if (f.paragraph)
+            docs = cast(int) i;
+    assert(docs >= 0, "the host sets the docs");
+    const box = t.popFrames[docs].rect.deflate(t.popTree.nodes[docs].padding);
+    const at = Point(t.popAt.x + box.x, t.popAt.y + box.y);
+
+    void drag(PointerAction a, float letter)
+    {
+        const x = letter / 2;
+        t.pointerWithin = PointF(x - cast(int) x, 0.5);
+        t.handle(Event(PointerEvent(button: PointerButton.left, action: a,
+            pos: Point(at.x + cast(int) x, at.y))));
+    }
+    drag(PointerAction.press, 1.1);
+    drag(PointerAction.drag, 6.8);
+    drag(PointerAction.release, 6.8);
+    canvas.filled = null;
+    t.paint(target);
+    assert(canvas.filled == [Rect(at.x * 10 + 5, at.y * 20, 30, 20)], "as wide as the letters");
+    t.copySelection();
+    assert(t.takeClipboard() == "oubles");
 }
 
 @("tui.twoslash.noHoverUnderThePinnedGutter")
