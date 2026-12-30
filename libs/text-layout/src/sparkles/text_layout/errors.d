@@ -45,6 +45,16 @@ enum LayoutErrorKind : ubyte
     tooManyLanguages,
     /// A `HyphenationId` or `WordListId` names nothing in this engine.
     unknownLanguage,
+    /// An exhaustive request for alternatives with more of them than it has
+    /// room for (`at` is a lower bound on how many there are).
+    tooManyAlternatives,
+    /// A search stopped at the budget its caller set (`at`).
+    searchBudget,
+    /// A token, request or cursor of another paragraph, preparation or
+    /// composition than the one it was given to.
+    staleToken,
+    /// A position inside a line, where only a line's edge can divide a layout.
+    notLineBoundary,
 }
 
 /// A failure, with the item or byte offset it concerns where one does.

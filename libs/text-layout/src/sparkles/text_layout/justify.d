@@ -55,6 +55,7 @@ module sparkles.text_layout.justify;
 import sparkles.base.text.utf : UtfMode;
 import sparkles.base.text.wrap_solver;
 
+import sparkles.text_layout.alternatives : AlternativeList, AlternativeRequest, costPolicy, LayoutAlternative;
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
 import sparkles.text_layout.layout : Cursor, LineRange;
 import sparkles.text_layout.prepare : Prepared, SegmentFlag, SegmentKind, WhiteSpace;
@@ -153,6 +154,7 @@ struct OptimalBreaker
     private Vec!uint nextVisible_;          // first segment ≥ i that is text or a box
     private Vec!uint firstEndpoint_;        // first endpoint a line from i can end at
     private Vec!WrapGeometry geometry_;
+    private Vec!WrapGeometrySequence sequences_;
     // Solver storage.
     private Vec!WrapSearchState states_;
     private Vec!size_t selected_, ranked_, ordering_, temporary_;
@@ -168,6 +170,10 @@ struct OptimalBreaker
     private bool emergency_;
     private bool gluesFull_;
     private Vec!OptimalLine lines_;
+    // Alternatives: the solver's plans, and the last list with its lines.
+    private Vec!WrapPlan prepared_, plans_;
+    private Vec!OptimalLine alternativeLines_;
+    private Vec!LayoutAlternative alternatives_;
     private const(Prepared)* p_;
     private OptimalStats stats_;
     // What the lowered paragraph was lowered from (`Prepared.revision`, 0 for none).
@@ -209,45 +215,169 @@ struct OptimalBreaker
         stats_ = OptimalStats.init;
         if (!widths.length)
             return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.invalidArgument);
-        foreach (w; widths)
-            if (!(w >= 0 && w < float.infinity))
-                return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.invalidArgument);
-            else if (w > maxPixels)
-                return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.outOfRange);
-        if (p.options.whiteSpace != WhiteSpace.normal)
-            return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.invalidArgument);
-        if (!(options.spaceStretch >= 0 && options.spaceShrink >= 0 && options.spaceShrink <= 1
-                && options.tolerance >= 0 && options.hyphenPenalty >= -10_000 && options.hyphenPenalty <= 10_000))
-            return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.invalidArgument);
+        const domain = checkDomain(p, widths, options);
+        if (domain.hasError)
+            return layoutErr!(const(OptimalLine)[])(domain.error.kind);
         if (!p.length)
             return layoutOk!(const(OptimalLine)[])(lines_[]);
 
         p_ = () @trusted { return &p; }();
         scope (exit) p_ = null;
-        // The lowered paragraph depends on the paragraph and the spacing
-        // options, never on the widths: a paragraph broken again at another
-        // width (a resize) is lowered once.
-        if (!p.revision || p.revision != loweredRevision_
-            || options.spaceStretch != loweredOptions_.spaceStretch || options.spaceShrink != loweredOptions_.spaceShrink
-            || options.hyphenPenalty != loweredOptions_.hyphenPenalty)
-        {
-            loweredRevision_ = 0; // until lowering completes
-            if (!lower(p, options))
-                return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.outOfRange);
-            loweredRevision_ = p.revision;
-            loweredOptions_ = options;
-        }
+        if (!lowerOnce(p, options))
+            return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.outOfRange);
         geometry_.clear(releaseStorage: false);
         foreach (w; widths)
             geometry_ ~= WrapGeometry(capacity: units(w));
 
+        WrapPlan plan;
+        // One width per output line: a forced break resets the scoring,
+        // never the width schedule.
+        const result = climb(options, (WrapRatio tolerance) @safe nothrow @nogc {
+            const geometry = WrapGeometrySequence(geometry_[], true, byTotalLine: true);
+            return solve(plan, options, tolerance, geometry);
+        });
+        if (!result.succeeded)
+            return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.noFeasibleBreaks, result.status);
+        stats_.demerits = total(plan);
+        appendLines(lines_, plan, options);
+        return layoutOk!(const(OptimalLine)[])(lines_[]);
+    }
+
+    /**
+    The `request.count` cheapest ways to set `p`, best first, over every
+    width schedule in `request.geometries` and within its line-count bounds:
+    what a page builder chooses from when the one optimum does not fit.
+
+    Every distinct sequence of breaks counts as its own way, equal costs
+    included, so the search keeps far more than `breakLines` does; it stops
+    at `request.maximumStates` with `searchBudget`. The list is ranked
+    within one pass of the tolerance ladder, the first with any way at all
+    (`AlternativeList.passes`): `exhaustive` counts the ways that pass
+    admits. An `exhaustive` request with more ways than `count` fails with
+    `tooManyAlternatives` (`at` is a lower bound on the ways). No way within
+    the bounds is an empty, exhaustive list.
+
+    The list borrows the breaker's storage until the next call that
+    succeeds: a failed call leaves the previous list as it was.
+    */
+    LayoutResult!AlternativeList alternatives(ref const Prepared p, in AlternativeRequest request)
+        return @safe nothrow @nogc
+    {
+        if (!request.geometries.length || !request.count || request.minimumLines > request.maximumLines
+            || !(request.lineHeight >= 0 && request.lineHeight < float.infinity))
+            return layoutErr!AlternativeList(LayoutErrorKind.invalidArgument);
+        foreach (ref const g; request.geometries)
+        {
+            if (!g.widths.length)
+                return layoutErr!AlternativeList(LayoutErrorKind.invalidArgument);
+            const domain = checkDomain(p, g.widths, request.cost);
+            if (domain.hasError)
+                return layoutErr!AlternativeList(domain.error.kind);
+        }
+        stats_ = OptimalStats.init;
+        AlternativeList list;
+        list.paragraph = p.revision;
+        list.policy = costPolicy(request.cost);
+        if (!p.length)
+        {
+            list.exhaustive = true;
+            return layoutOk(list);
+        }
+
+        p_ = () @trusted { return &p; }();
+        scope (exit) p_ = null;
+        if (!lowerOnce(p, request.cost))
+            return layoutErr!AlternativeList(LayoutErrorKind.outOfRange);
+        geometry_.clear(releaseStorage: false);
+        foreach (ref const g; request.geometries)
+            foreach (w; g.widths)
+                geometry_ ~= WrapGeometry(capacity: units(w));
+        sequences_.clear(releaseStorage: false);
+        size_t at;
+        foreach (i, ref const g; request.geometries)
+        {
+            sequences_ ~= WrapGeometrySequence(geometry_[][at .. at + g.widths.length], true, i, byTotalLine: true);
+            at += g.widths.length;
+        }
+
+        WrapAlternativePlans found;
+        const result = climb(request.cost, (WrapRatio tolerance) @safe nothrow @nogc {
+            auto r = solveRanked(found, request, tolerance);
+            if (r.succeeded && !found.plans.length)
+                r.status = WrapStatus.noFeasiblePlan; // a looser pass may have some
+            return r;
+        });
+        list.passes = stats_.passes;
+        if (result.status == WrapStatus.needResults)
+            return layoutErr!AlternativeList(LayoutErrorKind.tooManyAlternatives, result.required);
+        if (result.status == WrapStatus.budgetExhausted || result.status == WrapStatus.needScratch)
+            return layoutErr!AlternativeList(LayoutErrorKind.searchBudget, request.maximumStates);
+        if (result.status != WrapStatus.noFeasiblePlan && !result.succeeded)
+            return layoutErr!AlternativeList(LayoutErrorKind.noFeasibleBreaks, result.status);
+
+        alternativeLines_.clear(releaseStorage: false);
+        alternatives_.clear(releaseStorage: false);
+        size_t lineCount;
+        foreach (ref const plan; found.plans)
+            lineCount += plan.lines.length;
+        alternativeLines_.reserve(lineCount); // the summaries slice it: it must not move
+        foreach (ref const plan; found.plans)
+        {
+            const from = alternativeLines_.length;
+            appendLines(alternativeLines_, plan, request.cost);
+            alternatives_ ~= LayoutAlternative.summarize(alternativeLines_[][from .. $], total(plan),
+                plan.geometryAlternative, request.geometries[plan.geometryAlternative].revision, request.lineHeight);
+        }
+        list.items = alternatives_[];
+        list.exhaustive = !found.moreAlternatives;
+        list.moreAlternatives = found.moreAlternatives;
+        return layoutOk(list);
+    }
+
+    // Whether the paragraph, widths and options are ones the breaker takes.
+    private static LayoutResult!bool checkDomain(ref const Prepared p, scope const(float)[] widths,
+        in JustifyOptions options) @safe pure nothrow @nogc
+    {
+        foreach (w; widths)
+            if (!(w >= 0 && w < float.infinity))
+                return layoutErr!bool(LayoutErrorKind.invalidArgument);
+            else if (w > maxPixels)
+                return layoutErr!bool(LayoutErrorKind.outOfRange);
+        if (p.options.whiteSpace != WhiteSpace.normal)
+            return layoutErr!bool(LayoutErrorKind.invalidArgument);
+        if (!(options.spaceStretch >= 0 && options.spaceShrink >= 0 && options.spaceShrink <= 1
+                && options.tolerance >= 0 && options.hyphenPenalty >= -10_000 && options.hyphenPenalty <= 10_000))
+            return layoutErr!bool(LayoutErrorKind.invalidArgument);
+        return layoutOk(true);
+    }
+
+    // The lowered paragraph depends on the paragraph and the spacing options,
+    // never on the widths: a paragraph broken again at another width (a
+    // resize) is lowered once. False when it is past the fixed point's range.
+    private bool lowerOnce(ref const Prepared p, in JustifyOptions options) @safe nothrow @nogc
+    {
+        if (p.revision && p.revision == loweredRevision_ && options.spaceStretch == loweredOptions_.spaceStretch
+            && options.spaceShrink == loweredOptions_.spaceShrink
+            && options.hyphenPenalty == loweredOptions_.hyphenPenalty)
+            return true;
+        loweredRevision_ = 0; // until lowering completes
+        if (!lower(p, options))
+            return false;
+        loweredRevision_ = p.revision;
+        loweredOptions_ = options;
+        return true;
+    }
+
+    // Runs `pass` at each tolerance of the ladder until one finds a plan.
+    private WrapResult climb(in JustifyOptions options,
+        scope WrapResult delegate(WrapRatio tolerance) @safe nothrow @nogc pass) @safe nothrow @nogc
+    {
         // TeX's tolerance is a badness, 100·r³: the ratio it allows is its cube root.
         import std.math : cbrt;
         const r = cbrt(options.tolerance / 100.0);
         // Then looser passes before the emergency one: a looser bound lets
         // more lines through, and the solver's search grows with them.
         const double[4] ladder = [r, r * 2 > 2.5 ? r * 2 : 2.5, r > 10 ? r : 10, double.infinity];
-        WrapPlan plan;
         WrapResult result;
         foreach (i, bound; ladder)
         {
@@ -256,16 +386,22 @@ struct OptimalBreaker
             emergency_ = bound == double.infinity;
             const tolerance = bound == double.infinity ? WrapRatio(1UL << 40, 1)
                 : WrapRatio(cast(ulong) (bound * 1_000_000 + 0.5), 1_000_000);
-            result = solve(plan, options, tolerance);
+            result = pass(tolerance);
             if (result.status != WrapStatus.noFeasiblePlan)
                 break;
         }
-        if (!result.succeeded)
-            return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.noFeasibleBreaks, result.status);
-        stats_.demerits = plan.objective.negativeCost ? -cast(double) plan.objective.costLow
+        return result;
+    }
+
+    // A plan's total demerits.
+    private static double total(ref const WrapPlan plan) @safe pure nothrow @nogc
+        => plan.objective.negativeCost ? -cast(double) plan.objective.costLow
             : cast(double) plan.objective.costLow + plan.objective.costHigh * 18_446_744_073_709_551_616.0;
 
-        // The plan's lines, back as cursors.
+    // Appends the plan's lines to `lines`, back as cursors.
+    private void appendLines(ref Vec!OptimalLine lines, ref const WrapPlan plan, in JustifyOptions options)
+        const @safe nothrow @nogc
+    {
         uint from = 0;
         Fitness previous;
         bool previousFlagged, hasPrevious;
@@ -313,10 +449,9 @@ struct OptimalBreaker
             previous = line.fitness;
             previousFlagged = e.flagged;
             hasPrevious = !e.paragraphEnd;
-            lines_ ~= line;
+            lines ~= line;
             from = endSeg;
         }
-        return layoutOk!(const(OptimalLine)[])(lines_[]);
     }
 
     // Lowers `p` to primitives and endpoints, and the prefix sums the provider
@@ -594,7 +729,65 @@ struct OptimalBreaker
         return w;
     }
 
-    private WrapResult solve(ref WrapPlan plan, in JustifyOptions o, WrapRatio tolerance) @safe nothrow @nogc
+    private WrapResult solve(ref WrapPlan plan, in JustifyOptions o, WrapRatio tolerance,
+        WrapGeometrySequence geometry) @safe nothrow @nogc
+    {
+        enum all = size_t.max;
+        const limits = WrapLimits(all, all, all, all, all, all, all, all);
+        const r = attempt(1, (const ref MeasurableInput input, scope WrapProvider provider, WrapSolverScratch scratch,
+            WrapPlanStorage storage) @safe nothrow @nogc
+            => trySolveWrap(input, geometry, provider, solverOptions(o, tolerance), limits, scratch, storage, plan));
+        if (r.succeeded)
+        {
+            stats_.states = plan.usage.states;
+            stats_.measurements = plan.usage.measurements;
+        }
+        return r;
+    }
+
+    private WrapResult solveRanked(ref WrapAlternativePlans found, in AlternativeRequest request,
+        WrapRatio tolerance) @safe nothrow @nogc
+    {
+        enum all = size_t.max;
+        const limits = WrapLimits(all, all, all, request.maximumStates, all, all, all, all);
+        // No more ways than states, however many are asked for.
+        const count = request.count < request.maximumStates ? request.count : request.maximumStates;
+        auto options = solverOptions(request.cost, tolerance);
+        options.minimumLines = request.minimumLines;
+        options.maximumLines = request.maximumLines;
+        const r = attempt(count, (const ref MeasurableInput input, scope WrapProvider provider, WrapSolverScratch scratch,
+            WrapPlanStorage storage) @safe nothrow @nogc {
+            found = WrapAlternativePlans.init;
+            const room = storage.lines.length / (endpoints_.length + 1);
+            if (prepared_.length < room)
+                prepared_.length = room;
+            if (plans_.length < room)
+                plans_.length = room;
+            return trySolveWrapAlternatives(input, sequences_[], provider, options, limits, count,
+                request.exhaustive, scratch, prepared_[], WrapAlternativeStorage(plans_[], storage), found);
+        });
+        if (r.succeeded && found.plans.length)
+        {
+            stats_.states = found.plans[0].usage.states;
+            stats_.measurements = found.plans[0].usage.measurements;
+        }
+        return r;
+    }
+
+    // How many plans the storage holds.
+    package size_t planRoom() const => plans_.length;
+
+    private static WrapSolverOptions solverOptions(in JustifyOptions o, WrapRatio tolerance) @safe pure nothrow @nogc
+        => WrapSolverOptions(solver: WrapSolver.knuthPlass, stretchTolerance: tolerance,
+            terminal: TerminalAdjustment.ragged, linePenalty: o.linePenalty, fitnessDemerit: o.adjacentDemerits,
+            consecutiveDiscretionaryDemerit: o.doubleHyphenDemerits,
+            terminalDiscretionaryDemerit: o.finalHyphenDemerits);
+
+    // Runs `run` with the breaker's storage, growing it until it is enough
+    // for the search and for the plans it finds, `most` of them at most: what
+    // is asked for may be far more than there are.
+    private WrapResult attempt(size_t most, scope WrapResult delegate(const ref MeasurableInput, scope WrapProvider,
+        WrapSolverScratch, WrapPlanStorage) @safe nothrow @nogc run) @safe nothrow @nogc
     {
         const records = primitives_.length + hyphens_.length + 4;
         // Labels no longer multiply by line count: a few per endpoint is
@@ -603,10 +796,11 @@ struct OptimalBreaker
         if (states_.length > stateCap)
             stateCap = states_.length;
         size_t glueCap = stateCap * 4 > glues_.length ? stateCap * 4 : glues_.length;
+        size_t plans = most < 8 ? most : 8;
         WrapResult r;
-        foreach (attempt; 0 .. 12)
+        foreach (_; 0 .. 32)
         {
-            grow(records, stateCap, glueCap);
+            grow(records, stateCap, glueCap, plans);
             gluesUsed_ = 0;
             gluesFull_ = false;
             // Malformed UTF-8 as preparation decoded it: each bad byte a
@@ -617,12 +811,6 @@ struct OptimalBreaker
             provider.exact = true;
             provider.lineIndependent = true; // a line's measure is its start and end alone
             provider.measure = &measure;
-            const options = WrapSolverOptions(solver: WrapSolver.knuthPlass, stretchTolerance: tolerance,
-                terminal: TerminalAdjustment.ragged, linePenalty: o.linePenalty, fitnessDemerit: o.adjacentDemerits,
-                consecutiveDiscretionaryDemerit: o.doubleHyphenDemerits,
-                terminalDiscretionaryDemerit: o.finalHyphenDemerits);
-            enum all = size_t.max;
-            const limits = WrapLimits(all, all, all, all, all, all, all, all);
             WrapSolverScratch scratch;
             scratch.states = states_[];
             scratch.selected = selected_[];
@@ -637,26 +825,27 @@ struct OptimalBreaker
             scratch.sourceTransforms = sourceTransforms_[];
             scratch.projection = WrapProjectionScratch(projectionLines_[], projectionFragments_[],
                 projectionRecords_[], projectionStyles_[]);
-            auto storage = WrapPlanStorage(planLines_[], planFragments_[], planRecords_[], planStyles_[]);
-            // One width per output line: a forced break resets the scoring,
-            // never the width schedule.
-            const geometry = WrapGeometrySequence(geometry_[], true, byTotalLine: true);
-            r = trySolveWrap(input, geometry, provider, options, limits, scratch, storage, plan);
+            r = run(input, provider, scratch, WrapPlanStorage(planLines_[], planFragments_[], planRecords_[],
+                planStyles_[]));
             if (r.status == WrapStatus.callbackFailure && gluesFull_)
                 glueCap *= 2;
+            else if (plans < most && (r.status == WrapStatus.needResults
+                || r.status == WrapStatus.needPlanStorage || r.status == WrapStatus.needScratch))
+            {
+                if (r.status == WrapStatus.needScratch)
+                    stateCap *= 2;
+                const wanted = r.status == WrapStatus.needResults && r.required > plans ? r.required : plans * 2;
+                plans = wanted < most ? wanted : most;
+            }
             else if (r.status == WrapStatus.needScratch)
                 stateCap *= 2;
             else
-            {
-                stats_.states = plan.usage.states;
-                stats_.measurements = plan.usage.measurements;
                 return r;
-            }
         }
         return r;
     }
 
-    private void grow(size_t records, size_t states, size_t glues) @safe nothrow @nogc
+    private void grow(size_t records, size_t states, size_t glues, size_t plans) @safe nothrow @nogc
     {
         static void size(V)(ref V v, size_t n)
         {
@@ -674,13 +863,13 @@ struct OptimalBreaker
         size(candidateGlues_, 4);
         size(glueWidths_, 8);
         size(sourceTransforms_, records);
-        size(projectionLines_, endpoints_.length + 1);
-        size(projectionFragments_, 4);
-        size(projectionRecords_, records * 2);
+        size(projectionLines_, (endpoints_.length + 1) * plans);
+        size(projectionFragments_, 4 * plans);
+        size(projectionRecords_, records * 2 * plans);
         size(projectionStyles_, 1);
-        size(planLines_, endpoints_.length + 1);
-        size(planFragments_, 4);
-        size(planRecords_, records * 2);
+        size(planLines_, (endpoints_.length + 1) * plans);
+        size(planFragments_, 4 * plans);
+        size(planRecords_, records * 2 * plans);
         size(planStyles_, 1);
         size(glues_, glues);
     }
