@@ -796,6 +796,16 @@
             ]
           },
           {
+            "text": "How-to",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "Use language data",
+                "link": "/libs/text-layout/how-to/use-language-data"
+              }
+            ]
+          },
+          {
             "text": "Explanation",
             "collapsed": true,
             "items": [

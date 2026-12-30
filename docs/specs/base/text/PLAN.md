@@ -308,6 +308,10 @@ pattern and exception vectors, hostile parser cases, expansion and reordering
 mappings, resource reproducibility, and linguistic-policy review. W5 supplies
 mechanisms; linguistic quality acceptance belongs to the resource and policy owner
 and requires the caller-supplied policy and a real resource corpus.
+`sparkles:text-layout` compiles hyph-utf8's American English and German patterns
+to `HYP1` and hyphenates by them
+([how](../../../libs/text-layout/how-to/use-language-data.md)): the parser's and
+matcher's first real corpus. Linguistic review remains.
 
 **W6 — contextual provider acceptance (text-layout).** Deliverable: a real
 text-layout provider over delivered font M4/M7. Gate: real shaped candidates,

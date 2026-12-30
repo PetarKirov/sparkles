@@ -21,6 +21,7 @@ re-preparations. The package depends on `sparkles:base` and `sparkles:font`
 ## Documentation
 
 - [Tutorial: prepare a paragraph and lay it out](./tutorial/getting-started.md)
+- [How to hyphenate, and break lines by language](./how-to/use-language-data.md)
 - [Explanation: what is prepared, and why layout is cheap](./explanation/design.md)
 - [Research: pretext compared](../../research/text-layout/comparison.md), with
   measurements and the ports of pretext's demos in

@@ -98,30 +98,31 @@ slice. It is not a TL-M1 deliverable, and TL-M1 is not renamed to cover it.
 **Against the contract.** Every requirement below was checked against the code at
 `ed65b1bd5`. The table claims nothing for a requirement it does not name.
 
-| Requirement                     | State in the slice | What the code does                                                                                                                                                          |
-| ------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TL-001 unique owners            | met                | Unicode through base's UTF, grapheme, line-break, bidi and table modules; shaping through font's cluster shaper; no `std.uni` or `std.utf`                                  |
-| TL-002 backend neutrality       | partial            | No window, GPU or atlas; widths are pixels at the caller's font size, with no separate device scale                                                                         |
-| TL-003 explicit mode            | open               | Shaped flow only, implicitly; no request names a mode, and there is no cell-grid mode                                                                                       |
-| TL-004 qualified identities     | open               | `Prepared.revision` is a process-unique preparation number used as a cache key; cursors and lines carry none, and nothing returns `staleIdentity`                           |
-| TL-005 no implicit editing      | open               | Preparation stores normalized text; its byte ranges index that text, not the source, with no provenance map                                                                 |
-| TL-007 atomic effects           | open               | A failed preparation leaves the destination empty, not unchanged                                                                                                            |
-| TL-008 structured exhaustion    | partial            | `LayoutErrorKind` names eleven failures; `staleIdentity`, `missingFont`, `workLimit` and the capacity outcomes are absent                                                   |
-| TL-009, TL-039 declared limits  | open               | Limits are fixed constants (64 faces, 65 535 items, 4 GiB of text), not declared per request                                                                                |
-| TL-014 whole-paragraph analysis | met for its inputs | UAX #14 and UAX #9 run over the whole normalized paragraph; no tailoring or hyphenation input exists to version                                                             |
-| TL-015 itemization              | open               | Shaping is partitioned at segments, which are break-opportunity units, as well as at face, level and script                                                                 |
-| TL-016 context-safe fallback    | open               | Fallback picks a face per grapheme cluster by character-map coverage, not through font's whole-span fallback (FTD5, FTD7)                                                   |
-| TL-017, TL-049 exact candidates | open               | A candidate line's width is a sum of separately shaped segments; nothing is shaped across a segment boundary                                                                |
-| TL-018 break safety             | partial            | A word breaks only between clusters shaping does not join; no unsafe-to-break flag is consulted, and paint reshapes rather than realizing a token                           |
-| TL-019 physical scale           | open               | Widths are `float` pixels, not base's `LayoutUnit`; only the optimal breaker converts to the solver's fixed point                                                           |
-| TL-020 line bidi                | partial            | Visual run order per line from resolved levels; alignment is left to the host                                                                                               |
-| TL-021 justification            | partial            | Inner spaces stretch or shrink in proportion within `spaceShrink`; applied adjustments are not reported                                                                     |
-| TL-022 independent caches       | partial            | Each face's width cache is independent of paragraphs and keyed by text and direction; nothing keys on snapshot, projection or base and font revisions                       |
-| TL-023 complete mapping         | open               | Runs carry text slices, item, face and level, but no glyph or cluster identities                                                                                            |
-| TL-024, TL-055 carets           | open               | TL-M4                                                                                                                                                                       |
-| TL-032 alternatives             | open               | One Knuth–Plass optimum, no ranked alternatives                                                                                                                             |
-| TL-051 no silent downgrade      | partial            | A word too wide for its line always breaks between clusters, never inside one; that emergency break is not a request policy                                                 |
-| TL-059 measure equals paint     | partial            | Each run's measured width equals the glyphs preparation measured it with (`glyphCapture`); the renderer does not yet draw them ([testing](./testing.md#_3-evidence-ledger)) |
+| Requirement                     | State in the slice | What the code does                                                                                                                                                                       |
+| ------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TL-001 unique owners            | met                | Unicode through base's UTF, grapheme, line-break, bidi and table modules; shaping through font's cluster shaper; no `std.uni` or `std.utf`                                               |
+| TL-002 backend neutrality       | partial            | No window, GPU or atlas; widths are pixels at the caller's font size, with no separate device scale                                                                                      |
+| TL-003 explicit mode            | open               | Shaped flow only, implicitly; no request names a mode, and there is no cell-grid mode                                                                                                    |
+| TL-004 qualified identities     | open               | `Prepared.revision` is a process-unique preparation number used as a cache key; cursors and lines carry none, and nothing returns `staleIdentity`                                        |
+| TL-005 no implicit editing      | open               | Preparation stores normalized text; its byte ranges index that text, not the source, with no provenance map                                                                              |
+| TL-007 atomic effects           | open               | A failed preparation leaves the destination empty, not unchanged                                                                                                                         |
+| TL-008 structured exhaustion    | partial            | `LayoutErrorKind` names fourteen failures; `staleIdentity`, `missingFont`, `workLimit` and the capacity outcomes are absent                                                              |
+| TL-009, TL-039 declared limits  | open               | Limits are fixed constants (64 faces, 65 535 items, 4 GiB of text), not declared per request                                                                                             |
+| TL-014 whole-paragraph analysis | met                | UAX #14 and UAX #9 run over the whole normalized paragraph; tailorings and hyphenation patterns are resources and modes the caller names (`PrepareOptions`), apart from default behavior |
+| TL-015 itemization              | open               | Shaping is partitioned at segments, which are break-opportunity units, as well as at face, level and script                                                                              |
+| TL-016 context-safe fallback    | open               | Fallback picks a face per grapheme cluster by character-map coverage, not through font's whole-span fallback (FTD5, FTD7)                                                                |
+| TL-017, TL-049 exact candidates | open               | A candidate line's width is a sum of separately shaped segments; nothing is shaped across a segment boundary                                                                             |
+| TL-018 break safety             | partial            | A word breaks only between clusters shaping does not join; no unsafe-to-break flag is consulted, and paint reshapes rather than realizing a token                                        |
+| TL-019 physical scale           | open               | Widths are `float` pixels, not base's `LayoutUnit`; only the optimal breaker converts to the solver's fixed point                                                                        |
+| TL-020 line bidi                | partial            | Visual run order per line from resolved levels; alignment is left to the host                                                                                                            |
+| TL-021 justification            | partial            | Inner spaces stretch or shrink in proportion within `spaceShrink`; applied adjustments are not reported                                                                                  |
+| TL-022 independent caches       | partial            | Each face's width cache is independent of paragraphs and keyed by text and direction; nothing keys on snapshot, projection or base and font revisions                                    |
+| TL-023 complete mapping         | open               | Runs carry text slices, item, face and level, but no glyph or cluster identities                                                                                                         |
+| TL-024, TL-055 carets           | open               | TL-M4                                                                                                                                                                                    |
+| TL-032 alternatives             | open               | One Knuth–Plass optimum, no ranked alternatives                                                                                                                                          |
+| TL-051 no silent downgrade      | partial            | A word too wide for its line always breaks between clusters, never inside one; that emergency break is not a request policy                                                              |
+| TL-059 measure equals paint     | partial            | Each run's measured width equals the glyphs preparation measured it with (`glyphCapture`); the renderer does not yet draw them ([testing](./testing.md#_3-evidence-ledger))              |
+| TL-060 language data            | met                | `word_list.d`, `hyphenate.d` and `tailoring.d`, over resources `language_compiler.d` compiles; tests in `language_test.d` and the property harness                                       |
 
 Because the renderer reshapes each run's text rather than drawing glyphs the layout
 measured, the slice holds layout and paint together only through TL-059. Nine
@@ -142,13 +143,13 @@ The owner set this order once the slice merged. Each step starts when the one
 before it is delivered; step 5 is filler, taken up whenever no other step is
 ready.
 
-| Step | Work                                                                         | Owner                                                                            | Text-layout obligations                                             |
-| ---- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| 1    | A property and differential test harness, run in CI                          | text-layout                                                                      | TL-059 and every row the slice meets or partially meets             |
-| 2    | One shaped glyph-run contract shared by measurement and renderers            | the [UI-Q9](../ui/authoring.md#_16-open-questions) work                          | TL-018 realization, TL-023 glyph identities, TL-025 shared geometry |
-| 3    | Text-layout inside `sparkles:ui` widgets                                     | [design-system M9](../design-system/PLAN.md), [GLY7](../design-system/glyphs.md) | TL-025 and TL-036 for the migrated widgets                          |
-| 4    | Carets, selection and IME (TL-M4), then pagination and PDF handoff (TL-M6)   | text-layout                                                                      | Those milestones' obligations                                       |
-| 5    | Language data: hyphenation patterns, dictionary line breaking, CJK tailoring | decided when taken up                                                            | TL-014's explicit, versioned tailoring and hyphenation inputs       |
+| Step | Work                                                                         | Owner                                                                            | Text-layout obligations                                               |
+| ---- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| 1    | A property and differential test harness, run in CI                          | text-layout                                                                      | TL-059 and every row the slice meets or partially meets               |
+| 2    | One shaped glyph-run contract shared by measurement and renderers            | the [UI-Q9](../ui/authoring.md#_16-open-questions) work                          | TL-018 realization, TL-023 glyph identities, TL-025 shared geometry   |
+| 3    | Text-layout inside `sparkles:ui` widgets                                     | [design-system M9](../design-system/PLAN.md), [GLY7](../design-system/glyphs.md) | TL-025 and TL-036 for the migrated widgets                            |
+| 4    | Carets, selection and IME (TL-M4), then pagination and PDF handoff (TL-M6)   | text-layout                                                                      | Those milestones' obligations                                         |
+| 5    | Language data: hyphenation patterns, dictionary line breaking, CJK tailoring | text-layout                                                                      | TL-014's explicit, versioned tailoring and hyphenation inputs; TL-060 |
 
 **Step 1.** Properties run over generated paragraphs with retained seeds and
 minimized counterexamples ([testing §4](./testing.md#_4-sampling-and-limits-of-evidence)):
@@ -184,9 +185,17 @@ glyphs yet.
 a text-layout paragraph on the native window. hue's popups, doc-view's Markdown and
 the catalog (STX-M3 to STX-M5) follow.
 
-**Step 5.** SPEC §2 assigns hyphenation dictionaries to the document host, and
-base owns UAX #14 and its tailorings; the [browser comparison](../../research/text-layout/browser-oracle.md#what-would-match-the-vote)
-ranks which tailorings matter most.
+**Step 5.** SPEC §2 assigns hyphenation dictionaries to the document host, base owns
+untailored UAX #14, and text-layout applies what the host hands in
+([TLD-010](./decisions.md#tld-010-language-data-tailor-opportunities-outside-base-s-algorithm)).
+Delivered: word lists for the scripts of class SA, CSS `line-break`, and
+hyphenation patterns, in greedy and optimal breaking
+([how to use them](../../libs/text-layout/how-to/use-language-data.md)). With the
+first two, text-layout breaks as most browsers do in 287 of the
+[browser comparison](../../research/text-layout/browser-oracle.md#with-language-data)'s
+296 cases that have a majority, 261 without. Open: patterns that respell a word,
+joining a word split between items before it is looked up, and the browsers' own
+rules for `/` and `-`.
 
 **TL-M3's open obligations** are not a numbered step. TL-004 and TL-007 are TL-M4
 obligations too, so they land no later than step 4; TL-009 is a TL-M6 obligation as

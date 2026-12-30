@@ -13,7 +13,11 @@ filled with: a run between two break opportunities, a run of collapsible
 spaces, a tab, a newline, a soft hyphen, an object. Each segment has a width,
 a kind and flags (may a line break after it, must it, can it be split between
 grapheme clusters). Opportunities come from base's UAX #14. With
-`WordBreak.keepAll`, those between letters are dropped. A segment of
+`WordBreak.keepAll`, those between letters are dropped. A paragraph can name
+[language data](../how-to/use-language-data.md): a word list or a CSS
+`line-break` mode changes the opportunities before segments are cut, and a
+place a word may be hyphenated is a soft-hyphen segment of no bytes, which
+nothing after preparation tells from a typed one. A segment of
 several clusters keeps each cluster's cumulative advance, so a word wider than
 its line breaks between clusters without being measured again.
 
