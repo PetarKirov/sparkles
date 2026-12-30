@@ -23,6 +23,7 @@ module sparkles.text_layout.font;
 import sparkles.base.expected : err;
 import sparkles.base.text.errors : NoGcHook;
 import sparkles.base.text.grapheme : byGraphemeCluster;
+import sparkles.base.text.hyphenation : HyphenationIdentity;
 import sparkles.base.text.unicode_tables : script, Script;
 import sparkles.base.text.utf : decodeToken, UtfMode, UtfTokenKind;
 import sparkles.base.unique : makeUnique, Unique;
@@ -36,7 +37,9 @@ import sparkles.font.tables : hhea;
 import sparkles.font.units : Ppem;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
+import sparkles.text_layout.hyphenate : HyphenationMinima, Hyphenator;
 import sparkles.text_layout.run_cache : CachedRun, ClusterFlag, RunCache, runHash, RunOutcome, Vec;
+import sparkles.text_layout.word_list : WordList;
 
 /// A face of a `TextEngine`.
 struct FaceId
@@ -44,6 +47,28 @@ struct FaceId
     ubyte value = ubyte.max;
 
     /// Whether this names a face at all.
+    bool valid() const @safe pure nothrow @nogc => value != ubyte.max;
+}
+
+/**
+Hyphenation patterns of a `TextEngine` (`openHyphenation`). The initial value
+is no patterns of its own: a paragraph's item takes the paragraph's, and a
+paragraph hyphenates nothing.
+*/
+struct HyphenationId
+{
+    ubyte value = ubyte.max;
+
+    /// No hyphenation, for an item in a paragraph that has some.
+    enum HyphenationId off = HyphenationId(ubyte.max - 1);
+}
+
+/// A word list of a `TextEngine` (`openWordList`); the initial value is none.
+struct WordListId
+{
+    ubyte value = ubyte.max;
+
+    /// Whether this names a list at all.
     bool valid() const @safe pure nothrow @nogc => value != ubyte.max;
 }
 
@@ -663,8 +688,19 @@ struct TextEngine
     /// Face slots per engine.
     enum maxFaces = 64;
 
+    /// Slots for hyphenation patterns, and for word lists, per engine.
+    enum maxLanguages = 32;
+
     private Unique!FlowFace[maxFaces] faces_;
     private ubyte count_;
+    private Unique!Hyphenator[maxLanguages] hyphenators_;
+    private Unique!OpenWordList[maxLanguages] wordLists_;
+    private ubyte hyphenatorCount_, wordListCount_;
+    private static struct OpenWordList
+    {
+        WordList list;
+        const(ubyte)[] bytes;
+    }
     // The face a lone scalar takes in a stack: direct-mapped, by (scalar, stack).
     private static struct FaceSlot
     {
@@ -790,14 +826,64 @@ struct TextEngine
     }
 
     /**
+    Opens hyphenation patterns, `HYP1` bytes as `compileHyphenation` writes
+    them, to break words no closer to their ends than `minima`. The bytes are
+    borrowed and must outlive the engine. Opening the same (bytes, minima)
+    twice returns the same id. A `LayoutErrorKind.invalidLanguageData` says
+    in `at` which `HyphenationStatus` refused them.
+    */
+    LayoutResult!HyphenationId openHyphenation(const(ubyte)[] bytes, HyphenationMinima minima = HyphenationMinima.init)
+        @safe nothrow @nogc
+    {
+        foreach (i; 0 .. hyphenatorCount_)
+            if (hyphenators_[i].get.bytes is bytes && hyphenators_[i].get.minima == minima)
+                return layoutOk(HyphenationId(cast(ubyte) i));
+        if (hyphenatorCount_ == maxLanguages)
+            return layoutErr!HyphenationId(LayoutErrorKind.tooManyLanguages, hyphenatorCount_);
+        auto owner = makeUnique!Hyphenator();
+        if (!owner)
+            return layoutErr!HyphenationId(LayoutErrorKind.invalidArgument);
+        auto opened = owner.ptr.open(bytes, minima);
+        if (opened.hasError)
+            return err!(HyphenationId, NoGcHook)(opened.error);
+        hyphenators_[hyphenatorCount_] = owner.move();
+        return layoutOk(HyphenationId(hyphenatorCount_++));
+    }
+
+    /**
+    Opens a word list, `WRD1` bytes as `compileWordList` writes them. The
+    bytes are borrowed and must outlive the engine. Opening the same bytes
+    twice returns the same id.
+    */
+    LayoutResult!WordListId openWordList(const(ubyte)[] bytes) @safe nothrow @nogc
+    {
+        import sparkles.text_layout.word_list : openList = openWordList;
+
+        foreach (i; 0 .. wordListCount_)
+            if (wordLists_[i].get.bytes is bytes)
+                return layoutOk(WordListId(cast(ubyte) i));
+        if (wordListCount_ == maxLanguages)
+            return layoutErr!WordListId(LayoutErrorKind.tooManyLanguages, wordListCount_);
+        auto opened = openList(bytes);
+        if (opened.hasError)
+            return err!(WordListId, NoGcHook)(opened.error);
+        auto owner = makeUnique!OpenWordList(opened.value, bytes);
+        if (!owner)
+            return layoutErr!WordListId(LayoutErrorKind.invalidArgument);
+        wordLists_[wordListCount_] = owner.move();
+        return layoutOk(WordListId(wordListCount_++));
+    }
+
+    /**
     Opens every face of `source` into this engine, which must have none, in
-    `source`'s order: each `FaceId` of `source` names the same face here.
+    `source`'s order: each `FaceId` of `source` names the same face here, and
+    each `HyphenationId` and `WordListId` the same language data.
     The bytes stay borrowed from wherever `source` borrows them; the width
     caches start empty. An engine is used from one thread at a time, so
     preparing on several threads takes one engine per thread, made this way.
     */
     LayoutResult!size_t openFacesOf(ref const TextEngine source) @safe nothrow @nogc
-    in (count_ == 0, "openFacesOf fills an empty engine")
+    in (count_ == 0 && hyphenatorCount_ == 0 && wordListCount_ == 0, "openFacesOf fills an empty engine")
     {
         foreach (i; 0 .. source.count_)
         {
@@ -807,6 +893,17 @@ struct TextEngine
             if (r.hasError)
                 return err!(size_t, NoGcHook)(r.error);
             assert(r.value.value == i, "a face of the source opened as another's");
+        }
+        foreach (i; 0 .. source.hyphenatorCount_)
+        {
+            const h = &source.hyphenators_[i].get();
+            const r = openHyphenation(h.bytes, h.minima);
+            assert(r.hasValue && r.value.value == i, "patterns of the source opened as others");
+        }
+        foreach (i; 0 .. source.wordListCount_)
+        {
+            const r = openWordList(source.wordLists_[i].get.bytes);
+            assert(r.hasValue && r.value.value == i, "a word list of the source opened as another");
         }
         return layoutOk(size_t(count_));
     }
@@ -818,6 +915,25 @@ struct TextEngine
 
         /// Whether `id` names a face of this engine.
         bool has(FaceId id) const pure => id.value < count_;
+        /// Whether `id` names patterns of this engine.
+        bool has(HyphenationId id) const pure => id.value < hyphenatorCount_;
+        /// Whether `id` names a word list of this engine.
+        bool has(WordListId id) const pure => id.value < wordListCount_;
+
+        /// What patterns `id` are: their language, licence, and version (`contentHash`).
+        HyphenationIdentity hyphenation(HyphenationId id) const pure return
+        in (has(id))
+            => hyphenators_[id.value].get.identity;
+
+        /// Word list `id`. It must be valid (`has`).
+        ref const(WordList) wordList(WordListId id) const pure return
+        in (has(id))
+            => wordLists_[id.value].get.list;
+
+        // Patterns `id`, opened.
+        package ref const(Hyphenator) hyphenator(HyphenationId id) const pure return
+        in (has(id))
+            => hyphenators_[id.value].get;
 
         /// Face `id`. It must be valid (`has`).
         ref inout(FlowFace) face(FaceId id) inout pure return
@@ -974,7 +1090,9 @@ package struct Scratch
     import sparkles.base.text.line_break : LineBreakWorkspaceEntry;
     import sparkles.base.text.unicode_algorithm : UnicodeBoundary;
     import sparkles.base.text.utf : UtfToken;
+    import sparkles.text_layout.hyphenate : HyphenScratch;
     import sparkles.text_layout.prepare : PreparedColumns;
+    import sparkles.text_layout.word_list : WordScratch;
 
     Vec!UtfToken tokens;
     Vec!UnicodeBoundary bounds;
@@ -989,6 +1107,12 @@ package struct Scratch
     Vec!ushort clusterScripts; // a script group per cluster of a mixed-script segment
     Vec!size_t clusterStarts;
     Vec!uint paraStarts; // the first token of each bidi paragraph after the first
+    // Language data's: the tokens as a line-break mode sees them, the word
+    // divider's and the hyphenator's scratch, and the tokens a hyphen may go before.
+    Vec!UtfToken tailored;
+    WordScratch words;
+    HyphenScratch hyphens;
+    Vec!uint hyphenTokens;
     // What measuring the paragraph met: the first face the engine failed,
     // and whether some cluster was measured unshaped.
     FaceId failedFace;
