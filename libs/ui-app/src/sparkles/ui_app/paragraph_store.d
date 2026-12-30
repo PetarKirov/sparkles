@@ -13,6 +13,7 @@ module sparkles.ui_app.paragraph_store;
 
 version (UiAppGuiVulkan):
 
+import std.math.traits : isNaN;
 import std.typecons : Nullable;
 
 import sparkles.base.buffer : HeapBuffer;
@@ -64,6 +65,7 @@ final class ParagraphStore : Paragraphs
         ulong frame_ = 1;
         size_t bytes_;
         size_t prepared_;
+        Ellipsis*[] ellipses_;
         HeapBuffer!GlyphRecord run_; // the run being handed out
     }
 
@@ -79,6 +81,14 @@ final class ParagraphStore : Paragraphs
         HeapBuffer!LineRange lines;
     }
 
+    // "…" in a font, for the line a box too low for its paragraph ends at.
+    private static struct Ellipsis
+    {
+        Font font;
+        Prepared prepared;
+        ParagraphGlyphs glyphs;
+    }
+
     private static struct Entry
     {
         immutable(ubyte)[] key;
@@ -91,6 +101,7 @@ final class ParagraphStore : Paragraphs
         float baseline = 0; // below each line's top, the same for every font on it
         float hang = 0; // pixels every line but the first starts in by
         TextWrap wrap;
+        Ellipsis* ellipsis; // in its first item's font
         // One per width asked for: its scratch layout's and the one shown, and
         // any more a frame asks for, which it may still read.
         Broken*[] broken;
@@ -132,6 +143,7 @@ final class ParagraphStore : Paragraphs
         foreach (i, e; slots_)
             if (e !is null)
                 release(cast(uint) i);
+        ellipses_ = null;
     }
 
     /**
@@ -247,31 +259,48 @@ final class ParagraphStore : Paragraphs
         scope void delegate(size_t item, in GlyphLine run) @safe sink)
     {
         auto e = entry(id);
-        eachLine(id, cells, rows, align_, (size_t _, ref const LineRange line, float left, float top) {
-            cast(void) lineRuns!((LineRun r) {
-                if (r.box || !r.text.length)
-                    return;
-                const font = e.prepared.itemInfo[r.item].font;
-                run_.clear(releaseStorage: false);
-                placedGlyphs!((PlacedGlyph g) {
-                    run_ ~= GlyphRecord(g.glyph, g.x - r.x, g.y, g.at);
-                })(e.glyphs, e.prepared, r);
-                // White space has no glyph, but its run's background and
-                // underline are drawn: the face of the item it is in.
-                const face = &engine.face(font.stack.faces[r.face == noFace ? 0 : r.face]);
-                FaceAxis[maxFaceCoordinates] axes;
-                foreach (k, c; face.coordinates)
-                    axes[k] = FaceAxis(c.tag.value, c.value);
-                () @trusted {
-                    sink(r.item, GlyphLine(
-                        GlyphFace(face.bytes, axes[0 .. face.coordinates.length], face.index,
-                            cast(int)(font.size * 64 + 0.5f)),
-                        run_[], r.text, left + r.x, r.width,
-                        top + e.baseline, top, e.lineHeight,
-                        cellsOf(left + r.x, top, r.width, e.lineHeight)));
-                }();
-            })(e.prepared, line, PaintOptions(keepSpaces: true));
+        eachLine(id, cells, rows, align_, (size_t _, ref const LineRange line, float left, float top, float cut) {
+            size_t item = e.prepared.itemOf(line.start.segment < e.prepared.length ? line.start.segment : 0);
+            drawLine(e.prepared, e.glyphs, line, left, top, e, (size_t i, in GlyphLine run) {
+                item = i;
+                sink(i, run);
+            });
+            if (cut.isNaN)
+                return;
+            LineRange dots;
+            if (nextLine(e.ellipsis.prepared, float.infinity, Cursor.init, dots))
+                drawLine(e.ellipsis.prepared, e.ellipsis.glyphs, dots, cut, top, e,
+                    (size_t _, in GlyphLine run) { sink(item, run); });
         });
+    }
+
+    // `line` of `p`, its runs handed out placed as a line of `e`'s is.
+    private void drawLine(ref const Prepared p, ref const ParagraphGlyphs glyphs, ref const LineRange line,
+        float left, float top, const(Entry)* e, scope void delegate(size_t item, in GlyphLine run) @safe sink)
+    {
+        cast(void) lineRuns!((LineRun r) {
+            if (r.box || !r.text.length)
+                return;
+            const font = p.itemInfo[r.item].font;
+            run_.clear(releaseStorage: false);
+            placedGlyphs!((PlacedGlyph g) {
+                run_ ~= GlyphRecord(g.glyph, g.x - r.x, g.y, g.at);
+            })(glyphs, p, r);
+            // White space has no glyph, but its run's background and
+            // underline are drawn: the face of the item it is in.
+            const face = &engine.face(font.stack.faces[r.face == noFace ? 0 : r.face]);
+            FaceAxis[maxFaceCoordinates] axes;
+            foreach (k, c; face.coordinates)
+                axes[k] = FaceAxis(c.tag.value, c.value);
+            () @trusted {
+                sink(r.item, GlyphLine(
+                    GlyphFace(face.bytes, axes[0 .. face.coordinates.length], face.index,
+                        cast(int)(font.size * 64 + 0.5f)),
+                    run_[], r.text, left + r.x, r.width,
+                    top + e.baseline, top, e.lineHeight,
+                    cellsOf(left + r.x, top, r.width, e.lineHeight)));
+            }();
+        })(p, line, PaintOptions(keepSpaces: true));
     }
 
     void eachCluster(ParagraphId id, int cells, int rows, Align align_,
@@ -280,7 +309,7 @@ final class ParagraphStore : Paragraphs
         if (!holds(id))
             return;
         auto e = entry(id);
-        eachLine(id, cells, rows, align_, (size_t i, ref const LineRange line, float left, float top) {
+        eachLine(id, cells, rows, align_, (size_t i, ref const LineRange line, float left, float top, float _) {
             cast(void) caretClusters!((CaretCluster c) {
                 const from = e.prepared.sourceOf(c.item, c.start, c.end);
                 sink(ParagraphCluster(c.item, from[0], from[1], cast(uint) i, (left + c.x) / cellW_,
@@ -297,29 +326,61 @@ final class ParagraphStore : Paragraphs
         return true;
     }
 
-    // The lines that start within the first `rows` rows, each with its left
-    // edge as aligned and its top, in pixels.
+    // The lines the first `rows` rows hold whole (one at least), each with its
+    // left edge as aligned and its top, in pixels. When that leaves some out,
+    // the last is laid out again with room for an ellipsis, whose left edge
+    // is `cut` (`STX17`); it is NaN for every other line.
     private void eachLine(ParagraphId id, int cells, int rows, Align align_,
-        scope void delegate(size_t i, ref const LineRange line, float left, float top) @safe visit)
+        scope void delegate(size_t i, ref const LineRange line, float left, float top, float cut) @safe visit)
     {
         auto e = entry(id);
         const all = lines(id, cells);
+        if (rows <= 0)
+            return;
+        const height = all.length * e.lineHeight;
+        const box = rows * float(cellH_);
+        const fit = height <= box ? all.length : box < 2 * e.lineHeight ? 1 : cast(size_t)(box / e.lineHeight);
         // What rounding its height up to whole rows left goes half above, half
         // below, to the pixel: a title stands in the middle of its band.
-        const height = all.length * e.lineHeight;
-        const above = cast(int) ((cellsUp(height, cellH_) * float(cellH_) - height) / 2);
-        foreach (i, ref line; all)
+        const above = fit < all.length ? 0 : cast(int) ((cellsUp(height, cellH_) * float(cellH_) - height) / 2);
+        foreach (i; 0 .. fit)
         {
-            const top = above + i * e.lineHeight;
-            if (top >= rows * float(cellH_))
-                break;
+            LineRange line = all[i];
             // A right-to-left paragraph starts at the right.
-            const hang = i ? e.hang : 0;
-            const slack = room(cells, hang) - line.width;
             const mirrored = (e.prepared.baseLevelAt(line.start.segment) & 1) != 0;
+            const hang = i ? e.hang : 0;
+            const width = room(cells, hang);
+            float dots = 0;
+            if (i + 1 == fit && fit < all.length)
+            {
+                LineRange cut;
+                const wide = e.ellipsis.prepared.naturalWidth;
+                if (nextLine(e.prepared, width > wide ? width - wide : 0, line.start, cut) && cut.width + wide <= width)
+                {
+                    line = cut;
+                    dots = wide;
+                }
+            }
+            const slack = width - line.width - dots;
             const share = align_ == Align.center ? 0.5f : (align_ == Align.end) != mirrored ? 1 : 0;
-            visit(i, line, (mirrored ? 0 : hang) + (slack > 0 ? slack * share : 0), top);
+            const left = (mirrored ? 0 : hang) + (slack > 0 ? slack * share : 0);
+            visit(i, line, left + (mirrored ? dots : 0), above + i * e.lineHeight,
+                !dots ? float.nan : mirrored ? left : left + line.width);
         }
+    }
+
+    // The ellipsis in `font`, prepared the first time a paragraph is set in it.
+    private Ellipsis* ellipsisIn(Font font)
+    {
+        foreach (e; ellipses_)
+            if (e.font == font)
+                return e;
+        auto e = new Ellipsis;
+        e.font = font;
+        if (e.glyphs.prepare(engine, e.prepared, "…", font).hasError)
+            return null;
+        ellipses_ ~= e;
+        return e;
     }
 
     /// What the paragraph was prepared into, for a painter. Stale ids fail.
@@ -440,8 +501,9 @@ final class ParagraphStore : Paragraphs
             foreach (ref it; items_)
                 it.font.stack = covering_(it.font.stack, it.text);
         auto e = new Entry;
+        e.ellipsis = ellipsisIn(items_[0].font);
         ++prepared_;
-        if (e.glyphs.prepareInline(engine, e.prepared, items_, options).hasError)
+        if (e.ellipsis is null || e.glyphs.prepareInline(engine, e.prepared, items_, options).hasError)
             return ParagraphId.init; // the cells show what the engine refuses
         () @trusted { e.prepared.compact(); }(); // nothing views it yet
         e.key = key_[].idup;
@@ -670,6 +732,43 @@ version (unittest)
     assert(s.hangIndent(only(rich(item, 2))) == 10 && s.hangIndent(only(rich(item, 3))) == 24);
     // A span in a style the host has no face for leaves the node to the cells.
     assert(!only(rich([TextSpan("a"), TextSpan("b", textStyle: TextStyle(fontRole: FontRole.code))])));
+}
+
+@("ui.paragraph.paint.lastLineOfALowBoxEndsInAnEllipsis")
+@safe unittest
+{
+    auto s = testStore();
+    // 5 px a letter, 6 cells of 8: "one two", "three", "four", 15 px each.
+    const id = s.prepare(page("one two three four"))[0];
+    assert(s.rows(id, 6) == 3);
+    static struct Drawn
+    {
+        string text;
+        float right = 0, bottom = 0;
+    }
+    Drawn[] at(int rows, int cells = 6)
+    {
+        Drawn[] all;
+        s.eachRun(id, cells, rows, Align.start, (size_t item, in GlyphLine run) {
+            if (all.length && all[$ - 1].bottom == run.top + run.height)
+                all[$ - 1].text ~= run.text;
+            else
+                all ~= Drawn(run.text.idup);
+            all[$ - 1].right = run.x + run.width;
+            all[$ - 1].bottom = run.top + run.height;
+        });
+        return all;
+    }
+    assert(at(3).length == 3 && at(3)[$ - 1].text == "four");
+    // Two rows hold two lines, one row one, and the ellipsis is inside the box.
+    foreach (rows; 1 .. 3)
+        foreach (cells; 2 .. 7)
+            foreach (l; at(rows, cells))
+                assert(l.right <= cells * 8 && l.bottom <= rows * 16);
+    const cut = at(2);
+    assert(cut.length == 2 && cut[1].text == "three…");
+    assert(at(1).length == 1 && at(1)[0].text == "one two…", at(1)[0].text);
+    assert(at(0).length == 0);
 }
 
 @("ui.paragraph.paint.drawsWhatWasMeasured")
