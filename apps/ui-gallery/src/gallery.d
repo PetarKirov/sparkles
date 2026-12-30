@@ -219,6 +219,7 @@ struct Gallery
             palette: t.effectivePalette,
             pageFg: rgbOr(t.defaultFg, 0xcc, 0xcc, 0xcc),
             pageBg: rgbOr(t.defaultBg, 0x00, 0x00, 0x00),
+            lineHeights: t.fonts.lineHeights,
         );
     }
 

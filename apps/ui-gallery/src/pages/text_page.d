@@ -20,7 +20,7 @@ import sparkles.ui.style : FontRole, Slot, TextStyle, TypeStep;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.state : hoverTargets;
 import sparkles.ui.widget : Builder, Widget, WidgetKind, WidgetTree;
-import sparkles.ui.wrap : TextWrap;
+import sparkles.ui.wrap : TextSpan, TextWrap;
 
 import kit;
 import keymap : GalleryCommand;
@@ -92,6 +92,21 @@ uint view(ref Builder b, in GalleryState s)
         ~ "monospace-ui.", w);
     body_ ~= spacer(b);
 
+    body_ ~= section(b, "prose — the body role (GLY7), beside its cells", [
+        proseBeside(b, TypeStep.body, col, w),
+        proseBeside(b, TypeStep.caption, col, w),
+        proseBeside(b, TypeStep.label, col, w),
+        proseBeside(b, TypeStep.title, col, w),
+    ]);
+    body_ ~= spacer(b);
+    body_ ~= para(b,
+        "On the left, a paragraph a window sets in its proportional face: "
+        ~ "broken where its own words end, code and emphasis inside it, and "
+        ~ "drawn from the glyphs it was measured with. On the right, the same "
+        ~ "spans in cells — what a terminal shows on both sides, and reports "
+        ~ "as monospace-docs.", w);
+    body_ ~= spacer(b);
+
     body_ ~= section(b, "visibleWidth — the one width authority", [
         measured(b, "ascii"),
         measured(b, "a — b"),
@@ -122,6 +137,39 @@ uint view(ref Builder b, in GalleryState s)
 private uint typed(ref Builder b, string text_, TypeStep step, bool bold = false)
     => b.add(Widget(kind: WidgetKind.text, text: text_,
         textStyle: TextStyle(fontRole: FontRole.ui, typeStep: step, bold: bold)));
+
+/// One paragraph in the body role at `step`, and the same spans in cells.
+private uint proseBeside(ref Builder b, TypeStep step, int col, int pane)
+{
+    // The pane's width shared, or one above the other where a half holds no text.
+    enum gap = 3;
+    const half = (pane - 6 - gap) / 2;
+    const stacked = half < 20;
+    const each = stacked || col < half ? col : half;
+    uint set(FontRole role)
+    {
+        TextStyle style(bool bold = false, bool italic = false)
+            => TextStyle(fontRole: role, typeStep: step, bold: bold, italic: italic);
+        return b.add(Widget(
+            kind: WidgetKind.rich,
+            width: SizeSpec.fixed(each),
+            wrap: TextWrap.greedy,
+            textStyle: style,
+            spans: [
+                TextSpan("A widget names a "),
+                TextSpan("semantic slot", textStyle: style(bold: true)),
+                TextSpan(", never a concrete colour; "),
+                TextSpan("resolveVisual", slot: Slot.code, textStyle: TextStyle(fontRole: FontRole.code)),
+                TextSpan(" asks the palette while the display list is built. Office, AVATAR, naïve — "),
+                TextSpan("日本語", textStyle: style),
+                TextSpan(" and ✓ too."),
+            ],
+        ));
+    }
+
+    return b.add(Widget(kind: stacked ? WidgetKind.column : WidgetKind.row, gap: stacked ? 1 : gap,
+        children: [set(FontRole.body), set(FontRole.inherit)]));
+}
 
 /// The sample, wrapped one way.
 private uint wrapped(ref Builder b, TextWrap mode, int col, int hang,
