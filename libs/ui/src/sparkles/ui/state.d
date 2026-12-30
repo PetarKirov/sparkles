@@ -42,9 +42,10 @@ public import sparkles.base.geometry : Axis;
 import sparkles.base.geometry : Side;
 import sparkles.ui.geometry : Point, Rect;
 import sparkles.ui.overlay.arena : eachOverlay, floats;
+import sparkles.ui.paragraph : ParagraphCluster, Paragraphs;
 import sparkles.ui.layout : childClipOf, clipsX, clipsY, cullClipOf, Frame,
     unclipped;
-import sparkles.ui.widget : TextSpan, Visibility, WidgetKind, WidgetTree;
+import sparkles.ui.widget : TextSpan, Visibility, Widget, WidgetKind, WidgetTree;
 
 @safe:
 
@@ -517,12 +518,14 @@ visible text/rich node contributes its (wrapped) lines at their frame rows.
 Rows are indexed from the root's top; text appends in tree walk order (left to
 right for a column-of-rows document). Synthetic spans (icons, bullets, guides,
 every gutter channel) carry no source identity: they never widen a row's range
-and never reach `DocRow.sourceText`, only `DocRow.text`.
+and never reach `DocRow.sourceText`, only `DocRow.text`. A paragraph set in
+other faces is asked of the host that set it (`paragraphs`): each of its lines
+is on the row it starts in.
 */
-DocRow[] documentRows(in WidgetTree tree, in Frame[] frames)
+DocRow[] documentRows(in WidgetTree tree, in Frame[] frames, Paragraphs paragraphs = null)
 {
     DocRowStore store;
-    return documentRows(tree, frames, store);
+    return documentRows(tree, frames, store, paragraphs: paragraphs);
 }
 
 /**
@@ -555,7 +558,7 @@ the rows past the tree's are blank. A windowed model's tree covers the
 window, its rows the whole document.
 */
 DocRow[] documentRows(in WidgetTree tree, in Frame[] frames, ref DocRowStore store,
-    size_t minRows = 0)
+    size_t minRows = 0, Paragraphs paragraphs = null)
 {
     const height = frames.length ? frames[tree.root].rect.height : 0;
     const total = height > 0 ? cast(size_t) height : 0;
@@ -678,6 +681,15 @@ DocRow[] documentRows(in WidgetTree tree, in Frame[] frames, ref DocRowStore sto
             return;
         // Text rows start inside the node's padding (display-list parity).
         const inner = frames[idx].rect.deflate(node.padding);
+        if (frames[idx].paragraph && paragraphs !is null)
+        {
+            foreach (ref const s; paragraphRows(node, frames[idx], inner, paragraphs))
+                addText(s[0], node.kind == WidgetKind.text ? node.text[s[2] .. s[3]] : node.spans[s[1]].text[s[2] .. s[3]],
+                    node.kind == WidgetKind.text || node.spans[s[1]].srcStart == size_t.max ? size_t.max
+                        : node.spans[s[1]].srcStart + s[2],
+                    node.kind == WidgetKind.text ? 0 : node.spans[s[1]].srcStart + s[3]);
+            return;
+        }
         final switch (node.kind) with (WidgetKind)
         {
             case text:
@@ -733,6 +745,40 @@ DocRow[] documentRows(in WidgetTree tree, in Frame[] frames, ref DocRowStore sto
         row.sourceText = slice(sourceBuf, sourceStart[y], sourceAt[y]);
     }
     return store.rows;
+}
+
+// What a paragraph shows, in reading order: a row, a span, and the bytes of its
+// text there.
+private int[4][] paragraphRows(in Widget node, in Frame frame, in Rect inner, Paragraphs host) @safe
+{
+    import std.algorithm.sorting : sort;
+
+    int[4][] pieces;
+    size_t lineStart;
+    uint line;
+    void endLine()
+    {
+        // The line in reading order, each stretch of a span once.
+        auto shown = pieces[lineStart .. $];
+        shown.sort!((a, b) => a[1] < b[1] || a[1] == b[1] && a[2] < b[2]);
+        size_t kept;
+        foreach (p; shown)
+            if (kept && shown[kept - 1][1] == p[1] && shown[kept - 1][3] == p[2])
+                shown[kept - 1][3] = p[3];
+            else
+                shown[kept++] = p;
+        pieces.length = lineStart + kept;
+        () @trusted { pieces.assumeSafeAppend(); }();
+        lineStart = pieces.length;
+    }
+    host.eachCluster(frame.paragraph, inner.width, inner.height, node.alignX, (in ParagraphCluster c) {
+        if (c.line != line)
+            endLine();
+        line = c.line;
+        pieces ~= [inner.y + cast(int) c.top, cast(int) c.item, cast(int) c.from, cast(int) c.to];
+    });
+    endLine();
+    return pieces;
 }
 
 /**

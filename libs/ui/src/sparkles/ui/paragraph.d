@@ -30,6 +30,18 @@ struct ParagraphId
     bool opCast(T : bool)() const @safe pure nothrow @nogc => generation != 0;
 }
 
+/// A grapheme cluster of a paragraph where it is painted, in cells and parts of
+/// cells from its rect.
+struct ParagraphCluster
+{
+    size_t item;   /// the index of the span it is of (0 for a text node)
+    uint from, to; /// its bytes in that span's text
+    uint line;     /// its line, from 0
+    float x = 0, width = 0;    /// its left edge and advance
+    float top = 0, height = 0; /// its line's box
+    bool rtl;      /// whether it reads right to left
+}
+
 /**
 The paragraphs a host sets in its own faces. Answers are whole cells, rounded
 up, and functions of the paragraph and the width alone (`STX7`, `STX8`).
@@ -55,6 +67,16 @@ interface Paragraphs
     */
     void eachRun(ParagraphId id, int cells, int rows, Align align_,
         scope void delegate(size_t item, in GlyphLine run) @safe sink);
+    /**
+    The clusters those runs show, white space inside a line too, in the same
+    order: what a pointer, a caret and a selection are resolved against
+    (`STX26`). None for a paragraph no longer held.
+    */
+    void eachCluster(ParagraphId id, int cells, int rows, Align align_,
+        scope void delegate(in ParagraphCluster cluster) @safe sink);
+    /// Names a paragraph for this frame without preparing it: a frame laid out
+    /// earlier is shown again. False where it is gone, and must be laid out.
+    bool keep(ParagraphId id);
 }
 
 /// Whether a measurer of type `TM` may carry a $(LREF Paragraphs) (null: none).
