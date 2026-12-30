@@ -24,6 +24,9 @@ import sparkles.input : InputCapabilities, Key;
 import sparkles.ui.geometry : Size;
 import sparkles.ui.hit_ids : HitKey, HitRegistry;
 import sparkles.ui.lantern : LanternState;
+import sparkles.ui.components.editor : DragSelection;
+import sparkles.ui.editor.field : EditorFieldOf;
+import sparkles.ui.editor.prose : ProseContext;
 import sparkles.ui.components.scroll_view : ScrollbarAnim, ScrollView;
 import sparkles.ui.components.dock : DockContainer, PaneId;
 import sparkles.ui.components.tree_view : TreeViewState;
@@ -108,6 +111,14 @@ struct TextDemo
     int width = 34;         /// the wrap column
     TextWrap wrap = TextWrap.greedy; /// highlighted mode (all three are shown)
     int hangIndent = 2;     ///
+    /// The editable note, laid out as the target sets prose.
+    EditorFieldOf!ProseContext note;
+    /// It was given its text.
+    bool noteBegun;
+    /// Whether typed keys go to it.
+    bool editing;
+    /// A press selecting in it.
+    DragSelection drag;
 }
 
 /// The Tracks page's live knobs.
@@ -528,6 +539,8 @@ struct GalleryState
     int guiCellH;
     /// Current GUI pointer y in device pixels, or `int.min` on cell targets.
     int guiPointerY = int.min;
+    /// ditto
+    int guiPointerX = int.min;
     InputCapabilities caps;      ///
 
     /// The theme every slot on every page resolves against.

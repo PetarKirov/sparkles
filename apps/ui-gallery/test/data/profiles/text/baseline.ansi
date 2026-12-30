@@ -6,7 +6,7 @@
 [0m [0m> [0;1mText[0m             [0m [0m|[0m [0mcell hits and copy consume that same plan; source bytes stay available.[0m [0m#[0m
 [0m [0m  Themes[0m            [0m|[0m                                                                         [0m#[0m
 [0m [0m  Slots[0m             [0m|[0m [0mcolumn[0m [0m34 cells[0m [0mhang[0m [0m2[0m                                                  [0m#[0m
-[0m [0m  Decoration[0m        [0m|[0m                                                                         [0m#[0m
+[0m [0m  Decoration[0m        [0m|[0m                                                                         [0m|[0m
 [0m [0m  Effects[0m           [0m|[0m [0m+---------------------------------------------------------------------+[0m [0m|[0m
 [0m [0m  Grid[0m              [0m|[0m [0m|[0m [0;1mnone - one line, clipped by whatever contains it[0m                    [0m|[0m [0m|[0m
 [0m [0m  Components[0m        [0m|[0m [0m|[0m A widget names a semantic slot, n~                                  [0m|[0m [0m|[0m
@@ -29,4 +29,4 @@
 [0m                     [0m|[0m [0m+---------------------------------------------------------------------+[0m [0m|[0m
 [0m                     [0m|[0m                                                                         [0m|[0m
 [0m                     [0m|[0m                                                                          [0m
-[0m [0;1mpages[0m [0m+ wider[0m [0m- narrower[0m [0mh hang indent[0m                                         [0m? keys   q quit[0m [0m
+[0m [0;1mpages[0m [0m+ wider[0m [0m- narrower[0m [0mh hang indent[0m [0me edit the note[0m                         [0m? keys   q quit[0m [0m
