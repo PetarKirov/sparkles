@@ -115,6 +115,14 @@
             "hex": "#eb6f92"
           }
         }
+      },
+      "fg": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9216, 0.7373, 0.7294],
+          "hex": "#ebbcba"
+        }
       }
     },
     "keyword": {
@@ -219,6 +227,16 @@
       "$extensions": {
         "dev.petar-kirov.sparkles": {
           "attrs": ["italic"]
+        }
+      },
+      "builtin": {
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0.6118, 0.8118, 0.8471],
+            "hex": "#9ccfd8"
+          }
         }
       },
       "fg": {

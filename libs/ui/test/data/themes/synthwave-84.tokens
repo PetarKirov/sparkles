@@ -299,6 +299,16 @@
       }
     },
     "type": {
+      "builtin": {
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0.9961, 0.2667, 0.3137],
+            "hex": "#fe4450"
+          }
+        }
+      },
       "fg": {
         "$type": "color",
         "$value": {

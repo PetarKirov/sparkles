@@ -114,6 +114,26 @@
         }
       }
     },
+    "function": {
+      "builtin": {
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0, 0.3608, 0.7725],
+            "hex": "#005cc5"
+          }
+        }
+      },
+      "fg": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.4353, 0.2588, 0.7569],
+          "hex": "#6f42c1"
+        }
+      }
+    },
     "keyword": {
       "fg": {
         "$type": "color",
@@ -238,12 +258,42 @@
       }
     },
     "tag": {
+      "attribute": {
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0.4353, 0.2588, 0.7569],
+            "hex": "#6f42c1"
+          }
+        }
+      },
       "fg": {
         "$type": "color",
         "$value": {
           "colorSpace": "srgb",
           "components": [0.1333, 0.5255, 0.2275],
           "hex": "#22863a"
+        }
+      }
+    },
+    "type": {
+      "builtin": {
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0, 0.3608, 0.7725],
+            "hex": "#005cc5"
+          }
+        }
+      },
+      "fg": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.4353, 0.2588, 0.7569],
+          "hex": "#6f42c1"
         }
       }
     },
