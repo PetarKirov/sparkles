@@ -53,7 +53,7 @@ enum TermCommand : ubyte
     showCredits,     /// the credits page, in the document viewer (`TPG15`)
 
     // Tabs and splits (`TSS8`).
-    tabTree,         /// the tree of tabs and panes, with search (`TSS12`)
+    tabTree,         /// the global tree of tabs, panes and Rex hosts (`TSS12`, `TRX12`)
     sessions,        /// the Rex session switcher (`TRX8`)
     newTab,
     closeTab,

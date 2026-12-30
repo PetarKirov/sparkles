@@ -8,6 +8,7 @@ module rex_setup;
 import settings : TerminalConfig, RexHostConfig;
 import sparkles.rex.endpoint : RexEndpoint, RexScheme;
 import rex_host : RexController;
+import rex_catalog : RexCatalogSpec;
 
 /// The selected Rex host and the warnings its configuration produced.
 struct RexLaunch
@@ -76,6 +77,59 @@ RexLaunch resolveRexLaunch(const ref TerminalConfig cfg, string cliEndpoint,
     if (l.hostId.length == 0)
         l.hostId = l.endpointText;
     return l;
+}
+
+/// Builds the read-only catalog spec for every valid saved host.
+RexCatalogSpec[] rexCatalogSpecs(const ref TerminalConfig cfg, string versionText) @system
+{
+    RexCatalogSpec[] specs;
+    foreach (host; cfg.rex.hosts)
+    {
+        if (host.endpoint.length == 0)
+            continue;
+        auto ep = RexEndpoint.parse(host.endpoint);
+        if (ep.hasError)
+            continue;
+        RexCatalogSpec spec;
+        spec.endpoint = ep.value;
+        spec.id = host.id.length ? host.id : ep.value.toString;
+        spec.label = host.label.length ? host.label : spec.id;
+        spec.versionText = versionText.length ? versionText : "dev";
+        spec.timeoutMs = host.connectTimeoutMs > 0
+            ? host.connectTimeoutMs : cfg.rex.connection.connectTimeoutMs;
+        spec.requestTimeoutMs = cfg.rex.connection.requestTimeoutMs;
+        spec.reconnect = cfg.rex.connection.reconnect;
+        spec.retryDelayMs = cfg.rex.connection.retryDelayMs;
+        spec.takeControl = host.takeControl;
+        specs ~= spec;
+    }
+    return specs;
+}
+
+/// Builds catalog specs for saved hosts plus the resolved active host when it is
+/// not already one of them (a command-line or `REX_SERVER` endpoint).
+RexCatalogSpec[] rexCatalogSpecs(const ref TerminalConfig cfg, string versionText,
+    const ref RexLaunch active) @system
+{
+    auto specs = rexCatalogSpecs(cfg, versionText);
+    if (!active.enabled)
+        return specs;
+    const id = active.hostId.length ? active.hostId : active.endpointText;
+    foreach (ref spec; specs)
+        if (spec.id == id)
+            return specs;
+    RexCatalogSpec spec;
+    spec.endpoint = active.endpoint;
+    spec.id = id;
+    spec.label = active.label.length ? active.label : id;
+    spec.versionText = versionText.length ? versionText : "dev";
+    spec.timeoutMs = active.timeoutMs > 0 ? active.timeoutMs : cfg.rex.connection.connectTimeoutMs;
+    spec.requestTimeoutMs = cfg.rex.connection.requestTimeoutMs;
+    spec.reconnect = cfg.rex.connection.reconnect;
+    spec.retryDelayMs = cfg.rex.connection.retryDelayMs;
+    spec.takeControl = active.takeControl;
+    specs ~= spec;
+    return specs;
 }
 
 /// `TRX8`: prefers the saved session when it belongs to the resolved host.
@@ -178,4 +232,17 @@ string rexEnvironmentEndpoint() @system
     auto fresh = resolveRexLaunch(noRestore, null, null, null);
     applySavedRexSession(fresh, noRestore, "host-1", "session-1");
     assert(fresh.preferredSession.length == 0);
+    auto specs = rexCatalogSpecs(savedCfg, "v");
+    assert(specs.length == 1 && specs[0].id == "host-1" && specs[0].label == "Desk");
+    assert(specs[0].endpoint.host == "example.com" && specs[0].timeoutMs == 2500);
+    assert(specs[0].versionText == "v" && !specs[0].takeControl);
+    auto emptyCfg = TerminalConfig.init;
+    auto activeSpecs = rexCatalogSpecs(savedCfg, "v", saved);
+    assert(activeSpecs.length == 1, "a saved host is already catalogued");
+    auto cliSpecs = rexCatalogSpecs(savedCfg, "v", cli);
+    assert(cliSpecs.length == 2 && cliSpecs[1].id == "wss://other.example");
+    assert(cliSpecs[1].label == "wss://other.example");
+    auto envSpecs = rexCatalogSpecs(savedCfg, "v", env);
+    assert(envSpecs.length == 2 && envSpecs[1].id == "tcp://127.0.0.1:9000");
+    assert(rexCatalogSpecs(emptyCfg, "v").length == 0);
 }
