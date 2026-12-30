@@ -83,8 +83,8 @@ Sizes every bubble of `bubbles` both ways into `widths` and returns the
 pixels CSS wastes: the area between each CSS bubble and its shrinkwrapped
 width (pretext `bubbles.model.ts:89-112`, `computeBubbleRender`).
 */
-double computeBubbleRender(const(Prepared)[] bubbles, double bubbleMaxWidth, BubbleWidths[] widths)
-    @safe pure nothrow @nogc
+double computeBubbleRender(P)(const(P)[] bubbles, double bubbleMaxWidth, BubbleWidths[] widths)
+if (is(P : const Prepared))
 in (widths.length >= bubbles.length)
 {
     const contentMaxWidth = bubbleMaxWidth - bubblePadX * 2;
@@ -183,9 +183,9 @@ private enum
 /// Bubbles: CSS's width rule against a shrinkwrap, on the same chat.
 final class Bubbles : Page
 {
-    private Prepared[messages.length] bubbles_;
+    private Paragraph[messages.length] bubbles_;
     private BubbleWidths[messages.length] widths_;
-    private Prepared intro_, cssBlurb_, shrinkBlurb_, why_;
+    private Paragraph intro_, cssBlurb_, shrinkBlurb_, why_;
     private bool ready_;
     private int requested_ = 340;
     private Slider slider_ = Slider("", 340, 220, 500);
@@ -200,7 +200,7 @@ final class Bubbles : Page
     private static Style mono() => Style(Family.mono, 12);
 
     // Prepares `src` with `code` spans in mono 12 and **strong** spans bold.
-    private static void prepareRich(Kit kit, ref Prepared p, string src)
+    private static void prepareRich(Kit kit, ref Paragraph p, string src)
     {
         InlineItem[] items;
         bool code, strong;
@@ -365,7 +365,7 @@ final class Bubbles : Page
     }
 
     private void drawPanel(Kit kit, in Geometry g, double x, double y, double h, string title,
-        ref const Prepared blurb, double blurbH, string waste, bool css)
+        ref const Paragraph blurb, double blurbH, string waste, bool css)
     {
         card(kit, x, y, g.columnWidth, h, 20);
         const ix = x + panelPadX;

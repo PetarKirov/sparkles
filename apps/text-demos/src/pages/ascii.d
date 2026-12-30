@@ -59,7 +59,7 @@ final class Ascii : Page
     private bool ready_;
     private ubyte[] rgba_;
     private ImageHandle image_;
-    private Prepared subtitle_;
+    private Paragraph subtitle_;
     private double scroll_ = 0;
     private PropGlyph[cols][rows] glyphs_;
     private size_t[rows] counts_;

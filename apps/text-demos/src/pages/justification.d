@@ -71,8 +71,8 @@ private struct Check
 
 final class Justification : Page
 {
-    private Prepared[paragraphs.length] plain_, hyphenated_;
-    private Prepared title_, subtitle_;
+    private Paragraph[paragraphs.length] plain_, hyphenated_;
+    private Paragraph title_, subtitle_;
     // One breaker a paragraph: each keeps its paragraph lowered across widths.
     private OptimalBreaker[paragraphs.length] breakers_;
     private bool ready_;
@@ -242,7 +242,7 @@ final class Justification : Page
             kit.text(headers[c].toUpper, head, cx, kit.baselineIn(cy, 11, head), accent);
             cy += 11 + 4;
             const desc = Style(Family.sans, 11);
-            Prepared d;
+            Paragraph d;
             kit.prepare(d, descs[c], desc);
             cy += kit.paragraph(d, cx, cy, colWidth, 14.3, desc, rgb(0xa09888)) + 12;
 
@@ -279,7 +279,7 @@ final class Justification : Page
 
     // `p` wrapped at `width` from `top`, each line centred on the column
     // `x` .. `x + width`; returns the height drawn.
-    private double centred(Kit kit, ref const Prepared p, in Style s, double x, double top, double width,
+    private double centred(Kit kit, ref const Paragraph p, in Style s, double x, double top, double width,
         double lineHeight, vec4 colour)
     {
         double y = top;
@@ -294,7 +294,7 @@ final class Justification : Page
     }
 
     // One line, spaced as its column displays it, its rivers marked.
-    private void paintLine(Kit kit, ref const Prepared p, in ModelLine l, double x, double top, bool css, vec4 ink)
+    private void paintLine(Kit kit, ref const Paragraph p, in ModelLine l, double x, double top, bool css, vec4 ink)
     {
         PaintOptions o;
         o.keepSpaces = true;

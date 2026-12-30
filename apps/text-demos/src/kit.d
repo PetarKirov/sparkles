@@ -15,6 +15,7 @@ import std.file : exists, read;
 import std.math : cos, PI, pow, round;
 import std.path : buildPath;
 
+import sparkles.base.buffer : UniqueBuffer;
 import sparkles.font.cluster_shaping : ClusterDirection;
 import sparkles.font.errors : Tag;
 import sparkles.font.instance : UserCoordinate;
@@ -24,7 +25,7 @@ import sparkles.text_layout;
 import sparkles.ui.geometry : Size;
 import sparkles.ui.image : ImageData, ImageHandle, ImageRegistry;
 import sparkles.ui_app.native_loop : NativeCanvas;
-import sparkles.ui_vulkan.painter : rotationMap;
+import sparkles.ui_vulkan.painter : FlowGlyph, rotationMap;
 
 /// A type family.
 enum Family : ubyte { sans, serif, mono }
@@ -134,7 +135,8 @@ final class Kit
     private FaceId[string] faces_;
     private CanvasFaces!(TextEngine.maxFaces) canvasFaces_;
     private Font[string] fonts_;
-    private Prepared scratch_;
+    private Paragraph scratch_;
+    private UniqueBuffer!FlowGlyph run_; // the run being drawn
     /// Images pages draw: RGBA the page owns, registered here (the shell binds it each frame).
     ImageRegistry images;
 
@@ -251,6 +253,20 @@ final class Kit
         assert(r.hasValue, "preparing demo items failed");
     }
 
+    /// ditto, keeping the glyphs it measures with, which `drawLine` draws.
+    void prepare(ref Paragraph p, const(char)[] text, in Style s, in PrepareOptions o = PrepareOptions.init)
+    {
+        const r = p.glyphs.prepare(*engine, p.prepared, text, font(s), o);
+        assert(r.hasValue, "preparing demo text failed");
+    }
+
+    /// ditto
+    void prepareInline(ref Paragraph p, const(InlineItem)[] items, in PrepareOptions o = PrepareOptions.init)
+    {
+        const r = p.glyphs.prepareInline(*engine, p.prepared, items, o);
+        assert(r.hasValue, "preparing demo items failed");
+    }
+
     /// `text`'s advance in `s`, fallback included.
     float width(const(char)[] text, in Style s) => engine.width(font(s), text);
 
@@ -282,9 +298,10 @@ final class Kit
     `baseline`. `colourOf(item)` colours each item (null: `colour`);
     `decorate(run, left)` runs before each run's glyphs, with the run's
     absolute left edge, for chips, underlines and boxes. Returns the
-    drawn width.
+    drawn width. A `Paragraph`'s glyphs are the ones it was measured with;
+    a bare `Prepared` kept none, and each run is shaped again.
     */
-    float drawLine(ref const Prepared p, in LineRange line, float x, float baseline, vec4 colour,
+    float drawLine(P)(ref const P p, in LineRange line, float x, float baseline, vec4 colour,
         in PaintOptions options = PaintOptions.init,
         scope vec4 delegate(size_t item) colourOf = null,
         scope void delegate(in LineRun run, float left) decorate = null)
@@ -301,11 +318,20 @@ final class Kit
             if (st < 0)
                 return;
             const c = colourOf is null ? colour : colourOf(r.item);
-            // Letter spacing as prepare measured it, after each grapheme in
-            // the run's direction, laid between the run's shaped glyphs.
-            canvas.flowTextAtBaselinePx(st, r.text, px(left * scale), px(baseline * scale), c,
-                r.rtl ? ClusterDirection.rtl : ClusterDirection.ltr, info.font.letterSpacing * scale);
-        })(p, line, options);
+            static if (is(P == Paragraph))
+            {
+                run_.clear(releaseStorage: false);
+                placedGlyphs!((PlacedGlyph g) {
+                    run_ ~= FlowGlyph(g.glyph, g.x * scale, g.y * scale);
+                })(p.glyphs, p.prepared, r);
+                canvas.flowGlyphsPx(st, run_[], x * scale, px(baseline * scale), c);
+            }
+            else
+                // Letter spacing as prepare measured it, after each grapheme in
+                // the run's direction, laid between the run's shaped glyphs.
+                canvas.flowTextAtBaselinePx(st, r.text, px(left * scale), px(baseline * scale), c,
+                    r.rtl ? ClusterDirection.rtl : ClusterDirection.ltr, info.font.letterSpacing * scale);
+        })(preparedOf(p), line, options);
     }
 
     /**
@@ -363,7 +389,7 @@ final class Kit
     `lineHeight`, right-aligned when the paragraph is right-to-left.
     Returns the height drawn. `s` places the baseline.
     */
-    double paragraph(ref const Prepared p, double x, double top, double width, double lineHeight, in Style s,
+    double paragraph(P)(ref const P p, double x, double top, double width, double lineHeight, in Style s,
         vec4 colour, in PaintOptions options = PaintOptions.init)
     {
         double y = top;
@@ -578,6 +604,18 @@ struct Frame
     /// Set by a page that drew its own credit; otherwise the shell draws it.
     bool creditDrawn;
 }
+
+/// A prepared paragraph and the glyphs it was measured with: what a page
+/// lays out and draws. Lays out as its `Prepared`.
+struct Paragraph
+{
+    Prepared prepared;      ///
+    ParagraphGlyphs glyphs; ///
+    alias prepared this;
+}
+
+private ref const(Prepared) preparedOf(return ref const Prepared p) => p;
+private ref const(Prepared) preparedOf(return ref const Paragraph p) => p.prepared;
 
 /// Pointer shapes a page can ask for.
 enum PointerKind : ubyte { arrow, hand, grab, grabbing }
