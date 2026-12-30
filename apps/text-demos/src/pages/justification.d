@@ -7,8 +7,9 @@ measured underneath.
 $(OL
     $(LI Greedy, as CSS `text-align: justify` sets it: `nextLine` line by
     line, every line but the last justified by `lineRuns`.)
-    $(LI Greedy with the demo's syllable hyphenation, displayed as pretext's
-    canvas column does (lines under 60 % of the width stay ragged).)
+    $(LI Greedy with words hyphenated by American English patterns
+    (`PrepareOptions.hyphenation`), displayed as pretext's canvas column
+    does (lines under 60 % of the width stay ragged).)
     $(LI Optimal: `sparkles:text-layout`'s Knuth–Plass breaker (TeX's
     demerits on base's exact solver), or, with "pretext's DP scoring"
     ticked, pretext's own dynamic programme and badness.)
@@ -103,7 +104,7 @@ final class Justification : Page
             foreach (i, text; paragraphs)
             {
                 kit.prepare(plain_[i], text, body);
-                kit.prepare(hyphenated_[i], hyphenateParagraph(text), body);
+                kit.prepare(hyphenated_[i], text, body, PrepareOptions(hyphenation: englishHyphenation(*kit.engine)));
             }
             kit.prepare(title_, "Justification Algorithms Compared", titleStyle);
             kit.prepare(subtitle_, "Visualizes typography rivers, spacing variance, and how hyphenation and global "
@@ -224,7 +225,7 @@ final class Justification : Page
             computeMetrics(optimal_[], normalSpace_)];
         static immutable string[3] headers = ["Greedy (CSS)", "Greedy + hyphenation", "Knuth–Plass"];
         const string[3] descs = ["Native-style justification: every line but the last stretched",
-            "Syllable-level hyphenation, in app code on text-layout's widths", optimalDesc];
+            "The same lines, with words hyphenated by American English patterns", optimalDesc];
         double bottom = y;
         HoverLine hover;
         foreach (c; 0 .. 3)

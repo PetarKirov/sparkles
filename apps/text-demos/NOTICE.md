@@ -24,10 +24,15 @@ others.
   paddings are pretext's (`pages/demos/rich-note.model.ts`); the custom emoji
   and the image are original drawings.
 - **Justification Comparison** (`src/pages/justification.d`,
-  `src/pages/justification_model.d`): the paragraphs, the hyphenator and its
-  exceptions, pretext's DP scoring, the metrics and the river colours are
-  pretext's (`pages/demos/justification-comparison.*.ts`); the original demo
-  is by Maxwell Ingham (@somnai_dreams).
+  `src/pages/justification_model.d`): the paragraphs, pretext's DP scoring,
+  the metrics and the river colours are pretext's
+  (`pages/demos/justification-comparison.*.ts`); the original demo is by
+  Maxwell Ingham (@somnai_dreams). Words are hyphenated by
+  `assets/hyph-en-us.tex`, the American English patterns of the
+  [hyph-utf8](http://www.hyphenation.org/tex) project, unchanged: Copyright
+  (C) 1990, 2004, 2005 Gerard D.C. Kuiken. "Copying and distribution of this
+  file, with or without modification, are permitted in any medium without
+  royalty provided the copyright notice and this notice are preserved."
 - **Ellipsis** (`src/pages/ellipsis.d`): the texts and the clamp, middle and
   "more" algorithms are pretext's (`pages/demos/ellipsis.model.ts`).
 - **Bubbles** (`src/pages/bubbles.d`) and **Masonry** (`src/pages/masonry.d`):
