@@ -61,6 +61,7 @@ configuration "gui" {
 configuration "gui-vulkan" {
     targetType "sourceLibrary"
     dependency "sparkles:ui-vulkan" path="../.."
+    dependency "sparkles:text-layout" path="../.."
     dependency "sparkles:vulkan-wsi" path="../.."
     dependency "sparkles:wsi" path="../.."
     dependency "sparkles:raylib-text" path="../.."
@@ -82,6 +83,7 @@ configuration "full-vulkan" {
     targetType "sourceLibrary"
     dependency "sparkles:ui-tui" path="../.."
     dependency "sparkles:ui-vulkan" path="../.."
+    dependency "sparkles:text-layout" path="../.."
     dependency "sparkles:vulkan-wsi" path="../.."
     dependency "sparkles:wsi" path="../.."
     dependency "sparkles:font" path="../.."
@@ -102,6 +104,7 @@ configuration "unittest" {
     subConfiguration "sparkles:ui" "gpu-effects"
     versions "UiAppTui" "UiAppGui" "UiAppGuiVulkan"
     dependency "sparkles:ui-vulkan" path="../.."
+    dependency "sparkles:text-layout" path="../.."
     dependency "sparkles:vulkan-wsi" path="../.."
     dependency "sparkles:wsi" path="../.."
     dependency "sparkles:font" path="../.."

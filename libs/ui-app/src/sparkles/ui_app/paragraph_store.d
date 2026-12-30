@@ -1,0 +1,478 @@
+/**
+The host's paragraph store (`STX1`–`STX12`, `STX29`,
+`docs/specs/ui/shaped-text.md`): prose set in proportional faces by
+`sparkles:text-layout`, kept across frames.
+
+Widgets are built again every frame and own nothing that outlives one, so the
+prepared paragraphs live here, found by what they hold: the same text in the
+same fonts is shaped once, whichever node names it and however wide. A frame
+names a paragraph by $(REF ParagraphId, sparkles,ui,paragraph), which goes
+stale when its slot is given to another.
+*/
+module sparkles.ui_app.paragraph_store;
+
+version (UiAppGuiVulkan):
+
+import std.typecons : Nullable;
+
+import sparkles.base.buffer : HeapBuffer;
+import sparkles.base.text.wrap : WhitespaceMode;
+import sparkles.text_layout;
+import sparkles.ui.paragraph : ParagraphId, Paragraphs;
+import sparkles.ui.style : FontRole, TextStyle;
+import sparkles.ui.widget : Widget, WidgetKind, WidgetTree;
+import sparkles.ui.wrap : TextSpan, TextWrap;
+
+/// What a role sets text in.
+struct RoleFont
+{
+    Font font;            /// the face stack at its size, in pixels
+    float lineHeight = 0; /// from one baseline to the next, in pixels
+}
+
+/**
+One host's paragraphs. Not shared between threads: the engine it shapes with
+is this thread's.
+
+The host sets `fontOf` and `cell`, and calls $(LREF frameEnded) once a frame
+has been recorded by its canvas. Between two of those calls no paragraph is
+freed or replaced (`STX5`).
+*/
+final class ParagraphStore : Paragraphs
+{
+    /// The bytes it keeps for paragraphs no current frame names: twice hue's
+    /// popup corpus and a 100 KiB document together (`STX29`, §8).
+    enum size_t defaultBudget = 8 * 1024 * 1024;
+
+    TextEngine engine;             /// the faces, opened by the host
+    size_t budget = defaultBudget; /// ditto, as this application sets it
+
+    private
+    {
+        Nullable!RoleFont delegate(in TextStyle) @safe fontOf_;
+        int cellW_ = 1, cellH_ = 1;
+        Entry*[] slots_;
+        uint[] free_;
+        // Keyed by the whole key, so equal hashes are told apart by their bytes.
+        uint[immutable(ubyte)[]] byKey_;
+        HeapBuffer!ubyte key_; // the key being looked up
+        InlineItem[] items_;
+        ParagraphId[] ids_;
+        ulong frame_ = 1;
+        size_t bytes_;
+        size_t prepared_;
+        uint generation_;
+    }
+
+    // A paragraph broken at one width.
+    private static struct Broken
+    {
+        int cells;
+        ulong asked; // the frame that last asked for it
+        HeapBuffer!LineRange lines;
+    }
+
+    private static struct Entry
+    {
+        immutable(ubyte)[] key;
+        uint generation;
+        ulong named; // the frame that last named it
+        size_t bytes;
+        Prepared prepared;
+        ParagraphGlyphs glyphs;
+        float lineHeight = 0;
+        int hangIndent; // cells every line but the first starts in by
+        Broken[2] broken;
+    }
+
+@safe:
+
+    /**
+    `fontOf` gives the font a style's prose is set in, or null for a style
+    this host leaves to the cells. A change of what it answers is told by
+    $(LREF reset).
+    */
+    this(Nullable!RoleFont delegate(in TextStyle) @safe fontOf) { fontOf_ = fontOf; }
+
+    /// The size of a cell, in the fonts' pixels.
+    void cell(int width, int height) pure nothrow
+    in (width > 0 && height > 0)
+    {
+        if (width == cellW_ && height == cellH_)
+            return;
+        cellW_ = width;
+        cellH_ = height;
+        // Widths are kept in cells: broken again at the new ones.
+        foreach (e; slots_)
+            if (e !is null)
+                foreach (ref b; e.broken)
+                    b.asked = 0;
+    }
+
+    /// Forgets every paragraph: the fonts changed. Ids handed out are stale.
+    void reset()
+    {
+        foreach (i, e; slots_)
+            if (e !is null)
+                release(cast(uint) i);
+    }
+
+    /**
+    The frame's paint has been recorded: paragraphs it did not name go, least
+    recently named first, until the rest fit the budget.
+    */
+    void frameEnded()
+    {
+        import std.algorithm : sort;
+
+        if (bytes_ > budget)
+        {
+            uint[] dropped;
+            foreach (i, e; slots_)
+                if (e !is null && e.named != frame_)
+                    dropped ~= cast(uint) i;
+            dropped.sort!((a, b) => slots_[a].named < slots_[b].named);
+            foreach (i; dropped)
+            {
+                if (bytes_ <= budget)
+                    break;
+                release(i);
+            }
+        }
+        ++frame_;
+    }
+
+    /// Paragraphs prepared since the store was made.
+    size_t preparations() const pure nothrow @nogc => prepared_;
+    /// Bytes its paragraphs hold, lines and glyphs included.
+    size_t bytes() const pure nothrow @nogc => bytes_;
+    /// Paragraphs it holds.
+    size_t length() const pure nothrow @nogc => slots_.length - free_.length;
+
+    /// Whether `id` still names a paragraph here.
+    bool holds(ParagraphId id) const pure nothrow @nogc
+        => id && id.slot < slots_.length && slots_[id.slot] !is null
+            && slots_[id.slot].generation == id.generation;
+
+    // ── Paragraphs ──────────────────────────────────────────────────────
+
+    const(ParagraphId)[] prepare(in WidgetTree tree)
+    {
+        ids_.length = tree.nodes.length;
+        foreach (i, ref n; tree.nodes)
+            ids_[i] = prepareNode(n);
+        return ids_;
+    }
+
+    int naturalCells(ParagraphId id)
+    {
+        auto e = entry(id);
+        const hang = countLines(e.prepared, float.infinity) > 1 ? e.hangIndent : 0;
+        return cellsUp(naturalWidth(e.prepared), cellW_) + hang;
+    }
+
+    /// The narrowest width no word overflows.
+    int minCells(ParagraphId id)
+    {
+        auto e = entry(id);
+        return cellsUp(e.prepared.minContent, cellW_) + e.hangIndent;
+    }
+
+    int rows(ParagraphId id, int cells)
+        => cellsUp(lines(id, cells).length * entry(id).lineHeight, cellH_);
+
+    /// The paragraph's lines at `cells`, the ones both its height and its
+    /// paint are taken from (`STX6`, `STX9`). Valid until the frame ends.
+    const(LineRange)[] lines(ParagraphId id, int cells)
+    {
+        auto e = entry(id);
+        Broken* at = &e.broken[0];
+        foreach (ref b; e.broken)
+        {
+            if (b.asked && b.cells == cells)
+            {
+                b.asked = frame_;
+                return b.lines[];
+            }
+            if (b.asked < at.asked)
+                at = &b;
+        }
+        // Two widths a frame are kept: a scratch layout's and the one shown.
+        const before = at.lines.capacity * LineRange.sizeof;
+        at.cells = cells;
+        at.asked = frame_;
+        at.lines.clear(releaseStorage: false);
+        LineRange line;
+        for (Cursor from; nextLine(e.prepared, room(cells, from == Cursor.init ? 0 : e.hangIndent), from, line);
+            from = line.end)
+            at.lines ~= line;
+        const grown = at.lines.capacity * LineRange.sizeof - before;
+        e.bytes += grown;
+        bytes_ += grown;
+        return at.lines[];
+    }
+
+    /// What the paragraph was prepared into, for a painter. Stale ids fail.
+    ref const(Prepared) prepared(ParagraphId id) => entry(id).prepared;
+    /// ditto
+    ref const(ParagraphGlyphs) glyphs(ParagraphId id) => entry(id).glyphs;
+    /// From one of its baselines to the next, in pixels.
+    float lineHeight(ParagraphId id) => entry(id).lineHeight;
+    /// The cells its lines after the first start in by.
+    int hangIndent(ParagraphId id) => entry(id).hangIndent;
+
+    // ── the store ───────────────────────────────────────────────────────
+
+    private float room(int cells, int hang) const pure nothrow @nogc
+        => (cells > hang ? cells - hang : 0) * float(cellW_);
+
+    private Entry* entry(ParagraphId id)
+    {
+        assert(holds(id), "a stale paragraph id");
+        return slots_[id.slot];
+    }
+
+    // The node's paragraph, prepared unless it is held; `init` for a node
+    // laid out in cells.
+    private ParagraphId prepareNode(in Widget n)
+    {
+        if (n.wrap == TextWrap.none || (n.kind != WidgetKind.text && n.kind != WidgetKind.rich))
+            return ParagraphId.init;
+        items_.length = 0;
+        () @trusted { items_.assumeSafeAppend(); }();
+        key_.clear(releaseStorage: false);
+        float lineHeight = 0;
+        bool prose;
+        bool add(const(char)[] text, in TextStyle style, bool atomic)
+        {
+            const f = fontOf_(style);
+            if (f.isNull)
+                return false;
+            const r = f.get;
+            prose = prose || style.fontRole == FontRole.docs;
+            lineHeight = r.lineHeight > lineHeight ? r.lineHeight : lineHeight;
+            // Read while this call lasts: the engine keeps none of it.
+            items_ ~= InlineItem.of(() @trusted { return cast(const(char)[]) text; }(), r.font, atomic);
+            put(r.font.stack.length);
+            foreach (face; r.font.stack.faces)
+                put(face.value);
+            put(cast(uint)(r.font.size * 64 + 0.5f));
+            put(r.font.letterSpacing);
+            put(atomic);
+            put(text.length);
+            key_ ~= cast(const(ubyte)[]) text;
+            return true;
+        }
+        if (n.kind == WidgetKind.text)
+        {
+            if (!add(n.text, n.textStyle, false))
+                return ParagraphId.init;
+        }
+        else
+            foreach (ref const s; n.spans)
+            {
+                import sparkles.ui.layout : spanStyle;
+
+                // Already broken by its author: a table's or a source row's.
+                if (s.wrapPlan !is null || !add(s.text, spanStyle(s, n.textStyle), s.noBreak))
+                    return ParagraphId.init;
+            }
+        if (!prose)
+            return ParagraphId.init;
+        const options = PrepareOptions(whiteSpace: n.kind == WidgetKind.rich
+            && n.whitespace == WhitespaceMode.collapse ? WhiteSpace.normal : WhiteSpace.preWrap);
+        const hang = n.kind == WidgetKind.rich && n.hangIndent > 0 ? n.hangIndent : 0;
+        put(options.whiteSpace);
+        put(hang);
+        put(lineHeight);
+
+        if (auto held = () @trusted { return cast(immutable(ubyte)[]) key_[]; }() in byKey_)
+        {
+            auto e = slots_[*held];
+            e.named = frame_;
+            return ParagraphId(*held, e.generation);
+        }
+        auto e = new Entry;
+        ++prepared_;
+        if (e.glyphs.prepareInline(engine, e.prepared, items_, options).hasError)
+            return ParagraphId.init; // the cells show what the engine refuses
+        () @trusted { e.prepared.compact(); }(); // nothing views it yet
+        e.key = key_[].idup;
+        e.generation = ++generation_;
+        e.named = frame_;
+        e.lineHeight = lineHeight;
+        e.hangIndent = hang;
+        e.bytes = Entry.sizeof + e.key.length + e.prepared.bytes + e.glyphs.bytes;
+        bytes_ += e.bytes;
+        uint slot;
+        if (free_.length)
+        {
+            slot = free_[$ - 1];
+            free_.length -= 1;
+            slots_[slot] = e;
+        }
+        else
+        {
+            slot = cast(uint) slots_.length;
+            slots_ ~= e;
+        }
+        byKey_[e.key] = slot;
+        return ParagraphId(slot, e.generation);
+    }
+
+    private void put(T)(T v)
+    if (__traits(isScalar, T))
+    {
+        key_ ~= () @trusted { return (cast(const(ubyte)*) &v)[0 .. T.sizeof]; }();
+    }
+
+    private void release(uint slot)
+    {
+        auto e = slots_[slot];
+        bytes_ -= e.bytes;
+        byKey_.remove(e.key);
+        slots_[slot] = null;
+        free_ ~= slot;
+        // Its blocks go now, not when the collector finds it.
+        () @trusted { destroy(*e); }();
+    }
+}
+
+/**
+The cells `px` takes, rounded up (`STX8`): to 1/64 px first, where a value
+within 1/4096 of a step is that step, so a width scaled from units does not
+spill into another cell for its last bit.
+*/
+int cellsUp(float px, int cell) @safe pure nothrow @nogc
+{
+    import std.math : ceil;
+
+    if (!(px > 0))
+        return 0;
+    const steps = cast(long) ceil(double(px) * 64 - 1.0 / 4096);
+    const per = long(cell) * 64;
+    return cast(int) ((steps + per - 1) / per);
+}
+
+///
+@("ui_app.paragraph_store.cellsUp")
+@safe pure nothrow @nogc unittest
+{
+    assert(cellsUp(0, 10) == 0 && cellsUp(30, 10) == 3 && cellsUp(30.1f, 10) == 4);
+    assert(cellsUp(30.000001f, 10) == 3, "float noise");
+}
+
+version (unittest)
+{
+    import sparkles.ui.geometry : Constraints, Rect;
+    import sparkles.ui.layout : DelegateMeasure, layout;
+    import sparkles.ui.widget : Builder;
+
+    // A store of one fixed-advance face: docs at 10 px, 5 px a letter, on
+    // lines 15 px apart, over cells of 8×16.
+    private ParagraphStore testStore() @safe
+    {
+        RoleFont docs;
+        auto s = new ParagraphStore((in TextStyle st) => st.fontRole == FontRole.docs
+            ? Nullable!RoleFont(docs) : Nullable!RoleFont.init);
+        docs = RoleFont(Font(FontStack(s.engine.fixedFace(500).value), 10), 15);
+        s.cell(8, 16);
+        return s;
+    }
+
+    private WidgetTree page(const(char)[][] texts...) @safe
+    {
+        auto b = Builder();
+        uint[] ids;
+        foreach (t; texts)
+            ids ~= b.add(Widget(kind: WidgetKind.text, text: t.idup, wrap: TextWrap.greedy,
+                textStyle: TextStyle(fontRole: FontRole.docs)));
+        return b.finish(b.container(WidgetKind.column, ids));
+    }
+}
+
+@("ui.paragraph.store.preparesOncePerKey")
+@safe unittest
+{
+    auto s = testStore();
+    DelegateMeasure m;
+    m.paragraphs = s;
+    foreach (cells; 4 .. 60)
+    {
+        cast(void) layout(page("one paragraph of some words", "and another", "and another"), Constraints(cells, 99), m);
+        s.frameEnded();
+    }
+    assert(s.preparations == 2 && s.length == 2, "each text once, at every width");
+}
+
+@("ui.paragraph.store.staleHandleReadsNothing")
+@safe unittest
+{
+    auto s = testStore();
+    const id = s.prepare(page("words"))[0];
+    assert(s.holds(id) && s.rows(id, 10) == 1);
+    s.reset();
+    assert(!s.holds(id) && s.length == 0 && s.bytes == 0);
+    const next = s.prepare(page("others"))[0];
+    assert(next.slot == id.slot && !s.holds(id) && s.holds(next), "its slot is another's");
+}
+
+@("ui.paragraph.store.evictsLeastRecentlyUsedPastBudget")
+@safe unittest
+{
+    auto s = testStore();
+    const a = s.prepare(page("first"))[0];
+    s.frameEnded();
+    const b = s.prepare(page("second"))[0];
+    s.frameEnded();
+    assert(s.holds(a) && s.holds(b), "within the budget nothing goes");
+    s.budget = s.bytes;
+    const c = s.prepare(page("third"))[0];
+    s.frameEnded();
+    assert(!s.holds(a) && s.holds(b) && s.holds(c), "the oldest, and no more than it takes");
+    s.budget = 0;
+    cast(void) s.prepare(page("third"));
+    s.frameEnded();
+    assert(s.holds(c) && s.length == 1, "never one the frame names");
+}
+
+@("ui.paragraph.measure.widthsAndRows")
+@safe unittest
+{
+    auto s = testStore();
+    // 27 letters at 5 px: 135 px on one line, 17 cells; the longest word 45.
+    const id = s.prepare(page("one paragraph of some words"))[0];
+    assert(s.naturalCells(id) == 17 && s.minCells(id) == 6);
+    assert(s.rows(id, 17) == 1 && s.rows(id, 16) == 2);
+    int before = int.max;
+    foreach (cells; 1 .. 40)
+    {
+        const rows = s.rows(id, cells);
+        assert(rows <= before, "never taller for being wider");
+        before = rows;
+    }
+    foreach_reverse (cells; 1 .. 40)
+        assert(s.rows(id, cells) >= before, "the same on the way back");
+}
+
+@("ui.paragraph.measure.spansHangAndRefuse")
+@safe unittest
+{
+    auto s = testStore();
+    Widget rich(TextSpan[] spans, int hang = 0)
+        => Widget(kind: WidgetKind.rich, spans: spans, wrap: TextWrap.greedy, hangIndent: hang,
+            textStyle: TextStyle(fontRole: FontRole.docs));
+    ParagraphId only(Widget w)
+    {
+        auto b = Builder();
+        return s.prepare(b.finish(b.add(w)))[0];
+    }
+    // Two spans, one paragraph: "aaa bbbccc" breaks once, at the space.
+    const joined = only(rich([TextSpan("aaa bbb"), TextSpan("ccc")]));
+    assert(s.naturalCells(joined) == 7 && s.lines(joined, 5).length == 2);
+    // Lines past the first have two cells less.
+    auto text = [TextSpan("aaaa bbbb cccc dddd")];
+    assert(s.lines(only(rich(text)), 6).length == 2 && s.lines(only(rich(text, 2)), 6).length == 3);
+    // A span in a style the host has no face for leaves the node to the cells.
+    assert(!only(rich([TextSpan("a"), TextSpan("b", textStyle: TextStyle(fontRole: FontRole.code))])));
+}
