@@ -1,0 +1,12 @@
+Reference host (32 cores, x86_64-linux), LDC 1.43 `checked`, 2026-12-30:
+budget.d -- apps/hue/src docs/specs/ui
+
+popups: 1245, 222136 bytes; opening the faces: 273 us
+  size           count   cold p50     p95     max (us)   warm p50     p95     max   relayout max
+        0-256       1011        103     187     244              30      71      84        0.1
+    256-1024       219        310     479    1156             125     243     303        0.3
+    1024-4096        15        828    1335    1344             436     706     781        0.8
+  held prepared: 13.6 bytes per source byte, 2951.6 KiB in all
+document: 102400 bytes, 169 paragraphs, 735 lines at 700 px, 58847 glyphs
+  prepared cold in 29.3 ms (287 ns per byte); every line counted at a new width in 41 us
+  held prepared: 801 KiB; its glyph records at 12 bytes: 690 KiB
