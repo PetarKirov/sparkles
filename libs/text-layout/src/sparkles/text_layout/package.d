@@ -25,6 +25,11 @@ $(OL
     cluster of a line is, for hit tests, carets and selections.)
 )
 
+Language data are the caller's: `TextEngine.openHyphenation` and
+`openWordList` open what `sparkles.text_layout.language_compiler` (imported on
+its own) compiles ahead of time, and `PrepareOptions` names it. Without any,
+lines break by the untailored UAX #14.
+
 Everything is `nothrow @nogc`; failures are `LayoutResult`s.
 Design: `docs/specs/text-layout/`.
 */
@@ -34,7 +39,10 @@ public import sparkles.text_layout.errors;
 public import sparkles.text_layout.font;
 public import sparkles.text_layout.glyphs;
 public import sparkles.text_layout.interaction;
+public import sparkles.text_layout.hyphenate;
 public import sparkles.text_layout.justify;
 public import sparkles.text_layout.layout;
 public import sparkles.text_layout.paint;
 public import sparkles.text_layout.prepare;
+public import sparkles.text_layout.tailoring;
+public import sparkles.text_layout.word_list;
