@@ -814,7 +814,8 @@ long sourceOffsetAt(in WidgetTree tree, in Frame[] frames, Point p,
                     found = cast(long) sourceEnd;
                 else
                     found = cast(long)(affinity == WrapAffinity.before ? sourceStart : sourceEnd);
-                stop = p.x < x + width || affinity == WrapAffinity.before;
+                // Past what stands for other text, what follows it says better.
+                stop = p.x < x + width || exact && affinity == WrapAffinity.before;
             }
             x += cast(int) width;
             return stop;
