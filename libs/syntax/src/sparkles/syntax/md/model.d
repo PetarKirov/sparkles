@@ -26,6 +26,8 @@ ANSI renderer for a ` ```ansi ` fence), and paints the result.
 */
 module sparkles.syntax.md.model;
 
+import sparkles.base.text.html : characterReference;
+import sparkles.base.text.utf : encodeScalar;
 import sparkles.syntax.ts.registry : GrammarRegistry, canonicalLanguage;
 import sparkles.tree_sitter.errors : TsError;
 import sparkles.tree_sitter.tree_sitter_c : TSNode;
@@ -105,11 +107,12 @@ enum MdInlineKind
     link,          /// `[text](dest)` — `children` are the label; `linkDest` the URL
     image,         /// `![alt](src)` — `children` are the alt text; `linkDest` the src
     lineBreak,     /// a hard line break
+    reference,     /// a character reference, `&nbsp;` — `text` is what it stands for
 }
 
 /// An inline (span-level) markdown construct. Nested styling (a bold link, a
 /// strong-inside-emphasis) recurses through `children`; a leaf `text`/`codeSpan`
-/// has none and is rendered from `span`.
+/// has none and is rendered from `span`, a `reference` from `text`.
 struct MdInline
 {
     MdInlineKind kind;
@@ -120,6 +123,8 @@ struct MdInline
     /// an inline `[a](url "t")` or the reference definition the label resolved
     /// against. Empty when there is none.
     const(char)[] linkTitle;
+    /// What a `reference` stands for, whose `span` is how it is written.
+    string text;
 }
 
 /// One link reference definition: `[label]: dest "title"`.
@@ -485,6 +490,54 @@ private const(char)[] trimLabel(return scope const(char)[] s)
     @safe pure nothrow @nogc
     => s.length >= 2 && s[0] == '[' && s[$ - 1] == ']' ? s[1 .. $ - 1] : s;
 
+// The character reference `s` starts with: its bytes, 0 for none, and what it
+// says. White space other than a no-break space is a space, and a control
+// character, which no text should hand a terminal, is U+FFFD.
+private struct Reference { size_t length; string text; }
+/// ditto
+private Reference referenceText(scope const(char)[] s) @safe pure nothrow
+{
+    const r = characterReference(s);
+    if (!r.length)
+        return Reference.init;
+    char[8] said;
+    size_t n;
+    foreach (dchar c; r.chars[0 .. r.count])
+        n += encodeScalar(c == '\t' || c == '\n' || c == '\r' ? ' ' : c < ' ' || c >= 0x7F && c < 0xA0 ? '\uFFFD' : c,
+            said[n .. $]).written;
+    return Reference(r.length, said[0 .. n].idup);
+}
+
+// `s` with its character references read: `s` itself when it has none.
+private const(char)[] unreferenced(return scope const(char)[] s) @safe pure nothrow
+{
+    char[] out_;
+    size_t from;
+    for (size_t i; i < s.length;)
+    {
+        const r = s[i] == '&' ? referenceText(s[i .. $]) : Reference.init;
+        if (!r.length)
+        {
+            ++i;
+            continue;
+        }
+        out_ ~= s[from .. i];
+        out_ ~= r.text;
+        from = i += r.length;
+    }
+    return from ? out_ ~ s[from .. $] : s;
+}
+
+@("md.model.unreferenced")
+@safe pure nothrow
+unittest
+{
+    static immutable plain = "a & b";
+    assert(unreferenced(plain) is plain);
+    assert(unreferenced("?a=1&amp;b=2&#38;c") == "?a=1&b=2&c");
+    assert(unreferenced("x&#27;[31m&#10;y&nbsp;z") == "x\uFFFD[31m y\u00A0z");
+}
+
 // `"title"` / `'title'` / `(title)` → `title`. The grammar keeps the quotes.
 private const(char)[] trimTitle(return scope const(char)[] s)
     @safe pure nothrow @nogc
@@ -627,11 +680,11 @@ private struct Extractor
             {
                 MdLinkDef d = {
                     label: trimLabel(textOf(label)),
-                    dest: textOf(dest),
+                    dest: unreferenced(textOf(dest)),
                 };
                 TSNode title;
                 if (firstChild(n, "link_title", title))
-                    d.title = trimTitle(textOf(title));
+                    d.title = unreferenced(trimTitle(textOf(title)));
                 linkDefs ~= d;
             }
             return; // nothing inside a definition is a definition
@@ -947,6 +1000,11 @@ private struct Extractor
                 cur = cs + 1;
                 gap(ce);
                 break;
+            case "entity_reference":
+            case "numeric_character_reference":
+                out_ ~= withReferences(Span(base + cs, base + ce));
+                cur = ce;
+                break;
             // html_tag, unknown → render their bytes literally.
             default:
                 gap(ce);
@@ -954,6 +1012,32 @@ private struct Extractor
             }
         }
         gap(chi);
+    }
+
+    // `span` as text and the character references in it.
+    MdInline[] withReferences(Span span) @safe nothrow
+    {
+        MdInline[] out_;
+        size_t from = span.start;
+        void upTo(size_t end)
+        {
+            if (from < end)
+                out_ ~= MdInline(kind: MdInlineKind.text, span: Span(from, end));
+        }
+        for (size_t i = span.start; i < span.end;)
+        {
+            const said = referenceText(source[i .. span.end]);
+            if (!said.length)
+            {
+                ++i;
+                continue;
+            }
+            upTo(i);
+            out_ ~= MdInline(kind: MdInlineKind.reference, span: Span(i, i + said.length), text: said.text);
+            from = i += said.length;
+        }
+        upTo(span.end);
+        return out_;
     }
 
     // A delimited container (emphasis/strong/strikethrough): the content lies
@@ -979,14 +1063,14 @@ private struct Extractor
                 base + nodeEndByte(n))};
         TSNode dest;
         if (firstChild(n, "link_destination", dest))
-            s.linkDest = source[base + nodeStartByte(dest) .. base + nodeEndByte(dest)];
+            s.linkDest = unreferenced(source[base + nodeStartByte(dest) .. base + nodeEndByte(dest)]);
         TSNode txt;
         if (firstChild(n, "link_text", txt))
             walkInline(txt, base, nodeStartByte(txt), nodeEndByte(txt), s.children);
         TSNode title;
         if (firstChild(n, "link_title", title))
-            s.linkTitle = trimTitle(source[base + nodeStartByte(title)
-                .. base + nodeEndByte(title)]);
+            s.linkTitle = unreferenced(trimTitle(source[base + nodeStartByte(title)
+                .. base + nodeEndByte(title)]));
         return s;
     }
 
@@ -1036,17 +1120,16 @@ private struct Extractor
         TSNode dest;
         if (firstChild(n, "link_destination", dest))
         {
-            s.linkDest = source[base + nodeStartByte(dest) .. base + nodeEndByte(dest)];
+            s.linkDest = unreferenced(source[base + nodeStartByte(dest) .. base + nodeEndByte(dest)]);
             TSNode title;
             if (firstChild(n, "link_title", title))
-                s.linkTitle = trimTitle(source[base + nodeStartByte(title)
-                    .. base + nodeEndByte(title)]);
+                s.linkTitle = unreferenced(trimTitle(source[base + nodeStartByte(title)
+                    .. base + nodeEndByte(title)]));
         }
         TSNode alt;
         const haveAlt = firstChild(n, "image_description", alt);
         if (haveAlt)
-            s.children ~= MdInline(kind: MdInlineKind.text,
-                span: Span(base + nodeStartByte(alt), base + nodeEndByte(alt)));
+            s.children ~= withReferences(Span(base + nodeStartByte(alt), base + nodeEndByte(alt)));
         // A REFERENCE image (`![alt][label]`, `![label][]`, `![label]`) has no
         // destination of its own — the grammar folds those forms into hidden
         // rules under this same `image` node, so they arrive here with a
@@ -1366,6 +1449,32 @@ unittest
     auto t = d.root.children[0];
     assert(t.kind == MdBlockKind.table);
     assert(t.aligns == [ColAlign.left, ColAlign.center, ColAlign.right, ColAlign.none]);
+}
+
+@("md.model.references")
+@system
+unittest
+{
+    enum source = "Last&nbsp;words, &nosuch; and `&amp;`, *a&lt;b*, [t](x?a&amp;b \"q&quot;\"), ![a&gt;b](i.png), \\&amp;\n";
+    auto d = extractForTest(source);
+    auto p = d.root.children[0].inlines;
+    assert(p[0].kind == MdInlineKind.text && d.source[p[0].span.start .. p[0].span.end] == "Last");
+    assert(p[1].kind == MdInlineKind.reference && p[1].text == "\u00A0");
+    assert(d.source[p[1].span.start .. p[1].span.end] == "&nbsp;");
+    size_t references;
+    void walk(in MdInline[] list)
+    {
+        foreach (ref const i; list)
+        {
+            references += i.kind == MdInlineKind.reference;
+            if (i.kind == MdInlineKind.link)
+                assert(i.linkDest == "x?a&b" && i.linkTitle == "q\"");
+            walk(i.children);
+        }
+    }
+    walk(p);
+    // Not the unknown one, the one in code, nor the escaped one.
+    assert(references == 3);
 }
 
 @("md.model.linkAndImage")

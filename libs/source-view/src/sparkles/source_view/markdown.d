@@ -2291,12 +2291,20 @@ void inlinesToSpans(in MdInline[] inls, const(char)[] src, TextStyle base,
     scope const(MdEmphasis)* em = null, scope MdLinkTable* links = null,
     scope const(MdViewGlyphs)* glyphs = null)
 {
+    import sparkles.base.text.wrap_plan : ProvenanceKind;
+
     foreach (ref const inl; inls)
         final switch (inl.kind) with (MdInlineKind)
         {
             case text:
                 pushProse(sliceOf(src, inl.span), base, slot, spans,
                     inl.span.start, em);
+                break;
+            case reference:
+                // One mark on the page however it is written, so a selection
+                // that reaches it copies all of it.
+                spans ~= TextSpan(inl.text, em !is null && covers(em.spans, inl.span.start) ? em.slot : slot, base,
+                    srcStart: inl.span.start, srcEnd: inl.span.end, sourceRelation: ProvenanceKind.replacement);
                 break;
             case strong:
             {
@@ -3299,6 +3307,20 @@ version (unittest)
     auto frames = layout(tree);
     assert(frames[tree.root].rect.height > 1); // wrapped into rows
     assert(frames[tree.root].rect.width <= 9);
+}
+
+// A character reference shows as what it stands for, and is one place in the
+// source: all of it, or none.
+@("md.render_widgets.references")
+@safe unittest
+{
+    const src = "a&nbsp;b";
+    TextSpan[] spans;
+    inlinesToSpans([MdInline(kind: MdInlineKind.text, span: Span(0, 1)),
+        MdInline(kind: MdInlineKind.reference, span: Span(1, 7), text: "\u00A0"),
+        MdInline(kind: MdInlineKind.text, span: Span(7, 8))], src, TextStyle.init, Slot.inherit, spans);
+    assert(spans.length == 3 && spans[1].text == "\u00A0");
+    assert(spans[1].srcStart == 1 && spans[1].srcEnd == 7);
 }
 
 @("md.render_widgets.reentrantEmbedding")

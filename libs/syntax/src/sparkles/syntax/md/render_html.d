@@ -365,6 +365,10 @@ private void writeInline(Writer)(ref Writer w, scope const(char)[] src, in MdInl
             writeHtmlEscaped(w, slice(src, inl.span));
             break;
 
+        case MdInlineKind.reference:
+            writeHtmlEscaped(w, inl.text);
+            break;
+
         case MdInlineKind.emphasis:
             put(w, "<em>");
             writeInlines(w, src, inl.children);
@@ -406,6 +410,8 @@ private void writeInline(Writer)(ref Writer w, scope const(char)[] src, in MdInl
             foreach (ref const c; inl.children) // alt = concatenated leaf text
                 if (c.kind == MdInlineKind.text)
                     writeHtmlEscaped(w, slice(src, c.span));
+                else if (c.kind == MdInlineKind.reference)
+                    writeHtmlEscaped(w, c.text);
             put(w, `"`);
             writeTitleAttr(w, inl.linkTitle);
             put(w, `>`);
