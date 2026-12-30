@@ -2944,6 +2944,9 @@ struct WorkspaceTui
                 target.measure.styledWidth = (scope const(char)[] s, in TextStyle st) @trusted
                     => tm.width(s, st);
                 target.measure.styledRows = (in TextStyle st) @trusted => tm.rows(st);
+                // Prose it sets itself: a popup's documentation (`GLY7`).
+                static if (__traits(hasMember, typeof(tm), "paragraphs"))
+                    target.measure.paragraphs = tm.paragraphs;
             }
             // `EFX21`: the CRT brackets the frame's root, every cell of
             // the window, the partial one at the edge included.
