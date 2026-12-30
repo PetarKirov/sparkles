@@ -373,6 +373,10 @@
         # sparkles:ui check skips when unset.
         export SPARKLES_NERD_FONT_GLYPHNAMES=${config.packages.nerd-font-glyphnames}
 
+        # Word lists and hyphenation patterns; sparkles:text-layout's tests
+        # over real language data skip when unset.
+        export SPARKLES_LANGUAGE_DATA=${config.packages.language-data}
+
         # JSONTestSuite conformance corpus for the wired native JSON
         # reader (dub test :wired skips those tests when unset).
         export JSON_TEST_SUITE=${config.packages.json-test-suite}
