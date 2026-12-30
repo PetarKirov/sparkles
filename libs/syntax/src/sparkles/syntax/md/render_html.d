@@ -230,31 +230,11 @@ private void writeBlock(Writer, Fence)(ref Writer w, scope const(char)[] src,
 private bool writeCalloutIfAny(Writer, Fence)(ref Writer w, scope const(char)[] src,
     in MdBlock b, in MarkdownHtmlOptions options, Fence fence)
 {
-    const(MdBlock)* p;
-    foreach (ref const c; b.children)
-        if (c.kind == MdBlockKind.paragraph)
-        {
-            p = &c;
-            break;
-        }
-    if (p is null)
-        return false;
-
-    const txt = slice(src, p.span);
-    size_t i;
-    while (i < txt.length && (txt[i] == ' ' || txt[i] == '\t'))
-        ++i;
-    if (i + 2 >= txt.length || txt[i] != '[' || txt[i + 1] != '!')
-        return false;
-    const s = i + 2;
-    size_t e = s;
-    while (e < txt.length && txt[e] != ']')
-        ++e;
     string typ, title;
-    if (e >= txt.length || !calloutType(txt[s .. e], typ, title))
+    const cutoff = calloutMarker(src, b, typ, title); // through the closing `]`
+    if (!cutoff)
         return false;
 
-    const cutoff = p.span.start + e + 1; // through the closing `]`
     put(w, `<div class="callout callout-`); put(w, typ); put(w, `">`);
     put(w, `<p class="callout-title">`); put(w, title); put(w, `</p>`);
     bool firstPara = true;
@@ -272,6 +252,39 @@ private bool writeCalloutIfAny(Writer, Fence)(ref Writer w, scope const(char)[] 
     }
     put(w, `</div>`);
     return true;
+}
+
+/**
+Where the text of a GitHub callout (`> [!NOTE]`) starts: the byte past the
+marker that opens quote `b`'s first paragraph, its `type` (`note`) and `title`
+(`Note`). 0 when `b` is a plain quote.
+*/
+size_t calloutMarker(scope const(char)[] src, in MdBlock b, out string type, out string title)
+    @safe pure nothrow @nogc
+{
+    const(MdBlock)* p;
+    foreach (ref const c; b.children)
+        if (c.kind == MdBlockKind.paragraph)
+        {
+            p = &c;
+            break;
+        }
+    if (p is null)
+        return 0;
+
+    const txt = slice(src, p.span);
+    size_t i;
+    while (i < txt.length && (txt[i] == ' ' || txt[i] == '\t'))
+        ++i;
+    if (i + 2 >= txt.length || txt[i] != '[' || txt[i + 1] != '!')
+        return 0;
+    const s = i + 2;
+    size_t e = s;
+    while (e < txt.length && txt[e] != ']')
+        ++e;
+    if (e >= txt.length || !calloutType(txt[s .. e], type, title))
+        return 0;
+    return p.span.start + e + 1;
 }
 
 // Renders `inlines` but drops everything before byte `cutoff` (the `[!TYPE]`
@@ -456,7 +469,7 @@ private bool eqIC(const(char)[] a, string b) @safe pure nothrow @nogc
     return true;
 }
 
-private bool calloutType(const(char)[] type, out string typ, out string title)
+private bool calloutType(scope const(char)[] type, out string typ, out string title)
     @safe pure nothrow @nogc
 {
     if (eqIC(type, "NOTE"))      { typ = "note";      title = "Note";      return true; }
