@@ -38,7 +38,7 @@ import sparkles.ui.overlay.arena : floats;
 import sparkles.ui.paragraph : hasParagraphs, ParagraphId, Paragraphs;
 import sparkles.base.geometry : Side;
 import sparkles.ui.overlay.place : PlaceRequest, PlaceVerdict, solvePlacement = place;
-import sparkles.ui.style : BorderStyle, TextStyle;
+import sparkles.ui.style : BorderStyle, FontRole, TextStyle, TypeStep, uiStepOf;
 import sparkles.ui.widget : Align, Visibility, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextSpan, TextWrap, wrapLines, wrapSpans, sharedWrapSpans, spanLineWidth,
     clipSpanLines, sameSpanBrush, spanPaintAdvance, resolvedSpanStyle, beginWrapPass, endWrapPass;
@@ -166,6 +166,12 @@ struct DelegateMeasure
         => styledWidth is null ? cast(int) visibleWidth(s) : styledWidth(s, style);
     /// The rows one line in `style` occupies.
     int rows(in TextStyle style) @safe => styledRows is null ? 1 : styledRows(style);
+    /// Whether a run in `style` is as wide as its cells: with no host, and in
+    /// the cell font of a host that sets prose. Its lines are then planned in
+    /// cells, without asking the host for every line they might be.
+    bool inCells(in TextStyle style) const @safe pure nothrow @nogc
+        => styledWidth is null || paragraphs !is null && (style.fontRole == FontRole.uiMono
+            || uiStepOf(style.fontRole, style.typeStep, style.fontScale) < 0);
 }
 
 @("ui.layout.DelegateMeasure.fallsBackToCells")
@@ -176,6 +182,30 @@ struct DelegateMeasure
     assert(m.width("abc", TextStyle.init) == 3 && m.rows(TextStyle.init) == 1);
     m.styledWidth = (scope const(char)[] s, in TextStyle) => 1;
     assert(m.width("abc", TextStyle.init) == 1, "a host measures");
+}
+
+// Whether `tm` promises that a run in `style` measures as its cells.
+private bool inCells(TM)(ref TM tm, in TextStyle style)
+{
+    static if (__traits(hasMember, TM, "inCells"))
+        return tm.inCells(style);
+    else
+        return false;
+}
+
+// ditto, for every span of a rich `node`: it is laid out as cells lay it out,
+// with the plans they share and without measuring a run cluster by cluster.
+private bool inCells(TM)(ref TM tm, in Widget node)
+{
+    static if (!isStyledTextMeasure!TM)
+        return true;
+    else
+    {
+        foreach (ref span; node.spans)
+            if (!inCells(tm, spanStyle(span, node.textStyle)))
+                return false;
+        return true;
+    }
 }
 
 /// A run's width through `tm`, in `style` where the measurer reads styles.
@@ -321,21 +351,21 @@ private int commitSpanMetrics(TM, Row)(ref TM tm, Row spans, in TextStyle nodeSt
 }
 
 private const(TextSpan[])[] fitSpanMetrics(TM)(ref TM tm, const(TextSpan[])[] lines,
-    size_t maximum, int hangIndent, in TextStyle nodeStyle, bool clip)
+    size_t maximum, int hangIndent, in TextStyle nodeStyle, bool clip, bool inGrid)
 {
     import sparkles.base.text.wrap_plan : ProvenanceKind;
     // Cells commit nothing, so an unclipped row paints as it was laid out.
-    static if (!isStyledTextMeasure!TM)
-        if (!clip)
-            return lines;
+    if (inGrid && !clip)
+        return lines;
     auto output = new TextSpan[][](lines.length);
     foreach (li, line; lines)
     {
         auto row = line.dup;
-        commitSpanMetrics(tm, row, nodeStyle);
+        if (!inGrid)
+            commitSpanMetrics(tm, row, nodeStyle);
         if (clip)
         {
-            static if (isStyledTextMeasure!TM)
+            if (!inGrid)
             {
                 const capacity = li ? (maximum > hangIndent ? maximum - hangIndent : 0) : maximum;
                 long target, cells;
@@ -645,8 +675,8 @@ if (isTextMeasure!TM)
                 // `naturalHeight`; on a cell measurer its natural width, when
                 // every span is printable ASCII, is its byte count, so the
                 // unbounded plan here would only be thrown away.
-                static if (!isStyledTextMeasure!TM)
-                    if (!retained && node.wrap != TextWrap.none)
+                const cells = inCells(tm, node);
+                if (cells && !retained && node.wrap != TextWrap.none)
                     {
                         // Unwrapped, a newline is a hard break: the width is
                         // the widest segment between them, spans joined,
@@ -682,27 +712,30 @@ if (isTextMeasure!TM)
                 // A styled measurer commits advances into its rows, so they
                 // are its own; cells only read them, so they may be the wrap
                 // cache's.
-                static if (isStyledTextMeasure!TM)
+                void widest(int li, int width)
+                {
+                    width += li ? node.hangIndent : 0;
+                    if (width > content)
+                        content = width;
+                }
+                if (cells)
+                {
+                    const(TextSpan[])[] lines;
+                    if (retained)
+                        lines = [node.spans.dup];
+                    else
+                        lines = sharedWrapSpans(node.spans, int.max, 0, TextWrap.none);
+                    frames[idx].spanLines = lines;
+                    foreach (li, line; lines)
+                        widest(cast(int) li, spanLineWidth(line));
+                }
+                else
                 {
                     auto committed = retained ? [node.spans.dup]
                         : wrapSpans(node.spans, int.max, 0, TextWrap.none);
                     frames[idx].spanLines = committed;
-                }
-                else
-                {
-                    const(TextSpan[])[] committed;
-                    if (retained)
-                        committed = [node.spans.dup];
-                    else
-                        committed = sharedWrapSpans(node.spans, int.max, 0, TextWrap.none);
-                    frames[idx].spanLines = committed;
-                }
-                foreach (li, line; committed)
-                {
-                    const width = commitSpanMetrics(tm, line, node.textStyle)
-                        + (li ? node.hangIndent : 0);
-                    if (width > content)
-                        content = width;
+                    foreach (li, line; committed)
+                        widest(cast(int) li, commitSpanMetrics(tm, line, node.textStyle));
                 }
                 break;
             case glyph:
@@ -832,7 +865,9 @@ if (isTextMeasure!TM)
                     auto avail = alloW[idx] - node.padding.horizontal;
                     if (avail < 0)
                         avail = 0;
-                    static if (isStyledTextMeasure!TM)
+                    if (inCells(tm, node.textStyle))
+                        frames[idx].lines = wrapLines(node.text, avail, node.wrap);
+                    else static if (isStyledTextMeasure!TM)
                         frames[idx].lines = wrapLines(node.text, avail, node.wrap, -1,
                             (scope const(char)[] s, in TextStyle st)
                                 => measureWidth(tm, s, node.textStyle), monotoneMeasurePrefixes!TM);
@@ -854,16 +889,14 @@ if (isTextMeasure!TM)
                         avail = 0;
                     if (node.wrap != TextWrap.none && !retainedSpanRow(node.spans))
                     {
-                        static if (isStyledTextMeasure!TM)
-                        {
+                        if (inCells(tm, node))
+                            frames[idx].spanLines = sharedWrapSpans(node.spans, avail,
+                                node.hangIndent, node.wrap, node.whitespace);
+                        else static if (isStyledTextMeasure!TM)
                             frames[idx].spanLines = wrapSpans(node.spans, avail,
                                 node.hangIndent, node.wrap, node.whitespace, false,
                                 (scope const(char)[] s, in TextStyle st)
                                     => measureWidth(tm, s, st), node.textStyle, monotoneMeasurePrefixes!TM);
-                        }
-                        else
-                            frames[idx].spanLines = sharedWrapSpans(node.spans, avail,
-                                node.hangIndent, node.wrap, node.whitespace);
                     }
                     content = cast(int) frames[idx].spanLines.length;
                     if (content < 1)
@@ -1120,7 +1153,7 @@ if (isTextMeasure!TM)
             const inner = frames[idx].rect.deflate(node.padding);
             frames[idx].paintSpanLines = fitSpanMetrics(tm, frames[idx].spanLines,
                 cast(size_t)(inner.width > 0 ? inner.width : 0), node.hangIndent,
-                node.textStyle, !(overflowX || node.scrollsX));
+                node.textStyle, !(overflowX || node.scrollsX), inCells(tm, node));
         }
         foreach (child; node.children)
             commitPaint(child, !floats(tree, child)
@@ -1356,7 +1389,6 @@ string dumpTree(in WidgetTree tree, in Frame[] frames)
 
 // In every build: `display_list`'s tests use it too, and a dependent's
 // `-unittest` compile must see what the library has (build-graph BGV4).
-import sparkles.ui.style : FontRole, TypeStep;
 
 // A measurer for a target with an interface face (design-system `GLY10`):
 // a `ui` run is twice as wide as the cell measure, and a title takes two
@@ -1398,6 +1430,49 @@ struct StyledMeasure
     // On a cell target the same tree keeps one row a line, one cell a letter.
     auto cells = layout(tree);
     assert(cells[title].rect == Rect(0, 0, 4, 1) && cells[title].lineRows == 1);
+}
+
+/// A run in the cell font of a host that sets prose is as wide as its cells:
+/// laying out a wide table's row asks the host nothing.
+@("ui.layout.DelegateMeasure.cellRunsAskTheHostNothing")
+@safe unittest
+{
+    import sparkles.ui.widget : Builder;
+
+    size_t asked;
+    DelegateMeasure m;
+    m.styledWidth = (scope const(char)[] s, in TextStyle) { ++asked; return cast(int) visibleWidth(s); };
+    m.paragraphs = new class Paragraphs
+    {
+        import sparkles.ui.canvas : GlyphLine;
+        import sparkles.ui.paragraph : ParagraphCluster;
+
+        const(ParagraphId)[] prepare(in WidgetTree tree) => new ParagraphId[tree.nodes.length];
+        int naturalCells(ParagraphId) => 0;
+        int rows(ParagraphId, int) => 0;
+        void eachRun(ParagraphId, int, int, Align, scope void delegate(size_t, in GlyphLine) @safe) {}
+        void eachMark(ParagraphId, int, int, Align, size_t, size_t, size_t, scope void delegate(in GlyphLine) @safe) {}
+        void eachCluster(ParagraphId, int, int, Align, scope void delegate(in ParagraphCluster) @safe) {}
+        bool keep(ParagraphId) => true;
+    };
+    foreach (wrap; [TextWrap.none, TextWrap.greedy])
+    {
+        auto b = Builder();
+        b.add(Widget(kind: WidgetKind.rich, wrap: wrap, spans: [TextSpan("│ naïve │ 日本語"),
+            TextSpan(" cell │", textStyle: TextStyle(bold: true))]));
+        auto tree = b.finish(0);
+        const shaped = layout(tree, Constraints(maxW: 12), m);
+        const cells = layout(tree, Constraints(maxW: 12));
+        assert(asked == 0);
+        assert(shaped[0].rect == cells[0].rect);
+        assert(shaped[0].paintSpanLines.length == cells[0].paintSpanLines.length);
+        foreach (li, line; cells[0].paintSpanLines)
+            foreach (i, ref span; line)
+            {
+                ref const other = shaped[0].paintSpanLines[li][i];
+                assert(other.text == span.text && spanPaintAdvance(other) == spanPaintAdvance(span));
+            }
+    }
 }
 
 @("ui.layout.styledMeasure.richLineIsItsTallestSpan")
@@ -2045,6 +2120,24 @@ struct StyledMeasure
     auto narrow = layout(tree, Constraints(5, 20), m);
     assert(narrow[prose].rect == Rect(0, 0, 5, 4) && narrow[label].rect.y == 4);
     assert(host.prepared == 2, "once a layout, before its passes");
+
+    // What the host's cell font draws wraps by its cells: it is asked for the
+    // whole run alone, not for each line it might be.
+    size_t[FontRole.max + 1] asked;
+    m.styledWidth = (scope const(char)[] s, in TextStyle st)
+    {
+        ++asked[st.fontRole];
+        return cast(int) s.length;
+    };
+    auto c = Builder();
+    foreach (role; [FontRole.code, FontRole.ui])
+        c.add(Widget(kind: WidgetKind.rich, wrap: TextWrap.greedy,
+            spans: [TextSpan("some words of code", textStyle: TextStyle(fontRole: role))]));
+    const code = c.finish(c.container(WidgetKind.column, [0, 1]));
+    const lines = layout(code, Constraints(10, 20), m);
+    assert(lines[0].spanLines.length == 2 && lines[1].spanLines.length == 2);
+    assert(asked[FontRole.ui] > asked[FontRole.code]);
+    m.styledWidth = null;
     m.paragraphs = null;
     assert(layout(tree, Constraints(40, 20), m)[prose].rect == Rect(0, 0, 20, 1), "no host: cells");
 }
