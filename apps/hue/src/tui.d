@@ -3949,9 +3949,15 @@ unittest
             text: "int twice(int x)", docs: "Doubles a number."),
     ]};
     static immutable(Theme)[1] themes = [builtinDark];
-    auto registry = GrammarRegistry.system;
-    auto cache = new TsConfigCache(&registry, new LabelSet(["keyword"]));
-    auto t = PreviewTui(themes[], ["d"], 0, ColorDepth.truecolor, cache);
+    static immutable string[1] names = ["dark"];
+    const labels = LabelSet.standard();
+    auto registry = GrammarRegistry.fromEnvironment();
+    auto cache = TsConfigCache.create(&registry, labels);
+    PreviewTui t;
+    t.labels = labels;
+    t.names = names[];
+    t.themes = themes[];
+    t.cache = &cache;
     t.resize(60, 14);
     t.setDocument("x.twoslash.json", code,
         [HighlightEvent.sourceSpan(0, code.length)], PreviewModel.init,
