@@ -175,9 +175,14 @@ delivers step 2's renderer half: the native canvas draws the captured glyphs.
 test run and a `@slow` deep tier (`text_layout.property.realFonts`). Step 2's
 library half is delivered: preparation hands a painter the glyphs it measured
 with (`TextEngine.glyphCapture`, `FlowFace.glyphs`), `ParagraphGlyphs` keeps them
-and `placedGlyphs` places a line's. Its renderer half has begun:
-`VulkanCanvas.flowGlyphsPx` draws glyphs by id, shaping nothing, and the demos draw
-through it, except the Markdown chat, whose workers do not keep glyphs yet.
+and `placedGlyphs` places a line's. So is its renderer half: `VulkanCanvas` draws
+glyphs by id, shaping nothing, for the demos (`flowGlyphsPx`) and for widgets
+(`glyphRun`). The Markdown chat still shapes as it draws: its workers do not keep
+glyphs yet.
+
+**State of step 3.** STX-M1 and STX-M2 are delivered: body-role text in a widget is
+a text-layout paragraph on the native window. hue's popups, doc-view's Markdown and
+the catalog (STX-M3 to STX-M5) follow.
 
 **Step 5.** SPEC §2 assigns hyphenation dictionaries to the document host, and
 base owns UAX #14 and its tailorings; the [browser comparison](../../research/text-layout/browser-oracle.md#what-would-match-the-vote)

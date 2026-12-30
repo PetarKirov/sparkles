@@ -308,10 +308,11 @@ The last glyph's end **must** equal the line's measured width to within the
 rounding of that conversion.
 
 **STX15: A self-contained display list.** The display list **must** carry the
-glyph records it paints, copied into the frame's own storage, and a face table
-naming each face by content hash, index, coordinates and size. A backend
-**must not** need text-layout, the store or the theme to draw a glyph run
-(`TGT2`).
+glyph records it paints, copied into the frame's own storage, each run with
+its face: the font file's bytes, the index, the coordinates and the size. The
+bytes are the one thing borrowed, from the host that keeps them loaded
+(`STX23`). A backend **must not** need text-layout, the store or the theme to
+draw a glyph run (`TGT2`).
 
 _Rationale:_ A recorded display list is a test's whole observation, and the
 TUI compositor and the HTML interpreter treat it as a value. Copying only the
@@ -355,7 +356,8 @@ and type step only. There **must** be one `FontRole` enum, in
 (`inherit`, `code`, `ui`, `uiMono`) and of the theme (`body`, `code`,
 `heading`) together, with a run's `docs` role being the theme's `body`. The
 theme's per-role tables cover every role but `inherit`, which a run resolves
-to its enclosing run's role (SD10). The host **must** resolve the role through the theme's
+to its enclosing run's role (SD10). Code inside prose **must** take the type step
+of the paragraph it is in. The host **must** resolve the role through the theme's
 font channel to a font request, a fallback chain and code-point routes
 (`GLY11`), open the faces into the store's engine, and hand text-layout a font
 stack and a size; the size **must** follow the type step, the display's
@@ -364,7 +366,11 @@ density and, where the host sets it, the cell font (`uiFollowsCellFont`).
 **STX21: Fallback inside the paragraph.** Within a paragraph a cluster's face
 **must** be chosen by text-layout's font stack, with the role's chain as the
 stack and its emoji face last. A run may therefore mix faces; each glyph run
-names one.
+names one. A host's chain can hold a face for every script it found, more than
+an engine has room for, so a paragraph's stack **must** open only those its own
+text needs: for each cluster the primary faces lack, the first in the chain
+that has it. A chain of any length **must not** make a paragraph fall back to
+cells.
 
 **STX22: Inline styles are items.** Emphasis, strong text, links and inline
 code inside a paragraph **must** be inline items of one prepared paragraph
@@ -417,8 +423,8 @@ work.
    with plain text only. Its first page is a ui-gallery page that shows one
    paragraph at every type step beside its cell rendering.
 2. **hue's doc popups.** `viewHoverPopup` sends a symbol's documentation
-   through `viewMarkdownInto` with a run's `FontRole.docs` (the body role
-   under `STX20`) as cell-wrapped rich spans. The popup needs max-content to shrink-wrap a short comment and
+   through `viewMarkdownInto` in the body role as cell-wrapped rich spans. The
+   popup needs max-content to shrink-wrap a short comment and
    min-content to bound its width (hue `SIG1`: the popup's width is the
    smaller of the theme metric and the cells available), height at that width,
    a line budget for its height cap with an ellipsis (`STX17`), and inline
@@ -483,10 +489,12 @@ the bytes the corpus and the document hold prepared. A feasibility check draws
 one captured glyph run through the native canvas by glyph id.
 _Excludes:_ any toolkit code.
 
-**STX-M1: The store and the measure seam.** `STX1`–`STX12` and `STX29` in
-`sparkles:ui`, on the cell engine of `LAY3` (SD15), the shaped measurer over
-text-layout and the cell measurer over base, a paragraph widget in plain
-text, recorded through the recording canvas. Gates:
+**STX-M1: The store and the measure seam.** `STX1`–`STX12` and `STX29` on
+the cell engine of `LAY3` (SD15). `sparkles:ui` holds the seam, an interface a
+measurer may carry (`sparkles.ui.paragraph`), and stays free of text-layout;
+the store over it is `sparkles:ui-app`'s, with the host that owns it. No new
+widget: a wrapping text or rich node in the body role is a paragraph where the
+host sets it. Gates:
 
 - `ui.paragraph.store.preparesOncePerKey`: a 1 px resize sweep and a steady
   run prepare nothing after the first frame (counter);
@@ -495,12 +503,15 @@ text, recorded through the recording canvas. Gates:
 - `ui.paragraph.store.evictsLeastRecentlyUsedPastBudget`: entries the frame
   dropped stay until the budget is passed, then leave oldest first, and none
   the frame names leaves;
-- `ui.paragraph.measure.maxContentHoldsOneLine` and
-  `ui.paragraph.measure.roundsUp`: over text-layout's generated paragraphs;
-- `ui.paragraph.measure.monotoneSweep`: every width of a 1 px sweep up and down
-  gives the same rows both ways, non-increasing in width;
-- the same queries' answers on the cell arm equal today's rich-span wrapping
-  for the same text.
+- `ui.paragraph.measure.widthsAndRows` and
+  `ui.paragraph.measure.spansHangAndRefuse`: the answers for known text, and
+  what stays in cells;
+- over generated paragraphs, in `ui.paragraph.property.measureEqualsPaint`: a
+  paragraph's max-content width breaks only where its text says to, its rows
+  round up, and every width of a sweep down and up gives the same rows both
+  ways, non-increasing in width;
+- a measurer that carries no paragraphs, as every cell target's, lays out by
+  the code it had (`ui.layout.paragraphs.areMeasuredByTheirHost`).
 
 _Excludes:_ painting glyph runs, fonts beyond one fixed stack, the theme's
 per-role typography (`STX12` reads one fixed line height until STX-M2),
@@ -512,23 +523,26 @@ native window; the one `FontRole` enum and the theme's per-role typography
 gallery page of §7.1. This slice delivers the renderer half of text-layout's
 [step 2](../text-layout/PLAN.md#delivery-order-after-the-slice). Gates:
 
-- `ui.paragraph.property.measureEqualsPaint`: text-layout's property
-  generator's paragraphs (quick tier in every run, deep tier `@slow`), laid
-  out through the widget at random widths; every painted line's glyph records
-  end at its measured width (`STX14`), and every glyph lies in the frame
-  (`STX17`);
+- `ui.paragraph.property.measureEqualsPaint`: generated paragraphs of mixed
+  spans, scripts, steps, hanging indents and alignments (quick tier in every
+  run, deep tier `@slow`), laid out through the widget at random widths; every
+  painted line lies within its measured width (`STX14`) and in the frame
+  (`STX17`). Text-layout's own generator covers shaping and breaking below it;
 - text-layout's own `text_layout.property.realFonts` and
   `text_layout.property.sharedGlyphRegressions` green on the same revision;
 - `ui_vulkan.canvas.glyphRunDrawsWithoutShaping`: the canvas's shaping counter
   stays at zero while it draws a frame of glyph runs, and the pixels match a
   reference drawn from the same glyph ids;
-- `ui.theme.fontRole.oneEnum`: a run's role and the theme's role are the
-  same type, and a theme's line height for the body role sets a paragraph's
+- `theme_file.typography.lineHeightsRoundTrip` and
+  `ui.paragraph.host.setsProseInItsFaces`: a run's role and the theme's are
+  one type, and a theme's line height for the body role sets a paragraph's
   line pitch;
 - the M9 screenshot A/B on the gallery page; and on every cell target the
   page's `baseline` fences unchanged.
 
-_Excludes:_ inline items, popups, documents.
+_Excludes:_ popups, documents, the ellipsis on a clamped line (STX-M3), and
+the theme choosing the face: the body role is the host's interface face until
+`GLY11`'s font requests are resolved through `sparkles:font`.
 
 **STX-M3: hue's doc popups.** `STX22`, the line budget with ellipsis, inline
 items in the Markdown view's prose, the popup sizing of §7.2. Gates: the
