@@ -45,7 +45,7 @@ import sparkles.ui.display_list : buildDisplayListInto;
 import sparkles.ui.geometry : Constraints, Rect;
 import sparkles.ui.layout : CellMeasure, Frame, layout;
 import sparkles.ui.style : Palette, Slot, Visual;
-import sparkles.ui.theme : Theme;
+import sparkles.ui.theme : LineHeights, Theme;
 import sparkles.ui.widget : WidgetTree;
 import sparkles.ui_app.backend : Backend, BackendPolicy;
 import sparkles.ui_app.gui_options : GuiOptions, resolveTheme;
@@ -103,6 +103,7 @@ struct AppTheme
     Palette palette; /// the slot channel every widget resolves against
     RgbColor pageFg; /// unlabeled-text foreground
     RgbColor pageBg; /// the page fill behind everything
+    LineHeights lineHeights; /// each font role's, where the theme sets one (`STX12`)
 }
 
 /**
@@ -153,6 +154,7 @@ AppTheme appThemeOf(O)(const O o)
         palette: t.effectivePalette,
         pageFg: toRgbOr(t.defaultFg, RgbColor(0xd0, 0xd0, 0xd0)),
         pageBg: toRgbOr(t.defaultBg, RgbColor(0, 0, 0)),
+        lineHeights: t.fonts.lineHeights,
     );
 }
 
@@ -207,6 +209,8 @@ void presentApp(A, Host)(ref A app, ref Host h, in AppTheme th, ref FrameSnapsho
     if (snap.tree.nodes.length == 0)
         return;
 
+    static if (__traits(hasMember, Host, "lineHeights"))
+        h.lineHeights(frame.lineHeights);
     // A host that draws faces of its own measures text in them (`GLY10`);
     // every other host lays out in its cells.
     static if (__traits(hasMember, Host, "textMeasure"))

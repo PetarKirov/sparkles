@@ -47,6 +47,7 @@ import sparkles.ui.effect : EffectRegistry;
 import sparkles.input.gesture : PointF;
 import sparkles.ui.geometry : Size;
 import sparkles.ui.image : ImageRegistry;
+import sparkles.ui.theme : LineHeights;
 import sparkles.ui_app.backend : Backend;
 import sparkles.ui_app.gui_options : defaultGuiFont, FontRequest, WindowCells, WindowSystem;
 import sparkles.ui_app.interface_font : InterfaceMeasure, uiFontFamilyOf, uiStepSizes, xHeightRatio;
@@ -57,6 +58,7 @@ import sparkles.ui_app.frame_title : fitTitle, TitleFace, titleCssPx, titleCssPx
     titleFacePattern, titlePatternOf, TitleStrip;
 import sparkles.ui_app.client_frame : ClientFrame, crossCoverage, FrameAction, FrameColours,
     FrameGeometry, FrameHit, FramePart, FrameShape;
+import sparkles.ui_app.prose_fonts : ProseFonts;
 import sparkles.ui_app.wsi_input : TouchContacts, WsiInput;
 import sparkles.event_horizon.stream_ingest : StreamId, StreamIngest, StreamSink;
 import sparkles.ui_app.frame_schedule : FrameSchedule, FrameSchedulePolicy;
@@ -822,6 +824,7 @@ struct NativeSession
     /// draws it — what the target declares `proportionalText` by.
     const(ubyte)[] uiRegular, uiBold;
     bool uiFaceBound; /// ditto
+    ProseFonts prose; /// what paragraphs are set in, and the ones it set
     /// The family the interface face was asked for, and a lookup of one the
     /// desktop changed to (`followDesktopInterfaceFont`).
     string uiFamily;
@@ -1243,8 +1246,11 @@ struct NativeHost
         if (session_.canvas !is null)
             session_.canvas.interfaceFaces(faces);
         return InterfaceMeasure!NativeFaces(NativeFaces(session_.canvas), faces,
-            session_.font.cellW, session_.font.cellH);
+            session_.font.cellW, session_.font.cellH, faces ? session_.prose.store : null);
     }
+
+    /// The line heights this frame's theme gives its font roles (`STX12`).
+    void lineHeights(in LineHeights heights) @safe => session_.prose.lineHeights(heights);
 
     /// No ring paces this arm's daemons yet: a component keeps its polled
     /// path (`HST15`).
@@ -2154,6 +2160,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         if (cfg.uiFollowsCellFont)
             sizes = xHeightMatched(sizes, xHeightRatio(session.uiRegular, session.font.bytes));
         session.uiFaceBound = gpu.canvas.interfaceFont(session.uiRegular, session.uiBold, sizes);
+        session.prose.bind(session.uiRegular, session.uiBold, sizes, session.font);
     }
 
     // The cell font the canvas draws text with, at the size just measured
@@ -4131,6 +4138,7 @@ private FrameOutcome drawFrame(alias draw)(ref Gpu gpu, ref NativeHost host,
         // Interface runs in their face while the target draws it (`UVK20`).
         gpu.canvas.interfaceFaces(host.target.proportionalText);
         paint(gpu.canvas, host.ops()[]);
+        session.prose.frameEnded();
     }
     {
         auto drawZone = cpuZone!"app-draw";

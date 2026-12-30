@@ -21,7 +21,7 @@ import sparkles.text_layout;
 import sparkles.ui.canvas : FaceAxis, GlyphFace, GlyphLine, GlyphRecord;
 import sparkles.ui.geometry : Point;
 import sparkles.ui.paragraph : ParagraphId, Paragraphs;
-import sparkles.ui.style : FontRole, TextStyle;
+import sparkles.ui.style : FontRole, TextStyle, TypeStep, uiStepOf;
 import sparkles.ui.widget : Align, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextSpan, TextWrap;
 
@@ -51,7 +51,7 @@ final class ParagraphStore : Paragraphs
 
     private
     {
-        Nullable!RoleFont delegate(in TextStyle) @safe fontOf_;
+        Nullable!RoleFont delegate(in TextStyle, scope const(char)[] text) @safe fontOf_;
         int cellW_ = 1, cellH_ = 1;
         Entry*[] slots_;
         uint[] free_;
@@ -92,11 +92,12 @@ final class ParagraphStore : Paragraphs
 @safe:
 
     /**
-    `fontOf` gives the font a style's prose is set in, or null for a style
-    this host leaves to the cells. A change of what it answers is told by
+    `fontOf` gives the font `text` is set in as prose of a style, its stack
+    with the fallbacks that text needs, or null for a style this host leaves
+    to the cells. A change of what it answers is told by
     $(LREF reset).
     */
-    this(Nullable!RoleFont delegate(in TextStyle) @safe fontOf) { fontOf_ = fontOf; }
+    this(Nullable!RoleFont delegate(in TextStyle, scope const(char)[] text) @safe fontOf) { fontOf_ = fontOf; }
 
     /// The size of a cell, in the fonts' pixels.
     void cell(int width, int height) pure nothrow
@@ -287,9 +288,13 @@ final class ParagraphStore : Paragraphs
         key_.clear(releaseStorage: false);
         float lineHeight = 0;
         bool prose;
-        bool add(const(char)[] text, in TextStyle style, bool atomic)
+        // Code has no size of its own: it is read at the prose's around it.
+        const around = uiStepOf(n.textStyle.fontRole, n.textStyle.typeStep, n.textStyle.fontScale);
+        bool add(const(char)[] text, TextStyle style, bool atomic)
         {
-            const f = fontOf_(style);
+            if (style.fontRole == FontRole.code)
+                style.typeStep = around < 0 ? TypeStep.body : cast(TypeStep) around;
+            const f = fontOf_(style, text);
             if (f.isNull)
                 return false;
             const r = f.get;
@@ -418,7 +423,7 @@ version (unittest)
     private ParagraphStore testStore() @safe
     {
         RoleFont docs;
-        auto s = new ParagraphStore((in TextStyle st) => st.fontRole == FontRole.body
+        auto s = new ParagraphStore((in TextStyle st, scope const(char)[]) => st.fontRole == FontRole.body
             ? Nullable!RoleFont(docs) : Nullable!RoleFont.init);
         docs = RoleFont(Font(FontStack(s.engine.fixedFace(500).value), 10), 15);
         s.cell(8, 16);
