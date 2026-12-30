@@ -311,6 +311,10 @@ struct WorkspaceHost
     /// Last selected Rex target saved in workspace state.
     string rexRestoreHostId, rexRestoreSessionId;
     string rexRestoreWindowId, rexRestoreFocusedBlockId;
+    /// Whether the Rex control connection is up.
+    bool rexConnected;
+    /// Last Rex connection or bootstrap error, cleared on connect.
+    string rexLastError;
 
     /// Drops the saved Rex target when `rex.workspace.restoreLast` is off.
     void clearRexRestoreTarget() @safe pure nothrow @nogc
@@ -409,6 +413,8 @@ struct WorkspaceHost
             rex.stop();
         rex = ctl;
         rexAttached = false;
+        rexConnected = false;
+        rexLastError = null;
         rexSessionId = null;
         rexPane = null;
         rexBridges = null;
@@ -432,6 +438,8 @@ struct WorkspaceHost
             rex = null;
         }
         rexAttached = false;
+        rexConnected = false;
+        rexLastError = null;
         rexSessionId = null;
         rexPane = null;
         rexBridges = null;
@@ -850,22 +858,47 @@ struct WorkspaceHost
 
     private void applyRexUpdate(RexUpdate u) @system
     {
-        import sparkles.base.logger : trace, warning;
+        import sparkles.base.logger : info, trace, warning;
 
+        const where = rex !is null
+            ? rex.hostId ~ " (" ~ rex.endpoint.toString ~ ")" : "Rex";
         final switch (u.kind)
         {
             case RexUpdateKind.connected:
+                rexConnected = true;
+                rexLastError = null;
+                info(i"rex: connected to $(where)");
+                break;
             case RexUpdateKind.disconnected:
+                rexConnected = false;
+                if (rex !is null && rex.reconnect)
+                    warning(i"rex: disconnected from $(where); retrying in $(rex.retryDelayMs) ms");
+                else
+                    warning(i"rex: disconnected from $(where)");
                 break;
             case RexUpdateKind.failed:
-                if (u.message.length)
+                if (u.blockId.length)
                 {
-                    warning(i"rex: $(u.message)");
-                    notice = u.message;
-                    surfaces.toast(u.message);
+                    if (u.message.length)
+                        warning(i"rex: $(where) block $(u.blockId): $(u.message)");
+                }
+                else
+                {
+                    rexConnected = false;
+                    if (u.message.length)
+                    {
+                        rexLastError = u.message;
+                        warning(i"rex: $(where): $(u.message)");
+                        const text = "rex " ~ (rex !is null ? rex.hostId : "Rex")
+                            ~ ": " ~ u.message;
+                        notice = text;
+                        surfaces.toast(text);
+                    }
                 }
                 break;
             case RexUpdateKind.bootstrap:
+                rexConnected = true;
+                rexLastError = null;
                 if (u.clientId.length)
                     rexClientId = u.clientId;
                 if (u.sessions.length)
@@ -2480,11 +2513,28 @@ struct WorkspaceHost
             surfaces.cancel();
             return;
         }
-        if (!rexAttached || rex is null)
+        if (rex is null)
         {
-            surfaces.toast("no Rex session");
+            surfaces.toast("no Rex host configured");
             return;
         }
+        if (!rexAttached)
+        {
+            string msg;
+            if (rexConnected)
+                msg = "connected to Rex host " ~ rex.hostId ~ ", but no session is attached";
+            else
+            {
+                msg = "not connected to Rex host " ~ rex.hostId
+                    ~ " (" ~ rex.endpoint.toString ~ ")";
+                if (rexLastError.length)
+                    msg ~= ": " ~ rexLastError;
+            }
+            surfaces.toast(msg);
+            return;
+        }
+        if (!rexConnected)
+            surfaces.toast("Rex host " ~ rex.hostId ~ " disconnected; showing last sessions");
         rex.listSessions();
         auto self = &this;
         surfaces.push(new SessionPicker(() => self.sessionEntries(),
@@ -3883,4 +3933,34 @@ version (unittest)
     assert(h.pool.byId(id2) is null, "removed block's pane closes");
     assert(h.rexPane["block:5"] != 0);
     assert(h.ws.tabs[0].focused == id1);
+}
+
+@("workspace_host.openSessions.reportsConnection")
+@system unittest
+{
+    auto h = new WorkspaceHost;
+    h.openSessions();
+    assert(h.surfaces.toasts.length == 1);
+    assert(h.surfaces.toasts[0].text == "no Rex host configured");
+
+    import sparkles.rex.endpoint : RexEndpoint;
+
+    auto ep = RexEndpoint.parse("ws://10.100.0.8:7297");
+    assert(ep.hasValue);
+    h.rex = new RexController(ep.value, "rungen");
+    h.rexLastError = "connection timed out";
+    h.openSessions();
+    assert(h.surfaces.toasts.length == 2);
+    assert(h.surfaces.toasts[1].text
+        == "not connected to Rex host rungen (tcp://10.100.0.8:7297): connection timed out");
+
+    h.applyRexUpdate(RexUpdate(RexUpdateKind.failed, message: "timed out"));
+    assert(!h.rexConnected && h.rexLastError == "timed out");
+    assert(h.surfaces.toasts.length == 3
+        && h.surfaces.toasts[2].text == "rex rungen: timed out");
+    h.applyRexUpdate(RexUpdate(RexUpdateKind.connected));
+    assert(h.rexConnected && h.rexLastError.length == 0);
+    h.applyRexUpdate(RexUpdate(RexUpdateKind.failed, "block:1", "stream lost"));
+    assert(h.rexConnected && h.rexLastError.length == 0);
+    assert(h.surfaces.toasts.length == 3);
 }
