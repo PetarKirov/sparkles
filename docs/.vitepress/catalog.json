@@ -5,7 +5,7 @@
     "id": "apps/ci",
     "kind": "cli-tool",
     "links": {
-      "docs": "/specs/ci/task-dag/SPEC"
+      "docs": "/apps/ci/"
     },
     "specs": ["specs/ci"],
     "status": "active",

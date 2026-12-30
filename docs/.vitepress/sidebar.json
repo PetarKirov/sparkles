@@ -281,6 +281,10 @@
         ]
       },
       {
+        "text": "sparkles:ci cheatsheet",
+        "link": "/apps/ci/"
+      },
+      {
         "text": "sparkles:fileset-explorer",
         "link": "/apps/fileset-explorer/"
       },
