@@ -335,6 +335,16 @@ line widths and fragment/page boundaries **must not** reset paragraph analysis.
 Tailorings and host-supplied hyphenation opportunities **must** be explicit,
 versioned inputs identified separately from default Unicode behavior.
 
+**TL-060: Language data.** Word lists, hyphenation patterns and line-break modes
+**must** be handed in by the caller, each compiled resource naming its content
+hash, source licence and generator. Text-layout **must not** choose a language,
+fetch a resource, or fall back to one. A resource **must** be checked whole
+before use; one that does not match its format is refused, never partly used.
+None of them **may** change the paragraph's text. A place a pattern lets a word
+break **must** lay out, measure and paint as a U+00AD standing there would, and a
+word break **must** fall on a grapheme boundary. A paragraph that names none
+**must** break exactly where untailored UAX #14 lets it.
+
 **TL-037: Projection-dependent analysis.** When a discretionary choice changes
 grapheme/script/bidi analysis outside its replaced span, composition **must** analyze
 the complete selected paragraph projection through base and carry that analysis

@@ -240,6 +240,34 @@ the design system's open question OQ5.
 other explicit integer footprint and owns no sizing protocol.
 Related requirements: TL-003.
 
+### TLD-010: Language data tailor opportunities, outside base's algorithm
+
+**State:** proposed · **Revisit when** a second consumer needs dictionary
+segmentation without paragraphs, or a language's hyphenation respells words.
+
+**Choice.** Base's UAX #14 stays untailored
+([D-TXT-07](../base/text/decisions.md)). Text-layout applies what a caller hands
+in as a pass over its opportunities: a word list parts runs of class SA, and a
+`line-break` mode runs the same algorithm with the characters it frees read as
+ideographs, as ICU's rule files move them to class ID. Hyphenation places are
+soft-hyphen segments of no bytes, found by base's matcher. An engine opens
+resources as it opens faces, and paragraphs and items name them by id.
+
+**Rejected alternatives.** Inserting U+00AD in the text, which would put bytes no
+source has into selections and copies. A tailoring hook in base's algorithm, for
+which this is the only consumer. Breaks recorded inside a word's segment, so that
+a word not broken keeps its kerning across a hyphenation place: every consumer of
+segments (the walker, the optimal breaker, `minContent`, painting) would need a
+second kind of break, where typed soft hyphens already part a word's shaping.
+Word lists or patterns shipped in the library, which would pick languages and
+their licences for every host.
+
+**Consequence.** A hyphenated word is shaped in parts, as one with soft hyphens
+is, so a kerned pair or a ligature across a place is lost even where the line
+does not break there. Patterns that respell a word at a break (`Schiffahrt` to
+`Schiff-fahrt`) are not taken; TL-011's fragments are the contract for them.
+Related requirements: TL-014/TL-060.
+
 ## 2. Architectural gates and unresolved choices
 
 These are missing delivery or feasibility facts, not permissions to weaken the

@@ -161,7 +161,11 @@ workspace but must not silently insert CGJ, truncate, or report an altered norma
 result as success.
 
 Dictionary segmentation, collation, locale discovery, and language hyphenation are
-not implicit extensions of these algorithms. Wrapping may consume explicit tailoring
+not implicit extensions of these algorithms. The first consumer of dictionary
+segmentation, `sparkles:text-layout`, applies a caller's word list to the
+opportunities this base finds
+([TLD-010](../../text-layout/decisions.md#tld-010-language-data-tailor-opportunities-outside-base-s-algorithm)),
+so nothing here changed for it. Wrapping may consume explicit tailoring
 and hyphenation resources; its owner specifies line choice separately from UAX #14's
 opportunities. Fonts own safe-break/shaping facts; Unicode opportunities alone cannot
 certify a contextual shaped break.
