@@ -89,6 +89,7 @@ struct DesktopTerminal
     void shutdown(H)(ref H h) @system
     {
         save();
+        host.stopRexCatalogs();
         if (host.rex !is null)
             host.rex.stop();
         host.pool.closeAll();
@@ -351,13 +352,16 @@ struct DesktopTerminal
     {
         import about_page : processBuild;
         import rex_setup : applySavedRexSession, makeRexController, matchesRexController,
-            resolveRexLaunch, rexEnvironmentEndpoint;
+            rexCatalogSpecs, resolveRexLaunch, rexEnvironmentEndpoint;
 
         if (!config.effective.rex.workspace.restoreLast)
             host.clearRexRestoreTarget();
+        const versionText = processBuild.info.version_.length
+            ? processBuild.info.version_ : "dev";
         auto launch = resolveRexLaunch(config.effective, null, null, rexEnvironmentEndpoint());
         applySavedRexSession(launch, config.effective, host.rexRestoreHostId,
             host.rexRestoreSessionId);
+        host.syncRexCatalogs(rexCatalogSpecs(config.effective, versionText, launch));
         if (!launch.enabled)
         {
             if (host.rex !is null)
@@ -366,8 +370,7 @@ struct DesktopTerminal
         }
         if (matchesRexController(host.rex, launch, config.effective))
             return;
-        host.attachRex(makeRexController(launch, config.effective,
-            processBuild.info.version_.length ? processBuild.info.version_ : "dev"));
+        host.attachRex(makeRexController(launch, config.effective, versionText));
     }
 
     /// A committed page edit, applied to the running window (`TCF8`).

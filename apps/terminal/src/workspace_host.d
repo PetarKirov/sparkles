@@ -35,7 +35,8 @@ import pane_chrome : PaneBox, paneBoxes, paneFrame, paneHeader, paneToolbar, Too
     toolbarKey;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import page_kit : pageClipboard;
-import tab_tree : TabTree, TreePane, TreeTab;
+import tab_tree : TreePane, TreeTab;
+import global_tree : GlobalNode, GlobalNodeKind, GlobalTree;
 import session_picker : SessionEntry, SessionPicker;
 import confirmations : ClipboardRead, PasteConfirm;
 import sparkles.terminal_view.notification_log : NotificationLog, NotificationRoute;
@@ -57,6 +58,7 @@ import sparkles.rex : RexEvent, RexLayer, RexLayerBlock, RexLayoutNode, RexSessi
     RexSessionView, RexSplit, RexWindow;
 import sparkles.rex.json : jsonField, jsonString;
 import rex_host : RexController, RexPaneBridge, RexUpdate, RexUpdateKind;
+import rex_catalog : RexCatalog, RexCatalogSpec, RexCatalogUpdate, RexCatalogUpdateKind;
 import termux_config : parseHexColor;
 
 /// What a divider offers under the pointer (`TSS10`): the shape a desktop
@@ -117,6 +119,18 @@ Placement placementFor(OpenTarget t) @safe pure nothrow @nogc
         case OpenTarget.splitDown:
             return Placement.splitDown;
     }
+}
+
+/// Read-only session catalog state for one configured Rex host.
+struct RexHostCatalog
+{
+    RexCatalogSpec spec;
+    bool connected;
+    string error;
+    RexSessionInfo[] sessions;
+    RexSessionView[string] views;
+    string lastSessionId, lastWindowId, lastFocusedBlockId;
+    RexCatalog ctl;
 }
 
 /// The panes, their model, and the per-frame drive.
@@ -315,6 +329,10 @@ struct WorkspaceHost
     bool rexConnected;
     /// Last Rex connection or bootstrap error, cleared on connect.
     string rexLastError;
+    /// A catalog-driven session/window/block switch waits for the next view.
+    bool rexRestorePending;
+    /// Read-only per-host session catalogs for the global tree.
+    RexHostCatalog[] rexCatalogs;
 
     /// Drops the saved Rex target when `rex.workspace.restoreLast` is off.
     void clearRexRestoreTarget() @safe pure nothrow @nogc
@@ -415,11 +433,8 @@ struct WorkspaceHost
         rexAttached = false;
         rexConnected = false;
         rexLastError = null;
+        rexRestorePending = false;
         rexSessionId = null;
-        rexPane = null;
-        rexBridges = null;
-        rexTakePending = null;
-        rexDeclinedControl = null;
         if (!hasLocalSaved)
         {
             localSaved = saved(ws);
@@ -440,11 +455,8 @@ struct WorkspaceHost
         rexAttached = false;
         rexConnected = false;
         rexLastError = null;
+        rexRestorePending = false;
         rexSessionId = null;
-        rexPane = null;
-        rexBridges = null;
-        rexTakePending = null;
-        rexDeclinedControl = null;
         PaneId[] old;
         foreach (p; ws.panes)
             old ~= p.id;
@@ -469,6 +481,234 @@ struct WorkspaceHost
             }
         }
         repaint = true;
+    }
+
+    private static bool sameCatalogSpec(const ref RexCatalogSpec a,
+        const ref RexCatalogSpec b) @safe
+    {
+        return a.id == b.id && a.label == b.label && a.endpoint == b.endpoint
+            && a.versionText == b.versionText && a.timeoutMs == b.timeoutMs
+            && a.requestTimeoutMs == b.requestTimeoutMs && a.reconnect == b.reconnect
+            && a.retryDelayMs == b.retryDelayMs && a.takeControl == b.takeControl;
+    }
+
+    /// Synchronizes the read-only per-host session catalogs with `specs`.
+    void syncRexCatalogs(RexCatalogSpec[] specs) @system
+    {
+        RexHostCatalog[] next;
+        foreach (spec; specs)
+        {
+            RexHostCatalog* existing;
+            foreach (ref h; rexCatalogs)
+                if (h.spec.id == spec.id && sameCatalogSpec(h.spec, spec))
+                {
+                    existing = &h;
+                    break;
+                }
+            if (existing !is null)
+            {
+                next ~= *existing;
+                continue;
+            }
+            foreach (ref h; rexCatalogs)
+                if (h.spec.id == spec.id && h.ctl !is null)
+                    h.ctl.stop();
+            RexHostCatalog h;
+            h.spec = spec;
+            if (rexRestoreHostId == spec.id)
+            {
+                h.lastSessionId = rexRestoreSessionId;
+                h.lastWindowId = rexRestoreWindowId;
+                h.lastFocusedBlockId = rexRestoreFocusedBlockId;
+            }
+            h.ctl = new RexCatalog(spec);
+            h.ctl.start();
+            next ~= h;
+        }
+        foreach (ref h; rexCatalogs)
+        {
+            bool kept;
+            foreach (ref n; next)
+                if (n.ctl is h.ctl)
+                {
+                    kept = true;
+                    break;
+                }
+            if (!kept && h.ctl !is null)
+                h.ctl.stop();
+        }
+        rexCatalogs = next;
+    }
+
+    /// Stops every catalog worker.
+    void stopRexCatalogs() @system
+    {
+        foreach (ref h; rexCatalogs)
+            if (h.ctl !is null)
+                h.ctl.stop();
+        rexCatalogs = null;
+    }
+
+    private RexHostCatalog* catalogFor(string hostId) @system
+    {
+        foreach (ref h; rexCatalogs)
+            if (h.spec.id == hostId)
+                return &h;
+        return null;
+    }
+
+    private void applyCatalogUpdate(string hostId, RexCatalogUpdate u) @system
+    {
+        import sparkles.base.logger : trace, warning;
+
+        auto host = catalogFor(hostId);
+        if (host is null)
+            return;
+        final switch (u.kind)
+        {
+            case RexCatalogUpdateKind.connected:
+                host.connected = true;
+                host.error = null;
+                trace(i"rex catalog: connected to $(host.spec.label) ($(host.spec.endpoint.toString))");
+                repaint = true;
+                break;
+            case RexCatalogUpdateKind.disconnected:
+                host.connected = false;
+                repaint = true;
+                break;
+            case RexCatalogUpdateKind.failed:
+                host.connected = false;
+                if (u.message.length)
+                    host.error = u.message;
+                const where = host.spec.label ~ " (" ~ host.spec.endpoint.toString ~ ")";
+                if (rex !is null && rex.hostId == hostId)
+                    trace(i"rex catalog: $(where): $(u.message)");
+                else
+                    warning(i"rex catalog: $(where): $(u.message)");
+                repaint = true;
+                break;
+            case RexCatalogUpdateKind.sessions:
+                host.sessions = u.sessions;
+                bool[string] live;
+                foreach (s; host.sessions)
+                    live[s.sessionId] = true;
+                auto ids = host.views.keys;
+                string[] gone;
+                foreach (id; ids)
+                    if ((id in live) is null)
+                        gone ~= id;
+                foreach (id; gone)
+                    host.views.remove(id);
+                repaint = true;
+                break;
+            case RexCatalogUpdateKind.view:
+                if (u.view.sessionId.length)
+                    host.views[u.view.sessionId] = u.view;
+                repaint = true;
+                break;
+        }
+    }
+
+    private void updateCatalogTarget() @system
+    {
+        if (rexRestoreHostId.length == 0)
+            return;
+        if (auto host = catalogFor(rexRestoreHostId))
+        {
+            host.lastSessionId = rexRestoreSessionId;
+            host.lastWindowId = rexRestoreWindowId;
+            host.lastFocusedBlockId = rexRestoreFocusedBlockId;
+        }
+    }
+
+    /// Focuses a Rex target in the current view when it is already active.
+    private void focusRexTarget(string windowId, string blockId) @system
+    {
+        if (blockId.length)
+            if (auto p = blockId in rexPane)
+            {
+                cast(void) ws.focusPane(*p);
+                focusRemoteFocused();
+                dirty = true;
+                repaint = true;
+                return;
+            }
+        if (windowId.length)
+        {
+            foreach (i; 0 .. ws.tabs.length)
+            {
+                const panes = ws.panesOf(i);
+                if (panes.length == 0)
+                    continue;
+                if (auto spec = ws.spec(panes[0]))
+                    if (spec.rexWindowId == windowId)
+                    {
+                        selectTabRex(i);
+                        return;
+                    }
+            }
+        }
+    }
+
+    /// Switches the active view to a Rex host, session, window or block.
+    void attachRexHost(string hostId, string sessionId, string windowId,
+        string blockId) @system
+    {
+        auto host = catalogFor(hostId);
+        if (host is null)
+        {
+            surfaces.toast("no Rex host " ~ hostId);
+            return;
+        }
+        string targetSession = sessionId;
+        string targetWindow = windowId;
+        string targetBlock = blockId;
+        if (targetSession.length == 0 && host.lastSessionId.length)
+        {
+            targetSession = host.lastSessionId;
+            if (targetWindow.length == 0)
+                targetWindow = host.lastWindowId;
+            if (targetBlock.length == 0)
+                targetBlock = host.lastFocusedBlockId;
+        }
+        if (targetSession.length == 0 && rexRestoreHostId == hostId
+            && rexRestoreSessionId.length)
+        {
+            targetSession = rexRestoreSessionId;
+            if (targetWindow.length == 0)
+                targetWindow = rexRestoreWindowId;
+            if (targetBlock.length == 0)
+                targetBlock = rexRestoreFocusedBlockId;
+        }
+
+        if (rex !is null && rex.hostId == hostId && rexConnected)
+        {
+            if (targetSession.length == 0 || targetSession == rexSessionId)
+            {
+                focusRexTarget(targetWindow, targetBlock);
+                return;
+            }
+            rexRestoreHostId = hostId;
+            rexRestoreSessionId = targetSession;
+            rexRestoreWindowId = targetWindow;
+            rexRestoreFocusedBlockId = targetBlock;
+            rexRestorePending = true;
+            rex.attachSession(targetSession);
+            return;
+        }
+
+        if (rex !is null && rex.hostId != hostId && rexAttached)
+            detachRex();
+        rexRestoreHostId = hostId;
+        rexRestoreSessionId = targetSession;
+        rexRestoreWindowId = targetWindow;
+        rexRestoreFocusedBlockId = targetBlock;
+        rexRestorePending = false;
+        auto ctl = new RexController(host.spec.endpoint, host.spec.id, host.spec.label,
+            host.spec.versionText, targetSession.length ? targetSession : null,
+            host.spec.timeoutMs, host.spec.requestTimeoutMs, host.spec.reconnect,
+            host.spec.retryDelayMs, host.spec.takeControl);
+        attachRex(ctl);
     }
 
     /// `TRX8`: maps one server window to a tab.
@@ -643,6 +883,7 @@ struct WorkspaceHost
             rexRestoreWindowId = null;
             rexRestoreFocusedBlockId = null;
         }
+        updateCatalogTarget();
     }
 
     /// `TRX8`: maps a server session view onto the workspace, preserving pane
@@ -905,6 +1146,7 @@ struct WorkspaceHost
                     rexSessions = u.sessions;
                 if (u.view.sessionId.length || u.view.windows.length)
                     applyRexView(u.view, true);
+                rexRestorePending = false;
                 break;
             case RexUpdateKind.sessions:
                 rexSessions = u.sessions;
@@ -912,7 +1154,10 @@ struct WorkspaceHost
                 break;
             case RexUpdateKind.view:
                 if (u.view.sessionId.length || u.view.windows.length)
-                    applyRexView(u.view);
+                {
+                    applyRexView(u.view, rexRestorePending);
+                    rexRestorePending = false;
+                }
                 break;
             case RexUpdateKind.event:
                 applyRexEvent(u.event);
@@ -1353,13 +1598,18 @@ struct WorkspaceHost
         // frame did not ask for is freed (`INP27`).
         hits.beginFrame();
         adoptHost(h);
-        if (rex !is null)
+        if (rex !is null || rexCatalogs.length)
         {
             static if (__traits(compiles, h.wakeIn(50.msecs)))
                 h.wakeIn(50.msecs);
+        }
+        if (rex !is null)
             foreach (u; rex.pollUpdates())
                 applyRexUpdate(u);
-        }
+        foreach (ref host; rexCatalogs)
+            if (host.ctl !is null)
+                foreach (u; host.ctl.pollUpdates())
+                    applyCatalogUpdate(host.spec.id, u);
 
         // Files programs asked to open (`TDV1`) become panes before the layout
         // is read; a quarter-second wake bounds how long a request waits on an
@@ -2417,6 +2667,290 @@ struct WorkspaceHost
         return tabs;
     }
 
+    private GlobalNode[] localTreeNodes() @system
+    {
+        import std.conv : text;
+
+        GlobalNode root;
+        root.kind = GlobalNodeKind.localRoot;
+        root.title = "Local";
+        root.icon = "⌂";
+        root.badge = rexAttached ? "saved" : "active";
+        root.current = !rexAttached;
+        root.searchText = "local workspace native tabs panes";
+        if (!rexAttached)
+        {
+            foreach (ti, ref t; treeTabs())
+            {
+                if (t.panes.length == 1)
+                {
+                    const p = t.panes[0];
+                    GlobalNode node;
+                    node.kind = GlobalNodeKind.localPane;
+                    node.title = t.title;
+                    node.icon = t.icon;
+                    node.badge = (p.unread ? "● " : "") ~ p.detail;
+                    node.searchText = p.title ~ " " ~ p.detail;
+                    node.current = t.current;
+                    node.focused = p.focused;
+                    node.failed = p.failed;
+                    node.unread = p.unread;
+                    node.tabIndex = ti;
+                    node.paneId = p.id;
+                    root.children ~= node;
+                }
+                else
+                {
+                    GlobalNode tn;
+                    tn.kind = GlobalNodeKind.localTab;
+                    tn.title = t.title;
+                    tn.icon = t.icon;
+                    tn.badge = (t.unread ? "● " : "") ~ text(t.panes.length, " panes");
+                    tn.current = t.current;
+                    tn.unread = t.unread != 0;
+                    tn.tabIndex = ti;
+                    tn.searchText = t.title;
+                    foreach (ref p; t.panes)
+                    {
+                        GlobalNode node;
+                        node.kind = GlobalNodeKind.localPane;
+                        node.title = p.title;
+                        node.icon = p.icon;
+                        node.badge = (p.unread ? "● " : "") ~ p.detail;
+                        node.searchText = p.title ~ " " ~ p.detail;
+                        node.focused = p.focused;
+                        node.failed = p.failed;
+                        node.unread = p.unread;
+                        node.tabIndex = ti;
+                        node.paneId = p.id;
+                        tn.children ~= node;
+                    }
+                    root.children ~= tn;
+                }
+            }
+        }
+        else
+        {
+            foreach (ti, ref t; localSaved.tabs)
+            {
+                const ids = t.layout.panes();
+                GlobalNode[] panes;
+                foreach (id; ids)
+                {
+                    PaneSpec* spec;
+                    foreach (ref p; localSaved.panes)
+                        if (p.id == id)
+                        {
+                            spec = &p;
+                            break;
+                        }
+                    GlobalNode node;
+                    node.kind = GlobalNodeKind.localPane;
+                    node.title = spec !is null ? savedPaneTitle(*spec) : "pane";
+                    node.icon = spec !is null && spec.document.length ? "≡" : "❯";
+                    node.badge = spec !is null ? savedPaneDetail(*spec) : "";
+                    node.searchText = node.title ~ " " ~ node.badge;
+                    node.tabIndex = ti;
+                    node.paneId = id;
+                    panes ~= node;
+                }
+                if (panes.length == 1)
+                {
+                    auto node = panes[0];
+                    node.title = t.titlePin.length ? t.titlePin : node.title;
+                    root.children ~= node;
+                }
+                else
+                {
+                    GlobalNode tn;
+                    tn.kind = GlobalNodeKind.localTab;
+                    tn.title = t.titlePin.length ? t.titlePin
+                        : (panes.length ? panes[0].title : "tab");
+                    tn.icon = panes.length ? panes[0].icon : "❯";
+                    tn.badge = text(panes.length, panes.length == 1 ? " pane" : " panes");
+                    tn.tabIndex = ti;
+                    tn.searchText = tn.title;
+                    tn.children = panes;
+                    root.children ~= tn;
+                }
+            }
+        }
+        return [root];
+    }
+
+    private static string savedPaneTitle(const ref PaneSpec spec) @system
+    {
+        if (spec.titlePin.length)
+            return spec.titlePin;
+        if (spec.document.length)
+            return spec.document;
+        if (spec.command.length)
+            return spec.command;
+        return "shell";
+    }
+
+    private static string savedPaneDetail(const ref PaneSpec spec) @system
+    {
+        if (spec.document.length)
+            return spec.document;
+        return spec.cwd.length ? homeShortened(spec.cwd) : "";
+    }
+
+    private GlobalNode[] rexHostNodes() @system
+    {
+        import std.conv : text;
+
+        GlobalNode[] hosts;
+        foreach (ref h; rexCatalogs)
+        {
+            GlobalNode hn;
+            hn.kind = GlobalNodeKind.host;
+            hn.title = h.spec.label.length ? h.spec.label : h.spec.id;
+            hn.icon = h.connected ? "◉" : "○";
+            hn.badge = h.connected ? "connected" : (h.error.length ? h.error : "offline");
+            hn.failed = !h.connected && h.error.length > 0;
+            hn.hostId = h.spec.id;
+            hn.current = rexAttached && rex !is null && rex.hostId == h.spec.id;
+            hn.searchText = h.spec.id ~ " " ~ h.spec.label ~ " "
+                ~ h.spec.endpoint.toString ~ " " ~ h.error;
+            const activeHost = hn.current;
+            foreach (ref s; h.sessions)
+            {
+                const(RexSessionView)* vp = s.sessionId in h.views;
+                GlobalNode sn;
+                sn.kind = GlobalNodeKind.session;
+                sn.title = s.label.length ? s.label
+                    : (vp !is null && vp.label.length ? vp.label : s.sessionId);
+                sn.icon = "▤";
+                sn.hostId = h.spec.id;
+                sn.sessionId = s.sessionId;
+                sn.current = activeHost && rexSessionId == s.sessionId;
+                sn.searchText = s.sessionId ~ " " ~ s.label;
+                if (vp is null)
+                    sn.badge = "loading";
+                else
+                {
+                    const view = *vp;
+                    sn.badge = text(view.windows.length,
+                        view.windows.length == 1 ? " window" : " windows");
+                    foreach (ref w; view.windows)
+                    {
+                        GlobalNode wn;
+                        wn.kind = GlobalNodeKind.window;
+                        wn.title = w.label.length ? w.label : w.windowId;
+                        wn.icon = "▭";
+                        wn.hostId = h.spec.id;
+                        wn.sessionId = s.sessionId;
+                        wn.windowId = w.windowId;
+                        wn.current = sn.current && view.activeWindowId == w.windowId;
+                        wn.searchText = w.windowId ~ " " ~ w.label;
+                        bool[string] seen;
+                        foreach (ref layer; w.layers)
+                            foreach (ref b; layer.blocks)
+                            {
+                                if ((b.blockId in seen) !is null)
+                                    continue;
+                                seen[b.blockId] = true;
+                                GlobalNode pn;
+                                pn.kind = GlobalNodeKind.pane;
+                                pn.title = b.label.length ? b.label : b.blockId;
+                                pn.icon = b.isTerminal() ? "❯" : "▤";
+                                pn.badge = !b.available
+                                    ? (b.availabilityReason.length ? b.availabilityReason : "unavailable")
+                                    : "";
+                                pn.failed = !b.available;
+                                pn.hostId = h.spec.id;
+                                pn.sessionId = s.sessionId;
+                                pn.windowId = w.windowId;
+                                pn.blockId = b.blockId;
+                                pn.focused = sn.current && view.activeWindowId == w.windowId
+                                    && w.focusedBlockId == b.blockId;
+                                pn.searchText = b.blockId ~ " " ~ b.label ~ " " ~ b.creatorName
+                                    ~ " " ~ b.flavor ~ " " ~ b.owner ~ " " ~ b.availabilityReason;
+                                wn.children ~= pn;
+                            }
+                        wn.badge = text(wn.children.length,
+                            wn.children.length == 1 ? " pane" : " panes");
+                        sn.children ~= wn;
+                    }
+                }
+                hn.children ~= sn;
+            }
+            if (!h.connected && h.sessions.length)
+                hn.badge ~= " · cached";
+            hosts ~= hn;
+        }
+        return hosts;
+    }
+
+    /// The local workspace and every configured host for the global tree.
+    GlobalNode[] globalTree() @system
+    {
+        auto nodes = localTreeNodes();
+        nodes ~= rexHostNodes();
+        return nodes;
+    }
+
+    private void pickGlobalNode(GlobalNode node) @system
+    {
+        final switch (node.kind)
+        {
+            case GlobalNodeKind.localRoot:
+                if (rexAttached)
+                    detachRex();
+                repaint = true;
+                break;
+            case GlobalNodeKind.localTab:
+                if (rexAttached)
+                    detachRex();
+                cast(void) ws.selectTab(node.tabIndex);
+                dirty = true;
+                repaint = true;
+                break;
+            case GlobalNodeKind.localPane:
+                if (rexAttached)
+                    detachRex();
+                if (node.paneId)
+                    cast(void) ws.focusPane(node.paneId);
+                dirty = true;
+                repaint = true;
+                break;
+            case GlobalNodeKind.host:
+                attachRexHost(node.hostId, null, null, null);
+                repaint = true;
+                break;
+            case GlobalNodeKind.session:
+                attachRexHost(node.hostId, node.sessionId, null, null);
+                repaint = true;
+                break;
+            case GlobalNodeKind.window:
+                attachRexHost(node.hostId, node.sessionId, node.windowId, null);
+                repaint = true;
+                break;
+            case GlobalNodeKind.pane:
+                attachRexHost(node.hostId, node.sessionId, node.windowId, node.blockId);
+                repaint = true;
+                break;
+        }
+    }
+
+    private void newTabFromTree() @system
+    {
+        if (rexAttached && rex !is null)
+        {
+            rex.newTab();
+            return;
+        }
+        Refusal why;
+        refreshCwds();
+        const from = ws.spec(ws.focused);
+        const id = ws.newTab(from !is null ? from.cwd : null, null, why);
+        if (id)
+            cast(void) create(id);
+        dirty = true;
+        repaint = true;
+    }
+
     /// Opens `uri` if its scheme is allowed (`TPR6`); otherwise says why not.
     void open(string uri) @system
     {
@@ -2474,35 +3008,23 @@ struct WorkspaceHost
         return true;
     }
 
-    /// Opens the tree of tabs and panes (`TSS12`), or closes it when open.
+    /// Opens the global tree of local tabs/panes and every Rex host, or closes it.
     void toggleTree() @system
     {
-        if (surfaces.stack.length && cast(TabTree) surfaces.stack[$ - 1] !is null)
+        if (surfaces.stack.length && cast(GlobalTree) surfaces.stack[$ - 1] !is null)
         {
             surfaces.cancel();
             return;
         }
         auto self = &this;
-        auto tree = new TabTree(() => self.treeTabs(), (size_t tab, PaneId pane) {
-            if (pane)
-            {
-                cast(void) self.ws.focusPane(pane);
-                self.focusRemoteFocused();
-            }
-            else
-                self.selectTabRex(tab);
-            self.repaint = true;
+        auto tree = new GlobalTree(() => self.globalTree(), (GlobalNode node) {
+            self.pickGlobalNode(node);
         }, () {
-            Refusal why;
-            self.refreshCwds();
-            const from = self.ws.spec(self.ws.focused);
-            const id = self.ws.newTab(from !is null ? from.cwd : null, null, why);
-            if (id)
-                cast(void) self.create(id);
-            self.repaint = true;
+            self.newTabFromTree();
         });
         tree.clipboard(pageClipboard((string text) { self.setClipboard(text); }));
         surfaces.push(tree);
+        repaint = true;
     }
 
     /// Opens the session switcher (`TRX8`), or closes it when open.
@@ -3963,4 +4485,128 @@ version (unittest)
     h.applyRexUpdate(RexUpdate(RexUpdateKind.failed, "block:1", "stream lost"));
     assert(h.rexConnected && h.rexLastError.length == 0);
     assert(h.surfaces.toasts.length == 3);
+}
+
+@("workspace_host.globalTree.localNodesPickAndToggle")
+@system unittest
+{
+    auto h = new WorkspaceHost;
+    Refusal why;
+    const first = h.ws.newTab("/tmp", null, why);
+    const second = h.ws.newTab("/tmp", null, why);
+    assert(first && second && first != second);
+
+    auto roots = h.globalTree();
+    assert(roots.length == 1 && roots[0].kind == GlobalNodeKind.localRoot);
+    assert(roots[0].children.length == 2);
+    foreach (ref node; roots[0].children)
+        assert(node.kind == GlobalNodeKind.localPane);
+    assert(roots[0].children[0].paneId == first && roots[0].children[1].paneId == second);
+
+    h.pickGlobalNode(roots[0].children[0]);
+    assert(h.ws.focused == first && h.ws.current == 0);
+    assert(h.repaint);
+
+    h.toggleTree();
+    assert(h.surfaces.stack.length == 1);
+    assert(cast(GlobalTree) h.surfaces.stack[$ - 1] !is null);
+    h.toggleTree();
+    assert(h.surfaces.stack.length == 0);
+}
+
+@("workspace_host.catalogs.updatesBuildTheHostTree")
+@system unittest
+{
+    import sparkles.rex.endpoint : RexEndpoint;
+
+    auto h = new WorkspaceHost;
+    auto ep = RexEndpoint.parse("ws://10.100.0.8:7297");
+    assert(ep.hasValue);
+    RexCatalogSpec spec;
+    spec.id = "rungen";
+    spec.label = "Desk";
+    spec.endpoint = ep.value;
+    RexHostCatalog catalog;
+    catalog.spec = spec;
+    h.rexCatalogs = [catalog];
+
+    h.applyCatalogUpdate("rungen", RexCatalogUpdate(RexCatalogUpdateKind.connected));
+    assert(h.rexCatalogs[0].connected && h.rexCatalogs[0].error.length == 0);
+    assert(h.repaint);
+
+    RexSessionInfo info;
+    info.sessionId = "s1";
+    info.label = "Baringa";
+    RexCatalogUpdate listed;
+    listed.kind = RexCatalogUpdateKind.sessions;
+    listed.sessions = [info];
+    h.applyCatalogUpdate("rungen", listed);
+    assert(h.rexCatalogs[0].sessions.length == 1);
+    assert(h.rexCatalogs[0].sessions[0].sessionId == "s1");
+
+    RexSessionView view;
+    view.sessionId = "s1";
+    view.label = "Baringa";
+    view.revision = 3;
+    view.activeWindowId = "w1";
+    RexWindow w;
+    w.windowId = "w1";
+    w.label = "shell";
+    w.focusedBlockId = "b1";
+    RexLayer layer;
+    layer.kind = "tiled";
+    RexLayerBlock b1;
+    b1.blockId = "b1";
+    b1.label = "zsh";
+    b1.creatorName = "com.superlogical.terminal";
+    b1.ui = ["terminal"];
+    RexLayerBlock b2;
+    b2.blockId = "b2";
+    b2.label = "logs";
+    b2.creatorName = "com.superlogical.terminal";
+    b2.ui = ["terminal"];
+    b2.available = false;
+    b2.availabilityReason = "starting";
+    layer.blocks = [b1, b2];
+    w.layers = [layer];
+    view.windows = [w];
+    RexCatalogUpdate gotView;
+    gotView.kind = RexCatalogUpdateKind.view;
+    gotView.view = view;
+    h.applyCatalogUpdate("rungen", gotView);
+    assert(("s1" in h.rexCatalogs[0].views) !is null);
+
+    bool foundHost;
+    foreach (ref root; h.globalTree())
+        if (root.kind == GlobalNodeKind.host && root.hostId == "rungen")
+        {
+            foundHost = true;
+            assert(root.badge == "connected" && !root.failed);
+            assert(root.children.length == 1);
+            const session = root.children[0];
+            assert(session.kind == GlobalNodeKind.session && session.sessionId == "s1");
+            assert(session.badge == "1 window" && session.children.length == 1);
+            const window = session.children[0];
+            assert(window.kind == GlobalNodeKind.window && window.windowId == "w1");
+            assert(window.badge == "2 panes" && window.children.length == 2);
+            const pane = window.children[1];
+            assert(pane.kind == GlobalNodeKind.pane && pane.blockId == "b2");
+            assert(pane.title == "logs" && pane.failed && pane.badge == "starting");
+        }
+    assert(foundHost);
+
+    RexCatalogUpdate gone;
+    gone.kind = RexCatalogUpdateKind.sessions;
+    h.applyCatalogUpdate("rungen", gone);
+    assert(h.rexCatalogs[0].sessions.length == 0);
+    assert(h.rexCatalogs[0].views.length == 0);
+
+    h.applyCatalogUpdate("rungen", RexCatalogUpdate(RexCatalogUpdateKind.failed, message: "timed out"));
+    assert(!h.rexCatalogs[0].connected && h.rexCatalogs[0].error == "timed out");
+    foreach (ref root; h.globalTree())
+        if (root.kind == GlobalNodeKind.host && root.hostId == "rungen")
+            assert(root.failed && root.badge == "timed out");
+
+    h.syncRexCatalogs([]);
+    assert(h.rexCatalogs.length == 0);
 }

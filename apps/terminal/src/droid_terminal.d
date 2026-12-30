@@ -49,7 +49,7 @@ import settings_page : SettingsPage;
 import settings_store : TerminalSettingsStore;
 import workspace_host : WorkspaceHost;
 import rex_setup : applySavedRexSession, makeRexController, matchesRexController,
-    resolveRexLaunch, rexEnvironmentEndpoint;
+    rexCatalogSpecs, resolveRexLaunch, rexEnvironmentEndpoint;
 
 /// The whole-surface Android component.
 struct DroidTerminal
@@ -142,6 +142,7 @@ struct DroidTerminal
     void shutdown(H)(ref H h) @system
     {
         save();
+        host.stopRexCatalogs();
         if (host.rex !is null)
             host.rex.stop();
         host.pool.closeAll();
@@ -430,6 +431,7 @@ struct DroidTerminal
         auto launch = resolveRexLaunch(config.effective, null, null, rexEnvironmentEndpoint());
         applySavedRexSession(launch, config.effective, host.rexRestoreHostId,
             host.rexRestoreSessionId);
+        host.syncRexCatalogs(rexCatalogSpecs(config.effective, rexVersionText, launch));
         if (!launch.enabled)
         {
             if (host.rex !is null)
