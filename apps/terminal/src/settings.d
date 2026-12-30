@@ -537,6 +537,11 @@ struct RexHostConfig
     bool remoteControl = false;
 
     @WireOptional()
+    @Description("Take control of remote panes on connect and resize them to this viewport.")
+    @Label("take control")
+    bool takeControl = true;
+
+    @WireOptional()
     @Description("Allow Lua prompts from this host.")
     bool prompts = true;
 
@@ -806,7 +811,8 @@ struct TerminalConfig
     auto one = fromJSON!RexHostConfig(`{"endpoint":"ws://host:1"}`);
     assert(!one.hasError, one.error.toString);
     assert(one.value.endpoint == "ws://host:1" && one.value.prompts
-        && !one.value.remoteControl && one.value.route == RexRoute.direct);
+        && !one.value.remoteControl && one.value.takeControl
+        && one.value.route == RexRoute.direct);
 
     auto cfg = fromJSON!(Sparse!TerminalConfig)(`{"rex":{"hosts":[{"endpoint":"ws://host:1"}]}}`);
     assert(!cfg.hasError, cfg.error.toString);

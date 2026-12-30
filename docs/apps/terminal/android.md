@@ -159,6 +159,10 @@ The endpoint is saved to `~/.config/sparkles-terminal/config.json`;
 connects, its session replaces the local workspace; removing the host restores
 the local panes.
 
+**Take control** is on by default: on connect the app takes ownership of each
+pane and requests a resize to its viewport. Turn it off per host in the host
+editor to leave ownership manual.
+
 Android reaches plain and TLS endpoints through the framework's `Socket` and
 `SSLSocket` over JNI, with the system trust store; the APK carries no Java code
 and no TLS library. `REX_SERVER` and `--rex-endpoint` remain desktop overrides.

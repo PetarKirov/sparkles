@@ -155,8 +155,9 @@ and focus), and resize through `com.superlogical.terminal.resize`. Ownership
 changes apply when the client owns the block or no client does. Server
 `block_event`s update pane title, directory, process, activity, notifications
 and clipboard copies; clipboard reads use `com.superlogical.terminal.clipboard_read`
-or `blob_read` with byte offsets and an 8 MiB cap. Remote control is off by
-default per host.
+or `blob_read` with byte offsets and an 8 MiB cap. Remote control **must** be
+on by default per host (`takeControl`), taking ownership and requesting the
+client's viewport size on connect; turning it off leaves ownership manual.
 
 ## 8. Transports and Android (`TRX10`)
 
@@ -195,7 +196,7 @@ warnings and do not stop the app.
 | `TRX6`  | full                                                                                                                                                                                                    | `RexDataStream`, `SnapshotBuffer`, `RexApcParser`, `parseResizeApc`, `parseThemeApc`, `parseChildExitApc`              |
 | `TRX7`  | full                                                                                                                                                                                                    | `TerminalView`, `TerminalView.openRemote`, `feedRemoteSnapshot`, `feedRemoteVt`, `applyRemoteResize`, `markRemoteExit` |
 | `TRX8`  | partial: window/tab and block/pane mapping, focus, zoom, split, close, new-tab and session switcher (list, attach, new) commands exist; divider resize, rename, move, float and workspace limits follow | `Workspace.mintRemote`, `WorkspaceHost.applyRexView`, `WorkspaceHost.run`, `SessionPicker`                             |
-| `TRX9`  | partial: encoded input, paste, resize, ownership toggle in the pane toolbar, focus/zoom and title/pwd events route; notifications, activity and clipboard events follow                                 | `RexPaneBridge`, `RexControl.request`, `RexEvent`, `ToolAction`                                                        |
+| `TRX9`  | partial: encoded input, paste, resize, ownership toggle and take-control default on connect, focus/zoom and title/pwd events route; notifications, activity and clipboard events follow                 | `RexPaneBridge`, `RexControl.request`, `RexEvent`, `ToolAction`, `RexHostConfig`                                       |
 | `TRX10` | full: desktop Unix/TCP/TLS and shared WebSocket, Android JNI socket/TLS transport, Android build and emulator smoke pass                                                                                | `WebSocket`, `PosixStream`, `TlsStream`, `AndroidSocketStream`                                                         |
 | `TRX11` | partial: `rex` schema, CLI flags, saved-host auto-connect, the host editor (add, remove, reorder, test, whole-array save) and live endpoint reconnect exist; SSH secrets platform store follows         | `RexConfig`, `TerminalSettingsStore`, `RexController`                                                                  |
 

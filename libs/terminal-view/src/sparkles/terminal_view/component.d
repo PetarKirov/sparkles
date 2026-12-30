@@ -843,6 +843,16 @@ struct TerminalView
         resizeGrid(cols, rows, false);
     }
 
+    /// The pane's local cell grid and metrics, for requesting a resize.
+    void remotePaneGrid(out ushort cols, out ushort rows, out int cellW, out int cellH)
+        const @safe pure nothrow @nogc
+    {
+        cols = remotePaneCols;
+        rows = remotePaneRows;
+        cellW = s.cellWidth;
+        cellH = s.cellHeight;
+    }
+
     /// Marks a remote program's exit from `child_exited`.
     void markRemoteExit(long exitCode) @system nothrow @nogc
     {
@@ -4177,6 +4187,10 @@ private void openWithPlatform(scope const(char)[] uri) @system nothrow
     tv.applyRemoteResize(20, 5);
     tv.markRemoteExit(7);
     assert(tv.openRemote(10, 3, 8, 16));
+    ushort cols, rows;
+    int cw, ch;
+    tv.remotePaneGrid(cols, rows, cw, ch);
+    assert(cols == 10 && rows == 3 && cw == 8 && ch == 16);
     scope (exit) tv.close();
     assert(tv.screenText.canFind("pending"), tv.screenText);
     assert(tv.s.childExited && tv.s.childStatus == 7);

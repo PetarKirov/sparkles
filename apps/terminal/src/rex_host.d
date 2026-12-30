@@ -302,6 +302,7 @@ class RexController
     int requestTimeoutMs = 8000;
     bool reconnect = true;
     int retryDelayMs = 3000;
+    bool takeControl = true;
 
     private Thread thread;
     private shared int stopFlag;
@@ -322,7 +323,7 @@ class RexController
     this(RexEndpoint endpoint, string hostId, string label = null,
         string versionText = "dev", string preferredSession = null,
         int timeoutMs = 8000, int requestTimeoutMs = 8000, bool reconnect = true,
-        int retryDelayMs = 3000)
+        int retryDelayMs = 3000, bool takeControl = true)
     {
         this.endpoint = endpoint;
         this.hostId = hostId;
@@ -333,6 +334,7 @@ class RexController
         this.requestTimeoutMs = requestTimeoutMs;
         this.reconnect = reconnect;
         this.retryDelayMs = retryDelayMs;
+        this.takeControl = takeControl;
     }
 
     /// Starts the control worker.

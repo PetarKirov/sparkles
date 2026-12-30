@@ -297,6 +297,8 @@ struct WorkspaceHost
     string rexClientId;
     /// The attached session's label.
     string rexSessionLabel;
+    /// Blocks auto-owned or manually released for this connection.
+    private bool[string] rexTakePending, rexDeclinedControl;
     /// Map a Rex block id to its workspace pane.
     PaneId[string] rexPane;
     /// The bridge for each remote pane.
@@ -385,6 +387,8 @@ struct WorkspaceHost
         rexSessionId = null;
         rexPane = null;
         rexBridges = null;
+        rexTakePending = null;
+        rexDeclinedControl = null;
         if (!hasLocalSaved)
         {
             localSaved = saved(ws);
@@ -406,6 +410,8 @@ struct WorkspaceHost
         rexSessionId = null;
         rexPane = null;
         rexBridges = null;
+        rexTakePending = null;
+        rexDeclinedControl = null;
         PaneId[] old;
         foreach (p; ws.panes)
             old ~= p.id;
@@ -612,6 +618,11 @@ struct WorkspaceHost
         }
         next.current = next.tabs.length ? (haveCurrent ? current : 0) : 0;
 
+        if (rexSessionId != view.sessionId)
+        {
+            rexTakePending = null;
+            rexDeclinedControl = null;
+        }
         ws = next;
         rexPane = paneByBlock;
         rexSessionId = view.sessionId;
@@ -623,6 +634,26 @@ struct WorkspaceHost
         foreach (ref spec; ws.panes)
             if (pool.byId(spec.id) is null)
                 cast(void) create(spec.id);
+        if (rex !is null && rex.takeControl)
+        {
+            foreach (ref spec; ws.panes)
+            {
+                if (!spec.remote || spec.rexBlockId.length == 0)
+                    continue;
+                const blockId = spec.rexBlockId;
+                if (rexClientId.length && spec.rexOwner == rexClientId)
+                {
+                    rexTakePending.remove(blockId);
+                    rexDeclinedControl.remove(blockId);
+                    continue;
+                }
+                if (blockId in rexDeclinedControl || blockId in rexTakePending)
+                    continue;
+                rexTakePending[blockId] = true;
+                rex.own(blockId, true);
+                requestPaneResize(blockId, spec.id);
+            }
+        }
         repaint = true;
     }
 
@@ -631,6 +662,20 @@ struct WorkspaceHost
         if (auto p = blockId in rexPane)
             return pool.byId(*p);
         return null;
+    }
+
+    private void requestPaneResize(string blockId, PaneId pane) @system
+    {
+        if (rex is null)
+            return;
+        if (auto tv = pool.byId(pane))
+        {
+            ushort cols, rows;
+            int cw, ch;
+            tv.remotePaneGrid(cols, rows, cw, ch);
+            if (cols > 0 && rows > 0)
+                rex.resize(blockId, cols, rows, cw, ch);
+        }
     }
 
     private static ColorOverrides rexTheme(const ref RexUpdate u) @system
@@ -2772,14 +2817,18 @@ struct WorkspaceHost
                                     rex.own(spec.rexBlockId, take);
                                     if (take)
                                     {
+                                        rexDeclinedControl.remove(spec.rexBlockId);
+                                        rexTakePending.remove(spec.rexBlockId);
                                         if (rexClientId.length)
                                             spec.rexOwner = rexClientId;
-                                        if (auto tv = pool.byId(pane))
-                                            rex.resize(spec.rexBlockId, tv.s.cols, tv.s.rows,
-                                                tv.s.cellWidth, tv.s.cellHeight);
+                                        requestPaneResize(spec.rexBlockId, pane);
                                     }
                                     else
+                                    {
+                                        rexDeclinedControl[spec.rexBlockId] = true;
+                                        rexTakePending.remove(spec.rexBlockId);
                                         spec.rexOwner = null;
+                                    }
                                     surfaces.toast(take ? "Controlling pane" : "Released pane");
                                     repaint = true;
                                 }
