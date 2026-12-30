@@ -69,6 +69,20 @@ nix develop .#android -c adb install -r result/terminal.apk
 With both an emulator and a phone connected, pick one with
 `ANDROID_SERIAL=<serial from adb devices>`.
 
+### Release build
+
+`nix build .#terminal-apk-release-unsigned` builds the native library with
+`-b release`, strips the libraries, and omits `android:debuggable`. Sign the
+unsigned APK outside Nix; for a dogfood update with the checked-in throwaway
+key:
+
+```bash
+nix develop .#android -c apksigner sign \
+  --ks apps/hue/android/debug-only.keystore --ks-pass pass:android \
+  --out terminal-release.apk result-release/terminal-apk-release-unsigned.apk
+nix develop .#android -c adb install -r terminal-release.apk
+```
+
 ### The Nix variant
 
 ```bash
