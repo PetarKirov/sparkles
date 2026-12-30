@@ -38,6 +38,13 @@ enum LayoutErrorKind : ubyte
     /// A width, or a sum of widths, stretch or shrink, past what the optimal
     /// line breaker's fixed-point arithmetic represents.
     outOfRange,
+    /// Hyphenation patterns or a word list that do not read as their format
+    /// says (`at`: base's `HyphenationStatus`, or the byte in a word list).
+    invalidLanguageData,
+    /// Every slot for hyphenation patterns or for word lists is taken.
+    tooManyLanguages,
+    /// A `HyphenationId` or `WordListId` names nothing in this engine.
+    unknownLanguage,
 }
 
 /// A failure, with the item or byte offset it concerns where one does.
