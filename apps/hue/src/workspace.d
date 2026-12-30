@@ -2717,6 +2717,14 @@ struct WorkspaceTui
         // fonts and size it has this frame.
         static if (__traits(hasMember, H, "textMeasure"))
         {
+            // The previewed theme's typography: hue draws its own cells, so the
+            // host is not told of it with a tree (`presentApp`).
+            if (viewer.themes.length)
+            {
+                import sparkles.ui_app.run_app : setTypography;
+
+                setTypography(h, viewer.themes[viewer.themeIndex].fonts);
+            }
             viewer.vm.setProse(FontRole.body, measureOf(h));
             if (viewer.vm.keepProse())
                 dirty = true;
