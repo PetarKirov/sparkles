@@ -72,13 +72,14 @@ Its slices STX-M0 to STX-M5 are M9's road to `GLY7` and are tracked here:
 | Slice  | Delivers                                                                  | State       |
 | ------ | ------------------------------------------------------------------------- | ----------- |
 | STX-M0 | the budget measured, with the store's default retention budget            | delivered   |
-| STX-M1 | the paragraph store and the measure seam in `sparkles:ui`                 | not started |
-| STX-M2 | painting what was measured on the native window; `GLY7` on a gallery page | not started |
+| STX-M1 | the paragraph store and the measure seam                                  | delivered   |
+| STX-M2 | painting what was measured on the native window; `GLY7` on a gallery page | delivered   |
 | STX-M3 | hue's doc popups                                                          | not started |
 | STX-M4 | doc-view's Markdown                                                       | not started |
 | STX-M5 | the ui-gallery catalog page and the cutover (text-layout TL-036)          | not started |
 
-`GLY7` is delivered at STX-M2; STX-M3 to STX-M5 extend it to its consumers.
+`GLY7`'s painting is delivered at STX-M2; hit-testing and selection from the same
+lines wait for text-layout TL-M4. STX-M3 to STX-M5 extend it to its consumers.
 
 ## Standing gates
 
@@ -108,7 +109,7 @@ _One section describing the state, updated at each interruption._
   scrollbar's `trackLit` is a paint choice, not a state; the inspector
   header's spans choose their slot per span; the twoslash, source-view and hue
   views' slot declarations (`TOK6`).
-- **Gated elsewhere:** `GLY7` on [shaped text](../ui/shaped-text.md)'s slices, the first being STX-M0's budget measurement (the owner decided its open questions on 2026-12-16, SD8–SD15); `GLY11` on
+- **Gated elsewhere:** `GLY7`'s hit-testing and selection on text-layout TL-M4; `GLY11` on
   font M7; `GLY12` and the `terminalUnclustered` form of `GLY6` on base/text
   M5's TUI-grid cutover; `GLY5` on the text-sizing proposal's M0 and base/text's
   scaled footprints (OQ5, D54); `LAY10`/`LAY14` evidence on base/text M5 (D51).
@@ -117,6 +118,6 @@ _One section describing the state, updated at each interruption._
   component (draft specification; milestones E0–E2 after acceptance). Beside them: Windows Terminal and the Linux console into the
   `O5` corpus, with a person at the machine (iTerm2, Apple Terminal, macOS
   Ghostty and WezTerm are in); M4 once the owner's design session has
-  happened; `GLY7` through [shaped text](../ui/shaped-text.md)'s slices, starting with STX-M0.
+  happened; `GLY7` through [shaped text](../ui/shaped-text.md)'s slices, next STX-M3.
 
 → [Overview](./index.md) · [Testing](./testing.md)
