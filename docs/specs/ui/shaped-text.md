@@ -302,8 +302,11 @@ for its bytes (`TextEngine.glyphCapture`), justification and letter spacing
 applied as measured. Paint **must not** shape, measure or re-break text.
 
 **STX14: Exact positions.** Glyph positions **must** be accumulated across a
-line without rounding and converted to device 1/64 px once per glyph from the
-accumulated position, never by summing rounded advances (text-layout TL-019).
+line without rounding and converted to the grid the canvas draws at (whole
+device pixels, on the native window) once per glyph from the accumulated
+position, never by summing rounded advances (text-layout TL-019). The size
+**must** be rounded to 1/64 px before the paragraph is prepared, so it is
+measured at the size it is drawn at.
 The last glyph's end **must** equal the line's measured width to within the
 rounding of that conversion.
 
@@ -311,8 +314,9 @@ rounding of that conversion.
 glyph records it paints, copied into the frame's own storage, each run with
 its face: the font file's bytes, the index, the coordinates and the size. The
 bytes are the one thing borrowed, from the host that keeps them loaded
-(`STX23`). A backend **must not** need text-layout, the store or the theme to
-draw a glyph run (`TGT2`).
+(`STX23`); a buffer that keeps its operations where the collector does not
+look **must** hold them itself until it is reset. A backend **must not** need
+text-layout, the store or the theme to draw a glyph run (`TGT2`).
 
 _Rationale:_ A recorded display list is a test's whole observation, and the
 TUI compositor and the HTML interpreter treat it as a value. Copying only the
@@ -323,7 +327,10 @@ arrays instead is a revisit condition, not the default.
 **must** draw each glyph record's glyph id from that face at that size through
 `sparkles:font`'s glyph source, at the recorded position, with no shaping
 call. Colour, underline and link identity come from the operation's resolved
-ink.
+ink. White space inside a line is a run without glyphs, so a background or an
+underline runs on under it. A canvas with room for a fixed number of faces
+**must** give a paragraph's place to another when it is full, never one an
+application holds a handle to.
 
 **STX17: Inside the rect.** No pixel of a paragraph **may** be painted outside
 its frame's rectangle. Lines beyond the frame's height **must** be culled or
@@ -375,7 +382,11 @@ cells.
 **STX22: Inline styles are items.** Emphasis, strong text, links and inline
 code inside a paragraph **must** be inline items of one prepared paragraph
 (`prepareInline`), each with its own resolved stack; inline code takes the
-code role's face. A code block, a table of values or anything compared
+code role's face. Emphasis **must** take the family's italic file, or else its
+`ital` or `slnt` axis, and strong text its bold file or `wght` axis; a family
+with neither shows the text in the nearest style it has. An item a widget
+holds together (`noBreak`) keeps its own spaces and the breaks at its edges
+(text-layout's `nowrap`). A code block, a table of values or anything compared
 character by character stays a cell-scoped subtree (`GLY13`, D64).
 
 **STX23: Face lifetime.** A face opened into the store's engine **must**

@@ -147,7 +147,7 @@ if (isCanvas!Canvas)
                 static if (__traits(compiles, canvas.glyphRun(g.rect, *g.line, visualOf(g.ink))))
                     canvas.glyphRun(g.rect, *g.line, visualOf(g.ink));
                 else
-                    canvas.textRun(Point(g.rect.x + g.line.cell.x, g.rect.y + g.line.cell.y), g.line.text,
+                    canvas.textRun(Point(g.rect.x + g.line.cells.x, g.rect.y + g.line.cells.y), g.line.text,
                         visualOf(g.ink));
             },
         );

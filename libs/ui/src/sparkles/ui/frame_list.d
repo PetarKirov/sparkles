@@ -270,6 +270,16 @@ bool textAt(in DrawOp[] ops, in Point at, out Rect rect) @safe pure nothrow @nog
                 if (op.visual.hasBg && op.rect.intersection(clip).contains(at))
                     hit = false;
                 break;
+            case OpKind.glyphRun:
+                // A paragraph's run: the cells its line reaches, not its box.
+                const run = op.glyphLine.cells;
+                const shown = Rect(op.rect.x + run.x, op.rect.y + run.y, run.width, run.height).intersection(clip);
+                if (op.glyphLine.glyphs.length && shown.contains(at))
+                {
+                    rect = shown;
+                    hit = true;
+                }
+                break;
             case OpKind.textRun:
                 const visible = op.rect.intersection(clip);
                 if (visible.contains(at))
@@ -441,4 +451,20 @@ bool scrollbarThumbOf(in DrawOp[] ops, Slot slot, int unitsPerCell,
     assert(scrollbarThumbOf(ops, Slot.thumb, 16, 16, track, thumb));
     assert(track == Rect(79, 1, 1, 20));
     assert(thumb.extent == 32 && thumb.start == 144);
+}
+
+/// A paragraph's text is where its runs are, not everywhere in its box.
+@("ui.frameList.textAtFindsAParagraphsRuns")
+@safe pure nothrow unittest
+{
+    import sparkles.ui.canvas : GlyphLine, GlyphRecord;
+    import sparkles.ui.cmd_buffer : CmdBuffer;
+
+    const GlyphRecord[1] glyphs = [GlyphRecord(1)];
+    CmdBuffer buf;
+    buf.glyphRun(Rect(10, 4, 30, 3), GlyphLine(glyphs: glyphs[], text: "word", cells: Rect(2, 1, 5, 1)));
+    buf.glyphRun(Rect(10, 4, 30, 3), GlyphLine(text: " ", cells: Rect(7, 1, 1, 1)));
+    Rect r;
+    assert(textAt(buf.ops, Point(13, 5), r) && r == Rect(12, 5, 5, 1));
+    assert(!textAt(buf.ops, Point(17, 5), r) && !textAt(buf.ops, Point(13, 4), r));
 }

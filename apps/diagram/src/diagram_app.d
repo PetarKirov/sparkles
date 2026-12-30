@@ -118,7 +118,7 @@ struct DiagramApp
     @disable this();
 
     /// The real constructor — unreachable without an $(LREF AppKey).
-    this(AppKey, in AppTheme th) @safe pure nothrow @nogc
+    this(AppKey, AppTheme th) @safe pure nothrow @nogc
     {
         theme = th;
         _world = World.create();
@@ -129,7 +129,7 @@ struct DiagramApp
     board, off the collected heap (`makeUnique`'s allocator is `Mallocator`)
     and rooted for the references it holds.
     */
-    static Unique!DiagramApp create(in AppTheme th = AppTheme.init)
+    static Unique!DiagramApp create(AppTheme th = AppTheme.init)
         @safe nothrow
         => makeUnique!DiagramApp(AppKey.init, th);
 

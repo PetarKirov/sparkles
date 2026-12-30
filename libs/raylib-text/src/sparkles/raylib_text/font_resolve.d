@@ -111,7 +111,15 @@ sibling beside it. `bold` is `""` when the family has no bold file. Returns
 whether a regular face was found.
 */
 bool resolveUiFace(string family, in FontSources sources, out string regular,
-    out string bold) @trusted
+    out string bold) @safe
+{
+    string italic, boldItalic;
+    return resolveUiFace(family, sources, regular, bold, italic, boldItalic);
+}
+
+/// ditto, with its italic and bold italic files, each `""` where it has none.
+bool resolveUiFace(string family, in FontSources sources, out string regular,
+    out string bold, out string italic, out string boldItalic) @trusted
 {
     import std.file : exists, isFile;
     import sparkles.raylib_text.font_discovery : fontVariantPaths;
@@ -119,40 +127,41 @@ bool resolveUiFace(string family, in FontSources sources, out string regular,
     if (family.exists && family.isFile)
     {
         regular = family;
-        string italic, boldItalic;
         fontVariantPaths(regular, bold, italic, boldItalic);
     }
     else if (sources.useSystemFontDb)
     {
-        version (OSX)
+        static string styled(string family, string osx, string pattern)
         {
-            regular = resolveFamilyList(family);
-            bold = resolveFamilyList(family ~ " Bold");
+            version (OSX)
+                return resolveFamilyList(family ~ osx);
+            else
+            {
+                auto r = fcRun(["fc-match", "-f", "%{file}", family ~ pattern]);
+                return r.status == 0 ? r.output.strip.idup : "";
+            }
         }
-        else
-        {
-            auto r = fcRun(["fc-match", "-f", "%{file}", family]);
-            if (r.status == 0)
-                regular = r.output.strip.idup;
-            auto b = fcRun(["fc-match", "-f", "%{file}", family ~ ":bold"]);
-            if (b.status == 0)
-                bold = b.output.strip.idup;
-        }
+        regular = styled(family, "", "");
+        bold = styled(family, " Bold", ":bold");
+        italic = styled(family, " Italic", ":italic");
+        boldItalic = styled(family, " Bold Italic", ":bold:italic");
+        // The nearest a family has is what it answers for a style it lacks.
+        if (boldItalic == regular || boldItalic == bold || boldItalic == italic)
+            boldItalic = "";
         if (bold == regular)
             bold = "";
+        if (italic == regular)
+            italic = "";
     }
     else
     {
         regular = resolveFontInDirs(family, sources.dirs);
         if (regular.length)
-        {
-            string italic, boldItalic;
             fontVariantPaths(regular, bold, italic, boldItalic);
-        }
     }
     if (regular.length == 0 || !regular.exists)
     {
-        regular = bold = "";
+        regular = bold = italic = boldItalic = "";
         return false;
     }
     return true;
@@ -166,13 +175,17 @@ version (RaylibTextTests)
     import sparkles.test_utils.tmpfs : TmpFS;
 
     auto tmp = TmpFS.create("sparkles-ui-face-test");
-    foreach (f; ["Roboto-Regular.ttf", "Roboto-Bold.ttf", "FiraCodeNerdFontMono-Regular.ttf"])
+    foreach (f; ["Roboto-Regular.ttf", "Roboto-Bold.ttf", "Roboto-Italic.ttf", "FiraCodeNerdFontMono-Regular.ttf"])
         tmp.writeFileAt(f, "x");
     const sources = FontSources([tmp.dir], useSystemFontDb: false);
 
     string regular, bold;
     assert(resolveUiFace("Roboto", sources, regular, bold));
     assert(regular.baseName == "Roboto-Regular.ttf" && bold.baseName == "Roboto-Bold.ttf");
+
+    string italic, boldItalic;
+    assert(resolveUiFace("Roboto", sources, regular, bold, italic, boldItalic));
+    assert(italic.baseName == "Roboto-Italic.ttf" && boldItalic == "");
 
     assert(!resolveUiFace("Inter", sources, regular, bold), "a family the dirs lack");
     assert(regular == "" && bold == "");

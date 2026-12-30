@@ -417,13 +417,15 @@ void resolveInterfaceFace(ref NativeSession session, in NativeRequest request,
         whyNot(found.why);
     session.uiRegular = found.regular;
     session.uiBold = found.bold;
+    session.uiItalic = found.italic;
+    session.uiBoldItalic = found.boldItalic;
 }
 
 /// An interface face's files, read; `why` says what failed where `regular`
 /// is empty and a family was asked for.
 struct InterfaceFaceFiles
 {
-    const(ubyte)[] regular, bold; ///
+    const(ubyte)[] regular, bold, italic, boldItalic; ///
     string why; /// ditto
 }
 
@@ -452,8 +454,8 @@ InterfaceFaceFiles lookUpInterfaceFace(string family, in NativeRequest request) 
             sources.dirs ~= "/system/fonts";
             sources.useSystemFontDb = false;
         }
-        string regular, bold;
-        bool resolved = resolveUiFace(family, sources, regular, bold);
+        string regular, bold, italic, boldItalic;
+        bool resolved = resolveUiFace(family, sources, regular, bold, italic, boldItalic);
         // The resolver skips collections, which the raylib arm cannot open,
         // and macOS keeps its interface faces in them; but its system face,
         // SF Pro, is a plain variable TrueType this arm's `sparkles:font`
@@ -481,6 +483,10 @@ InterfaceFaceFiles lookUpInterfaceFace(string family, in NativeRequest request) 
         found.regular = cast(const(ubyte)[]) read(regular);
         if (bold.length)
             found.bold = cast(const(ubyte)[]) read(bold);
+        if (italic.length)
+            found.italic = cast(const(ubyte)[]) read(italic);
+        if (boldItalic.length)
+            found.boldItalic = cast(const(ubyte)[]) read(boldItalic);
     }
     catch (Exception e)
     {
@@ -572,7 +578,42 @@ bool adoptInterfaceFace(ref NativeSession session) @system
     session.uiFamily = family;
     session.uiRegular = found.regular;
     session.uiBold = found.bold;
+    session.uiItalic = found.italic;
+    session.uiBoldItalic = found.boldItalic;
     return true;
+}
+
+/**
+Follows the theme's body family: starts a lookup of one it changed to, and
+adopts a settled one. True when the faces of prose changed, and the caller
+rebinds them. `--ui-font` chose the face of all proportional text.
+*/
+bool followThemeBodyFamily(ref NativeSession session, in NativeRequest request) @system
+{
+    const wanted = request.font.ui.length ? null : session.bodyFamily;
+    if (session.nextBody !is null)
+    {
+        if (!session.nextBody.settled)
+            return false;
+        const family = session.nextBody.family;
+        const found = session.nextBody.take();
+        session.nextBody = null;
+        if (found.why.length)
+            whyNot(found.why);
+        session.bodyFound = family;
+        session.bodyFiles = found;
+        return true;
+    }
+    if (wanted == session.bodyFound)
+        return false;
+    if (!wanted.length)
+    {
+        session.bodyFound = null;
+        session.bodyFiles = InterfaceFaceFiles.init;
+        return true;
+    }
+    session.nextBody = InterfaceFaceLookup.start(wanted, request);
+    return false;
 }
 
 /// A mixed-style rich run, laid out by the host's measurer over a real
@@ -823,12 +864,18 @@ struct NativeSession
     /// bold files' bytes, empty where none resolved, and whether the canvas
     /// draws it — what the target declares `proportionalText` by.
     const(ubyte)[] uiRegular, uiBold;
+    const(ubyte)[] uiItalic, uiBoldItalic; /// for prose: labels are upright
     bool uiFaceBound; /// ditto
     ProseFonts prose; /// what paragraphs are set in, and the ones it set
     /// The family the interface face was asked for, and a lookup of one the
     /// desktop changed to (`followDesktopInterfaceFont`).
     string uiFamily;
     InterfaceFaceLookup nextUi; /// ditto
+    /// The family the theme sets body text in (`STX20`; empty: the interface
+    /// face's), its files once found, and the lookup of the one asked for.
+    string bodyFamily, bodyFound;
+    InterfaceFaceFiles bodyFiles; /// ditto
+    InterfaceFaceLookup nextBody; /// ditto
     bool delegate(in SpecimenFontRequest) @system setSpecimen; ///
     ulong specimenGeneration; /// latest accepted request
     MonoTime specimenRequestedAt; /// event arrival, when supplied by the caller
@@ -1251,6 +1298,10 @@ struct NativeHost
 
     /// The line heights this frame's theme gives its font roles (`STX12`).
     void lineHeights(in LineHeights heights) @safe => session_.prose.lineHeights(heights);
+
+    /// The family this frame's theme sets body text in (`STX20`), empty for
+    /// the interface face's: looked up when it changes, on a thread.
+    void bodyFamily(string family) @safe pure nothrow @nogc { session_.bodyFamily = family; }
 
     /// No ring paces this arm's daemons yet: a component keeps its polled
     /// path (`HST15`).
@@ -2160,7 +2211,14 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         if (cfg.uiFollowsCellFont)
             sizes = xHeightMatched(sizes, xHeightRatio(session.uiRegular, session.font.bytes));
         session.uiFaceBound = gpu.canvas.interfaceFont(session.uiRegular, session.uiBold, sizes);
-        session.prose.bind(session.uiRegular, session.uiBold, sizes, session.font);
+        const own = session.bodyFiles.regular.length != 0;
+        auto stepPx = sizes;
+        if (own && cfg.uiFollowsCellFont)
+            stepPx = xHeightMatched(uiStepSizes(scale, session.font.px),
+                xHeightRatio(session.bodyFiles.regular, session.font.bytes));
+        const files = own ? session.bodyFiles
+            : InterfaceFaceFiles(session.uiRegular, session.uiBold, session.uiItalic, session.uiBoldItalic);
+        session.prose.bind([files.regular, files.bold, files.italic, files.boldItalic], stepPx, session.font);
     }
 
     // The cell font the canvas draws text with, at the size just measured
@@ -3654,7 +3712,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         }
         // A gesture in flight is ticked at the display's rate until it rests;
         // a title face being looked up is checked as often.
-        if ((input.gesturing || session.nextTitlePattern.length || session.nextUi !is null)
+        if ((input.gesturing || session.nextTitlePattern.length || session.nextUi !is null || session.nextBody !is null)
                 && timeout > gestureTick)
             timeout = gestureTick;
         if (cfg.idleTimeoutMs >= 0 && cfg.idleTimeoutMs.msecs < timeout)
@@ -3675,7 +3733,8 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
             lc.exposed(); // the frame takes the new face
         // An interface face the desktop changed to, once found: bound with
         // the cell font's rules, and laid out again by the next frame.
-        if (adoptInterfaceFace(session))
+        const newProse = followThemeBodyFamily(session, request);
+        if (adoptInterfaceFace(session) || newProse)
         {
             bindInterfaceFace();
             lc.exposed();

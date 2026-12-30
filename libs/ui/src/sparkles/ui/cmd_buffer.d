@@ -59,6 +59,9 @@ if (isArena!Arena)
     {
         SharedBuffer!(DrawOp, inlineOps) _ops;
         Arena _arena;
+        // The font files the glyph runs name: the collector does not see into
+        // an arena, and a host may have let go of them (`STX23`).
+        SharedBuffer!(const(ubyte)[], 2) _faces;
     }
 
     @disable this(ref const CmdBufferT);
@@ -85,6 +88,7 @@ if (isArena!Arena)
     void reset()
     {
         _ops.length = 0;
+        _faces.length = 0;
         _arena.reset();
     }
 
@@ -195,6 +199,15 @@ if (isArena!Arena)
     void glyphRun(in Rect rect, in GlyphLine line, Slot slot = Slot.inherit,
         in Visual visual = Visual.init)
     {
+        bool held;
+        foreach_reverse (f; _faces[])
+            if (f.ptr is line.face.bytes.ptr && f.length == line.face.bytes.length)
+            {
+                held = true;
+                break;
+            }
+        if (!held)
+            () @trusted { _faces ~= cast(const(ubyte)[]) line.face.bytes; }();
         _ops ~= DrawOp(GlyphRun(rect: rect, line: keepGlyphLine(_arena, line),
             ink: inkOf(visual), slot: slot));
     }
@@ -385,4 +398,22 @@ unittest
         kept = buf.ops.dup;
     }
     assert(kept[0].text == "wobbly!!");
+}
+
+/// An arena is no place the collector looks: the buffer holds the fonts its
+/// glyph runs name itself, each once, until it is reset.
+@("ui.cmd_buffer.holdsTheFontsItsRunsName")
+@safe pure nothrow
+unittest
+{
+    import sparkles.ui.canvas : GlyphFace, GlyphRecord;
+
+    const(ubyte)[][2] fonts = [new ubyte[](16), new ubyte[](16)];
+    const GlyphRecord[1] glyphs = [GlyphRecord(1)];
+    CmdBuffer buf;
+    foreach (i; 0 .. 6)
+        buf.glyphRun(Rect(0, 0, 8, 1), GlyphLine(GlyphFace(fonts[i % 2], null, 0, 640), glyphs[], "a"));
+    assert(buf._faces.length == 2 && buf._faces[0] is fonts[0] && buf._faces[1] is fonts[1]);
+    buf.reset();
+    assert(buf._faces.length == 0);
 }

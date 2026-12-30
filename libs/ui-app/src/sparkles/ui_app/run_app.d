@@ -37,6 +37,8 @@ rather than a display list.
 */
 module sparkles.ui_app.run_app;
 
+import std.array : join;
+
 import sparkles.base.term_color : Color, RgbColor;
 import sparkles.input : Event;
 import sparkles.profiling.zones : cpuZone;
@@ -45,7 +47,7 @@ import sparkles.ui.display_list : buildDisplayListInto;
 import sparkles.ui.geometry : Constraints, Rect;
 import sparkles.ui.layout : CellMeasure, Frame, layout;
 import sparkles.ui.style : Palette, Slot, Visual;
-import sparkles.ui.theme : LineHeights, Theme;
+import sparkles.ui.theme : FontRole, LineHeights, Theme;
 import sparkles.ui.widget : WidgetTree;
 import sparkles.ui_app.backend : Backend, BackendPolicy;
 import sparkles.ui_app.gui_options : GuiOptions, resolveTheme;
@@ -104,6 +106,7 @@ struct AppTheme
     RgbColor pageFg; /// unlabeled-text foreground
     RgbColor pageBg; /// the page fill behind everything
     LineHeights lineHeights; /// each font role's, where the theme sets one (`STX12`)
+    string bodyFamily; /// body text's faces, most preferred first; empty for the interface face
 }
 
 /**
@@ -155,6 +158,7 @@ AppTheme appThemeOf(O)(const O o)
         pageFg: toRgbOr(t.defaultFg, RgbColor(0xd0, 0xd0, 0xd0)),
         pageBg: toRgbOr(t.defaultBg, RgbColor(0, 0, 0)),
         lineHeights: t.fonts.lineHeights,
+        bodyFamily: t.fonts.stackOf(FontRole.body).join(","),
     );
 }
 
@@ -211,6 +215,8 @@ void presentApp(A, Host)(ref A app, ref Host h, in AppTheme th, ref FrameSnapsho
 
     static if (__traits(hasMember, Host, "lineHeights"))
         h.lineHeights(frame.lineHeights);
+    static if (__traits(hasMember, Host, "bodyFamily"))
+        h.bodyFamily(frame.bodyFamily);
     // A host that draws faces of its own measures text in them (`GLY10`);
     // every other host lays out in its cells.
     static if (__traits(hasMember, Host, "textMeasure"))

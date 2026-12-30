@@ -17,6 +17,7 @@ import sparkles.ui.paragraph : hasParagraphs;
 import sparkles.ui.overlay.arrow : facingEdge;
 import sparkles.ui.layout : CellMeasure, childClipOf, clipsX, cullClipOf, clipsY, Frame,
     measureWidth, unclipped, spanStyle;
+import sparkles.base.term_style : TextAttr, UnderlineStyle;
 import sparkles.ui.style : Palette, resolveVisual, ScrollbarGlyphs, Slot, StateSet, TextStyle, Visual;
 import sparkles.ui.widget : Align, TextSpan, Visibility, Widget, WidgetKind, WidgetTree;
 import sparkles.base.term_color : RgbColor;
@@ -280,16 +281,21 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
             bool clipped;
             tm.paragraphs.eachRun(frames[idx].paragraph, inner.width, inner.height, node.alignX,
                 (size_t item, in GlyphLine run) {
+                const ink = node.kind == WidgetKind.text ? vis : spanVisual(node, node.spans[item], pal, pageFg, pageBg);
+                // White space shows only what is drawn behind or through it.
+                if (!run.glyphs.length && !ink.hasBg && ink.underline == UnderlineStyle.none
+                        && !(ink.styleBits & TextAttr.strikethrough.bits))
+                    return;
                 if (!clipped)
                     ops.pushClip(inner);
                 clipped = true;
                 if (node.kind == WidgetKind.text)
-                    ops.glyphRun(inner, run, node.slot, vis);
+                    ops.glyphRun(inner, run, node.slot, ink);
                 else
                 {
                     ref const span = node.spans[item];
                     const slot = span.slot == Slot.inherit ? node.slot : span.slot;
-                    ops.glyphRun(inner, run, slot, spanVisual(node, span, pal, pageFg, pageBg));
+                    ops.glyphRun(inner, run, slot, ink);
                 }
             });
             if (clipped)
