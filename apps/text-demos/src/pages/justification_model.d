@@ -1,8 +1,8 @@
 /**
 The Justification Comparison demo's model (pretext
 `pages/demos/justification-comparison.model.ts` and `.data.ts`): its
-paragraphs, its small syllable hyphenator, three ways to break a paragraph
-and the spacing metrics the columns compare.
+paragraphs, the patterns it hyphenates them by, three ways to break a
+paragraph and the spacing metrics the columns compare.
 
 $(UL
     $(LI greedy: `nextLine`, line by line, as a browser does;)
@@ -18,14 +18,11 @@ count, natural width, and the spacing pretext's canvas columns display
 */
 module pages.justification_model;
 
-import std.algorithm : canFind, endsWith, max, min, startsWith;
-import std.array : appender, join;
-import std.conv : to;
+import std.algorithm : max, min;
 import std.math : abs, round;
-import std.regex : ctRegex, replaceAll, splitter;
-import std.uni : isWhite, toLower;
 
 import sparkles.text_layout;
+import sparkles.text_layout.language_compiler : compileHyphenation, parseTexPatterns;
 
 // ---- Data (pretext justification-comparison.data.ts, MIT, Cheng Lou) ----
 
@@ -50,156 +47,21 @@ enum float minColumnWidth = pad * 2 + fontSize * 2;
 float columnWidth(double slider, double pageWidth) @safe pure nothrow @nogc
     => cast(float) max(minColumnWidth, min(slider, pageWidth));
 
-private immutable string[][string] hyphenExceptions;
-
-shared static this()
-{
-    hyphenExceptions = [
-        "extensively": ["ex", "ten", "sive", "ly"], "relationship": ["re", "la", "tion", "ship"],
-        "typographic": ["ty", "po", "graph", "ic"], "comfortable": ["com", "fort", "a", "ble"],
-        "horizontal": ["hor", "i", "zon", "tal"], "vertically": ["ver", "ti", "cal", "ly"],
-        "disrupting": ["dis", "rupt", "ing"], "comprehension": ["com", "pre", "hen", "sion"],
-        "traditional": ["tra", "di", "tion", "al"], "combination": ["com", "bi", "na", "tion"],
-        "techniques": ["tech", "niques"], "hyphenation": ["hy", "phen", "a", "tion"],
-        "dictionaries": ["dic", "tion", "ar", "ies"], "permitted": ["per", "mit", "ted"],
-        "syllable": ["syl", "la", "ble"], "boundaries": ["bound", "a", "ries"],
-        "letterspacing": ["let", "ter", "spac", "ing"], "adjustments": ["ad", "just", "ments"],
-        "distributed": ["dis", "trib", "u", "ted"], "additional": ["ad", "di", "tion", "al"],
-        "individual": ["in", "di", "vid", "u", "al"], "characters": ["char", "ac", "ters"],
-        "significantly": ["sig", "nif", "i", "cant", "ly"], "optimization": ["op", "ti", "mi", "za", "tion"],
-        "evaluated": ["e", "val", "u", "at", "ed"], "thousands": ["thou", "sands"],
-        "possible": ["pos", "si", "ble"], "arrangement": ["ar", "range", "ment"],
-        "minimizing": ["min", "i", "miz", "ing"], "deviation": ["de", "vi", "a", "tion"],
-        "paragraph": ["par", "a", "graph"], "algorithm": ["al", "go", "rithm"],
-        "developed": ["de", "vel", "oped"], "typesetting": ["type", "set", "ting"],
-        "constructs": ["con", "structs"], "feasible": ["fea", "si", "ble"],
-        "breakpoints": ["break", "points"], "produces": ["pro", "du", "ces"],
-        "uniform": ["u", "ni", "form"], "throughout": ["through", "out"],
-        "simplified": ["sim", "pli", "fied"], "implementation": ["im", "ple", "men", "ta", "tion"],
-        "dramatically": ["dra", "mat", "i", "cal", "ly"], "processors": ["proc", "es", "sors"],
-        "justification": ["jus", "ti", "fi", "ca", "tion"], "operates": ["op", "er", "ates"],
-        "strictly": ["strict", "ly"], "distributes": ["dis", "trib", "utes"],
-        "remaining": ["re", "main", "ing"], "uniformly": ["u", "ni", "form", "ly"],
-        "requires": ["re", "quires"], "lookahead": ["look", "a", "head"],
-        "executes": ["ex", "e", "cutes"], "quickly": ["quick", "ly"],
-        "inconsistent": ["in", "con", "sis", "tent"], "particularly": ["par", "tic", "u", "lar", "ly"],
-        "enormous": ["e", "nor", "mous"], "preceding": ["pre", "ced", "ing"],
-        "compositor": ["com", "pos", "i", "tor"], "twentieth": ["twen", "ti", "eth"],
-        "century": ["cen", "tu", "ry"], "perceived": ["per", "ceived"],
-        "streaks": ["streaks"], "scanning": ["scan", "ning"],
-        "impediment": ["im", "ped", "i", "ment"], "addressed": ["ad", "dressed"],
-        "combinations": ["com", "bi", "na", "tions"], "measuring": ["meas", "ur", "ing"],
-        "measurable": ["meas", "ur", "a", "ble"], "reading": ["read", "ing"],
-        "spacing": ["spac", "ing"], "between": ["be", "tween"],
-        "excessive": ["ex", "ces", "sive"], "aesthetic": ["aes", "thet", "ic"],
-        "merely": ["mere", "ly"], "constitute": ["con", "sti", "tute"],
-        "lateral": ["lat", "er", "al"], "skilled": ["skilled"],
-        "readers": ["read", "ers"], "depend": ["de", "pend"],
-        "studying": ["stud", "y", "ing"], "studied": ["stud", "ied"],
-        "comfort": ["com", "fort"], "colour": ["col", "our"],
-        "working": ["work", "ing"], "horrified": ["hor", "ri", "fied"],
-        "especially": ["es", "pe", "cial", "ly"], "precisely": ["pre", "cise", "ly"],
-        "browsers": ["brows", "ers"], "modern": ["mod", "ern"],
-        "approach": ["ap", "proach"], "wildly": ["wild", "ly"],
-        "columns": ["col", "umns"], "single": ["sin", "gle"],
-        "standard": ["stan", "dard"], "Michael": ["Mi", "cha", "el"],
-        "Donald": ["Don", "ald"], "remains": ["re", "mains"],
-        "system": ["sys", "tem"], "rather": ["rath", "er"],
-        "greedily": ["greed", "i", "ly"], "filling": ["fill", "ing"],
-        "shortest": ["short", "est"], "results": ["re", "sults"],
-        "greedy": ["greed", "y"], "number": ["num", "ber"],
-        "completely": ["com", "plete", "ly"], "different": ["dif", "fer", "ent"],
-        "problem": ["prob", "lem"], "amounts": ["a", "mounts"],
-        "entire": ["en", "tire"], "global": ["glob", "al"],
-        "metal": ["met", "al"], "every": ["ev", "ery"],
-        "inter": ["in", "ter"],
-    ];
-}
-
-private immutable string[] prefixes = [
-    "anti", "auto", "be", "bi", "co", "de", "dis", "en", "em", "ex", "fore",
-    "hyper", "il", "im", "in", "ir", "macro", "mal", "micro", "mid", "mis",
-    "mono", "multi", "non", "omni", "out", "over", "para", "poly", "post", "pre",
-    "pro", "pseudo", "quasi", "re", "semi", "sub", "super", "sur", "syn", "tele",
-    "trans", "tri", "ultra", "un",
-];
-
-private immutable string[] suffixes = [
-    "able", "ible", "tion", "sion", "ment", "ness", "ous", "ful", "less", "ive",
-    "al", "ing", "ed", "er", "est", "ism", "ist", "ity", "ety", "ty", "ence",
-    "ance", "ly", "fy", "ize", "ise", "ure",
-];
-
-/// U+00AD, the soft hyphen the hyphenator inserts.
-enum softHyphen = "­";
-
-// ---- Hyphenation (model.ts:160-209) ----
+// ---- Hyphenation ----
 
 /**
-`word` cut at its syllables: an exception's syllables, else after a
-prefix, else before a suffix, else whole. Indices are in UTF-16-like
-units of the word as pretext slices them (here: code points).
+American English's patterns opened in `engine`: `assets/hyph-en-us.tex`
+(Liang's and Kuiken's, as TeX uses them), compiled once a thread, where
+pretext's demo has a table of a hundred words and some affixes
+(`model.ts:160-209`). A paragraph names them in `PrepareOptions.hyphenation`.
 */
-string[] hyphenateWord(string word)
+HyphenationId englishHyphenation(ref TextEngine engine)
 {
-    const lower = word.toLower.replaceAll(ctRegex!`[.,;:!?"'—–-]`, "");
-    const lowerLength = lower.to!dstring.length;
-    if (lowerLength < 5)
-        return [word];
-    const w = word.to!dstring;
-    if (auto parts = lower in hyphenExceptions)
-    {
-        string[] result;
-        size_t at;
-        foreach (part; *parts)
-        {
-            const n = part.to!dstring.length;
-            const from = at < w.length ? at : w.length;
-            const to = at + n < w.length ? at + n : w.length;
-            result ~= w[from .. to].to!string;
-            at += n;
-        }
-        if (at < w.length)
-            result[$ - 1] ~= w[at .. $].to!string;
-        return result;
-    }
-    foreach (prefix; prefixes)
-        if (lower.startsWith(prefix) && lowerLength - prefix.length >= 3)
-            return [w[0 .. prefix.length].to!string, w[prefix.length .. $].to!string];
-    foreach (suffix; suffixes)
-        if (lower.endsWith(suffix) && lowerLength - suffix.length >= 3)
-        {
-            const cut = w.length - suffix.length;
-            return [w[0 .. cut].to!string, w[cut .. $].to!string];
-        }
-    return [word];
-}
-
-/**
-`text` with soft hyphens between the syllables of each word: the runs
-between white space (`model.ts`'s split at `\s+`), told apart by scalar.
-*/
-string hyphenateParagraph(string text)
-{
-    import std.utf : decode;
-
-    // Whether the scalar at `at` is white space; moves `at` past it.
-    static bool white(string s, ref size_t at) => isWhite(decode(s, at));
-    auto out_ = appender!string;
-    size_t i;
-    while (i < text.length)
-    {
-        // `j` ends the run of scalars like the first; `next` reads ahead.
-        size_t j, next = i;
-        const space = white(text, next);
-        do
-            j = next;
-        while (j < text.length && white(text, next) == space);
-        const token = text[i .. j];
-        out_ ~= space ? token : hyphenateWord(token).join(softHyphen);
-        i = j;
-    }
-    return out_.data;
+    static const(ubyte)[] compiled; // which the engine borrows
+    if (!compiled.length)
+        compiled = compileHyphenation(parseTexPatterns(import("hyph-en-us.tex"),
+            "permissive, stated in hyph-en-us.tex"));
+    return engine.openHyphenation(compiled, HyphenationMinima(2, 3)).value;
 }
 
 // ---- Lines ----
@@ -545,11 +407,8 @@ version (unittest)
     import std.file : exists, read;
     import std.path : buildPath;
 
-    // The bytes a line paints, soft hyphens left out; its hyphen is not in them.
-    private string painted(ref const Prepared p, in LineRange range)
-    {
-        return lineText(p, range).idup.replaceAll(ctRegex!"­", "");
-    }
+    // The bytes a line paints; its hyphen is not in them.
+    private string painted(ref const Prepared p, in LineRange range) => lineText(p, range).idup;
 
     // model.test.ts: at every other column width the slider offers, the optimal
     // columns never paint a line wider than the column, and every column keeps
@@ -560,7 +419,7 @@ version (unittest)
         foreach (i, text; paragraphs)
         {
             assert(prepare(e, plain[i], text, font).hasValue);
-            assert(prepare(e, hyph[i], hyphenateParagraph(text), font).hasValue);
+            assert(prepare(e, hyph[i], text, font, PrepareOptions(hyphenation: englishHyphenation(e))).hasValue);
         }
         const normal = e.width(font, " ");
         OptimalBreaker kp;
@@ -605,29 +464,29 @@ version (unittest)
     }
 }
 
-@("justification.hyphenateWord")
+@("justification.englishHyphenation")
 @system unittest
 {
-    assert(hyphenateWord("comprehension.") == ["com", "pre", "hen", "sion."]);
-    assert(hyphenateWord("relationship") == ["re", "la", "tion", "ship"]);
-    assert(hyphenateWord("Michael") == ["Michael"]); // as in pretext: its key is never lower-cased
-    assert(hyphenateWord("unbroken") == ["un", "broken"]);        // a prefix
-    assert(hyphenateWord("gardening") == ["garden", "ing"]);      // a suffix
-    assert(hyphenateWord("TeX") == ["TeX"]);                      // too short
-    assert(hyphenateParagraph("the paragraph  width") == "the par­a­graph  width");
-}
-
-@("justification.hyphenateParagraph.nonAscii")
-@system unittest
-{
-    import std.array : replace;
-
-    // Split at white space by scalar, not by byte: à (C3 A0) and Å (C3 85)
-    // end in bytes that, read as Latin-1, are white space. NBSP is white
-    // space, as `\s` is in pretext's split.
-    foreach (text; ["voilà déjà", "Ångström", "relationship voilà"])
-        assert(hyphenateParagraph(text).replace(softHyphen, "") == text, text);
-    assert(hyphenateParagraph("relationship voilà") == "re­la­tion­ship voilà");
+    TextEngine e;
+    const font = Font(FontStack(e.fixedFace(500).value), fontSize);
+    const id = englishHyphenation(e);
+    assert(e.hyphenation(id).language == "en-us" && englishHyphenation(e) == id);
+    // Where `text`'s words may take a hyphen, as `-`; its bytes are its own.
+    string parted(string text)
+    {
+        Prepared p;
+        assert(prepare(e, p, text, font, PrepareOptions(hyphenation: id)).hasValue && p.text == text);
+        string s;
+        foreach (i; 0 .. p.length)
+            s ~= p.kinds[i] == SegmentKind.softHyphen ? "-" : p.segmentText(i);
+        return s;
+    }
+    assert(parted("reading speed and comprehension.") == "read-ing speed and com-pre-hen-sion.");
+    assert(parted("The relationship") == "The re-la-tion-ship");
+    assert(parted("Knuth-Plass, Michael, TeX") == "Knuth-Plass, Michael, TeX");
+    // Not in pretext's table, where an affix alone was cut: "garden-ing".
+    assert(parted("gardening") == "gar-den-ing");
+    assert(parted("voilà Ångström") == "voilà Ångström");
 }
 
 @("justification.metrics")
@@ -654,7 +513,8 @@ version (unittest)
     TextEngine e;
     const id = e.fixedFace(500).value; // 7.5 px per scalar
     Prepared p;
-    assert(prepare(e, p, hyphenateParagraph(paragraphs[0]), Font(FontStack(id), fontSize)).hasValue);
+    assert(prepare(e, p, paragraphs[0], Font(FontStack(id), fontSize),
+        PrepareOptions(hyphenation: englishHyphenation(e))).hasValue);
     const normal = e.width(Font(FontStack(id), fontSize), " ");
     OptimalBreaker kp;
     static bool sameRanges(const ModelLine[] a, const ModelLine[] b)
