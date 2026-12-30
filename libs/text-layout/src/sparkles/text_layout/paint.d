@@ -63,6 +63,9 @@ struct LineRun
     padding of the text it follows, as layout charges it.
     */
     size_t paddedItem;
+    /// Where the run's source starts in the prepared text: `text`'s offset,
+    /// and for a hyphen the end of the soft hyphen it stands for.
+    uint start;
 
     /// Whether the run reads right to left.
     bool rtl() const @safe pure nothrow @nogc => (level & 1) != 0;
@@ -477,7 +480,7 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             const w = inner ? sp.width + stretch + sp.width * (grow - shrink) : sp.width;
             if (options.keepSpaces)
                 onRun(LineRun(p.text[p.piece(sp.segment, sp.piece).start .. p.piece(sp.segment, sp.piece).end], item,
-                    noFace, sp.level, x, w, false, false, false, false, item));
+                    noFace, sp.level, x, w, false, false, false, false, item, p.piece(sp.segment, sp.piece).start));
             x += w;
             continue;
         }
@@ -490,7 +493,7 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             x += extra / 2;
         if (sp.hyphen)
             onRun(LineRun("-", item, p.itemInfo[item].hyphenFace, sp.level, x, sp.width, false, true, starts, ends,
-                owner));
+                owner, p.clusterStart(sp.segment + 1, 0)));
         else
         {
             const box = p.kinds[sp.segment] == SegmentKind.box;
@@ -500,7 +503,7 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             const a = from > pc.start ? from : pc.start;
             const b = to < pc.end ? to : pc.end;
             onRun(LineRun(box ? null : p.text[a .. b > a ? b : a], item, pc.face, sp.level, x, sp.width, box, false,
-                starts, ends, owner));
+                starts, ends, owner, a));
         }
         x += sp.width;
         if (ends)
