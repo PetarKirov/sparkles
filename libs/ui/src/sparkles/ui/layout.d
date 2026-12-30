@@ -35,6 +35,7 @@ import sparkles.base.text.width : codepointWidth;
 import sparkles.ui.geometry : Constraints, Insets, Point, Rect, Size, SizeSpec;
 import sparkles.ui.image : cellPixelsOf, imageCells;
 import sparkles.ui.overlay.arena : floats;
+import sparkles.ui.paragraph : hasParagraphs, ParagraphId, Paragraphs;
 import sparkles.base.geometry : Side;
 import sparkles.ui.overlay.place : PlaceRequest, PlaceVerdict, solvePlacement = place;
 import sparkles.ui.style : BorderStyle, TextStyle;
@@ -66,6 +67,11 @@ struct Frame
     /// Committed visible projection after frame fitting. Painting and hits
     /// share these spans; `spanLines` retains logical selection/source metadata.
     const(TextSpan[])[] paintSpanLines;
+
+    /// For a text or rich node the host set in its own faces (`STX4`): the
+    /// paragraph, laid out at the frame's content width. The node then has no
+    /// `lines` and no spans here.
+    ParagraphId paragraph;
 
     /// For an overlay (`sparkles.ui.overlay.arena`): the side of its anchor the
     /// placement resolved to, and the arrow's cell along the edge facing the
@@ -150,6 +156,8 @@ struct DelegateMeasure
     /// wrap solver needs the certificate for its linear search; without it a
     /// long paragraph (a licence text) took the exhaustive one and never ended.
     enum bool monotonePrefixes = true;
+    /// The host's shaped paragraphs, where it sets prose in its own faces.
+    Paragraphs paragraphs;
 
     /// The cell font's width of `s`.
     int width(scope const(char)[] s) const @safe pure nothrow @nogc => cast(int) visibleWidth(s);
@@ -409,6 +417,16 @@ if (isTextMeasure!TM)
     auto frames = store.frames;
     int surfaceW; // the root's width: the widest an overlay may be (set below)
 
+    // The paragraphs the host sets itself, prepared before any pass measures
+    // (`STX3`): the passes below only ask for widths and rows.
+    static if (hasParagraphs!TM)
+    {
+        Paragraphs shaped = tm.paragraphs;
+        if (shaped !is null)
+            foreach (i, id; shaped.prepare(tree))
+                frames[i].paragraph = id;
+    }
+
     // -- shared helpers ------------------------------------------------------
 
     // A `collapsed` child is removed from flow (LAY11): zero extent, no gap.
@@ -596,6 +614,12 @@ if (isTextMeasure!TM)
         final switch (node.kind) with (WidgetKind)
         {
             case text:
+                static if (hasParagraphs!TM)
+                    if (frames[idx].paragraph)
+                    {
+                        content = shaped.naturalCells(frames[idx].paragraph);
+                        break;
+                    }
                 if (printableAsciiLine(node.text))
                     frames[idx].lines = [node.text];
                 else
@@ -607,6 +631,12 @@ if (isTextMeasure!TM)
                 }
                 break;
             case rich:
+                static if (hasParagraphs!TM)
+                    if (frames[idx].paragraph)
+                    {
+                        content = shaped.naturalCells(frames[idx].paragraph);
+                        break;
+                    }
                 bool retained = node.spans.length > 0 && node.spans[0].wrapPlan !is null;
                 foreach (ref const span; node.spans)
                     retained = retained && span.wrapPlan is node.spans[0].wrapPlan
@@ -772,6 +802,20 @@ if (isTextMeasure!TM)
 
     // -- pass 3: height for allocated width, bottom-up -------------------------
 
+    // The rows of a paragraph the host sets, at the width allocated to it.
+    bool shapedRows(uint idx, ref int content)
+    {
+        static if (hasParagraphs!TM)
+            if (frames[idx].paragraph)
+            {
+                const avail = alloW[idx] - tree.nodes[idx].padding.horizontal;
+                const rows = shaped.rows(frames[idx].paragraph, avail > 0 ? avail : 0);
+                content = rows > 1 ? rows : 1;
+                return true;
+            }
+        return false;
+    }
+
     int naturalHeight(uint idx)
     {
         ref const node = tree.nodes[idx];
@@ -779,6 +823,8 @@ if (isTextMeasure!TM)
         final switch (node.kind) with (WidgetKind)
         {
             case text:
+                if (shapedRows(idx, content))
+                    break;
                 if (node.wrap != TextWrap.none)
                 {
                     // The cross-axis measure: break against the width this
@@ -800,6 +846,8 @@ if (isTextMeasure!TM)
                 content *= frames[idx].lineRows;
                 break;
             case rich:
+                if (shapedRows(idx, content))
+                    break;
                 {
                     auto avail = alloW[idx] - node.padding.horizontal;
                     if (avail < 0)
@@ -1946,4 +1994,52 @@ struct StyledMeasure
         Constraints.init, HalfWidth());
     assert(frames[rich].rect.width == 28, "56 characters at half a cell each");
     assert(frames[rich].spanLines.length == 1, "and they fit the width they measured");
+}
+
+@("ui.layout.paragraphs.areMeasuredByTheirHost")
+@safe unittest
+{
+    import sparkles.ui.widget : Builder;
+
+    // A host that sets every wrapping text itself: half a cell a byte, two
+    // rows a line.
+    static final class Host : Paragraphs
+    {
+        const(char)[][] texts;
+        ParagraphId[] ids;
+        size_t prepared;
+        const(ParagraphId)[] prepare(in WidgetTree tree)
+        {
+            ++prepared;
+            ids = new ParagraphId[tree.nodes.length];
+            texts = new const(char)[][tree.nodes.length];
+            foreach (i, ref n; tree.nodes)
+                if (n.kind == WidgetKind.text && n.wrap != TextWrap.none)
+                {
+                    ids[i] = ParagraphId(cast(uint) i, 1);
+                    texts[i] = n.text.idup;
+                }
+            return ids;
+        }
+        int naturalCells(ParagraphId id) => cast(int)(texts[id.slot].length + 1) / 2;
+        int rows(ParagraphId id, int cells)
+            => 2 * (cells > 0 ? (naturalCells(id) + cells - 1) / cells : 1);
+    }
+
+    auto b = Builder();
+    const prose = b.add(Widget(kind: WidgetKind.text, text: "twenty bytes of text", wrap: TextWrap.greedy));
+    const label = b.add(Widget(kind: WidgetKind.text, text: "label"));
+    auto tree = b.finish(b.container(WidgetKind.column, [prose, label]));
+
+    auto host = new Host;
+    DelegateMeasure m;
+    m.paragraphs = host;
+    auto wide = layout(tree, Constraints(40, 20), m);
+    assert(wide[prose].rect == Rect(0, 0, 10, 2) && wide[prose].paragraph && !wide[prose].lines.length);
+    assert(wide[label].rect == Rect(0, 2, 5, 1) && !wide[label].paragraph, "cells beside it");
+    auto narrow = layout(tree, Constraints(5, 20), m);
+    assert(narrow[prose].rect == Rect(0, 0, 5, 4) && narrow[label].rect.y == 4);
+    assert(host.prepared == 2, "once a layout, before its passes");
+    m.paragraphs = null;
+    assert(layout(tree, Constraints(40, 20), m)[prose].rect == Rect(0, 0, 20, 1), "no host: cells");
 }

@@ -1,0 +1,52 @@
+/**
+The seam between layout and a host that sets prose in proportional faces
+(`STX`, `docs/specs/ui/shaped-text.md`).
+
+A host with shaped text hands its measurer a $(LREF Paragraphs). `layout` asks
+it once, before its passes, which nodes are paragraphs it sets
+($(LREF Paragraphs.prepare)); those nodes then take their widths and heights
+from it, and every other node is measured as before. A measurer without one, a
+terminal's, lays all text out in cells.
+
+Only this vocabulary is in the toolkit. The engine, its faces and the prepared
+paragraphs belong to the host, so a consumer that draws cells links none of
+them.
+*/
+module sparkles.ui.paragraph;
+
+import sparkles.ui.widget : WidgetTree;
+
+/**
+A paragraph in its host's store: a slot, and the generation that says whose
+the slot was. `init` names none.
+*/
+struct ParagraphId
+{
+    uint slot;       ///
+    uint generation; /// 0 names no paragraph
+
+    /// Whether this names a paragraph (the store says whether it still holds it).
+    bool opCast(T : bool)() const @safe pure nothrow @nogc => generation != 0;
+}
+
+/**
+The paragraphs a host sets in its own faces. Answers are whole cells, rounded
+up, and functions of the paragraph and the width alone (`STX7`, `STX8`).
+*/
+interface Paragraphs
+{
+@safe:
+    /**
+    Prepares the paragraphs of `tree` this host sets, reusing those it holds:
+    an id for each node, by index, `init` for one laid out in cells. The one
+    call that shapes. The slice is the host's, valid until the next call.
+    */
+    const(ParagraphId)[] prepare(in WidgetTree tree);
+    /// The width that holds every line whole.
+    int naturalCells(ParagraphId id);
+    /// The rows the paragraph takes broken at `cells`, never more at a wider one.
+    int rows(ParagraphId id, int cells);
+}
+
+/// Whether a measurer of type `TM` may carry a $(LREF Paragraphs) (null: none).
+enum bool hasParagraphs(TM) = __traits(compiles, (ref TM tm) { Paragraphs p = tm.paragraphs; });
