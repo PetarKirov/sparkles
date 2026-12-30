@@ -104,6 +104,8 @@ private void holds(ref ProseFonts fonts, ulong seed)
     assert(rect.width <= cells);
     const lines = store.lines(id, rect.width);
     const fits = rect.width >= store.minCells(id);
+    // Half of what rounding up to rows left is over the first line.
+    const above = cast(int)((rect.height * cellH - lines.length * store.lineHeight(id)) / 2);
     float[] right = new float[lines.length], left = new float[lines.length];
     right[] = 0;
     size_t painted;
@@ -115,7 +117,7 @@ private void holds(ref ProseFonts fonts, ulong seed)
         const line = op.glyphLine;
         assert(op.rect == rect);
         painted += line.glyphs.length;
-        const i = cast(size_t)(line.top / store.lineHeight(id) + 0.5f);
+        const i = cast(size_t)((line.top - above) / store.lineHeight(id) + 0.5f);
         assert(i < lines.length && line.top + line.height <= rect.height * cellH + eps,
             text("seed ", seed, ": a line below its rect"));
         left[i] = line.x < left[i] ? line.x : left[i];

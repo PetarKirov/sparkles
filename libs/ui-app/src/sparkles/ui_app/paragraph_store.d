@@ -89,7 +89,7 @@ final class ParagraphStore : Paragraphs
         ParagraphGlyphs glyphs;
         float lineHeight = 0;
         float baseline = 0; // below each line's top, the same for every font on it
-        int hangIndent; // cells every line but the first starts in by
+        float hang = 0; // pixels every line but the first starts in by
         TextWrap wrap;
         // One per width asked for: its scratch layout's and the one shown, and
         // any more a frame asks for, which it may still read.
@@ -184,15 +184,15 @@ final class ParagraphStore : Paragraphs
     int naturalCells(ParagraphId id)
     {
         auto e = entry(id);
-        const hang = countLines(e.prepared, float.infinity) > 1 ? e.hangIndent : 0;
-        return cellsUp(naturalWidth(e.prepared), cellW_) + hang;
+        const hang = countLines(e.prepared, float.infinity) > 1 ? e.hang : 0;
+        return cellsUp(naturalWidth(e.prepared) + hang, cellW_);
     }
 
     /// The narrowest width no word overflows.
     int minCells(ParagraphId id)
     {
         auto e = entry(id);
-        return cellsUp(e.prepared.minContent, cellW_) + e.hangIndent;
+        return cellsUp(e.prepared.minContent + e.hang, cellW_);
     }
 
     int rows(ParagraphId id, int cells)
@@ -303,17 +303,22 @@ final class ParagraphStore : Paragraphs
         scope void delegate(size_t i, ref const LineRange line, float left, float top) @safe visit)
     {
         auto e = entry(id);
-        foreach (i, ref line; lines(id, cells))
+        const all = lines(id, cells);
+        // What rounding its height up to whole rows left goes half above, half
+        // below, to the pixel: a title stands in the middle of its band.
+        const height = all.length * e.lineHeight;
+        const above = cast(int) ((cellsUp(height, cellH_) * float(cellH_) - height) / 2);
+        foreach (i, ref line; all)
         {
-            const top = i * e.lineHeight;
+            const top = above + i * e.lineHeight;
             if (top >= rows * float(cellH_))
                 break;
             // A right-to-left paragraph starts at the right.
-            const hang = i ? e.hangIndent : 0;
+            const hang = i ? e.hang : 0;
             const slack = room(cells, hang) - line.width;
             const mirrored = (e.prepared.baseLevelAt(line.start.segment) & 1) != 0;
             const share = align_ == Align.center ? 0.5f : (align_ == Align.end) != mirrored ? 1 : 0;
-            visit(i, line, (mirrored ? 0 : hang * float(cellW_)) + (slack > 0 ? slack * share : 0), top);
+            visit(i, line, (mirrored ? 0 : hang) + (slack > 0 ? slack * share : 0), top);
         }
     }
 
@@ -324,7 +329,7 @@ final class ParagraphStore : Paragraphs
     /// From one of its baselines to the next, in pixels.
     float lineHeight(ParagraphId id) => entry(id).lineHeight;
     /// The cells its lines after the first start in by.
-    int hangIndent(ParagraphId id) => entry(id).hangIndent;
+    float hangIndent(ParagraphId id) => entry(id).hang;
 
     private Rect cellsOf(float x, float y, float width, float height) const pure nothrow @nogc
     {
@@ -337,7 +342,7 @@ final class ParagraphStore : Paragraphs
     private void breakLines(Entry* e, float width, ref HeapBuffer!LineRange into)
     {
         into.clear(releaseStorage: false);
-        const hang = e.hangIndent * float(cellW_);
+        const hang = e.hang;
         LineRange line;
         for (Cursor from; nextLine(e.prepared, from == Cursor.init ? width : width > hang ? width - hang : 0, from, line);
             from = line.end)
@@ -346,8 +351,8 @@ final class ParagraphStore : Paragraphs
 
     // ── the store ───────────────────────────────────────────────────────
 
-    private float room(int cells, int hang) const pure nothrow @nogc
-        => (cells > hang ? cells - hang : 0) * float(cellW_);
+    private float room(int cells, float hang) const pure nothrow @nogc
+        => cells * float(cellW_) > hang ? cells * float(cellW_) - hang : 0;
 
     private Entry* entry(ParagraphId id)
     {
@@ -366,12 +371,19 @@ final class ParagraphStore : Paragraphs
         key_.clear(releaseStorage: false);
         float lineHeight = 0;
         bool prose;
-        // Code has no size of its own: it is read at the prose's around it.
-        const around = uiStepOf(n.textStyle.fontRole, n.textStyle.typeStep, n.textStyle.fontScale);
+        // Code has no size of its own: it is read at the prose's around it, and
+        // so is what names no role there (a list's marker, an icon).
+        int around = uiStepOf(n.textStyle.fontRole, n.textStyle.typeStep, n.textStyle.fontScale);
+        foreach (ref const s; n.spans)
+            if (around < 0 && s.textStyle.fontRole == FontRole.body)
+                around = uiStepOf(s.textStyle.fontRole, s.textStyle.typeStep, s.textStyle.fontScale);
         bool add(const(char)[] text, TextStyle style, bool nowrap)
         {
-            if (style.fontRole == FontRole.code)
+            if (uiStepOf(style.fontRole, style.typeStep, style.fontScale) < 0)
+            {
+                style.fontRole = FontRole.code;
                 style.typeStep = around < 0 ? TypeStep.body : cast(TypeStep) around;
+            }
             const f = fontOf_(style);
             if (f.isNull)
                 return false;
@@ -437,7 +449,7 @@ final class ParagraphStore : Paragraphs
         e.named = frame_;
         e.lineHeight = lineHeight;
         e.baseline = baseline(engine.ascent(items_[0].font), engine.descent(items_[0].font), lineHeight);
-        e.hangIndent = hang;
+        e.hang = hangOf(n, hang, e.prepared);
         e.wrap = n.wrap;
         e.bytes = Entry.sizeof + e.key.length + e.prepared.bytes + e.glyphs.bytes;
         bytes_ += e.bytes;
@@ -455,6 +467,23 @@ final class ParagraphStore : Paragraphs
         }
         byKey_[e.key] = slot;
         return ParagraphId(slot, e.generation);
+    }
+
+    // What the lines after the first hang by. A widget says it in cells; one
+    // that hangs by its leader (a list's marker, an icon) hangs by the
+    // leader's own width here, so its lines start under its text.
+    private float hangOf(in Widget n, int cells, ref const Prepared p) const
+    {
+        import sparkles.base.text.grapheme : visibleWidth;
+
+        if (!cells || n.spans.length < 2 || !n.spans[0].noBreak || n.spans[0].srcStart != size_t.max
+            || visibleWidth(n.spans[0].text) != cells)
+            return cells * float(cellW_);
+        float width = 0;
+        foreach (k; 0 .. p.length)
+            if (p.starts[k] < p.itemInfo[0].end)
+                width += p.widths[k];
+        return width;
     }
 
     private void put(T)(T v)
@@ -554,7 +583,7 @@ version (unittest)
     assert(all[1].from == 1 && all[1].to == 2 && all[1].x == 5 / 8f && all[1].width == 5 / 8f);
     assert(all[4].from == 5 && all[4].x == 20 / 8f, "past the space that collapsed");
     const last = all[$ - 1];
-    assert(last.line == 1 && last.from == 13 && last.top == 15 / 16f && last.height == 15 / 16f);
+    assert(last.line == 1 && last.from == 13 && last.top == 16 / 16f && last.height == 15 / 16f);
 
     // Shown again without a layout, it is kept; gone, it says so.
     s.frameEnded();
@@ -635,6 +664,10 @@ version (unittest)
     // Lines past the first have two cells less.
     auto text = [TextSpan("aaaa bbbb cccc dddd")];
     assert(s.lines(only(rich(text)), 6).length == 2 && s.lines(only(rich(text, 2)), 6).length == 3);
+    // Under its marker's text, where it hangs by the marker's own width: 10 px
+    // for two letters, not two cells.
+    auto item = [TextSpan("* ", noBreak: true), TextSpan("aaaa bbbb")];
+    assert(s.hangIndent(only(rich(item, 2))) == 10 && s.hangIndent(only(rich(item, 3))) == 24);
     // A span in a style the host has no face for leaves the node to the cells.
     assert(!only(rich([TextSpan("a"), TextSpan("b", textStyle: TextStyle(fontRole: FontRole.code))])));
 }
@@ -675,7 +708,7 @@ version (unittest)
             assert(op.rect == rect && line.glyphs.length == line.text.length);
             if (line.top != top)
             {
-                assert(line.top == (top < 0 ? 0 : top + 15), "one line after another");
+                assert(top < 0 ? line.top * 2 <= 16 : line.top == top + 15, "one line after another");
                 top = line.top;
                 right = 0;
             }
