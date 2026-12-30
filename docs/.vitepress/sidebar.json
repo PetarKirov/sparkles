@@ -642,6 +642,14 @@
         "link": "/libs/image/"
       },
       {
+        "text": "paged",
+        "link": "/libs/paged/"
+      },
+      {
+        "text": "pdf",
+        "link": "/libs/pdf/"
+      },
+      {
         "text": "iroh-send",
         "link": "/libs/iroh-send/"
       },
@@ -1941,6 +1949,14 @@
             "link": "/specs/text-layout/decisions"
           }
         ]
+      },
+      {
+        "text": "Pages",
+        "link": "/specs/paged/SPEC"
+      },
+      {
+        "text": "PDF",
+        "link": "/specs/pdf/SPEC"
       },
       {
         "text": "Font Explorer (proposal)",
