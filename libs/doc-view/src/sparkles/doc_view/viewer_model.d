@@ -6074,3 +6074,60 @@ version (unittest)
     vm.setProse(FontRole.body, DelegateMeasure.init);
     assert(vm.proseRole == FontRole.inherit && vm.rows.length == inCells);
 }
+
+/// `STX32`: while a long document's estimates settle, the line at the top of
+/// the pane stays there on every frame.
+@("viewer_model.setProse.estimateSettlesAnchored")
+@system unittest
+{
+    import core.time : usecs;
+    import sparkles.syntax : extractMarkdown, GrammarRegistry;
+    import sparkles.test_runner.skip : skipTest;
+    import std.array : appender, replicate;
+    import std.conv : text;
+    import std.process : environment;
+    import std.string : indexOf;
+
+    if (environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length == 0)
+        skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
+
+    auto a = appender!string;
+    foreach (i; 0 .. 300)
+        a ~= text("paragraph ", i, " says", " a few words more".replicate(i % 7), "\n\n");
+    const src = a[];
+    auto registry = GrammarRegistry.fromEnvironment();
+    auto doc = extractMarkdown(registry, src);
+
+    ViewerModel open(bool windowed)
+    {
+        ViewerModel vm;
+        vm.names = ["dark"];
+        vm.themes = [builtinDark];
+        vm.labels = LabelSet.standard();
+        vm.windowed = windowed;
+        vm.viewRows = 12;
+        vm.applyTheme(0);
+        DelegateMeasure m;
+        m.styledWidth = (scope const(char)[] s, in TextStyle) => cast(int) s.length;
+        m.paragraphs = new HalfCellProse;
+        vm.setProse(FontRole.body, m);
+        vm.setDocument("t.md", "", src, [HighlightEvent.sourceSpan(0, src.length)],
+            PreviewModel(present: true, doc: doc), TwoslashReturn.init, "markdown");
+        vm.restoreAnchor(ScrollAnchor(src.indexOf("paragraph 200 "), 0));
+        vm.relayout(24);
+        return vm;
+    }
+
+    auto vm = open(true);
+    assert(vm.layoutPending);
+    const first = vm.rows[cast(size_t) vm.top];
+    assert(first.srcStart == src.indexOf("paragraph 200 "));
+    size_t frames;
+    for (; vm.layoutPending; ++frames)
+    {
+        cast(void) vm.settleLayout(1.usecs);
+        assert(vm.rows[cast(size_t) vm.top].srcStart == first.srcStart, "the reader's line moved");
+    }
+    auto whole = open(false);
+    assert(frames > 10 && vm.rows.length == whole.rows.length && vm.top == whole.top);
+}
