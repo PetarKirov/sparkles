@@ -40,25 +40,26 @@ struct ProseFonts
     private Fonts* fonts_;
 
     /**
-    Sets prose in `regular` and `bold` (empty: `regular`'s weight axis, or
-    `regular` itself), `stepPx` pixels from ascender to descender at each type
+    Sets prose in `files`: a regular face, and its bold, italic and bold
+    italic, each empty where the family has no file of its own (a style is
+    then a file's weight or slant axis, or the nearest there is), `stepPx` pixels from ascender to descender at each type
     step, with `cell` for code and what those lack. Every paragraph set in
-    other faces or sizes is forgotten. An empty `regular` unbinds.
+    other faces or sizes is forgotten. No regular file unbinds.
     */
-    void bind(const(ubyte)[] regular, const(ubyte)[] bold, in int[TypeStep.max + 1] stepPx, const CellFont cell) @safe
+    void bind(const(ubyte)[][4] files, in int[TypeStep.max + 1] stepPx, const CellFont cell) @safe
     {
         const heights = fonts_ is null ? LineHeights.init : fonts_.heights;
         const budget = store is null ? ParagraphStore.defaultBudget : store.budget;
         store = null;
         fonts_ = null;
-        if (!regular.length)
+        if (!files[0].length)
             return;
         // A new engine for new faces: the old one keeps the old ones open.
         auto f = new Fonts;
-        auto made = new ParagraphStore(&f.of);
+        auto made = new ParagraphStore(&f.of, &f.covering);
         f.heights = heights;
         f.stepPx = stepPx;
-        if (!f.open(made, regular, bold, cell))
+        if (!f.open(made, files, cell))
             return;
         made.budget = budget;
         made.cell(cell.cellW, cell.cellH);
@@ -85,11 +86,10 @@ struct ProseFonts
         LineHeights heights;
         int[TypeStep.max + 1] stepPx;
         float codeRatio = 1; // the cell font's span over the prose's
-        FontStack[2] prose;  // regular, bold
-        FontStack[4] code;   // regular, bold, italic, bold italic
+        FontStack[4] prose;  // regular, bold, italic, bold italic
+        FontStack[4] code;   // ditto
         // The primary faces' em and line, per pixel of their span.
-        float[2] proseEm, proseLine;
-        float[4] codeEm;
+        float[4] proseEm, proseLine, codeEm;
 
         private static struct Fallback
         {
@@ -103,10 +103,9 @@ struct ProseFonts
         Fallback[] fallbacks;     // in the order they are asked
         FaceId[string] fallbackOf; // by cluster; invalid where none has it
 
-        bool open(ParagraphStore s, const(ubyte)[] regular, const(ubyte)[] bold, const CellFont cell) @safe
+        bool open(ParagraphStore s, const(ubyte)[][4] styles, const CellFont cell) @safe
         {
-            import sparkles.ui_vulkan.canvas : boldOnWeightAxis;
-
+            const regular = styles[0];
             engine = &s.engine;
             foreach (fb; cell.fallbacks)
                 fallbacks ~= Fallback(fb.bytes);
@@ -129,16 +128,25 @@ struct ProseFonts
             auto first = s.engine.openFace(regular);
             if (first.hasError || !set(first.value, rest, prose[0], proseEm[0], proseLine[0]))
                 return false;
-            prose[1] = prose[0];
-            proseEm[1] = proseEm[0];
-            proseLine[1] = proseLine[0];
-            UserCoordinate[1] weight;
-            auto parsed = openFace(regular);
-            auto heavy = bold.length ? s.engine.openFace(bold)
-                : parsed.hasValue && boldOnWeightAxis(parsed.value, weight[0])
-                ? s.engine.openFace(regular, 0, weight[]) : first;
-            if (heavy.hasValue)
-                cast(void) set(heavy.value, rest, prose[1], proseEm[1], proseLine[1]);
+            foreach (i; 1 .. 4)
+            {
+                // Its own file; else the axes of the slanted, or the regular, one.
+                const slanted = (i & 2) != 0;
+                const own = styles[i].length != 0;
+                const file = own ? styles[i] : slanted && styles[2].length ? styles[2] : regular;
+                UserCoordinate[2] at;
+                const n = own ? 0 : styleAxes(file, bold: (i & 1) != 0, slanted: slanted && !styles[2].length, at);
+                auto id = own || n || file !is regular ? s.engine.openFace(file, 0, at[0 .. n]) : first;
+                // Bold matters more than slant, where there is only one of them.
+                const near = i == 3 ? 1 : 0;
+                if (id.hasError || i == 3 && !own && n == 0
+                        || !set(id.value, rest, prose[i], proseEm[i], proseLine[i]))
+                {
+                    prose[i] = prose[near];
+                    proseEm[i] = proseEm[near];
+                    proseLine[i] = proseLine[near];
+                }
+            }
 
             codeRatio = xHeightRatio(regular, cell.bytes);
             const(ubyte)[][4] files = [cell.bytes, cell.bold, cell.italic, cell.boldItalic];
@@ -155,9 +163,40 @@ struct ProseFonts
             return true;
         }
 
+        // The coordinates that make `file` bold, slanted, or both, where it has
+        // the axes: how many were written to `at`.
+        private static size_t styleAxes(const(ubyte)[] file, bool bold, bool slanted, ref UserCoordinate[2] at) @safe
+        {
+            import sparkles.font.instance : axes;
+            import sparkles.font.errors : Tag;
+            import sparkles.ui_vulkan.canvas : boldOnWeightAxis;
+
+            size_t n;
+            auto face = openFace(file);
+            if (face.hasError)
+                return 0;
+            if (bold && boldOnWeightAxis(face.value, at[0]))
+                n = 1;
+            if (slanted)
+                foreach (a; axes(face.value))
+                {
+                    if (a.hasError)
+                        break;
+                    // `ital` is 0 to 1; `slnt` in degrees, negative to the right.
+                    if (a.value.axisTag == Tag("ital") && a.value.maxValue > a.value.defaultValue)
+                        at[n++] = UserCoordinate(Tag("ital"), a.value.maxValue);
+                    else if (a.value.axisTag == Tag("slnt") && a.value.minValue < a.value.defaultValue)
+                        at[n++] = UserCoordinate(Tag("slnt"), a.value.minValue);
+                    else
+                        continue;
+                    break;
+                }
+            return n;
+        }
+
         // `base` and the first fallback for each cluster of `text` it lacks,
         // chosen by the engine's rule (`TextEngine.faceFor`).
-        private FontStack covering(in FontStack base, scope const(char)[] text) @safe
+        FontStack covering(in FontStack base, scope const(char)[] text) @safe
         {
             FaceId[FontStack.capacity] ids;
             size_t n = base.length;
@@ -218,7 +257,7 @@ struct ProseFonts
             return found;
         }
 
-        Nullable!RoleFont of(in TextStyle style, scope const(char)[] text) @safe
+        Nullable!RoleFont of(in TextStyle style) @safe
         {
             const mono = style.fontRole == FontRole.code || style.fontRole == FontRole.uiMono;
             // Text of no role is the page's cells: a node of it is no prose.
@@ -230,11 +269,11 @@ struct ProseFonts
             {
                 // Lines are the prose's: code sits in them, and pitches none.
                 const i = style.bold + 2 * style.italic;
-                return nullable(RoleFont(Font(covering(code[i], text), px * codeRatio * codeEm[i]), 0));
+                return nullable(RoleFont(Font(code[i], px * codeRatio * codeEm[i]), 0));
             }
-            const b = style.bold;
+            const b = style.bold + 2 * style.italic;
             const size = px * proseEm[b];
-            return nullable(RoleFont(Font(covering(prose[b], text), size), heights(style.fontRole, size, px * proseLine[b])));
+            return nullable(RoleFont(Font(prose[b], size), heights(style.fontRole, size, px * proseLine[b])));
         }
     }
 }
@@ -264,7 +303,7 @@ version (unittest)
         cell.cellW = testCell.width;
         cell.cellH = testCell.height;
         ProseFonts f;
-        f.bind(cast(const(ubyte)[]) read(dir.buildPath("NotoSans.ttf")), null, steps, cell);
+        f.bind([cast(const(ubyte)[]) read(dir.buildPath("NotoSans.ttf")), null, null, null], steps, cell);
         assert(f.store !is null);
         return f;
     }
@@ -376,10 +415,10 @@ version (unittest)
     LineHeights heights;
     heights.of[FontRole.body] = 2;
     f.lineHeights(heights);
-    f.bind(f.store.engine.face(FaceId(1)).bytes, null, [20, 20, 20, 20], CellFont.init);
+    f.bind([f.store.engine.face(FaceId(1)).bytes, null, null, null], [20, 20, 20, 20], CellFont.init);
     assert(f.store !is old && f.store.length == 0, "other sizes, other paragraphs");
     assert(f.store.budget == 1234, "the application's budget is kept");
-    f.bind(null, null, [20, 20, 20, 20], CellFont.init);
+    f.bind([null, null, null, null], [20, 20, 20, 20], CellFont.init);
     assert(f.store is null, "no face, no paragraphs");
 }
 
@@ -395,12 +434,43 @@ version (unittest)
     auto f = testFonts(fallbacks: all);
 
     const body = TextStyle(fontRole: FontRole.body);
-    size_t faces(string text) => f.fonts_.of(body, text).get.font.stack.length;
+    FontStack stackFor(string text) => f.fonts_.covering(f.fonts_.of(body).get.font.stack, text);
+    size_t faces(string text) => stackFor(text).length;
     assert(faces("plain words, naïve ones") == 2, "the prose face and the cell font");
-    const cjk = f.fonts_.of(body, "語 and 語").get.font.stack;
+    const cjk = stackFor("語 and 語");
     assert(cjk.length == 3 && f.store.engine.face(cjk.faces[2]).coversCluster("語"));
-    assert(f.fonts_.of(body, "語 and 語").get.font.stack == cjk, "the same text, the same key");
-    const emoji = f.fonts_.of(body, "👍").get.font.stack;
+    assert(stackFor("語 and 語") == cjk, "the same text, the same key");
+    const emoji = stackFor("👍");
     assert(f.store.engine.face(emoji.faces[$ - 1]).role == FaceRole.emoji);
     assert(faces("\U000F0000") <= 3, "a scalar no face has asks for none twice");
+}
+
+@("ui.paragraph.host.setsEmphasisInItsStyle")
+@system unittest
+{
+    import std.file : read;
+    import std.path : buildPath;
+    import std.process : environment;
+
+    // Four files, any four: each style is set in its own.
+    const dir = environment.get("SPARKLES_FONTS_PATH");
+    const(ubyte)[] file(string name) => cast(const(ubyte)[]) read(dir.buildPath(name));
+    const cell = CellFont(bytes: file("DejaVuSansMono.ttf"), cellW: 9, cellH: 18);
+    const(ubyte)[][4] files = [file("NotoSans.ttf"), null, file("MapleMono-NF-CN-Italic.ttf"),
+        file("MapleMono-NF-CN-BoldItalic.ttf")];
+    ProseFonts f;
+    auto faceOf(bool bold, bool italic)
+    {
+        auto b = Builder();
+        const id = f.store.prepare(b.finish(b.add(Widget(kind: WidgetKind.text, text: "word", wrap: TextWrap.greedy,
+            textStyle: TextStyle(fontRole: FontRole.body, bold: bold, italic: italic)))))[0];
+        return &f.store.engine.face(f.store.prepared(id).itemInfo[0].font.stack.faces[0]);
+    }
+    f.bind(files, [18, 15, 16, 22], cell);
+    assert(faceOf(false, true).bytes is files[2] && faceOf(true, true).bytes is files[3]);
+    assert(faceOf(true, false).bytes is files[0] && faceOf(true, false).coordinates.length == 1, "its weight axis");
+    // Nothing slanted: bold still shows as bold.
+    files[2] = files[3] = null;
+    f.bind(files, [18, 15, 16, 22], cell);
+    assert(faceOf(false, true).bytes is files[0] && faceOf(true, true).coordinates.length == 1);
 }

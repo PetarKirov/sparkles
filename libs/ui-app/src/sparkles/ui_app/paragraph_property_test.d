@@ -25,6 +25,7 @@ import sparkles.ui.layout : DelegateMeasure, layout;
 import sparkles.ui.style : FontRole, Palette, TextStyle, TypeStep;
 import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextSpan, TextWrap;
+import sparkles.text_layout : LineRun, lineRuns, PlacedGlyph, placedGlyphs;
 import sparkles.ui_app.prose_fonts : ProseFonts, testCell, testFonts;
 
 private immutable string[] words = ["A", "widget", "names", "AVATAR", "office", "naïve", "e\u0301tude", "To",
@@ -104,6 +105,7 @@ private void holds(ref ProseFonts fonts, ulong seed)
     const fits = rect.width >= store.minCells(id);
     float[] right = new float[lines.length], left = new float[lines.length];
     right[] = 0;
+    size_t painted;
     left[] = float.infinity;
     foreach (ref op; buildDisplayList(tree, frames, Palette.init, RgbColor.init, RgbColor.init, m))
     {
@@ -111,6 +113,7 @@ private void holds(ref ProseFonts fonts, ulong seed)
             continue;
         const line = op.glyphLine;
         assert(op.rect == rect);
+        painted += line.glyphs.length;
         const i = cast(size_t)(line.top / store.lineHeight(id) + 0.5f);
         assert(i < lines.length && line.top + line.height <= rect.height * cellH + eps,
             text("seed ", seed, ": a line below its rect"));
@@ -121,6 +124,13 @@ private void holds(ref ProseFonts fonts, ulong seed)
             assert(g.x >= -line.face.size64 / 64.0f && g.x <= line.width + line.face.size64 / 64.0f,
                 text("seed ", seed, ": a glyph away from its run"));
     }
+    // Every glyph it was measured with, and no other.
+    size_t shaped;
+    foreach (ref line; lines)
+        cast(void) lineRuns!((LineRun r) {
+            cast(void) placedGlyphs!((PlacedGlyph g) { ++shaped; })(store.glyphs(id), store.prepared(id), r);
+        })(store.prepared(id), line);
+    assert(painted == shaped && shaped, text("seed ", seed, ": ", painted, " glyphs drawn of ", shaped));
     foreach (i, ref line; lines)
         if (right[i] > 0)
         {

@@ -19,7 +19,7 @@ import sparkles.base.buffer : HeapBuffer;
 import sparkles.base.text.wrap : WhitespaceMode;
 import sparkles.text_layout;
 import sparkles.ui.canvas : FaceAxis, GlyphFace, GlyphLine, GlyphRecord;
-import sparkles.ui.geometry : Point;
+import sparkles.ui.geometry : Rect;
 import sparkles.ui.paragraph : ParagraphId, Paragraphs;
 import sparkles.ui.style : FontRole, TextStyle, TypeStep, uiStepOf;
 import sparkles.ui.widget : Align, Widget, WidgetKind, WidgetTree;
@@ -51,7 +51,8 @@ final class ParagraphStore : Paragraphs
 
     private
     {
-        Nullable!RoleFont delegate(in TextStyle, scope const(char)[] text) @safe fontOf_;
+        Nullable!RoleFont delegate(in TextStyle) @safe fontOf_;
+        FontStack delegate(in FontStack, scope const(char)[] text) @safe covering_;
         int cellW_ = 1, cellH_ = 1;
         Entry*[] slots_;
         uint[] free_;
@@ -63,9 +64,12 @@ final class ParagraphStore : Paragraphs
         ulong frame_ = 1;
         size_t bytes_;
         size_t prepared_;
-        uint generation_;
         HeapBuffer!GlyphRecord run_; // the run being handed out
     }
+
+    // Of the last paragraph prepared by any store of this thread: an id a
+    // host's earlier store gave out, for other fonts, names nothing in the next.
+    private static uint lastGeneration;
 
     // A paragraph broken at one width.
     private static struct Broken
@@ -86,18 +90,26 @@ final class ParagraphStore : Paragraphs
         float lineHeight = 0;
         float baseline = 0; // below each line's top, the same for every font on it
         int hangIndent; // cells every line but the first starts in by
-        Broken[2] broken;
+        TextWrap wrap;
+        // One per width asked for: its scratch layout's and the one shown, and
+        // any more a frame asks for, which it may still read.
+        Broken*[] broken;
     }
 
 @safe:
 
     /**
-    `fontOf` gives the font `text` is set in as prose of a style, its stack
-    with the fallbacks that text needs, or null for a style this host leaves
-    to the cells. A change of what it answers is told by
-    $(LREF reset).
+    `fontOf` gives the font prose of a style is set in, or null for a style
+    this host leaves to the cells; `covering`, that font's stack with the
+    fallbacks `text` needs, asked once a paragraph is prepared. A change of
+    what either answers is told by $(LREF reset).
     */
-    this(Nullable!RoleFont delegate(in TextStyle, scope const(char)[] text) @safe fontOf) { fontOf_ = fontOf; }
+    this(Nullable!RoleFont delegate(in TextStyle) @safe fontOf,
+        FontStack delegate(in FontStack, scope const(char)[] text) @safe covering = null)
+    {
+        fontOf_ = fontOf;
+        covering_ = covering;
+    }
 
     /// The size of a cell, in the fonts' pixels.
     void cell(int width, int height) pure nothrow
@@ -110,7 +122,7 @@ final class ParagraphStore : Paragraphs
         // Widths are kept in cells: broken again at the new ones.
         foreach (e; slots_)
             if (e !is null)
-                foreach (ref b; e.broken)
+                foreach (b; e.broken)
                     b.asked = 0;
     }
 
@@ -191,26 +203,40 @@ final class ParagraphStore : Paragraphs
     const(LineRange)[] lines(ParagraphId id, int cells)
     {
         auto e = entry(id);
-        Broken* at = &e.broken[0];
-        foreach (ref b; e.broken)
+        Broken* at;
+        foreach (b; e.broken)
         {
             if (b.asked && b.cells == cells)
             {
                 b.asked = frame_;
                 return b.lines[];
             }
-            if (b.asked < at.asked)
-                at = &b;
+            // One no line of which this frame has read.
+            if (b.asked < frame_ && (at is null || b.asked < at.asked))
+                at = b;
         }
-        // Two widths a frame are kept: a scratch layout's and the one shown.
+        if (at is null || e.broken.length < 2)
+            e.broken ~= at = new Broken;
         const before = at.lines.capacity * LineRange.sizeof;
         at.cells = cells;
         at.asked = frame_;
-        at.lines.clear(releaseStorage: false);
-        LineRange line;
-        for (Cursor from; nextLine(e.prepared, room(cells, from == Cursor.init ? 0 : e.hangIndent), from, line);
-            from = line.end)
-            at.lines ~= line;
+        breakLines(e, room(cells, 0), at.lines);
+        // As many lines as greedy breaking, in the least width that holds
+        // them (CSS `text-wrap: balance`).
+        if (const count = e.wrap == TextWrap.balanced ? at.lines.length : 0)
+        {
+            float low = 0, high = room(cells, 0);
+            while (high - low > 0.5f && count > 1)
+            {
+                const middle = (low + high) / 2;
+                breakLines(e, middle, at.lines);
+                if (at.lines.length > count)
+                    low = middle;
+                else
+                    high = middle;
+            }
+            breakLines(e, high, at.lines);
+        }
         const grown = at.lines.capacity * LineRange.sizeof - before;
         e.bytes += grown;
         bytes_ += grown;
@@ -234,14 +260,16 @@ final class ParagraphStore : Paragraphs
             const share = align_ == Align.center ? 0.5f : (align_ == Align.end) != mirrored ? 1 : 0;
             const left = (mirrored ? 0 : hang * float(cellW_)) + (slack > 0 ? slack * share : 0);
             cast(void) lineRuns!((LineRun r) {
-                if (r.box || r.face == noFace || !r.text.length)
+                if (r.box || !r.text.length)
                     return;
                 const font = e.prepared.itemInfo[r.item].font;
                 run_.clear(releaseStorage: false);
                 placedGlyphs!((PlacedGlyph g) {
                     run_ ~= GlyphRecord(g.glyph, g.x - r.x, g.y, g.at);
                 })(e.glyphs, e.prepared, r);
-                const face = &engine.face(font.stack.faces[r.face]);
+                // White space has no glyph, but its run's background and
+                // underline are drawn: the face of the item it is in.
+                const face = &engine.face(font.stack.faces[r.face == noFace ? 0 : r.face]);
                 FaceAxis[maxFaceCoordinates] axes;
                 foreach (k, c; face.coordinates)
                     axes[k] = FaceAxis(c.tag.value, c.value);
@@ -251,9 +279,9 @@ final class ParagraphStore : Paragraphs
                             cast(int)(font.size * 64 + 0.5f)),
                         run_[], r.text, left + r.x, r.width,
                         top + e.baseline, top, e.lineHeight,
-                        Point(cast(int)((left + r.x) / cellW_), cast(int)(top / cellH_))));
+                        cellsOf(left + r.x, top, r.width, e.lineHeight)));
                 }();
-            })(e.prepared, line);
+            })(e.prepared, line, PaintOptions(keepSpaces: true));
         }
     }
 
@@ -265,6 +293,24 @@ final class ParagraphStore : Paragraphs
     float lineHeight(ParagraphId id) => entry(id).lineHeight;
     /// The cells its lines after the first start in by.
     int hangIndent(ParagraphId id) => entry(id).hangIndent;
+
+    private Rect cellsOf(float x, float y, float width, float height) const pure nothrow @nogc
+    {
+        const left = cast(int)(x / cellW_), top = cast(int)(y / cellH_);
+        const right = cellsUp(x + width, cellW_), bottom = cellsUp(y + height, cellH_);
+        return Rect(left, top, right > left ? right - left : 1, bottom > top ? bottom - top : 1);
+    }
+
+    // `e`'s lines where the first has `width` pixels.
+    private void breakLines(Entry* e, float width, ref HeapBuffer!LineRange into)
+    {
+        into.clear(releaseStorage: false);
+        const hang = e.hangIndent * float(cellW_);
+        LineRange line;
+        for (Cursor from; nextLine(e.prepared, from == Cursor.init ? width : width > hang ? width - hang : 0, from, line);
+            from = line.end)
+            into ~= line;
+    }
 
     // ── the store ───────────────────────────────────────────────────────
 
@@ -281,7 +327,7 @@ final class ParagraphStore : Paragraphs
     // laid out in cells.
     private ParagraphId prepareNode(in Widget n)
     {
-        if (n.wrap == TextWrap.none || (n.kind != WidgetKind.text && n.kind != WidgetKind.rich))
+        if (n.wrap == TextWrap.none || n.whitespace == WhitespaceMode.trimAroundBreak || (n.kind != WidgetKind.text && n.kind != WidgetKind.rich))
             return ParagraphId.init;
         items_.length = 0;
         () @trusted { items_.assumeSafeAppend(); }();
@@ -290,24 +336,26 @@ final class ParagraphStore : Paragraphs
         bool prose;
         // Code has no size of its own: it is read at the prose's around it.
         const around = uiStepOf(n.textStyle.fontRole, n.textStyle.typeStep, n.textStyle.fontScale);
-        bool add(const(char)[] text, TextStyle style, bool atomic)
+        bool add(const(char)[] text, TextStyle style, bool nowrap)
         {
             if (style.fontRole == FontRole.code)
                 style.typeStep = around < 0 ? TypeStep.body : cast(TypeStep) around;
-            const f = fontOf_(style, text);
+            const f = fontOf_(style);
             if (f.isNull)
                 return false;
-            const r = f.get;
+            RoleFont r = f.get;
+            // The size it is drawn at is the size it is measured at.
+            r.font.size = cast(int)(r.font.size * 64 + 0.5f) / 64.0f;
             prose = prose || style.fontRole == FontRole.body;
             lineHeight = r.lineHeight > lineHeight ? r.lineHeight : lineHeight;
             // Read while this call lasts: the engine keeps none of it.
-            items_ ~= InlineItem.of(() @trusted { return cast(const(char)[]) text; }(), r.font, atomic);
+            items_ ~= InlineItem(() @trusted { return cast(const(char)[]) text; }(), r.font, nowrap: nowrap);
             put(r.font.stack.length);
             foreach (face; r.font.stack.faces)
                 put(face.value);
             put(cast(uint)(r.font.size * 64 + 0.5f));
             put(r.font.letterSpacing);
-            put(atomic);
+            put(nowrap);
             put(text.length);
             key_ ~= cast(const(ubyte)[]) text;
             return true;
@@ -328,11 +376,14 @@ final class ParagraphStore : Paragraphs
             }
         if (!prose)
             return ParagraphId.init;
-        const options = PrepareOptions(whiteSpace: n.kind == WidgetKind.rich
-            && n.whitespace == WhitespaceMode.collapse ? WhiteSpace.normal : WhiteSpace.preWrap);
+        // As the cells wrap it: a newline breaks whatever the mode, and plain
+        // text collapses its spaces.
+        const kept = n.kind == WidgetKind.rich && n.whitespace == WhitespaceMode.preserve;
+        const options = PrepareOptions(whiteSpace: kept ? WhiteSpace.preWrap : WhiteSpace.preLine);
         const hang = n.kind == WidgetKind.rich && n.hangIndent > 0 ? n.hangIndent : 0;
         put(options.whiteSpace);
         put(hang);
+        put(n.wrap);
         put(lineHeight);
 
         if (auto held = () @trusted { return cast(immutable(ubyte)[]) key_[]; }() in byKey_)
@@ -341,17 +392,21 @@ final class ParagraphStore : Paragraphs
             e.named = frame_;
             return ParagraphId(*held, e.generation);
         }
+        if (covering_ !is null)
+            foreach (ref it; items_)
+                it.font.stack = covering_(it.font.stack, it.text);
         auto e = new Entry;
         ++prepared_;
         if (e.glyphs.prepareInline(engine, e.prepared, items_, options).hasError)
             return ParagraphId.init; // the cells show what the engine refuses
         () @trusted { e.prepared.compact(); }(); // nothing views it yet
         e.key = key_[].idup;
-        e.generation = ++generation_;
+        e.generation = ++lastGeneration;
         e.named = frame_;
         e.lineHeight = lineHeight;
         e.baseline = baseline(engine.ascent(items_[0].font), engine.descent(items_[0].font), lineHeight);
         e.hangIndent = hang;
+        e.wrap = n.wrap;
         e.bytes = Entry.sizeof + e.key.length + e.prepared.bytes + e.glyphs.bytes;
         bytes_ += e.bytes;
         uint slot;
@@ -423,7 +478,7 @@ version (unittest)
     private ParagraphStore testStore() @safe
     {
         RoleFont docs;
-        auto s = new ParagraphStore((in TextStyle st, scope const(char)[]) => st.fontRole == FontRole.body
+        auto s = new ParagraphStore((in TextStyle st) => st.fontRole == FontRole.body
             ? Nullable!RoleFont(docs) : Nullable!RoleFont.init);
         docs = RoleFont(Font(FontStack(s.engine.fixedFace(500).value), 10), 15);
         s.cell(8, 16);
@@ -576,4 +631,98 @@ version (unittest)
         }
         assert(shown == "oneparagraphofsomewords", shown);
     }
+}
+
+version (unittest)
+    private WidgetTree rich(TextSpan[] spans, TextWrap wrap = TextWrap.greedy,
+        WhitespaceMode whitespace = WhitespaceMode.collapse) @safe
+    {
+        auto b = Builder();
+        return b.finish(b.add(Widget(kind: WidgetKind.rich, spans: spans, wrap: wrap, whitespace: whitespace,
+            textStyle: TextStyle(fontRole: FontRole.body))));
+    }
+
+@("ui.paragraph.store.anotherStoresHandleReadsNothing")
+@safe unittest
+{
+    const old = testStore().prepare(page("words"))[0];
+    auto next = testStore();
+    const id = next.prepare(page("other words entirely"))[0];
+    assert(old.slot == id.slot && !next.holds(old) && next.holds(id), "rebound fonts make a new store");
+}
+
+@("ui.paragraph.store.linesOutliveEveryWidthOfAFrame")
+@safe unittest
+{
+    auto s = testStore();
+    const id = s.prepare(page("one paragraph of some words that takes a few lines"))[0];
+    const held = s.lines(id, 6);
+    const copy = held.dup;
+    foreach (cells; 7 .. 30)
+        cast(void) s.lines(id, cells);
+    assert(held == copy, "still what the frame read");
+    s.frameEnded();
+    const bytes = s.bytes;
+    foreach (cells; 31 .. 50)
+    {
+        cast(void) s.lines(id, cells);
+        s.frameEnded();
+    }
+    assert(s.bytes == bytes, "the next frames break into the lines already there");
+}
+
+/// Wrapped as the cells wrap it, whatever its faces.
+@("ui.paragraph.store.wrapsByTheCellsPolicy")
+@safe unittest
+{
+    auto s = testStore();
+    // 5 px a letter over 8 px cells: a cell path of the same letters has
+    // these texts and these lines.
+    assert(s.prepared(s.prepare(page("a  b\nc"))[0]).text == "a b\nc");
+    assert(s.prepared(s.prepare(rich([TextSpan("a "), TextSpan(" b\n c")]))[0]).text == "a b\nc");
+    assert(s.prepared(s.prepare(rich([TextSpan("a "), TextSpan(" b")], whitespace: WhitespaceMode.preserve))[0]).text
+        == "a  b");
+    assert(!s.prepare(rich([TextSpan("a")], whitespace: WhitespaceMode.trimAroundBreak))[0], "left to the cells");
+
+    // A held span keeps its spaces and its word, and no break falls in it.
+    const id = s.prepare(rich([TextSpan("Ship "), TextSpan("to @maya ", noBreak: true), TextSpan("'s note")]))[0];
+    assert(s.prepared(id).text == "Ship to @maya 's note");
+    assert(s.lines(id, 6).length == 3 && s.lines(id, 6)[1].width == 40);
+
+    // Balanced: as many lines as greedy, none much shorter than another.
+    enum words = "aaa bbb ccc ddd eee f";
+    const greedy = s.lines(s.prepare(page(words))[0], 13);
+    auto even = rich([TextSpan(words)], TextWrap.balanced);
+    const balanced = s.lines(s.prepare(even)[0], 13);
+    assert(greedy.length == 2 && balanced.length == 2);
+    assert(greedy[1].width < 10 && balanced[1].width > 40);
+}
+
+/// A phrase's background and underline run on under its spaces; spaces with
+/// neither draw nothing.
+@("ui.paragraph.store.decoratesItsSpaces")
+@safe unittest
+{
+    import sparkles.base.term_color : RgbColor;
+    import sparkles.base.term_style : UnderlineStyle;
+    import sparkles.ui.canvas : OpKind;
+    import sparkles.ui.display_list : buildDisplayList;
+    import sparkles.ui.style : Palette, Slot;
+
+    auto s = testStore();
+    DelegateMeasure m;
+    m.paragraphs = s;
+    float drawn(TextSpan span)
+    {
+        const tree = rich([TextSpan("a "), span]);
+        auto frames = layout(tree, Constraints(40, 99), m);
+        float right = 0, sum = 0;
+        foreach (ref op; buildDisplayList(tree, frames, Palette.init, RgbColor.init, RgbColor.init, m))
+            if (op.kind == OpKind.glyphRun)
+                sum += op.glyphLine.width;
+        return sum;
+    }
+    const link = TextStyle(fontRole: FontRole.body, underline: UnderlineStyle.single);
+    assert(drawn(TextSpan("read more", textStyle: link)) == 5 + 45);
+    assert(drawn(TextSpan("read more", textStyle: TextStyle(fontRole: FontRole.body))) == 5 + 40);
 }

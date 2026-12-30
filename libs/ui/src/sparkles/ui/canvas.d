@@ -372,7 +372,8 @@ struct GlyphLine
     float baseline = 0;            /// its baseline
     float top = 0;                 /// its line's top edge
     float height = 0;              /// its line's height
-    Point cell;                    /// the cell of its rect a canvas that shows `text` starts it in
+    /// The cells of its rect it covers: where a canvas that shows `text` puts it.
+    Rect cells;
 }
 
 /**
@@ -397,7 +398,7 @@ const(GlyphLine)* keepGlyphLine(Arena)(ref Arena arena, in GlyphLine line)
             GlyphFace(cast(const(ubyte)[]) line.face.bytes, arena.storeAll(line.face.axes), line.face.index,
                 line.face.size64),
             arena.storeAll(line.glyphs), arena.intern(line.text), line.x, line.width, line.baseline, line.top,
-            line.height, line.cell);
+            line.height, line.cells);
         return arena.storeRooted(kept);
     }();
 }

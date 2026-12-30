@@ -346,6 +346,11 @@ struct VulkanCanvas(B)
         // `face.contentHash` is the canvas's hash of every byte, not a
         // caller's identity: only such a hash names content wherever it is.
         bool wholeHash;
+        // Handed out as a handle, which names this face from then on; a
+        // paragraph's (`glyphRun`) gives its place up, least recently drawn
+        // first, once every one is taken.
+        bool handedOut;
+        uint drawn; // by `flowClock_`
     }
     private static struct FlowStep
     {
@@ -1228,6 +1233,15 @@ struct VulkanCanvas(B)
         ulong contentHash = 0) @system
     {
         mixin(recordOwn!("flowFace", 0));
+        const face = bindFlowFace(bytes, index, coordinates, contentHash);
+        if (face >= 0)
+            flowFaces_[][face].handedOut = true;
+        return face;
+    }
+
+    private int bindFlowFace(const(ubyte)[] bytes, uint index, scope const(UserCoordinate)[] coordinates,
+        ulong contentHash = 0) @system
+    {
         static if (!canShape)
             return -1;
         else
@@ -1290,25 +1304,42 @@ struct VulkanCanvas(B)
                 {
                     face.serial = b.face.serial;
                     b.face = face;
-                    foreach (j, ref st; flowSteps_)
-                        if (st.face == cast(int) i)
-                        {
-                            st = FlowStep.init;
-                            flowStepFaces_[][j] = CellFace.init;
-                        }
-                    pruneShapers();
+                    dropFlowSteps(cast(int) i);
                     return cast(int) i;
                 }
-            if (flowFaceCount_ == maxFlowFaces)
-                return -1;
+            size_t at = flowFaceCount_;
+            if (at == maxFlowFaces)
+            {
+                foreach (i, ref b; bound)
+                    if (!b.handedOut && (at == maxFlowFaces || b.drawn < bound[at].drawn))
+                        at = i;
+                if (at == maxFlowFaces)
+                    return -1;
+                dropFlowSteps(cast(int) at);
+            }
+            else
+                ++flowFaceCount_;
             face.serial = ++faceSerial_;
-            auto b = &flowFaces_[][flowFaceCount_];
+            auto b = &flowFaces_[][at];
+            *b = FlowBinding.init;
             b.face = face;
             b.wholeHash = whole;
             b.axes = coordinates.length;
             b.coordinates[0 .. coordinates.length] = coordinates[];
-            return cast(int) flowFaceCount_++;
+            return cast(int) at;
         }
+    }
+
+    // Forgets the sizes flow face `face` was opened at.
+    private void dropFlowSteps(int face) @system
+    {
+        foreach (j, ref st; flowSteps_)
+            if (st.face == face)
+            {
+                st = FlowStep.init;
+                flowStepFaces_[][j] = CellFace.init;
+            }
+        pruneShapers();
     }
 
     /**
@@ -1464,8 +1495,9 @@ struct VulkanCanvas(B)
 
     /**
     A paragraph's run (`STX16`): its glyphs by id, in its own face at its own
-    size, where layout measured them. The face is bound on first use and
-    found again by its storage. One that cannot be bound counts as
+    size, where layout measured them. The face is bound on first use, found
+    again by its storage, and lets another have its place where no handle
+    names it. One that cannot be bound counts as
     `missingFace` and shows the run's text in the cell font.
     */
     void glyphRun(in Rect rect, in GlyphLine line, in Visual v) @system
@@ -1478,11 +1510,16 @@ struct VulkanCanvas(B)
         const n = line.face.axes.length < axes.length ? line.face.axes.length : axes.length;
         foreach (i, ref a; line.face.axes[0 .. n])
             axes[i] = UserCoordinate(Tag(a.tag), a.value);
-        const face = flowFace(line.face.bytes, line.face.index, axes[0 .. n]);
-        if (painter_.glyphRunIn(flowSizeStep(face, line.face.size64), rect, line, v))
+        const face = bindFlowFace(line.face.bytes, line.face.index, axes[0 .. n]);
+        const step = flowSizeStep(face, line.face.size64);
+        if (face >= 0)
+            flowFaces_[][face].drawn = flowClock_;
+        if (painter_.glyphRunIn(step, rect, line, v))
             return;
         painter_.report.count(Degradation.missingFace);
-        painter_.textRun(rect.origin, line.text, v);
+        import sparkles.ui.geometry : Point;
+
+        painter_.textRun(Point(rect.x + line.cells.x, rect.y + line.cells.y), line.text, v);
     }
 
     /// How many times this canvas has called the shaper: runs it had cached

@@ -220,7 +220,7 @@ void paintGrid(ref Grid grid, in RgbColor pageBg, in DrawOp[] ops,
             case glyphRun:
                 // A grid's host sets no paragraphs (`STX18`): one handed a
                 // list laid out for a window shows its text.
-                const at = op.glyphLine.cell;
+                const at = op.glyphLine.cells;
                 canvas.textRun(Point(op.rect.x + at.x, op.rect.y + at.y), op.glyphLine.text, op.visual);
                 break;
             case pushShift:

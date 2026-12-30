@@ -2493,6 +2493,49 @@ private ubyte[] twoColourImage()
         format("Arabic ink %s .. %s for [220, %s)", r[0], r[2], 220 + arW));
 }
 
+/// More faces than the canvas has room for: a paragraph's gives its place to
+/// the next, one an application holds a handle to never does, and each run is
+/// drawn from its glyphs, none in the cell font.
+@("ui_vulkan.canvas.glyphRunsReuseTheFacesPlaces")
+@system unittest
+{
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    import std.file : read;
+    import std.path : buildPath;
+    import std.process : environment;
+    import sparkles.font.errors : Tag;
+    import sparkles.ui.canvas : FaceAxis, GlyphFace, GlyphLine, GlyphRecord;
+    import sparkles.ui_vulkan.painter : TextMetrics;
+
+    const dir = environment.get("SPARKLES_FONTS_PATH");
+    assert(dir !is null, "SPARKLES_FONTS_PATH is unset: run inside `nix develop`");
+    const sans = cast(const(ubyte)[]) read(dir.buildPath("NotoSans.ttf"));
+    const mono = cast(const(ubyte)[]) read(dir.buildPath("DejaVuSansMono.ttf"));
+    auto rig = new Rig;
+    rig.open("ui-vulkan-many-faces", 300, 110);
+    scope (success)
+        rig.close();
+    assert(rig.canvas.cellFont(mono, 18, TextMetrics(ascent: 16)));
+    const held = rig.canvas.flowFace(mono, 0, null);
+    const serial = rig.canvas.flowSerial(held);
+    const GlyphRecord[1] glyphs = [GlyphRecord(40)];
+    foreach (from; [0, 50])
+    {
+        FrameReport report;
+        cast(void) rig.draw((ref Canvas c) {
+            foreach (i; from .. from + 50)
+            {
+                const FaceAxis[1] weight = [FaceAxis(Tag("wght").value, (100 + 8 * i) << 16)];
+                c.glyphRun(Rect(0, 0, 27, 5), GlyphLine(GlyphFace(sans, weight[], 0, 20 * 64), glyphs[], "A",
+                    x: 10, baseline: 30), Visual(fg: RgbColor(255, 255, 255)));
+            }
+        }, FrameMetrics(cellW: 11, cellH: 22), RgbColor(0, 0, 0), report);
+        assert(report[Degradation.missingFace] == 0);
+    }
+    assert(rig.canvas.flowSerial(held) == serial, "a handle names the face it was given for");
+}
+
 /// Glyphs drawn by id at the places they were shaped to are the pixels the
 /// shaped run is, in a coverage and a colour face and right to left, and the
 /// canvas shapes nothing for them — asked by flow step, or by a paragraph's
