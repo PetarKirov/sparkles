@@ -98,23 +98,32 @@ in
 
       # The native arm (ui-vulkan PLAN, V7): dub builds the `android`
       # configuration — the activity sparkles:wsi's, the drawing Vulkan's.
-      libterminalVulkan = config.legacyPackages.buildSparklesAndroidLib {
-        pname = "libterminal-android";
-        appDir = "apps/terminal";
-        libName = "terminal";
-        inherit ((androidHost system)) ldcAndroid;
-        emptyBuildInfo = true;
-      };
-      libterminalVulkanStamped = config.legacyPackages.stampAndroidLib {
-        unstamped = libterminalVulkan;
-        libName = "terminal";
-        app = "terminal";
-        links = config.legacyPackages.terminalLinks;
-        # The native arm links no raylib.
-        nativeComponents =
-          abi: removeAttrs (config.legacyPackages.androidNativeComponents abi) [ "raylib" ];
-        check = config.legacyPackages.checkTerminalBuildInfo;
-      };
+      mkVulkanLib =
+        dubBuildType:
+        config.legacyPackages.buildSparklesAndroidLib {
+          pname = "libterminal-android";
+          appDir = "apps/terminal";
+          libName = "terminal";
+          inherit ((androidHost system)) ldcAndroid;
+          emptyBuildInfo = true;
+          inherit dubBuildType;
+        };
+      libterminalVulkan = mkVulkanLib "checked";
+      libterminalVulkanRelease = mkVulkanLib "release";
+      mkStampedVulkan =
+        unstamped:
+        config.legacyPackages.stampAndroidLib {
+          inherit unstamped;
+          libName = "terminal";
+          app = "terminal";
+          links = config.legacyPackages.terminalLinks;
+          # The native arm links no raylib.
+          nativeComponents =
+            abi: removeAttrs (config.legacyPackages.androidNativeComponents abi) [ "raylib" ];
+          check = config.legacyPackages.checkTerminalBuildInfo;
+        };
+      libterminalVulkanStamped = mkStampedVulkan libterminalVulkan;
+      libterminalVulkanReleaseStamped = mkStampedVulkan libterminalVulkanRelease;
 
       # Nerd-icon coverage and a classic fallback; Maple Mono NF CN (hue's
       # face) is left out — its CJK glyphs are most of the bundle's 61 MB.
@@ -259,10 +268,14 @@ in
           # "raylib", or "vulkan": the native arm (`sparkles:wsi` owns the
           # activity, `sparkles:ui-vulkan` draws).
           renderer ? "vulkan",
+          buildType ? "checked",
         }:
         let
           vulkan = renderer == "vulkan";
-          baseLibs = apkLibs (if vulkan then libterminalVulkanStamped else libterminalStamped);
+          vulkanLib =
+            if buildType == "release" then libterminalVulkanReleaseStamped else libterminalVulkanStamped;
+          chosenLib = if vulkan then vulkanLib else libterminalStamped;
+          baseLibs = apkLibs chosenLib;
           validExtras = lib.all (
             abi:
             builtins.hasAttr abi baseLibs
@@ -332,7 +345,7 @@ in
           (old: {
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.unzip ];
             passthru = (old.passthru or { }) // {
-              buildInfo = (if vulkan then libterminalVulkanStamped else libterminalStamped).passthru.buildInfo;
+              buildInfo = chosenLib.passthru.buildInfo;
               applicationId = appId;
             };
             # NOD1: the app ships no code for the VM — not by review, by
@@ -347,6 +360,11 @@ in
           });
 
       androidPackages.terminal-apk = config.legacyPackages.mkTerminalApk { };
+      androidPackages.terminal-apk-release-unsigned = config.legacyPackages.mkTerminalApk {
+        debug = false;
+        sign = false;
+        buildType = "release";
+      };
       androidPackages.terminal-raylib-apk = config.legacyPackages.mkTerminalApk {
         renderer = "raylib";
         appId = "dev.petar_kirov.sparkles.terminal.raylib";
