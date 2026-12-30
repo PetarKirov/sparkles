@@ -7,9 +7,9 @@
 [0m [0m  Themes[0m            [0m|[0m                                                                         [0m#[0m
 [0m [0m  Slots[0m             [0m|[0m [0mcolumn[0m [0m34 cells[0m [0mhang[0m [0m2[0m                                                  [0m#[0m
 [0m [0m  Decoration[0m        [0m|[0m                                                                         [0m#[0m
-[0m [0m  Effects[0m           [0m|[0m [0m+---------------------------------------------------------------------+[0m [0m#[0m
-[0m [0m  Grid[0m              [0m|[0m [0m|[0m [0;1mnone - one line, clipped by whatever contains it[0m                    [0m|[0m [0m#[0m
-[0m [0m  Components[0m        [0m|[0m [0m|[0m A widget names a semantic slot, n~                                  [0m|[0m [0m#[0m
+[0m [0m  Effects[0m           [0m|[0m [0m+---------------------------------------------------------------------+[0m [0m|[0m
+[0m [0m  Grid[0m              [0m|[0m [0m|[0m [0;1mnone - one line, clipped by whatever contains it[0m                    [0m|[0m [0m|[0m
+[0m [0m  Components[0m        [0m|[0m [0m|[0m A widget names a semantic slot, n~                                  [0m|[0m [0m|[0m
 [0m [0m  Tree[0m              [0m|[0m [0m+---------------------------------------------------------------------+[0m [0m|[0m
 [0m [0m  Property tree[0m     [0m|[0m                                                                         [0m|[0m
 [0m [0m  Table[0m             [0m|[0m [0m+---------------------------------------------------------------------+[0m [0m|[0m

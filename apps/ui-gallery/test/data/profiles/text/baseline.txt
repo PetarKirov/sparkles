@@ -7,9 +7,9 @@
    Themes            |                                                                         #
    Slots             | column 34 cells hang 2                                                  #
    Decoration        |                                                                         #
-   Effects           | +---------------------------------------------------------------------+ #
-   Grid              | | none - one line, clipped by whatever contains it                    | #
-   Components        | | A widget names a semantic slot, n~                                  | #
+   Effects           | +---------------------------------------------------------------------+ |
+   Grid              | | none - one line, clipped by whatever contains it                    | |
+   Components        | | A widget names a semantic slot, n~                                  | |
    Tree              | +---------------------------------------------------------------------+ |
    Property tree     |                                                                         |
    Table             | +---------------------------------------------------------------------+ |
