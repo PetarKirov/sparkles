@@ -359,13 +359,15 @@ optional argument of [`VFO5`](#vfo5-sharing-of-created-entries); passing
 | `list()`                                     | `list`                                                  | a `Listing` over the entries                                                                              |
 | `walk(path)`                                 | `lookup`                                                | a `Dir` for the directory `path` names                                                                    |
 | `walkAll(path, sharing)`                     | `lookup`, `create`                                      | as `walk`, creating missing directories                                                                   |
+| `walkFile!mode(path)`                        | `lookup`, and `read`                                    | a `File` for the regular file `path` names; see [`VFO13`](#vfo13-open-a-file-by-path)                     |
 | `removeTree(name)`                           | `lookup`, `list`, `remove`                              | nothing; see [§9](#_9-deletion-vfd)                                                                       |
 | `writeFileAtomic!mode(name, bytes, sharing)` | `create`, `write`, `rename`; `stat` to keep permissions | an `AtomicReceipt`; readers see the old or the new content, never a mix; see [`VFO9`](#vfo9-atomic-write) |
 | `readFile(name, sink, maximum)`              | `read`                                                  | the length put into `sink`; see [`VFO12`](#vfo12-reading-a-whole-regular-file)                            |
 
 A `File` **must** provide `read(buffer)`, `write(bytes)`, `stat(mask)`,
-`sync()` and `close()`, gated by the rights it was opened with, and `map()`
-where the backend offers it ([`VFO11`](#vfo11-mapping)).
+`readAt(offset, buffer)` ([`VFO14`](#vfo14-positional-read)), `sync()` and
+`close()`, gated by the rights it was opened with, and `map()` where the
+backend offers it ([`VFO11`](#vfo11-mapping)).
 
 <a id="vfo4-open-modes"></a>
 **VFO4: Open modes.** `openFile` **must** take its mode as a template
@@ -556,9 +558,31 @@ an in-place rewrite of the same size that a size check alone misses; it does
 not make the read a snapshot against a writer that keeps both the size and
 the times.
 
+<a id="vfo13-open-a-file-by-path"></a>
+**VFO13: Open a file by path.** `walkFile!mode(path)` **must** resolve `path` as
+[`walk`](#_7-paths-and-resolution-policy-vfp) does, under the root's policy, and open
+the regular file it names for reading, with `regularOnly` as in
+[`VFO12`](#vfo12-reading-a-whole-regular-file). Under `symlinks = beneath` a link met as
+the final component **must** be followed by [`VFP5`](#vfp5-beneath). A mode that writes
+or creates does not compile. A `path` that ends in `/` or `/.` and names a regular file
+**must** fail with `notADirectory`, whichever resolver runs. Where the kernel resolves
+the whole path, the lookup and the open are one call.
+
+_Rationale:_ A program that serves a tree receives whole paths. Opening the
+parent by `walk` and then the last name costs one call per request more, and
+[`VFO2`](#vfo2-the-named-entry-is-never-followed) forbids the last name to be a
+link even where the policy allows links.
+
+<a id="vfo14-positional-read"></a>
+**VFO14: Positional read.** `readAt(offset, buffer)` **must** read from the given offset
+without using or moving the file's position, and return the number of bytes read: zero
+exactly at or behind the end. Several `readAt` calls on one `File` may run at once. On
+Windows the read **must** use a handle opened for overlapped I/O, because a read at an
+offset moves the position of a synchronous handle.
+
 ## 7. Paths and resolution policy (`VFP`)
 
-`walk` and `walkAll` are the only operations that take a path. A root's
+`walk`, `walkAll` and `walkFile` are the only operations that take a path. A root's
 policy decides what the path may contain and what a walk does on meeting a
 symbolic link, a `..` or a mount point. Each requirement's check is listed in
 [testing.md](./testing.md#paths-and-resolution-policy-vfp).

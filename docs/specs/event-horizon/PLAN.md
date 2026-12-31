@@ -500,3 +500,14 @@ put and of a parked take (alone and racing a delivery), an exactly-once
 stress, move-only elements and teardown. The work fixed one ring-path defect:
 a worker that never went idle held its ring wakes for other workers' fibers
 until it next waited (EFP9).
+
+## M21 — Networking for protocols
+
+Deliver [networking.md](./networking.md) (EHN1–EHN45) in the slices S1, S2, S5, S6
+and S10 of the [HTTP plan](../http/PLAN.md), which names the order and the
+consumer of each part. `Stream` becomes move-only (EHN5), which changes every user
+of it in the repository in the same slice.
+
+Gate: the checks of [networking.md §10](./networking.md#_10-verification) for the
+slice's requirements pass on Linux and macOS, and over libkqueue and on Windows CI
+from the slice that the HTTP plan names for each.

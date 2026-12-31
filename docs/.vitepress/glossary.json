@@ -1436,7 +1436,10 @@
     "summary": "A configuration layer that records only the settings it changes, so every setting it leaves out is inherited from the layer below it.",
     "definition": "Layers of sparse overlays resolve from lowest to highest: compiled defaults, then files, then command-line flags. A setting present in a layer wins even when it equals the default, so a user can pin a value against a lower layer.",
     "authority": [
-      { "text": "hue configuration (CFG)", "link": "/specs/hue/config" },
+      {
+        "text": "hue configuration (CFG)",
+        "link": "/specs/hue/config"
+      },
       {
         "text": "sparkles:terminal configuration (TCF2)",
         "link": "/specs/terminal/config"
@@ -1617,7 +1620,10 @@
     "summary": "The design system's non-text glyphs (borders, rules, status marks, sub-cell blocks and icons), each drawn and measured as one cell.",
     "definition": "The part of a theme that chooses chrome glyphs per capability, separate from the text a widget shows. Its glyphs occupy one cell under every width profile, including one that makes ambiguous-width characters wide.",
     "authority": [
-      { "text": "Glyphs and typography", "link": "/specs/design-system/glyphs" }
+      {
+        "text": "Glyphs and typography",
+        "link": "/specs/design-system/glyphs"
+      }
     ],
     "owner": "sparkles:ui",
     "seeAlso": ["capability-profile", "width-profile"]
@@ -1633,7 +1639,10 @@
         "text": "Fonts and icons",
         "link": "/specs/design-system/glyphs#fonts-and-icons"
       },
-      { "text": "Font matching and fallback", "link": "/specs/font/SPEC" }
+      {
+        "text": "Font matching and fallback",
+        "link": "/specs/font/SPEC"
+      }
     ],
     "owner": "sparkles:ui",
     "seeAlso": ["glyph-channel"]
@@ -1645,7 +1654,10 @@
     "summary": "A paragraph composed in physical units with real font shaping, as opposed to placement on a terminal grid.",
     "definition": "One of text-layout's two placement modes. A shaped-flow paragraph is measured in layout units with contextual shaping, and painting, hit-testing and selection all use its one cluster result; the other mode places text on grid cells.",
     "authority": [
-      { "text": "Text-layout specification", "link": "/specs/text-layout/SPEC" }
+      {
+        "text": "Text-layout specification",
+        "link": "/specs/text-layout/SPEC"
+      }
     ],
     "owner": "sparkles:text-layout",
     "seeAlso": ["typography-profile", "grid-cell"]
@@ -2085,5 +2097,134 @@
     ],
     "owner": "global",
     "seeAlso": ["painter"]
+  },
+  {
+    "id": "protocol-engine",
+    "term": "protocol engine",
+    "aliases": ["engine"],
+    "summary": "The state machine for one connection of a network protocol, which takes received bytes, commands and the time, and returns events and bytes to send, without performing I/O.",
+    "definition": "A sans-I/O state machine for one connection. Its caller, the driver, moves the bytes and supplies the time, so the same engine runs on a real network, on a simulated one and under a fuzzer.",
+    "authority": [
+      {
+        "text": "Sparkles: HTTP engines",
+        "link": "/specs/http/SPEC"
+      },
+      {
+        "text": "Sparkles research: sans-I/O",
+        "link": "/research/http/sans-io"
+      }
+    ],
+    "owner": "sparkles:http",
+    "seeAlso": ["sans-io"]
+  },
+  {
+    "id": "misbehaviour-budget",
+    "term": "misbehaviour budget",
+    "aliases": [],
+    "summary": "A number of tokens per connection from which every legal but useless event of the peer takes one, and to which every completed exchange returns one; at zero the connection closes.",
+    "definition": "A connection starts with a fixed number of tokens. A peer's legal but useless events, such as a cancelled stream or an empty frame, cost one each, and an exchange that completes returns one. It bounds floods without a clock or a rate.",
+    "authority": [
+      {
+        "text": "Sparkles: HTTP/2 budget",
+        "link": "/specs/http/http2"
+      },
+      {
+        "text": "Sparkles research: one budget for odd behaviour",
+        "link": "/research/http/security"
+      }
+    ],
+    "owner": "sparkles:http",
+    "seeAlso": ["protocol-engine"]
+  },
+  {
+    "id": "warm",
+    "term": "warm",
+    "aliases": [],
+    "summary": "The state of a client or server after a workload has run once, when its pools hold every block that the same workload needs again.",
+    "definition": "A client or server is warm for a workload once that workload has run and its memory pools hold every block needed to run it again with the same concurrency and message sizes.",
+    "authority": [
+      {
+        "text": "Sparkles: HTTP memory rules",
+        "link": "/specs/http/SPEC"
+      }
+    ],
+    "owner": "sparkles:http",
+    "seeAlso": []
+  },
+  {
+    "id": "processed",
+    "term": "processed",
+    "aliases": ["unprocessed"],
+    "summary": "Whether a server may have acted on a request: no when the protocol proves it did not, yes when a final response arrived, and unknown otherwise.",
+    "definition": "The property of a failed exchange that decides whether it can be repeated. It is `no` only with proof from the protocol, such as a refused stream or a request of which nothing was sent.",
+    "authority": [
+      {
+        "text": "RFC 9110 § 9.2.2",
+        "link": "https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2"
+      },
+      {
+        "text": "RFC 9113 § 8.7",
+        "link": "https://www.rfc-editor.org/rfc/rfc9113#section-8.7"
+      },
+      {
+        "text": "Sparkles: HTTP errors",
+        "link": "/specs/http/SPEC"
+      }
+    ],
+    "owner": "sparkles:http",
+    "seeAlso": ["replayable"]
+  },
+  {
+    "id": "replayable",
+    "term": "replayable",
+    "aliases": [],
+    "summary": "Said of a request body that can be produced again from its start, so that the request can be sent a second time.",
+    "definition": "A request body is replayable when its source can return to its start and give the same bytes again. Slices of memory and files are; a generated stream is not.",
+    "authority": [
+      {
+        "text": "Sparkles: HTTP client bodies",
+        "link": "/specs/http/client"
+      }
+    ],
+    "owner": "sparkles:http",
+    "seeAlso": ["processed"]
+  },
+  {
+    "id": "lent-slice",
+    "term": "lent slice",
+    "aliases": [],
+    "summary": "A view of received bytes that belongs to the reader only until its next read, after which the memory is used again.",
+    "definition": "A slice of a receive buffer that is lent to one reader and ends with its next operation. Nothing is copied or counted, because at most one slice per connection is lent at a time.",
+    "authority": [
+      {
+        "text": "Sparkles: event-horizon networking",
+        "link": "/specs/event-horizon/networking"
+      },
+      {
+        "text": "Sparkles research: zero-copy",
+        "link": "/research/http/zero-copy"
+      }
+    ],
+    "owner": "sparkles:event-horizon",
+    "seeAlso": []
+  },
+  {
+    "id": "connection-racer",
+    "term": "connection racer",
+    "aliases": ["racer"],
+    "summary": "The state machine that decides which address of a host to try next, and when, and keeps the first connection that becomes ready.",
+    "definition": "A state machine without I/O that implements the timing rules of Happy Eyeballs: it takes addresses, failures and the time, and says which attempt to start, to cancel and to keep.",
+    "authority": [
+      {
+        "text": "RFC 8305",
+        "link": "https://www.rfc-editor.org/rfc/rfc8305"
+      },
+      {
+        "text": "Sparkles: event-horizon networking",
+        "link": "/specs/event-horizon/networking"
+      }
+    ],
+    "owner": "sparkles:event-horizon",
+    "seeAlso": ["sans-io"]
   }
 ]

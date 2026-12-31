@@ -215,9 +215,9 @@ ok: echoed 20 bytes
 | Package module  | `sparkles.event_horizon`                         |
 
 Modules are split into two strata by an **import firewall**: _effects-side_
-modules never import ring, loop, or scheduler modules (nor the io_uring binding), so a
+modules never import ring, loop, or scheduler modules (nor the io*uring binding), so a
 future extraction into a standalone `sparkles:effects` package is mechanical.
-_Loop-side_ modules may import anything.
+\_Loop-side* modules may import anything.
 
 | Module             | Stratum      | Contents                                                                                                                                                                |
 | ------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -986,16 +986,17 @@ scheduler from the current fiber, which is why only the fiber-level verbs
 (`sleep`, `yieldNow`) name `Sched` explicitly.
 
 `read` and `write` **must** accept any handle that lends a descriptor
-(`isFdBorrowable`, module `sparkles.event_horizon.sys.descriptor`). Ownership follows
-cap-std: an `OwnedFd` is the move-only owner of a descriptor and closes it
-exactly once; a `BorrowedFd` is a copyable lend with no `close` at all, so no
-copy can close a descriptor out from under another. A pipe end, a pty master
-and a capability VFS `File` whose backend has descriptors all lend one, so a
-file opened through a directory capability reads through the ring with no
-copy of its descriptor. `Stream`, `Listener` and `DgramSocket` are small copyable
-socket handles with an explicit `close()`; they own no memory and carry no ring
-state. Sockets, listeners and files are **created only through
-capabilities** (`env.net`, `env.fs`, §10.3).
+(`isFdBorrowable`, module `sparkles.event_horizon.sys.descriptor`). Ownership
+follows cap-std: an `OwnedFd` is the move-only owner of a descriptor and closes it
+exactly once; a `BorrowedFd` is a copyable lend with no `close` at all, so no copy
+can close a descriptor out from under another. A pipe end, a pty master and a
+capability VFS `File` whose backend has descriptors all lend one, so a file opened
+through a directory capability reads through the ring with no copy of its
+descriptor. `Stream`, `Listener` and `DgramSocket` are small copyable socket handles
+with an explicit `close()`; they own no memory and carry no ring state.
+[Networking](./networking.md#ehn5-ownership) replaces them by move-only owners.
+Sockets, listeners and files are **created only through capabilities** (`env.net`,
+`env.fs`, §10.3).
 
 ```d
 BufResult!Buf read(H, Buf)(auto ref H h, Buf buf, ulong offset = ulong.max)
@@ -1041,9 +1042,12 @@ struct Ticker
 }
 ```
 
-Every verb is a cancellation checkpoint, parks at most once, and resumes only
-at its terminal completion (multishot consumption and its backpressure:
-[open-issues](./open-issues.md) O16).
+Every verb is a cancellation checkpoint, parks at most once, and resumes only at its
+terminal completion (multishot consumption and its backpressure:
+[open-issues](./open-issues.md) O16). The operations that
+[networking.md](./networking.md#_3-streams-and-listeners) adds say themselves where
+they differ: a gathering send parks as often as it needs, and a half-close is no
+checkpoint.
 
 ### 7.4 Waiting on `sparkles.base.sync` primitives
 
@@ -1455,6 +1459,12 @@ consumer misses. `isNet` requires `capName == "net"`, member types `Stream`/`Lis
 and `listen(SockAddr)`/`connect(SockAddr)` returning `IoResult`s of them;
 `isByteStream` requires the owned-buffer `recv`/`send` shapes of §7.3 plus
 `shutdown()` — both as exact-expression traits, `isClock`-style.
+
+[Networking](./networking.md) specifies what lies between these concepts and a
+protocol: addresses for both IP families, streams that own their descriptor,
+name resolution, connecting to a name, datagrams, and the behaviour that
+`SimNet` can script. Where its draft requirements and this section differ, this
+section describes the interface until the page is accepted.
 
 `TestClock.advance` wakes due sleepers in deadline order; the deterministic
 test executor `TestSched` (module `testing`, effects-side — it builds on

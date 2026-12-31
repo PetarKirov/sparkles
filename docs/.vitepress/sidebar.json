@@ -1655,6 +1655,10 @@
             "link": "/specs/event-horizon/SPEC"
           },
           {
+            "text": "Networking (draft)",
+            "link": "/specs/event-horizon/networking"
+          },
+          {
             "text": "Delivery Plan",
             "link": "/specs/event-horizon/PLAN"
           },
@@ -1669,6 +1673,94 @@
           {
             "text": "Benchmarks",
             "link": "/specs/event-horizon/benchmarks"
+          }
+        ]
+      },
+      {
+        "text": "HTTP (draft)",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Specification",
+            "link": "/specs/http/SPEC"
+          },
+          {
+            "text": "Messages, URLs, Origins",
+            "link": "/specs/http/messages"
+          },
+          {
+            "text": "HTTP/1.1",
+            "link": "/specs/http/http1"
+          },
+          {
+            "text": "HTTP/2",
+            "link": "/specs/http/http2"
+          },
+          {
+            "text": "HTTP/3",
+            "link": "/specs/http/http3"
+          },
+          {
+            "text": "Client",
+            "link": "/specs/http/client"
+          },
+          {
+            "text": "Server",
+            "link": "/specs/http/server"
+          },
+          {
+            "text": "Serving Files",
+            "link": "/specs/http/files"
+          },
+          {
+            "text": "Delivery Plan",
+            "link": "/specs/http/PLAN"
+          },
+          {
+            "text": "Testing & Evidence",
+            "link": "/specs/http/testing"
+          },
+          {
+            "text": "Decisions",
+            "link": "/specs/http/decisions"
+          }
+        ]
+      },
+      {
+        "text": "http-server (draft)",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Specification",
+            "link": "/specs/http-server/SPEC"
+          }
+        ]
+      },
+      {
+        "text": "QUIC (draft)",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Specification",
+            "link": "/specs/quic/SPEC"
+          }
+        ]
+      },
+      {
+        "text": "TLS (draft)",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Specification",
+            "link": "/specs/tls/SPEC"
+          },
+          {
+            "text": "Testing & Evidence",
+            "link": "/specs/tls/testing"
+          },
+          {
+            "text": "Decisions",
+            "link": "/specs/tls/decisions"
           }
         ]
       },

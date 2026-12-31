@@ -114,6 +114,8 @@ what proved the skip paths (and found the dead guard fixed in
 repeatably. A version-gated probe-result shim is the remaining work; without it
 the whole skip population is exercised only by hand.
 
+<a id="o6-zero-copy"></a>
+
 ## O6 — Zero-copy, SQPOLL, NAPI, `uring_cmd`
 
 **Where:** SPEC §3.3, deliberately absent from v1.
@@ -126,6 +128,9 @@ the whole skip population is exercised only by hand.
 
 **Leaning:** (A); the slot state machine already reserves multi-CQE ops
 (multishot, linked pairs) so the shapes are proven in M8.
+
+**Update:** [Networking](./networking.md#_8-zero-copy) proposes the contract for zero-copy
+sends and receives of streams.
 
 ## O7 — Wayland/Vulkan frame-loop integration
 
@@ -297,6 +302,8 @@ which is (B) minus even the single armed op. `sleep`/`Ticker` (fiber-parked
 `OpTimeout`, safe by the park protocol) remain on (A); this issue stays open
 only for them.
 
+<a id="o19-datagram-ops"></a>
+
 ## O19 — msghdr-based datagram ops
 
 **Where:** SPEC §4.1, §7.3.
@@ -311,6 +318,8 @@ HTTP/3); (B) reserve operand-store space now.
 
 **Leaning:** (A); the operand store is a union — adding members later is
 ABI-free.
+
+**Update:** [Networking](./networking.md#_7-datagrams) proposes the contract, for HTTP/3.
 
 ## O20 — Cross-fiber channel primitive
 
