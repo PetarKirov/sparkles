@@ -737,7 +737,9 @@ first call **arms** the backend-native wake source when the backend
 implements `nativeWaker` (O29): kqueue registers one `EVFILT_USER` knote
 that `wake()` triggers with `NOTE_TRIGGER`; uring parks an in-ring
 `FUTEX_WAIT` that `wake()` releases with a process-private `FUTEX_WAKE`
-(and a word increment so a re-arm cannot lose the wake); IOCP needs no
+of every waiter (and a word increment so a re-arm cannot lose the wake): the
+wait of a ring closed at the same address shortly before may still be queued,
+and would take a wake for one; IOCP needs no
 armed op at all — `wake()` posts a zero-byte `PostQueuedCompletionStatus`
 packet. The portable fallback is an `eventfd` / pipe and a persistently
 armed internal read. It serves a backend with no `nativeWaker`, one whose
