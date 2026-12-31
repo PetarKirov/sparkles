@@ -46,8 +46,10 @@ import sparkles.event_horizon.backend.concept : BackendConfig, RawCompletion, Wa
 import sparkles.event_horizon.backend.probe : BackendCaps, BackendId, LoopMode;
 import sparkles.event_horizon.errors;
 import sparkles.event_horizon.op : KernelTimespec, OpAccept, OpConnect, OpNop,
-    OpRead, OpRecv, OpSend, OpSlot, OpTimeout, OpToken, OpWaitHandle, OpWrite,
+    OpRead, OpRecv, OpSend, OpSendSegments, OpSlot, OpTimeout, OpToken, OpWaitHandle, OpWrite,
     NativeHandle;
+import sparkles.event_horizon.address : SockAddr;
+import sparkles.event_horizon.op : IoSegment;
 import sparkles.event_horizon.sys.nt : waitPacketApi;
 
 // ── minimal winsock2 / IOCP bindings (only what the data path needs) ────────
@@ -63,6 +65,9 @@ struct WSABUF
     ULONG len;
     char* buf;
 }
+
+static assert(WSABUF.sizeof == IoSegment.sizeof
+    && WSABUF.buf.offsetof == IoSegment.base.offsetof);
 
 alias ULONG = uint;
 
@@ -170,8 +175,13 @@ enum int SOL_SOCKET = 0xffff;
 enum int SO_UPDATE_ACCEPT_CONTEXT = 0x700B;
 enum int SO_UPDATE_CONNECT_CONTEXT = 0x7010;
 enum DWORD WSA_FLAG_OVERLAPPED = 0x01;
+enum DWORD WSA_FLAG_NO_HANDLE_INHERIT = 0x80;
 enum uint INADDR_ANY = 0;
 enum uint INADDR_LOOPBACK = 0x7f00_0001;
+
+/// The room `AcceptEx` needs for one address: the largest one of an accepted
+/// connection (`sockaddr_in6`) and 16 bytes.
+enum uint acceptAddress = 28 + 16;
 
 struct sockaddr_in
 {
@@ -378,7 +388,7 @@ struct IocpOp
     IoKind kind;
     SOCKET sock;        // accept: the new socket; connect: the fd (for SO_UPDATE_*)
     SOCKET listenSock;  // accept: the listener (for SO_UPDATE_ACCEPT_CONTEXT)
-    ubyte[64] addrBuf;  // AcceptEx local+remote address output
+    ubyte[2 * acceptAddress] addrBuf; // AcceptEx local+remote address output
     uint nextFree;      // freelist link (uint.max = none)
     bool inUse;
     HANDLE handle;      // the exact handle CancelIoEx must target
@@ -689,6 +699,27 @@ struct IocpBackend
         return true;
     }
 
+    /// A gathering socket send: `WSASend` reads the caller's segments during
+    /// the call and the memory they name until the packet.
+    bool trySubmit(in OpSendSegments o, OpToken token, ref OpSlot) @safe nothrow @nogc
+    {
+        if (_readyCount == _ready.length)
+            return false;
+        auto op = acquire();
+        if (op is null)
+            return false;
+        op.token = token.raw;
+        op.handle = asHandle(cast(SOCKET) o.fd);
+        if (const failed = ensureAssociated(op.handle))
+            return reject(op, failed);
+        DWORD sent;
+        const rc = (() @trusted => WSASend(cast(SOCKET) o.fd,
+            cast(WSABUF*) o.segments, o.count, &sent, 0, &op.ov, null))();
+        if (rc == SOCKET_ERROR && WSAGetLastError() != WSA_IO_PENDING)
+            return reject(op, -winErrno(WSAGetLastError()));
+        return true;
+    }
+
     /// Reads an overlapped native pipe or a file at an explicit offset.
     bool trySubmit(in OpRead o, OpToken token, ref OpSlot slot) @safe nothrow @nogc
         => fileIo!true((() @trusted => cast(NativeHandle) o.fd)(), o.offset, token, slot);
@@ -863,8 +894,10 @@ struct IocpBackend
         const listenSock = cast(SOCKET) o.listenFd;
         if (const failed = ensureAssociated(asHandle(listenSock)))
             return reject(op, failed);
-        const acceptSock = (() @trusted => WSASocketW(AF_INET, SOCK_STREAM,
-            IPPROTO_TCP, null, 0, WSA_FLAG_OVERLAPPED))();
+        // The accepted socket must be of the listener's family.
+        const acceptSock = (() @trusted => WSASocketW(boundFamily(listenSock),
+            SOCK_STREAM, IPPROTO_TCP, null, 0,
+            WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT))();
         if (acceptSock == INVALID_SOCKET)
             return reject(op, -winErrno(WSAGetLastError()));
         if (const failed = ensureAssociated(asHandle(acceptSock)))
@@ -877,9 +910,8 @@ struct IocpBackend
         op.listenSock = listenSock;
         op.handle = asHandle(listenSock);
         DWORD received;
-        // localAddrLength/remoteAddrLength = sizeof(sockaddr_in)+16 = 32.
         const rc = (() @trusted => _acceptEx(listenSock, acceptSock,
-            op.addrBuf.ptr, 0, 32, 32, &received, &op.ov))();
+            op.addrBuf.ptr, 0, acceptAddress, acceptAddress, &received, &op.ov))();
         if (rc == 0 && WSAGetLastError() != WSA_IO_PENDING)
         {
             const error = WSAGetLastError();
@@ -902,11 +934,12 @@ struct IocpBackend
         if (_connectEx is null)
             return reject(op, -EOPNOTSUPP);
         const s = cast(SOCKET) o.fd;
-        // ConnectEx requires a bound socket; bind to the wildcard address.
-        sockaddr_in local;
-        local.sin_family = AF_INET;
-        local.sin_addr = htonl(INADDR_ANY);
-        cast(void) (() @trusted => bind(s, &local, sockaddr_in.sizeof))();
+        // ConnectEx requires a bound socket; bind to the wildcard address of
+        // the destination's family, which is all zeros but for the family. A
+        // socket the caller has bound already refuses the second bind.
+        align(8) ubyte[SockAddr.init.storage.length] local;
+        local[0 .. 2] = o.addr.storage[0 .. 2];
+        cast(void) (() @trusted => bind(s, local.ptr, cast(int) o.addr.len))();
         if (const failed = ensureAssociated(asHandle(s)))
             return reject(op, failed);
         op.kind = IoKind.connect;
@@ -1200,6 +1233,11 @@ private:
         final switch (op.kind)
         {
             case IoKind.data:
+                // A send that was cancelled midway reports the bytes it moved,
+                // which the caller must learn of; the next operation reports
+                // the failure.
+                res = ok || bytes > 0 ? cast(int) bytes : failure;
+                break;
             case IoKind.read:
                 res = ok ? cast(int) bytes : failure;
                 break;
@@ -1267,6 +1305,16 @@ private:
         op.inUse = false;
         op.nextFree = _freeHead;
         _freeHead = idx;
+    }
+
+    /// The address family of a bound socket.
+    private static int boundFamily(SOCKET s) @trusted nothrow @nogc
+    {
+        align(8) ubyte[SockAddr.init.storage.length] address;
+        int length = address.length;
+        if (getsockname(s, address.ptr, &length) != 0)
+            return AF_INET;
+        return address[0] | address[1] << 8;
     }
 
     /// A socket's value as the opaque `HANDLE` the port APIs take.

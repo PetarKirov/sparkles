@@ -58,7 +58,7 @@ import sparkles.event_horizon.backend.concept : BackendConfig, RawCompletion, Wa
 import sparkles.event_horizon.backend.probe : BackendCaps, BackendId, LoopMode;
 import sparkles.event_horizon.errors;
 import sparkles.event_horizon.op : KernelTimespec, OpAccept, OpConnect, OpNop,
-    OpPollAdd, OpRead, OpRecv, OpSend, OpSlot, OpTimeout, OpToken, OpWaitid,
+    OpPollAdd, OpRead, OpRecv, OpSend, OpSendSegments, OpSlot, OpTimeout, OpToken, OpWaitid,
     OpWrite, PollEvents;
 import sparkles.test_runner.attributes : serial;
 
@@ -132,7 +132,7 @@ struct KqOp
     ulong token;   // the op's user_data
     int fd;        // socket / timer ident
     ubyte* buf;    // recv/send/read/write buffer (null for accept/connect/timer)
-    uint len;      // buffer length
+    uint len;      // buffer length (sendSegments: how many segments `buf` holds)
     OpKindLocal kind;
     short filter;  // the registered filter (for EV_DELETE on cancel)
     uint nextFree; // freelist link (uint.max = none)
@@ -149,6 +149,7 @@ enum OpKindLocal : ubyte
 {
     recv,
     send,
+    sendSegments,
     read_,
     write_,
     accept_,
@@ -165,6 +166,10 @@ public:
 struct KqueueBackend
 {
     enum bool terminalCancelCompletions = true;
+
+    /// This backend makes a socket's calls itself once the socket is ready, so
+    /// every socket it is given must be non-blocking.
+    enum bool needsNonBlocking = true;
 
     @disable this(this);
 
@@ -310,6 +315,17 @@ struct KqueueBackend
         auto bytes = slot.pinned[];
         *op = KqOp(token.raw, o.fd, cast(ubyte*) bytes.ptr, cast(uint) bytes.length,
             OpKindLocal.send, EVFILT_WRITE, uint.max);
+        return armFilter(op, EVFILT_WRITE);
+    }
+
+    /// A gathering socket send: as `OpSend`, over the caller's segments.
+    bool trySubmit(in OpSendSegments o, OpToken token, ref OpSlot) @trusted nothrow @nogc
+    {
+        auto op = acquire();
+        if (op is null)
+            return false;
+        *op = KqOp(token.raw, o.fd, cast(ubyte*) o.segments, o.count,
+            OpKindLocal.sendSegments, EVFILT_WRITE, uint.max);
         return armFilter(op, EVFILT_WRITE);
     }
 
@@ -837,8 +853,8 @@ private:
     /// here — `ingest` completes those directly.
     int performOp(KqOp* op, ref const kevent_t ev) @trusted nothrow @nogc
     {
-        import core.sys.posix.sys.socket : getsockopt, socklen_t, SO_ERROR, SOL_SOCKET,
-            sockaddr;
+        import core.sys.posix.sys.socket : getsockopt, msghdr, sendmsg, socklen_t,
+            SO_ERROR, SOL_SOCKET;
         import core.sys.posix.unistd : read, write;
 
         final switch (op.kind)
@@ -849,6 +865,11 @@ private:
                 return got == 0 ? -socketError(ev) : got;
             case OpKindLocal.send:
                 return syscallResult(send(op.fd, op.buf, op.len, MSG_NOSIGNAL));
+            case OpKindLocal.sendSegments:
+                msghdr header;
+                header.msg_iov = cast(typeof(header.msg_iov)) op.buf;
+                header.msg_iovlen = op.len;
+                return syscallResult(sendmsg(op.fd, &header, MSG_NOSIGNAL));
             case OpKindLocal.read_:
                 return syscallResult(read(op.fd, op.buf, op.len));
             case OpKindLocal.write_:

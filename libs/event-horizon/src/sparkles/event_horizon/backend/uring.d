@@ -51,7 +51,7 @@ import sparkles.event_horizon.op : CompletionFlags, FutexDeadline, FutexWaitvEnt
     KernelTimespec, OpAccept, OpAcceptMultishot, OpClass, OpClose, OpConnect, OpFsync,
     OpFutexWait, OpFutexWaitv, OpFutexWake, OpMkdirAt, OpNop, OpOpenAt, OpOpenAt2, OpPollAdd,
     OpRead,
-    OpReadMultishot, OpRecv, OpRecvFrom, OpRecvSelect, OpRenameAt, OpSend, OpSendTo, OpSlot,
+    OpReadMultishot, OpRecv, OpRecvFrom, OpRecvSelect, OpRenameAt, OpSend, OpSendSegments, OpSendTo, OpSlot,
     OpStatx,
     OpSymlinkAt, OpUnlinkAt,
     OpTimeout, OpToken, OpWaitid, OpWrite, SockAddr;
@@ -251,9 +251,27 @@ struct UringBackend
         if (_io.full)
             return false;
         _io.putWith!((ref SubmissionEntry e, int fd, const(ubyte)[] bytes, ulong ud) {
-            e.prepSend(fd, bytes, MsgFlags.NONE);
+            e.prepSend(fd, bytes, MsgFlags.NOSIGNAL);
             e.user_data = ud;
         })(op.fd, slot.pinned[], token.raw);
+        return true;
+    }
+
+    /// Lowers a gathering send via `SENDMSG`; the message header lives in the
+    /// slot. Without `MSG_WAITALL` the kernel completes with what the socket
+    /// took, so a cancelled send either reports its bytes or sent none.
+    bool trySubmit(in OpSendSegments op, OpToken token, ref OpSlot slot)
+        @trusted nothrow @nogc
+    {
+        if (_io.full)
+            return false;
+        slot.operands.msg.hdr = typeof(slot.operands.msg.hdr).init;
+        slot.operands.msg.hdr.msg_iov = cast(typeof(slot.operands.msg.hdr.msg_iov)) op.segments;
+        slot.operands.msg.hdr.msg_iovlen = op.count;
+        _io.putWith!((ref SubmissionEntry e, int fd, ref OpSlot s, ulong ud) {
+            e.prepSendMsg(fd, s.operands.msg.hdr, MsgFlags.NOSIGNAL);
+            e.user_data = ud;
+        })(op.fd, slot, token.raw);
         return true;
     }
 
@@ -297,7 +315,7 @@ struct UringBackend
         slot.operands.addr.len = cast(uint) slot.operands.addr.storage.length;
         _io.putWith!((ref SubmissionEntry e, int fd, ref OpSlot s, ulong ud) {
             e.prepAccept(fd, *cast(sockaddr*) s.operands.addr.storage.ptr,
-                *cast(socklen_t*) &s.operands.addr.len, AcceptFlags.NONE);
+                *cast(socklen_t*) &s.operands.addr.len, AcceptFlags.CLOEXEC);
             e.user_data = ud;
         })(op.listenFd, slot, token.raw);
         return true;
@@ -316,7 +334,7 @@ struct UringBackend
         slot.operands.addr.len = cast(uint) slot.operands.addr.storage.length;
         _io.putWith!((ref SubmissionEntry e, int fd, ref OpSlot s, ulong ud) {
             e.prepMultishotAccept(fd, *cast(sockaddr*) s.operands.addr.storage.ptr,
-                *cast(socklen_t*) &s.operands.addr.len, AcceptFlags.NONE);
+                *cast(socklen_t*) &s.operands.addr.len, AcceptFlags.CLOEXEC);
             e.user_data = ud;
         })(op.listenFd, slot, token.raw);
         return true;
