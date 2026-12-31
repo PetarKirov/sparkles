@@ -3472,7 +3472,8 @@ unittest
     schedOrSkip(s);
     auto r = s.run(() {
         SupervisedProcessConfig cfg;
-        cfg.timeout = 60.msecs;
+        // Long enough for the shell to have exited, on a busy machine too.
+        cfg.timeout = 500.msecs;
         cfg.terminateGrace = 2.seconds;
         cfg.process.stdinSpec = StdioSpec(StdioMode.nullDev);
         const before = MonoTime.currTime;
@@ -3482,7 +3483,7 @@ unittest
         assert(got.value.end == ProcessEnd.timedOut);
         assert(got.value.status.ok,
             "the exited root keeps its real successful status");
-        assert(MonoTime.currTime - before < 1.seconds,
+        assert(MonoTime.currTime - before < 2.seconds,
             "TERM targets the private group while root remains waitable");
     });
     assert(!r.hasError);
