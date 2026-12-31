@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/unicode-conformance-data","series":"90d764b396754c3f564d6fb0b8cfaaec43e1bb879c99e3516ee728d6197bf380","outcome":"passed","start":96108048400,"end":103425118000,"metrics":{"task.wall":7317069600}}]}

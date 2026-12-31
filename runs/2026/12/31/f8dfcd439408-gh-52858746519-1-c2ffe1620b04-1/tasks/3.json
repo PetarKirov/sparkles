@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/skia","series":"67c0a38a635ec105664af98b7d9fcb1bbb2b61555668a006a088b6439a5fb222","outcome":"passed","start":68839032200,"end":74021044600,"metrics":{"task.wall":5182012400}}]}

@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/credits","series":"ea2b2d6027d09aff661f27972f30a6f121ea915a9bf6bdc723d83345e8f9600c","outcome":"passed","start":325800,"end":15213678400,"metrics":{"task.wall":15213352600}}]}
