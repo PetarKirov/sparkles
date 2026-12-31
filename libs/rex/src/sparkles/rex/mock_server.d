@@ -47,6 +47,8 @@ final class MockRexServer
     int dataConnectFailures;
     /// When true, the control handshake answers with a wrong protocol.
     bool badControlWelcome;
+    /// When true, `session.list` streams events instead of answering.
+    bool stallListWithEvents;
     /// How many upcoming fresh data handshakes are rejected after ticket issuance.
     int dataHandshakeFailures;
 
@@ -309,6 +311,16 @@ final class MockRexServer
                 }
             }
         }
+        if (method == "session.list" && stallListWithEvents)
+        {
+            foreach (i; 0 .. 60)
+            {
+                Thread.sleep(50.msecs);
+                sendText(conn, `{"type":"event","seq":` ~ i.to!string
+                    ~ `,"payload":{"type":"future_event","payload":{"session_id":"s1"}}}`);
+            }
+            return;
+        }
         JSONValue reply = JSONValue.emptyObject;
         reply["type"] = JSONValue("response");
         reply["id"] = JSONValue(id);
@@ -323,7 +335,6 @@ final class MockRexServer
         }
         else
             reply["payload"] = methodReply(method, payload);
-        sendText(conn, reply.toString());
         sendText(conn, reply.toString());
     }
 
