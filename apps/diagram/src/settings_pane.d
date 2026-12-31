@@ -29,6 +29,10 @@ import std.conv : text;
 
 import sparkles.input.events : Event, Key, KeyEvent, PointerAction,
     PointerButton, PointerEvent, WheelEvent;
+import sparkles.input : InputCapabilities, PointerShape;
+import sparkles.ui.components.scroll_body : scrollSeconds;
+import sparkles.ui.pointer_affordance : Affordance, shapeOf;
+import sparkles.ui.tokens : TargetCapabilities;
 import std.sumtype : match;
 
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
@@ -286,6 +290,34 @@ struct SettingsPaneT(T)
         return PaneOutcome.consumed;
     }
 
+    /// What the target can show and how it is pointed at (`SCV14`): the
+    /// tree glides by the pixel in a window and steps rows on a terminal.
+    void adopt(in TargetCapabilities target, in InputCapabilities input) @safe pure nothrow @nogc
+    {
+        tv.adopt(target, input);
+    }
+
+    /// One frame of the tree's glide and its bar's hover (`SCV14`): true
+    /// while another frame is wanted.
+    bool tickScroll(float dt) @safe pure nothrow @nogc => tv.tickScroll(dt);
+
+    /// The pointer shape at pane-local `p` (`INP29`): a row activates,
+    /// anything else in the pane is inert.
+    PointerShape shapeAt(in Point p) @safe
+    {
+        import sparkles.ui.state : hoverTargets;
+
+        auto view = buildView();
+        auto frames = layout(view, Constraints(maxW: _geom.cols));
+        foreach (t; hoverTargets(view, frames))
+        {
+            size_t node;
+            if (t.rect.contains(p) && rowHits.indexOf(t.hitId, node))
+                return shapeOf(Affordance.activate, false);
+        }
+        return shapeOf(Affordance.inert, false);
+    }
+
     // ── pointer ─────────────────────────────────────────────────────────────
 
     /// Routes a pane-local event (the caller already translated it).
@@ -295,8 +327,10 @@ struct SettingsPaneT(T)
         auto self = (() @trusted => &this)();
         e.match!(
             (in WheelEvent w) {
-                tv.top += w.dy * 3;
-                tv.clampBounds();
+                // `SCV14`: through the tree's axis — a notch glides where the
+                // target shows fractions and steps a row at once where it does
+                // not; the producer already scaled it (`INP12`).
+                self.tv.wheel(w, scrollSeconds());
             },
             (in PointerEvent p) {
                 if (p.action != PointerAction.press
@@ -1033,4 +1067,53 @@ unittest
         assert(hint.endsWith("Esc close"), "…and it never loses the exit");
         assert(hint.canFind("s save"));
     }
+}
+
+/// `SCV14`, `INP29`: the wheel goes through the tree's axis — a notch glides
+/// where the target shows fractions and steps rows at once where it does not —
+/// and a row under the pointer activates.
+@("diagram.settings_pane.theWheelGlidesAndARowActivates")
+@safe unittest
+{
+    import sparkles.input.events : WheelEvent;
+    import sparkles.ui.state : hoverTargets;
+
+    DiagramSettings s;
+    enum PaneGeometry small = PaneGeometry(72, 8, 0, 0);
+
+    SettingsPane pane;
+    pane.ensure(s, small);
+    pane.tv.open = typeof(pane.tv.open).allOpen;
+    pane.refresh(s);
+    assert(pane.tv.rows.length > pane.tv.bodyRows + 3, "the fixture scrolls");
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    pane.adopt(pixels, InputCapabilities.init);
+    cast(void) pane.handleOverlay(s, Event(WheelEvent(dy: 1)));
+    assert(pane.tickScroll(0.05f), "mid-glide it wants frames");
+    assert(pane.tv.frac > 0, "between rows, by the pixel");
+    foreach (_; 0 .. 60)
+        cast(void) pane.tickScroll(1.0f / 60);
+    assert(pane.tv.frac == 0 && pane.tv.top > 0, "it rests on a row");
+
+    SettingsPane cells;
+    cells.ensure(s, small);
+    cells.tv.open = typeof(cells.tv.open).allOpen;
+    cells.refresh(s);
+    cells.adopt(TargetCapabilities.init, InputCapabilities.init);
+    cast(void) cells.handleOverlay(s, Event(WheelEvent(dy: 1)));
+    assert(cells.tv.top > 0 && cells.tv.frac == 0, "a cell target steps at once");
+
+    HitRegistry hits;
+    hits.beginFrame();
+    pane.claimHits(hits);
+    auto view = pane.buildView();
+    auto frames = layout(view, Constraints(maxW: small.cols));
+    Point row = Point(-1, -1);
+    foreach (t; hoverTargets(view, frames))
+        if (t.hitId && t.hitId == pane.rowHits[pane.tv.rows[pane.tv.top].node])
+            row = Point(t.rect.x + 1, t.rect.y);
+    assert(row != Point(-1, -1));
+    assert(pane.shapeAt(row) == shapeOf(Affordance.activate, false), "a row activates");
+    assert(pane.shapeAt(Point(0, 0)) == shapeOf(Affordance.inert, false), "the frame does not");
 }
