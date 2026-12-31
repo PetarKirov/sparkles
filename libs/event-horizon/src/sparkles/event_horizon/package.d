@@ -14,6 +14,7 @@ public import sparkles.event_horizon.cross_channel;
 public import sparkles.event_horizon.scope_;
 public import sparkles.event_horizon.schedule;
 public import sparkles.event_horizon.clock;
+public import sparkles.event_horizon.connect_racer;
 public import sparkles.event_horizon.net;
 public import sparkles.event_horizon.sim_net;
 public import sparkles.event_horizon.buffer;
