@@ -1032,8 +1032,10 @@ unittest
             });
             auto jobs = runBatch(scheduler, batch, 1,
                 (JobRequest req, scope void delegate(string) note) {
-                    auto asleep = clock.sleep(30.msecs);
-                    return finished(req, error: asleep.hasError ? "cancelled" : null);
+                    // A job that hides its cancellation: the batch must not
+                    // publish it as a success.
+                    assert(clock.sleep(30.msecs).hasError);
+                    return finished(req);
                 });
             joined = true;
         })(scheduler);

@@ -9,10 +9,11 @@ $(B Effects-side module): no ring imports; fibers park through the
 */
 module sparkles.event_horizon.clock;
 
+import core.stdc.errno : ECANCELED;
 import core.time : Duration, MonoTime, msecs;
 
-import sparkles.event_horizon.capability : isCapability, isWaker;
-import sparkles.event_horizon.errors : IoResult, ioOk;
+import sparkles.event_horizon.capability : isCapability, isTimedWaker, ParkResult;
+import sparkles.event_horizon.errors : IoErrorStage, IoResult, OpKind, ioErr, ioOk;
 
 /// The clock capability concept — the exact expressions callers write.
 enum bool isClock(C) = isCapability!C && C.capName == "clock"
@@ -28,10 +29,11 @@ equals). The determinism contract (ZIO's TestClock lesson): let running
 fibers reach quiescence — parked on `sleep` — before advancing, or the wake
 set is racy; `testing.advanceAndSettle` packages that discipline.
 
-(A test double: GC-backed waiter storage is fine here.)
+The time itself belongs to the executor behind `W`, so every copy of a clock,
+the simulated network and the executor's deadlines agree on it.
 */
 struct TestClock(W)
-if (isWaker!W)
+if (isTimedWaker!W)
 {
     enum string capName = "clock";
 
@@ -42,62 +44,38 @@ if (isWaker!W)
     }
 
     /// Current virtual time (starts at `MonoTime.zero`).
-    MonoTime now() const @safe pure nothrow @nogc => _now;
+    MonoTime now() scope const @safe pure nothrow @nogc => _waker.now();
 
-    /// Parks the calling task until virtual time reaches `now + d`.
+    /// Parks the calling task until virtual time reaches `now + d`. Like the
+    /// live clock's, a sleep ends with `ECANCELED` when its scope is cancelled.
     IoResult!void sleep(Duration d) scope @trusted nothrow
     {
         if (d <= Duration.zero)
             return ioOk();
         auto h = _waker.prepare();
-        insertSleeper(Sleeper(_now + d, h));
-        _waker.park(h);
-        return ioOk();
+        _waker.wakeAt(h, now + d);
+        if (_waker.park(h) == ParkResult.woken)
+            return ioOk();
+        _waker.withdraw(h);
+        return ioErr!void(ECANCELED, OpKind.timeout, IoErrorStage.completion,
+            "sleep interrupted");
     }
 
-    /// Advances virtual time by `d`, waking sleepers whose deadline is due,
-    /// in deadline order.
+    /// Advances virtual time by `d`, waking sleepers and firing deadlines that
+    /// are due, in order of their instants.
     void advance(Duration d) scope @trusted nothrow
     {
-        _now += d;
-        while (_sleepers.length > 0 && _sleepers[0].deadline <= _now)
-        {
-            auto h = _sleepers[0].handle;
-            _sleepers = _sleepers[1 .. $];
-            _waker.wake(h);
-        }
+        _waker.advance(d);
     }
 
-    /// Advances exactly to the next pending deadline; `false` if none.
+    /// Advances exactly to the next pending instant; `false` if none.
     bool advanceToNext() scope @trusted nothrow
-    {
-        if (_sleepers.length == 0)
-            return false;
-        advance(_sleepers[0].deadline - _now);
-        return true;
-    }
+        => _waker.advanceToNext();
 
-    /// Parked sleepers (a quiescence probe for test drivers).
-    size_t pendingSleepers() const @safe pure nothrow @nogc
-        => _sleepers.length;
+    /// Handles that wait for an instant (a quiescence probe for test drivers).
+    size_t pendingSleepers() scope const @safe pure nothrow @nogc
+        => _waker.pendingWakes;
 
 private:
-    static struct Sleeper
-    {
-        MonoTime deadline;
-        W.Handle handle;
-    }
-
-    void insertSleeper(Sleeper s) scope @trusted nothrow
-    {
-        // Insertion sort: deadline order, FIFO among equals.
-        size_t i = _sleepers.length;
-        while (i > 0 && _sleepers[i - 1].deadline > s.deadline)
-            --i;
-        _sleepers = _sleepers[0 .. i] ~ s ~ _sleepers[i .. $];
-    }
-
-    MonoTime _now = MonoTime.zero;
     W _waker;
-    Sleeper[] _sleepers;
 }

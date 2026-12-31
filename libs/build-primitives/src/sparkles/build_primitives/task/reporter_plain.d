@@ -516,9 +516,9 @@ unittest
         "b": Script(10.msecs)], ExecutorOptions(capacity: 2, failFast: true));
     const text = transcript(g, run.events, PlainOptions());
     assert(text.canFind("a: failed: signal 9 (2.0ms)\n"), text);
-    assert(text.canFind("b: cancelled: interrupted (10ms)\n"));
+    assert(text.canFind("b: cancelled: interrupted (2.0ms)\n"), text);
     assert(text.canFind("cancelled: fail-fast after a\n"));
-    assert(text.canFind("time: 10ms\n"));
+    assert(text.canFind("time: 2.0ms\n"), text);
     assert(!text.canFind("\x1b"), "plain output carries no control sequence");
 }
 
