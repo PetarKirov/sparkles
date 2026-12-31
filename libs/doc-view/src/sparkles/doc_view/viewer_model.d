@@ -49,7 +49,8 @@ import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.layout : CellMeasure, DelegateMeasure, Frame, layout, LayoutStore;
 import sparkles.ui.components.scroll_view : ScrollView;
 import sparkles.ui.paragraph : Paragraphs;
-import sparkles.ui.paragraph_state : CellSpan, keepParagraphs, selectionSpans, sourceBoundaryAt, sourceOffsetAt;
+import sparkles.ui.paragraph_state : CellSpan, keepParagraphs, selectionSpans, sourceBoundaryAt, sourceNearestAt,
+    sourceOffsetAt;
 import sparkles.ui.state : Axis, ScrollbarState, DisclosureState, DocRow, DocRowStore, documentRows, ElementStore,
     HoverTarget, hoverTargets, KeyedRect, keyedRects;
 import sparkles.base.term_control : PointerShape;
@@ -370,6 +371,10 @@ struct ViewerModel
     /// The boundary a drag at (`x`, `y`) selects to: the nearest edge of a
     /// letter in prose, a cell's character elsewhere; or -1.
     long boundaryAt(float x, float y) const @safe => sourceBoundaryAt(tree, frames, paragraphs, x, y);
+
+    /// The boundary a press or drag anywhere in the document anchors to: as
+    /// $(LREF boundaryAt) over text, else the nearest line's edge (`SEL12`).
+    long nearestAt(float x, float y) const @safe => sourceNearestAt(tree, frames, paragraphs, x, y);
 
     /// Where the source bytes `[lo, hi)` are shown.
     CellSpan[] spansOf(size_t lo, size_t hi) const @safe => selectionSpans(tree, frames, paragraphs, lo, hi);
