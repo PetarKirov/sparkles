@@ -260,22 +260,34 @@ directory, collapse and expand all, compute the ids and select `expand`.
 **`FXU14` — Scrollbars.** The tree, the help and the Export code **must** each
 draw an overlay scrollbar at their right edge when their content is taller than
 their view: the thumb's length is the view's share of the content and its place
-the view's position, a fraction of a cell included. On the touch layout the
-bar fades out once the view stops and back in when it moves. With a pointer, a
-press on the bar's column puts the thumb under the pointer, and dragging moves
-the view with it. _Detection:_ a recorded frame of a long tree has a scrollbar
-leaf whose content and viewport are the tree's and its view's heights in cells;
-a recorded press and drag down the tree's bar scrolls the tree to its end.
+the view's position, a fraction of a cell included. Each pane scrolls as one
+[`SCV14`](../ui/containers.md) axis, whose behaviour follows from the target
+and never from the explorer: in a window a notch glides and the thumb slides by
+the pixel, lifted trackpad fingers fling, and under the pointer the bar widens
+and takes the theme's hover colours, its pressed ones while held; in a terminal
+a notch steps whole rows and a hover still lights the bar. On the touch layout
+the bar is wide, and fades out once the view stops and back in when it moves.
+With a pointer, a press on the bar's column puts the thumb under the pointer,
+and dragging moves the view with it. _Detection:_ a recorded frame of a long
+tree has a scrollbar leaf whose content and viewport are the tree's and its
+view's heights in cells; a recorded press and drag down the tree's bar scrolls
+the tree to its end; one frame after a notch on a window's target the tree and
+its thumb are a fraction past a row, and on a terminal's none; a precise scroll
+that ends keeps moving; with the pointer over the bar its expand percent eases
+up and it is lit, and held it is pressed.
 
 **`FXU15` — The pointer over the editor.** With a pointer, the pointer **must**
-be the text I-beam over the query editor, a hand over a tab, a chip or a button,
-and the platform's default elsewhere; a click in the editor puts the caret at
-the character under it. That holds for a mouse or touchpad on Android too,
+be the text I-beam over the query editor, a hand over a tab, a chip, a button or
+a tree row, the vertical resize arrows over a bar and through its drag, and the
+platform's default elsewhere (`INP29`); a click in the editor puts the caret at
+the character under it, past a line's end at its end, and a drag from there
+selects (`SEL12`). That holds for a mouse or touchpad on Android too,
 where the pointer icon is resolved by the window's views: a hover **must**
 reach them as well as the application. _Detection:_ recorded moves over the
-query, a tab and the tree ask the host for `text`, `pointer` and `default`; a
-click on the query's fifth column, past its two-cell prompt, puts the caret
-before its third character.
+query, a tab, a tree row, a bar and the key hints ask the host for `text`,
+`pointer`, `pointer`, `ns-resize` and `default`; a click on the query's fifth
+column, past its two-cell prompt, puts the caret before its third character; a
+press past the query's end dragged to its start selects it.
 
 **`FXU16` — Density.** The explorer **must** open with a 12-point cell font, a
 third under the toolkit's default, on the desktop and on Android; `--font-size`

@@ -18,7 +18,7 @@ import sparkles.base.text.grapheme : visibleWidth;
 import sparkles.build_primitives.fileset.fso : FsoKind;
 import sparkles.build_primitives.fileset.query : Span, Token, TokenKind;
 import sparkles.input : Event, isDismiss, isEndOfInput, Key, KeyEvent, match, Mods, PasteEvent, Point,
-    PointerAction, PointerButton, PointerEvent, WheelEvent;
+    PointerAction, PointerButton, PointerEvent, WheelEvent, InputCapabilities, cellPointer;
 import sparkles.base.term_control : PointerShape;
 import sparkles.ui.components.chrome : scrollbar, ScrollbarSpec, tabStrip;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
@@ -29,7 +29,9 @@ import sparkles.ui.components.dock : Axis, DockContainer, DockKind, DockLayout, 
 import sparkles.ui.components.editor : caretColumnOf, editorLineSpans, EditorViewOptions;
 import sparkles.ui.components.tree_view : collapseOrUp, measureContent, TreeStep, TreeViewState,
     treeActivate = activate, viewSlice;
-import sparkles.ui.components.scroll_body : ScrollBody;
+import sparkles.ui.components.scroll_body : ScrollBody, scrollSeconds;
+import sparkles.ui.pointer_affordance : Affordance, PointerShapes;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.components.tree_widget : flatten, Guide, TreeData, TreeGlyphs, treeRows = treeView;
 import sparkles.ui.editor.field : EditorField;
 import sparkles.ui.geometry : Insets, Rect, SizeSpec;
@@ -187,6 +189,9 @@ struct ExplorerApp
     private int grabAt;                 // and where in its thumb, in cells
     private Rect queryRect;             // the query's lines, as this frame drew them
     private PointerShape shape = PointerShape.default_; // what the host was last asked for
+    private PointerShapes shapes;       // the frame's one shape, a held press's first (`INP29`)
+    private bool querySelecting;        // a press on the query's lines: a drag selects
+    private size_t queryAnchor;         // ... from here
 
     /// Where the last frame drew bar `which`; empty when it drew none.
     Rect barRect(Bar which) const @safe => barRects[which];
@@ -431,14 +436,14 @@ struct ExplorerApp
         sending.tick();
 
         // The touch layout (`FXU11`), on a screen without hover unless chosen.
-        bool hostTouch;
+        InputCapabilities input = cellPointer;
         static if (__traits(hasMember, H, "capabilities"))
-            hostTouch = !h.capabilities.hover;
-        touch = layout == Layout.touch || (layout == Layout.automatic && hostTouch);
+            input = h.capabilities;
+        touch = layout == Layout.touch || (layout == Layout.automatic && !input.hover);
         measureCell(h);
         rowCells = touch ? cellsFor(48, cellDp) : 1;
         treeRowCells = touch ? cellsFor(32, cellDp) : 1;
-        treeScroll.touch = helpScroll.touch = exportScroll.touch = exportScrollX.touch = touch;
+        adoptTarget(h.target, input);
 
         // The query: its lines up to a third of the screen, and the status.
         const lines = query.state.text.lineCount;
@@ -477,7 +482,7 @@ struct ExplorerApp
         static if (__traits(hasMember, H, "frameSeconds"))
             if (h.frameSeconds > 0)
                 dt = h.frameSeconds;
-        if (animate(min(dt, 0.1), smoothScroll && h.target.subCellScroll && !h.target.reducedMotion))
+        if (animate(min(dt, 0.1)))
             h.requestFrame();
         // A running send is read again with no input arriving (`FXS4`).
         if (sending.running)
@@ -756,16 +761,33 @@ struct ExplorerApp
     }
 
     /**
+    What the panes' scrolls do follows from the target and its input
+    (`SCV14`): one that paints between rows glides, flings and widens its
+    bars under the pointer; a terminal steps whole rows at once; a screen
+    without hover, or the touch layout chosen on one with it, keeps its bars
+    wide and fades them when idle. `smoothScroll` off asks for no motion, as
+    the user's reduced-motion preference does.
+    */
+    private void adoptTarget(in TargetCapabilities target, in InputCapabilities input) @safe pure nothrow @nogc
+    {
+        TargetCapabilities t = target;
+        t.reducedMotion = t.reducedMotion || !smoothScroll;
+        InputCapabilities i = input;
+        i.hover = !touch;
+        treeScroll.adopt(t, i);
+        helpScroll.adopt(t, i);
+        exportScroll.adopt(t, i);
+        exportScrollX.adopt(t, i);
+    }
+
+    /**
     Steps each pane's motion `dt` seconds, and keeps the tree's view where
     its cursor puts it: a key that moves the cursor out of view scrolls to it
-    (eased, when `smooth`), and a scroll leaves the cursor where it is. True
-    while a motion needs the next frame.
+    (eased, on a target that glides), and a scroll leaves the cursor where it
+    is. True while a motion or a bar's hover easing needs the next frame.
     */
-    private bool animate(double dt, bool smooth)
+    private bool animate(double dt)
     {
-        treeScroll.motion.instant = helpScroll.motion.instant = exportScroll.motion.instant
-            = exportScrollX.motion.instant = !smooth;
-
         treeScroll.content = tv.rows.length;
         treeScroll.viewport = tv.bodyRows;
         helpScroll.viewport = paneRect(Pane.help).height;
@@ -1173,10 +1195,14 @@ struct ExplorerApp
         {
             const cells = (body.motion.whole + body.motion.frac) * cast(double) unit;
             const whole = floor(cells);
+            // Its width eases under the pointer, and it takes the theme's
+            // hover colours, its pressed ones while held (`SCV14`); without
+            // hover it is wide, and fades when idle.
             bar = scrollbar(b, ScrollbarSpec(axis: Axis.y, content: content, viewport: rows,
                 offset: cast(long) whole, offsetFrac: cast(float)(cells - whole),
-                expandPercent: barHot == which || barGrab == which ? 100 : 0,
-                fadePercent: touch ? body.bar.anim.fadePercent : 100, hitId: barHit(which)), rows);
+                expandPercent: body.bar.expandPercent(body.touch || body.wide),
+                trackLit: body.lit, held: body.held,
+                fadePercent: body.touch ? body.bar.anim.fadePercent : 100, hitId: barHit(which)), rows);
         }
         else
             bar = b.add(Widget(kind: WidgetKind.box, width: SizeSpec.fixed(1)));
@@ -1771,17 +1797,18 @@ struct ExplorerApp
         {
             WheelEvent x = w;
             x.fdy = w.precise ? acrossBy : acrossBy * notchRows * 2;
-            exportScrollX.scroll(x);
+            exportScrollX.scroll(x, scrollSeconds());
             return;
         }
-        if (w.exactY == 0 || s is null)
+        // The fingers lifting carry no distance, and fling what they moved (`SCV14`).
+        if (w.exactY == 0 && !w.ends || s is null)
             return;
         WheelEvent v = w;
         if (!w.precise)
             v.fdy = w.exactY * notchRows;
         else if (s is &treeScroll) // a finger moves cells; the tree counts rows
             v.fdy = w.exactY / treeRowCells;
-        s.scroll(v);
+        s.scroll(v, scrollSeconds());
     }
 
     private static bool inside(in Rect r, Point p) @safe pure nothrow @nogc
@@ -1834,30 +1861,70 @@ struct ExplorerApp
         body.barTo(f * most / unit);
     }
 
-    // With a pointer: its shape, and the bar it is over (`FXU15`, `FXU14`).
-    private void hover(H)(ref H h, in PointerEvent p)
+    /**
+    What kind of element is under `p` (`INP29`), topmost first: a bar's
+    track or thumb (a press takes it, with a pointer), a button, a tab or a
+    ▶, the query's lines (selectable text) and the tree's rows (a click
+    selects and opens).
+    */
+    Affordance affordanceAt(Point p) const @safe
     {
-        barHot = noBar;
-        PointerShape want = PointerShape.default_;
-        if (p.action == PointerAction.move)
+        if (!touch)
+            foreach (r; barRects)
+                if (r.height > 0 && inside(r, p))
+                    return Affordance.scrollY;
+        foreach (ref hit; buttons)
+            if (inside(hit.rect, p))
+                return Affordance.activate;
+        foreach (ref hit; tryHits)
+            if (inside(hit.rect, p))
+                return Affordance.activate;
+        if (queryRect.height > 0 && inside(queryRect, p))
+            return Affordance.text;
+        const tree = paneRect(Pane.tree);
+        const local = Point(p.x, p.y - dockTop);
+        if (tree.height > 0 && inside(tree, local))
         {
+            const row = tv.top + cast(long) floor(
+                (treeScroll.motion.frac * treeRowCells + (local.y - tree.y) + 0.5) / treeRowCells);
+            if (row >= 0 && row < cast(long) tv.rows.length)
+                return Affordance.activate;
+        }
+        return Affordance.inert;
+    }
+
+    // The pointer's bookkeeping around routing an event: the bar under it
+    // widens and lights (`SCV14`), and the frame's one shape is written, a
+    // held press's first (`INP29`).
+    private void onPointer(H)(ref H h, in PointerEvent p)
+    {
+        const over = p.action == PointerAction.leave ? Affordance.inert : affordanceAt(p.pos);
+        if (p.action == PointerAction.press && p.button == PointerButton.left)
+            shapes.pressed(over);
+        routePointer(h, p);
+        if (p.action == PointerAction.release || p.action == PointerAction.leave)
+            shapes.released();
+        barHot = noBar;
+        if (p.action != PointerAction.leave && !touch)
             foreach (i, r; barRects)
                 if (r.height > 0 && inside(r, p.pos))
                     barHot = cast(int) i;
-            if (queryRect.height > 0 && inside(queryRect, p.pos))
-                want = PointerShape.text;
-            foreach (ref hit; buttons ~ tryHits)
-                if (inside(hit.rect, p.pos))
-                    want = PointerShape.pointer;
+        foreach (i; 0 .. Bar.max + 1)
+        {
+            int unit;
+            barBody(cast(Bar) i, unit).hover(barHot == i);
         }
+        const want = shapes.wanted(over);
         if (want != shape)
         {
             shape = want;
             h.pointerShape(want);
         }
+        if (barHot != noBar || barGrab != noBar)
+            h.requestFrame(); // the bar's hover eases
     }
 
-    private void onPointer(H)(ref H h, in PointerEvent p)
+    private void routePointer(H)(ref H h, in PointerEvent p)
     {
         // A held bar follows the pointer, and lets go with it (`FXU14`).
         if (barGrab != noBar)
@@ -1872,8 +1939,21 @@ struct ExplorerApp
             }
             return;
         }
-        if (p.action == PointerAction.move || p.action == PointerAction.leave)
-            return hover(h, p);
+        // A drag from a press on the query's lines selects (`FXU15`).
+        if (querySelecting)
+        {
+            if (p.action == PointerAction.drag || p.action == PointerAction.move)
+            {
+                const at = queryOffsetAt(p.pos);
+                cast(void) query.run(EditCommand.setRange(queryAnchor, at));
+                return;
+            }
+            if (p.action == PointerAction.release || p.action == PointerAction.leave)
+            {
+                querySelecting = false;
+                return;
+            }
+        }
         if (p.action != PointerAction.press || p.button != PointerButton.left)
             return;
         // With a pointer, a press on a bar takes its thumb (`FXU14`).
@@ -1922,8 +2002,12 @@ struct ExplorerApp
             keyboardWanted = true;
             if (queryRect.height > 0 && inside(queryRect, p.pos))
             {
+                // Anywhere on its lines, past a line's end included, the
+                // press anchors a selection a drag extends (`SEL12`).
                 const at = queryOffsetAt(p.pos);
                 cast(void) query.run(EditCommand.setRange(at, at));
+                queryAnchor = at;
+                querySelecting = !touch;
             }
             return;
         }
