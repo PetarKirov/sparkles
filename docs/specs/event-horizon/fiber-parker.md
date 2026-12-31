@@ -129,6 +129,10 @@ park's outcome under the bucket lock (base.sync SYI3), and the parker's
 resumptions of the sleep's generation, and neither **may** take effect after
 `sleep` returns.
 
+A fiber that is made runnable by anything else, such as a `Sched.wake` from code
+that cannot know the fiber sleeps on a primitive just then, **must** go on
+sleeping; a wait written to the kernel stays there.
+
 **EFP6: Path selection.** A scheduler **must** use the ring path for an
 operation — the sleep, the cancellation of EFP10, the bucket wait of EFP11 —
 when its backend reports `futexOps` (SPEC §3.3) and either
@@ -366,7 +370,7 @@ a bucket lock (EFP11, EFP15).
 | Requirement       | Check                                                                                                                                                                                                                                                                                                                                                             | Oracle                     |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
 | EFP1              | a tier-A callback and a fiber on one loop each report their current parker                                                                                                                                                                                                                                                                                        | unit                       |
-| EFP3, EFP5        | on each path, a wake delivered after the sleep timed out does not resume the fiber's next park; a wake, a deadline and a cancellation race for one generation, and one wins                                                                                                                                                                                       | base.sync oracle 1, stress |
+| EFP3, EFP5        | on each path, a wake delivered after the sleep timed out does not resume the fiber's next park; a wake, a deadline and a cancellation race for one generation, and one wins; a `Sched.wake` during a sleep, written to the kernel or not, ends nothing                                                                                                            | base.sync oracle 1, stress |
 | EFP2, EFP4, EFP21 | a foreign thread's delivery is delayed past the fiber's return and the scheduler's shutdown begins; a fiber parked non-interruptibly on an unset event outlives the grace period, shutdown times out, and a thread then sets the event; AddressSanitizer sees no use after free                                                                                   | ASan stress                |
 | EFP6              | on Linux 6.18, `ring` waits in the kernel and `inbox` does not, and `auto` follows §7's recorded decision per operation; each allowed combination of per-operation choices passes the EFP10/EFP14 row, and a decision naming ring cancellation with the inbox sleep fails to start; the kqueue and IOCP backends use the inbox path                               | unit, `strace`             |
 | EFP7, EFP9, EFP12 | a fiber waiting for a `Mutex` is woken by a fiber on another worker, a blocking-pool thread and an unregistered thread; each resumes on its owner, on each path                                                                                                                                                                                                   | native, every backend      |

@@ -695,6 +695,91 @@ unittest
 
 // ── the wake inbox (EFP13) ──────────────────────────────────────────────────
 
+/// A thread that holds a mutex from `start` until `release`.
+struct Holder
+{
+    Mutex* mutex;
+    ManualResetEvent locked, done;
+    Thread thread;
+
+    @disable this(this);
+
+    this(Mutex* mutex) @system
+    {
+        this.mutex = mutex;
+    }
+
+    void start() @system
+    {
+        thread = new Thread({
+            auto guard = mutex.guard();
+            locked.set();
+            done.wait();
+        });
+        thread.start();
+        locked.wait();
+    }
+
+    void release() @system
+    {
+        done.set();
+        if (thread !is null)
+            thread.join();
+        thread = null;
+    }
+}
+
+@("fiberPark.stray.aWakeMeantForAnotherParkLeavesTheSleepAlone")
+@system unittest
+{
+    import sparkles.event_horizon.io : sleep;
+
+    // A fiber that parks by itself is woken with `Sched.wake`, by somebody who
+    // cannot know that it sleeps on a primitive just then (EFP5).
+    foreach (path; parkPaths)
+        // The wait before the wakes decides whether the ring wait is written.
+        foreach (written; [false, true])
+        {
+            Sched s;
+            schedOrSkip(s, SchedOptions(fiberPark: path));
+            Mutex mutex;
+            FiberContext* waiter;
+            bool acquired;
+            auto r = s.run(() {
+                // A fiber that holds the mutex may not suspend, so a thread does.
+                auto held = Holder(&mutex);
+                held.start();
+                scope (failure)
+                    held.release();
+                assert(!s.spawn(() {
+                    waiter = s.currentContext();
+                    {
+                        auto guard = mutex.guard();
+                        acquired = true;
+                    }
+                    waiter = null;
+                }).hasError);
+                yieldUntil(s, () => s.lotSleepers == 1);
+                if (written)
+                    assert(!sleep(s, 2.msecs).hasError);
+                foreach (_; 0 .. 3)
+                {
+                    s.wake(waiter);
+                    s.yieldNow();
+                    if (written)
+                        assert(!sleep(s, 1.msecs).hasError);
+                    assert(!acquired && s.lotSleepers == 1, "a stray wake ended the sleep");
+                }
+                held.release();
+                yieldUntil(s, () => acquired);
+            });
+            assert(!r.hasError && waiter is null);
+            // The lock is free, and nobody is owed it.
+            assert(mutex.tryLock());
+            mutex.unlock();
+        }
+}
+
 @("fiberPark.inbox.drainsInTheOrderThePushesLanded")
 @system
 unittest
