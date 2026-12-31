@@ -837,10 +837,13 @@ struct PreviewTui
     */
     private bool handleWheel(in WheelEvent w) @system
     {
-        const dx = w.dx + (w.mods.shift ? w.dy : 0);
-        if (dx == 0 && w.mods.shift)
+        // `SCV14`: a precise trackpad's distance is fractional (`exactX`,
+        // `exactY`), so the fingers move a block or the document by the pixel;
+        // a notch's is whole.
+        const dx = w.exactX + (w.mods.shift ? w.exactY : 0);
+        if (dx == 0 && w.mods.shift && !w.ends)
             return true; // a shifted notch never scrolls vertically
-        const dy = dx != 0 ? 0 : w.dy;
+        const dy = dx != 0 ? 0 : w.exactY;
         // The gesture belongs to what was under the pointer where it began
         // (`ScrollLatch`, `SCV12`): a fence or a table that could move that
         // way keeps it, edge included; a notch after a pause starts anew, so
@@ -851,18 +854,18 @@ struct PreviewTui
         // `SCV14`: a terminal steps whole cells, a window glides — the
         // target says which, never this pane.
         latch.motion.instant = docAxis.motion.instant;
-        if (latch.feed(vm, top + (w.pos.y - bodyTop), dx, dy, w.precise, w.begins,
+        if (latch.feed(vm, top + (w.pos.y - bodyTop), w, dx, dy,
                 gridOwnsVertical()))
             return true;
         if (latch.target == LatchTarget.grid)
         {
-            cast(void) scrollGridV(dy);
+            cast(void) scrollGridV(wholeCells(dy, wheelRestY));
             return true;
         }
         if (dx != 0)
-            vm.scrollHorizontal(dx);
+            vm.scrollHorizontal(wholeCells(dx, wheelRestX));
         else if (docAxis.motion.instant)
-            vm.scrollVertical(dy, bodyRows());
+            vm.scrollVertical(wholeCells(dy, wheelRestY), bodyRows());
         else
         {
             syncAxis();
@@ -873,6 +876,21 @@ struct PreviewTui
     }
 
     private ScrollLatch latch; // the wheel's scroller for this gesture
+
+    // The part of a cell a precise scroll has moved past the whole cells a
+    // whole-cell scroller took: the next event carries it on.
+    private float wheelRestX = 0, wheelRestY = 0;
+
+    // `d` plus what `rest` carried, as the whole cells to move now; the
+    // remainder stays in `rest`, so a trackpad moves a whole-cell scroller
+    // once its fingers have covered a cell.
+    private static int wholeCells(float d, ref float rest) @safe pure nothrow @nogc
+    {
+        const sum = rest + d;
+        const whole = cast(int) sum; // toward zero
+        rest = sum - whole;
+        return whole;
+    }
 
     /**
     The document's vertical scroll (`SCV14`): on a target that paints between
@@ -4771,6 +4789,25 @@ version (unittest)
     terminal.handle(notch);
     assert(terminal.top == 3 && terminal.docFrac == 0, "a terminal steps at once");
     assert(!terminal.tickScroll(1.0f / 60));
+
+    // A precise trackpad moves the window's document by its fraction, not
+    // by whole notches, and coasts on once the fingers lift.
+    auto pad = make();
+    pad.adoptTarget(pixels, InputCapabilities.init);
+    pad.handle(Event(WheelEvent(precise: true, begins: true, fdy: 0.25f, pos: Point(5, 5))));
+    assert(pad.top == 0 && pad.docFrac == 0.25f, text(pad.top, " ", pad.docFrac));
+    foreach (_; 0 .. 5)
+        pad.handle(Event(WheelEvent(precise: true, fdy: 0.5f, pos: Point(5, 5))));
+    pad.handle(Event(WheelEvent(precise: true, ends: true, pos: Point(5, 5))));
+    const lifted = pad.top + pad.docFrac;
+    assert(pad.tickScroll(1.0f / 60) && pad.top + pad.docFrac > lifted, "it coasts on");
+
+    // On a terminal the same fingers move whole rows once they cover one.
+    auto cells = make();
+    cells.adoptTarget(TargetCapabilities.init, InputCapabilities.init);
+    foreach (_; 0 .. 3)
+        cells.handle(Event(WheelEvent(precise: true, fdy: 0.5f, pos: Point(5, 5))));
+    assert(cells.top == 1 && cells.docFrac == 0, text(cells.top));
 }
 
 @("tui.selection.aDragStartsAnywhereInTheView")

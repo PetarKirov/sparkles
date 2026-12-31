@@ -880,10 +880,12 @@ struct WorkspaceTui
 
     /// Paints the semantic bars the dock routed. The terminal degradation is
     /// the same `WidgetKind.scrollbar` path standalone panes use; only the
-    /// geometry and state owner changed.
+    /// geometry and state owner changed. `SCV14`: a bar takes its pane's
+    /// fraction past the whole rows (the thumb slides with a gliding pane),
+    /// the hover colours under the pointer and the pressed ones held.
     private void paintDockScrollbars(T)(ref T g) @system
     {
-        import sparkles.ui.components.chrome : scrollbar;
+        import sparkles.ui.components.chrome : scrollbar, ScrollbarSpec;
         import sparkles.ui.display_list : buildDisplayList;
         import sparkles.ui.layout : layout;
         import sparkles.ui.widget : Builder;
@@ -896,12 +898,16 @@ struct WorkspaceTui
             if (barFrame.hLive)
             {
                 auto b = Builder();
-                const bar = scrollbar(b, sv.h,
-                    barFrame.hExtents.content, barFrame.hExtents.viewport,
-                    barFrame.hExtents.track,
+                const bar = scrollbar(b, ScrollbarSpec(
+                    content: barFrame.hExtents.content,
+                    viewport: barFrame.hExtents.viewport,
+                    offset: sv.h.offset,
+                    axis: sv.h.axis,
                     expandPercent: cast(ubyte) sv.hAnim.percent,
                     gutter: barFrame.hTrack.height,
-                    trackLit: sv.h.hovered || sv.h.dragging);
+                    trackLit: sv.h.hovered || sv.h.dragging,
+                    held: sv.h.dragging,
+                ), barFrame.hExtents.track);
                 auto t = b.finish(bar);
                 g.ops(pageBg, buildDisplayList(t, layout(t), pal,
                     pageFg, pageBg), barFrame.hTrack.x, barFrame.hTrack.y);
@@ -909,18 +915,43 @@ struct WorkspaceTui
             if (barFrame.vLive)
             {
                 auto b = Builder();
-                const bar = scrollbar(b, sv.v,
-                    barFrame.vExtents.content, barFrame.vExtents.viewport,
-                    barFrame.vExtents.track,
+                const bar = scrollbar(b, ScrollbarSpec(
+                    content: barFrame.vExtents.content,
+                    viewport: barFrame.vExtents.viewport,
+                    offset: sv.v.offset,
+                    axis: sv.v.axis,
                     expandPercent: cast(ubyte) sv.vAnim.percent,
                     gutter: barFrame.vTrack.width,
-                    trackLit: sv.v.hovered || sv.v.dragging);
+                    trackLit: sv.v.hovered || sv.v.dragging,
+                    held: sv.v.dragging,
+                    offsetFrac: paneFrac(barFrame.pane),
+                ), barFrame.vExtents.track);
                 auto t = b.finish(bar);
                 g.ops(pageBg, buildDisplayList(t, layout(t), pal,
                     pageFg, pageBg), barFrame.vTrack.x, barFrame.vTrack.y);
             }
         }
     }
+
+    /**
+    One frame of `dt` seconds of every scroll that moves on its own (`SCV14`):
+    the document's glide or fling and a block's. The dock's bars follow the
+    rows they reached, so a thumb moves with its pane mid-glide. True while
+    another frame is wanted.
+    */
+    private bool tickScrolls(float dt) @system
+    {
+        const docTop = viewer.vm.top;
+        const more = viewer.tickScroll(dt);
+        if (viewer.vm.top != docTop)
+            commitPaneScrolls();
+        return more;
+    }
+
+    /// The fraction of a row past its whole-row offset a pane is painted at
+    /// (`LAY7`, `SCV14`): its bar's thumb slides by it.
+    private float paneFrac(PaneId pane) const @safe pure nothrow @nogc
+        => pane == docPane ? viewer.docFrac : 0;
 
     /// The open document's path — what the file watcher (`WCH1`) re-arms
     /// on and what a reload re-reads. Empty for an embedded document.
@@ -2651,7 +2682,7 @@ struct WorkspaceTui
             const nowMs = clockMs();
             const dtMs = scrollTickMs < 0 ? 0 : nowMs - scrollTickMs;
             scrollTickMs = nowMs;
-            if (viewer.tickScroll(dtMs > 100 ? 0.1f : dtMs / 1000.0f))
+            if (tickScrolls(dtMs > 100 ? 0.1f : dtMs / 1000.0f))
             {
                 dirty = true;
                 h.wakeIn(16.msecs);
@@ -4947,6 +4978,120 @@ unittest
     w.arrange(100, 12);
     w.paint(g);
     assert(w.viewer.focused, "a lone viewer is always focused");
+}
+
+version (unittest)
+{
+    // The bars a workspace frame paints, as their draw ops.
+    private struct BarOps
+    {
+        import sparkles.ui.canvas : DrawOp, Scrollbar;
+
+        Scrollbar[] bars;
+
+        void ops(in RgbColor, in DrawOp[] list, int = 0, int = 0, Rect = Rect.init) @system
+        {
+            import sparkles.ui.canvas : match;
+
+            foreach (ref const op; list)
+            {
+                DrawOp copy = op;
+                copy.payload.match!((ref Scrollbar b) { bars ~= b; }, (ref _) {});
+            }
+        }
+    }
+
+    // A workspace over a 40-line document, 100×12, the explorer hidden.
+    private TmpFS longDocWorkspace(ref WorkspaceTui w, string stem) @system
+    {
+        import std.file : readText;
+        import std.path : baseName, buildPath;
+        import sparkles.syntax : LabelSet;
+
+        auto tmp = TmpFS.create(stem);
+        string src;
+        foreach (i; 0 .. 40)
+            src ~= "int line;\n";
+        tmp.writeFileAt("long.d", src);
+        static immutable(Theme)[1] themes = [builtinDark];
+        static immutable string[1] names = ["dark"];
+        w.loadDoc = delegate WorkspaceDoc(string path) @system {
+            const s = readText(path);
+            return WorkspaceDoc(title: baseName(path), source: s,
+                events: [HighlightEvent.sourceSpan(0, s.length)]);
+        };
+        w.tree.root = tmp.dir;
+        w.tree.themeValue = &themes[0];
+        w.tree.theme = resolveTheme(themes[0], LabelSet.standard());
+        w.viewer.names = names[];
+        w.viewer.themes = themes[];
+        w.viewer.labels = LabelSet.standard();
+        w.treeVisible = false;
+        w.arrange(100, 12);
+        w.openDoc(buildPath(tmp.dir, "long.d"));
+        w.commitPaneScrolls(); // the bars learn their extents
+        return tmp;
+    }
+}
+
+@("workspace.docBar.theThumbSlidesLightsAndHolds")
+@system
+unittest
+{
+    import sparkles.input.capability : InputCapabilities;
+    import std.conv : text;
+    import sparkles.ui.tokens : TargetCapabilities;
+
+    // `SCV14`, the document pane's oracles: mid-glide the thumb slides by the
+    // pane's fraction on a pixel target and by none on a cell one; under the
+    // pointer the bar widens and its thumb resolves the hover colour; held,
+    // it keeps it.
+    WorkspaceTui w;
+    auto tmp = longDocWorkspace(w, "hue-workspace-docbar-test");
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    w.viewer.adoptTarget(pixels, InputCapabilities.init);
+
+    BarOps rest;
+    w.paintDockScrollbars(rest);
+    assert(rest.bars.length == 1 && rest.bars[0].offsetFrac == 0, text(rest.bars.length));
+    const restFg = rest.bars[0].fg;
+
+    w.handle(Event(WheelEvent(dy: 3, pos: Point(50, 5))));
+    assert(w.tickScrolls(0.05f), "mid-glide");
+    BarOps gliding;
+    w.paintDockScrollbars(gliding);
+    assert(gliding.bars[0].offsetFrac > 0, "the thumb slides by the fraction");
+    assert(gliding.bars[0].offset == w.viewer.vm.top, "and by the rows the pane reached");
+
+    auto cells = WorkspaceTui.init;
+    auto tmp2 = longDocWorkspace(cells, "hue-workspace-docbar-cells-test");
+    cells.viewer.adoptTarget(TargetCapabilities.init, InputCapabilities.init);
+    cells.handle(Event(WheelEvent(dy: 3, pos: Point(50, 5))));
+    BarOps stepped;
+    cells.paintDockScrollbars(stepped);
+    assert(stepped.bars[0].offsetFrac == 0 && stepped.bars[0].offset == 3,
+        "a cell target steps whole rows");
+
+    // Hovered: wider, and the theme's hover colour.
+    const bar = w.dock.scrollFrameOf(WorkspaceTui.docPane).vTrack;
+    w.handle(Event(PointerEvent(action: PointerAction.move, pos: Point(bar.x, 4))));
+    cast(void) w.tickDock(Duration.zero);
+    BarOps hovered;
+    w.paintDockScrollbars(hovered);
+    assert(hovered.bars[0].expandPercent > 0, "under the pointer the bar widens");
+    assert(hovered.bars[0].fg != restFg, "and its thumb takes the hover colour");
+
+    // Held, and dragged away from the bar: still lit.
+    w.handle(Event(PointerEvent(button: PointerButton.left,
+        action: PointerAction.press, pos: Point(bar.x, 4))));
+    w.handle(Event(PointerEvent(button: PointerButton.left,
+        action: PointerAction.drag, pos: Point(40, 6))));
+    BarOps held;
+    w.paintDockScrollbars(held);
+    assert(held.bars[0].fg != restFg, "held, the thumb keeps its lit colour");
+    w.handle(Event(PointerEvent(button: PointerButton.left,
+        action: PointerAction.release, pos: Point(40, 6))));
 }
 
 @("workspace.selection.edgeAutoscrollExtendsWithoutPointerMotion")

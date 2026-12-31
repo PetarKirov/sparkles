@@ -21,7 +21,8 @@ module sparkles.doc_view.scroll_latch;
 
 import core.time : MonoTime, msecs;
 
-import sparkles.ui.scroll_motion : ScrollMotion;
+import sparkles.input.events : WheelEvent;
+import sparkles.ui.scroll_motion : ScrollMomentum, ScrollMotion;
 
 import sparkles.doc_view.viewer_model : ViewerModel;
 version (unittest) import sparkles.ui.hit_ids : HitRegistry;
@@ -53,6 +54,7 @@ struct ScrollLatch
     enum gap = 150.msecs;
 
     private MonoTime lastAt;
+    private ScrollMomentum momentum;
 
     /**
     A scroll of (`dx`, `dy`) cells over visual row `row`. On a gesture's
@@ -65,9 +67,25 @@ struct ScrollLatch
     */
     bool feed(ref ViewerModel vm, long row, float dx, float dy, bool precise,
         bool begins, bool gridOwnsVertical = false) @system
+        => feed(vm, row, WheelEvent(precise: precise, begins: begins), dx, dy,
+            gridOwnsVertical);
+
+    /**
+    ditto, for wheel event `w`, whose (`dx`, `dy`) the caller resolved (a
+    shifted vertical scroll is a sideways one): a nested target moves as
+    every `SCV14` scroller does (`ScrollMomentum`) — a notch eases, fingers on
+    a trackpad are followed by the fraction and fling when they lift
+    (`WheelEvent.ends`), and the platform's own inertia after the lift moves
+    nothing, nor starts a gesture of its own.
+    */
+    bool feed(ref ViewerModel vm, long row, in WheelEvent w, float dx, float dy,
+        bool gridOwnsVertical = false) @system
     {
         const now = MonoTime.currTime;
-        if (begins || target == LatchTarget.none || now - lastAt > gap)
+        const nested = target == LatchTarget.fence || target == LatchTarget.table;
+        if (w.momentum)
+            return nested;
+        if (w.begins || target == LatchTarget.none || now - lastAt > gap)
             pick(vm, row, dx, dy, gridOwnsVertical);
         lastAt = now;
         if (target != LatchTarget.fence && target != LatchTarget.table)
@@ -75,14 +93,11 @@ struct ScrollLatch
         // Off its axis a nested gesture moves nothing — and the document
         // does not take it either: the gesture is the block's.
         const d = horizontal ? dx : dy;
-        if (d != 0)
+        if (d != 0 || w.precise && w.ends)
         {
-            const limit = max(vm);
-            if (precise)
-                motion.drag(d, limit);
-            else
-                motion.nudge(d, limit);
-            apply(vm);
+            const seconds = now.ticks / cast(double) MonoTime.ticksPerSecond;
+            if (momentum.wheel(motion, max(vm), w, d, seconds))
+                apply(vm);
         }
         return true;
     }
@@ -245,6 +260,30 @@ version (unittest)
     assert(vm.tableScrollPos(0, true) == 0, "a notch eases: nothing yet");
     while (l.step(vm, 1.0f / 60)) {}
     assert(vm.tableScrollPos(0, true) == 3, "then arrives");
+}
+
+@("scroll_latch.liftedFingersFlingABlock")
+@system unittest
+{
+    // `SCV14`: a trackpad's fingers over a block are followed, and when they
+    // lift the block coasts on, as the document does; the platform's own
+    // inertia after the lift moves nothing.
+    auto vm = wideTable();
+    const row = tableRow(vm);
+    ScrollLatch l;
+    assert(l.feed(vm, row, WheelEvent(precise: true, begins: true, fdx: 0.5f), 0.5f, 0));
+    assert(l.target == LatchTarget.table);
+    foreach (_; 0 .. 3)
+        assert(l.feed(vm, row, WheelEvent(precise: true, fdx: 0.5f), 0.5f, 0));
+    assert(vm.tableScrollPos(0, true) == 2, "followed by the fraction");
+    assert(l.feed(vm, row, WheelEvent(precise: true, ends: true), 0, 0));
+    const lifted = vm.tableScrollPos(0, true);
+    assert(l.step(vm, 1.0f / 60) && vm.tableScrollPos(0, true) > lifted, "it coasts on");
+    while (l.step(vm, 1.0f / 60)) {}
+    const rested = vm.tableScrollPos(0, true);
+    assert(l.feed(vm, row, WheelEvent(precise: true, momentum: true, fdx: -5), -5, 0),
+        "the platform's inertia stays the block's");
+    assert(vm.tableScrollPos(0, true) == rested, "and moves nothing");
 }
 
 @("scroll_latch.withinACellOnlyThePaintedFractionMoves")
