@@ -1687,6 +1687,14 @@ struct WorkspaceHost
     {
         import chrome : fillPixels;
 
+        // Keep pumping sessions in frame(), but skip painting through a page.
+        if (surfaces.coversWorkspace)
+        {
+            if (withSurfaces)
+                paintSurfaces(h);
+            return;
+        }
+
         void fill(int x, int y, int w, int ht, RgbColor c) { fillPixels(h, x, y, w, ht, c); }
 
         // The opener's band to the window's edges, and its rule — the extra
