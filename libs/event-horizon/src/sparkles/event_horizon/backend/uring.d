@@ -1040,6 +1040,43 @@ version (unittest)
     }
 }
 
+@("backend.uring.nativeWaker.reachesTheRingBehindAnotherWaiter")
+@safe nothrow @nogc
+unittest
+{
+    import sparkles.test_runner.skip : skipTest;
+
+    // The kernel takes a closed ring's operations back some time after the
+    // close. Until then its wake op still waits, and a scheduler made on the
+    // same stack has its wake word at the same address, second in the queue.
+    // A ring that stays open stands in for the closed one.
+    UringBackend b, before;
+    openOrSkip(b);
+    scope (exit) b.close();
+    if (!b.nativeWakeUsable)
+        skipTest("the in-ring FUTEX_WAIT needs Linux 6.7");
+    openOrSkip(before);
+    scope (exit) before.close();
+    OpSlot slot;
+    assert(before.trySubmit(OpFutexWait((() @trusted => &b._wakeWord)(), 0),
+        OpToken.pack(1, 1, OpClass.user), slot));
+    assert(before.flush().hasValue);
+
+    auto target = b.nativeWaker(wakeToken);
+    assert(target);
+    assert(b.flush().hasValue);
+    target.wake();
+    Tally t;
+    const soon = KernelTimespec(1, 0);
+    const until = MonoTime.currTime + 2.seconds;
+    while (t.wakes == 0)
+    {
+        assert(MonoTime.currTime < until, "the wake went to the other waiter only");
+        waitOnce(b, &soon);
+        cast(void) b.reap(&t.take);
+    }
+}
+
 @("backend.uring.attributes")
 @safe nothrow @nogc
 unittest

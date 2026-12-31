@@ -355,8 +355,11 @@ version (Posix)
             {
                 enum FUTEX_WAKE = 1;
                 enum FUTEX_PRIVATE_FLAG = 128;
+                // Everybody, not one: a ring closed a moment ago may still
+                // wait here, when its loop stood at the same address, and it
+                // would take the only wake.
                 cast(void) syscall(SYS_futex, cast(void*) word,
-                    FUTEX_WAKE | FUTEX_PRIVATE_FLAG, 1, null, null, 0);
+                    FUTEX_WAKE | FUTEX_PRIVATE_FLAG, int.max, null, null, 0);
             }
         }
         else
