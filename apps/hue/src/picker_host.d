@@ -37,7 +37,7 @@ import sparkles.source_view.search : SearchPolicy;
 import picker_grep : GrepFinder, modeLabel, PickerSource, ScanStep;
 import picker_sources : ChoiceFinder, collectFilesFinder, FilesFinder,
     PickerTarget;
-import sparkles.ui.components.scroll_body : ScrollBody, scrollSeconds;
+import sparkles.ui.components.scroll_body : scrollSeconds;
 import sparkles.ui.components.scroll_view : ScrollArea, ScrollAreaAxis,
     scrollLayout;
 import sparkles.ui.state : CaptureState;
@@ -157,13 +157,10 @@ struct PickerHost
     private bool previewGrab;
 
     /**
-    Ease the list bar's expansion (`IXB10`).
-
-    The bar had a live `hovered` flag and an `hAnim` that nothing ever
-    stepped, so it painted at a constant width: the hover expansion existed
-    in the state and never on screen. This is the pane's own easing, run on
-    the same `ScrollView` the preview eases its bars with, so the two look
-    alike rather than one animating and the other not.
+    One frame of the list (`SCV14`, `IXB10`): its glide or fling, through the
+    list's own axis (`PickerState.tick`), and both bars' hover easing. Before
+    the bars were stepped here, each had a live `hovered` flag and an
+    animation nothing advanced, so they painted at a constant width.
     */
     private bool easeBars() @system
     {
@@ -178,81 +175,33 @@ struct PickerHost
             easeArmed = true;
             return false;
         }
-        // Both bars: the vertical one's `vAnim` had no stepper either, so it
-        // never widened under the pointer (`SCV14`).
-        const h = state.scroll.hAnim.percent, v = state.scroll.vAnim.percent;
         const dt = cast(float)((now - lastEase).total!"hnsecs") / 10_000_000.0f;
-        state.scroll.easeH(caps, dt);
-        state.scroll.easeV(caps, dt);
-        return state.scroll.hAnim.percent != h || state.scroll.vAnim.percent != v;
+        return state.tick(dt > 0.1f ? 0.1f : dt);
     }
 
     /**
     Takes the target's capabilities (`SCV14`): on a target that cannot show a
     fraction, or asks for reduced motion, the list steps whole rows at once;
-    elsewhere a notch eases through the rows.
+    elsewhere a notch glides through the rows by the fraction, which the view
+    paints (`PickerState.rowFrac`).
     */
     void adoptTarget(in TargetCapabilities target, in InputCapabilities input) @safe pure nothrow @nogc
     {
-        listBody.adopt(target, input);
+        state.adopt(target, input);
     }
 
     private MonoTime lastEase;
     private bool easeArmed;
 
-    /**
-    The list's view, in rows: what a wheel, a trackpad and a touch drag move,
-    with the fling a lifted trackpad or a released finger coasts into
-    (`INP26`). The list shows whole rows from it and the selection is kept
-    in view (`PickerState.scrollRowsTo`); keys still move the selection. Before
-    it, every wheel event stepped the selection by its whole rows, so a
-    trackpad's stream of small events ran the list away.
-    */
-    private ScrollBody listBody;
     /// The monotonic seconds the list's wheel tracking reads: a seam a test
     /// drives, so a lift lands inside the fling window deterministically.
     double function() @safe nothrow @nogc clock = &scrollSeconds;
-    private MonoTime lastList;
-
-    // Follow the list where a key or a new query left it, unless it is
-    // coasting.
-    private void listFollow() @safe nothrow @nogc
-    {
-        listBody.content = state.rowCount;
-        listBody.viewport = state.viewRows;
-        if (!listBody.motion.active
-            && state.firstRow != cast(size_t) listBody.motion.whole)
-            listBody.motion.jumpTo(state.firstRow, listBody.limit);
-    }
-
-    // Show the rows the body has reached; whether the view moved.
-    private bool listScrolled() @safe nothrow @nogc
-        => state.scrollRowsTo(cast(long) listBody.motion.whole);
-
-    // One frame of the list's coast, timed by the host's ticks.
-    private bool stepList() @safe nothrow @nogc
-    {
-        if (!listBody.motion.active)
-            return false;
-        const now = MonoTime.currTime;
-        const dt = lastList == MonoTime.init ? 1.0f / 60
-            : cast(float)((now - lastList).total!"hnsecs") / 10_000_000.0f;
-        lastList = now;
-        listBody.content = state.rowCount;
-        listBody.viewport = state.viewRows;
-        cast(void) listBody.animate(dt > 0.1f ? 0.1f : dt);
-        if (!listBody.motion.active)
-            lastList = MonoTime.init;
-        return listScrolled();
-    }
 
     // A fresh list starts still, at its top.
     private void resetList() @safe nothrow @nogc
     {
-        listBody.cancelDrag();
-        listBody.motion.stop();
-        listBody.motion.jumpTo(0, 0);
-        lastList = MonoTime.init;
+        cast(void) state.scrollRowsTo(0);
+        state.settle();
     }
 
     /// What the host's pointer can do — feeds the bar's hover easing.
@@ -288,8 +237,8 @@ struct PickerHost
     // deriving for what the reader can see, and with the kept top-K deeper
     // than the viewport, deriving all of them would run the positions tier
     // over rows nobody is looking at.
-    private TextRange[maxRowRanges][pickerVisibleRows] rowRanges;
-    private size_t[pickerVisibleRows] rowRangeCounts;
+    private TextRange[maxRowRanges][pickerVisibleRows + 1] rowRanges; // + the row a fraction reveals
+    private size_t[pickerVisibleRows + 1] rowRangeCounts;
     private size_t selectedIndex_ = size_t.max;
     private string selectedPath_;
 
@@ -426,7 +375,7 @@ struct PickerHost
     /// pending generation) rather than blocking on input.
     bool busy() const @safe nothrow @nogc
         => state.active && (state.searching || scheduler.hasInFlight
-            || grep.searching || listBody.motion.active);
+            || grep.searching || state.scrolling);
 
     /// Documents scanned per frame in grep mode. A budget in FILES rather
     /// than milliseconds: the scan is clock-free so it can run on the pool,
@@ -444,7 +393,9 @@ struct PickerHost
     {
         if (!state.active && !scheduler.hasInFlight)
             return false;
-        const coasted = state.active && stepList();
+        // The list's glide and the bars' easing step every pass, whatever else
+        // changed, so a coast keeps its pace while results stream in.
+        const ticked = easeBars();
         const before = fingerprint();
         final switch (source)
         {
@@ -465,7 +416,7 @@ struct PickerHost
         const changed = fingerprint() != before;
         if (changed)
             refreshHighlights();
-        return changed || coasted || easeBars();
+        return changed || ticked;
     }
 
     /// The selected row's resolved absolute path (null when nothing is
@@ -502,15 +453,15 @@ struct PickerHost
     {
         import std.path : baseName;
 
-        RowHighlight[pickerVisibleRows] highlights;
-        const shown = state.visible.length;
+        RowHighlight[pickerVisibleRows + 1] highlights;
+        const shown = state.painted.length;
         foreach (i; 0 .. shown)
             highlights[i] = RowHighlight(rowRanges[i][0 .. rowRangeCounts[i]]);
         const path = selectedPath();
 
         // Grep rows and their mode indicator, for the grep source only. The
         // view takes plain data, so it never learns what a scanner is.
-        GrepRowText[pickerVisibleRows] rows;
+        GrepRowText[pickerVisibleRows + 1] rows;
         const(char)[] mode;
         final switch (source)
         {
@@ -518,7 +469,7 @@ struct PickerHost
         case PickerSource.choices:
             break;
         case PickerSource.grep:
-            foreach (i, ranked; state.visible)
+            foreach (i, ranked; state.painted)
                 rows[i] = grep.rowText(ranked.corpusIndex);
             mode = modeLabel(grep.grepMode, grep.fellBack);
             break;
@@ -603,7 +554,7 @@ struct PickerHost
     */
     PickerAction handleKey(in KeyEvent k) @system
     {
-        listBody.motion.stop(); // a key takes the list from a coast
+        state.settle(); // a key takes the list from a coast, onto a whole row
         switch (commandFor(k, keyContext()).cmd)
         {
         case Command.pickerClose:
@@ -718,6 +669,10 @@ struct PickerHost
     */
     PickerAction handleOverlay(in Event e, PickerGeometry geometry) @system
     {
+        // A press while the list glides stops it on a whole row first, so
+        // the row hit is the row painted under the pointer (`SCV14`).
+        if (e.match!((in PointerEvent p) => p.action == PointerAction.press, _ => false))
+            state.settle();
         auto tree = buildView(geometry);
         auto frames = layout(tree, Constraints(maxW: 2 * geometry.panelCols));
         const hole = pickerPreviewRect(tree, frames);
@@ -737,10 +692,9 @@ struct PickerHost
                 {
                     // The view moves by the scroll's distance, in rows (web
                     // sign: positive is down), and the selection follows
-                    // into it.
-                    listFollow();
-                    listBody.scroll(w, clock());
-                    cast(void) listScrolled();
+                    // into it: through the list's axis, gliding where the
+                    // target paints between rows (`SCV14`).
+                    cast(void) state.wheel(w, clock());
                 }
             },
             (in PointerEvent p) {
@@ -877,8 +831,15 @@ private:
         if (parsed.hasError)
             return;
         auto snap = finder.snapshot();
-        foreach (i, ref const shownRow; state.visible)
+        // The window and the row past it, which a glide's fraction shows
+        // half (`PickerState.painted`) without a new ranking to refresh for.
+        const first = state.firstRow;
+        const stop = first + state.viewRows + 1 < state.rowCount
+            ? first + state.viewRows + 1 : state.rowCount;
+        foreach (i, ref const shownRow; state.rows[first .. stop])
         {
+            if (i >= rowRanges.length)
+                break;
             const index = shownRow.corpusIndex;
             if (index >= snap.candidates.length)
                 continue;
@@ -1078,6 +1039,7 @@ private:
         ulong result = state.generation;
         result = result * 31 + state.rowCount;
         result = result * 31 + state.selection;
+        result = result * 31 + state.firstRow; // a scrolled window highlights its own rows
         result = result * 31 + (state.searching ? 1 : 0);
         result = result * 31 + state.error.code;
         foreach (ref row; state.rows)
@@ -1616,14 +1578,84 @@ unittest
 
     host.adoptTarget(TargetCapabilities.init, InputCapabilities.init);
     cast(void) host.handleOverlay(notch, geometry);
-    assert(host.state.firstRow == 3 && !host.listBody.motion.active,
+    assert(host.state.firstRow == 3 && !host.state.scrolling,
         "a terminal steps at once");
 
     TargetCapabilities pixels;
     pixels.subCellScroll = true;
     host.adoptTarget(pixels, InputCapabilities.init);
     cast(void) host.handleOverlay(notch, geometry);
-    assert(host.state.firstRow == 3 && host.listBody.motion.active, "the window eases");
+    assert(host.state.firstRow == 3 && host.state.scrolling, "the window eases");
+}
+
+@("picker.host.theListGlidesInTheWindowAndStepsOnATerminal")
+@system
+unittest
+{
+    import std.conv : text, to;
+    import sparkles.ui.widget : WidgetKind;
+
+    // `SCV14`, the picker's oracles: in the window a notch mid-ease leaves
+    // the rows a fraction past their whole offset — painted one row more and
+    // shifted up by it — and the thumb sliding with them, while the list
+    // keeps its height; on a terminal the same notch leaves no fraction.
+    auto fixture = pickerFixture("hue-picker-glide");
+    foreach (i; 0 .. 40)
+        fixture.writeFileAt("zeta" ~ i.to!string ~ ".d", "int x;\n");
+    auto owner = makeUnique!PickerHost();
+    auto host = &owner.get();
+    HitRegistry registry;
+    registry.beginFrame();
+    host.claimHits(registry);
+    scope (exit) host.shutdown();
+    host.open(fixture.dir);
+    foreach (ch; "zeta")
+        host.handleKey(KeyEvent(Key.char_, ch));
+    drain(*host);
+    const geometry = PickerGeometry(panelCols: 34, panelRows: 14);
+    cast(void) host.buildView(geometry);
+    const notch = Event(WheelEvent(dy: 3, pos: Point(3, 3)));
+
+    struct Painted { size_t rows; float shift = 0; ubyte thumbFrac; int barHeight; }
+    Painted paint()
+    {
+        auto tree = host.buildView(geometry);
+        Painted p;
+        foreach (ref const n; tree.nodes)
+        {
+            if (n.kind == WidgetKind.rich && n.hitId != 0)
+                ++p.rows;
+            if (n.kind == WidgetKind.column && n.childOffsetFracY != 0)
+                p.shift = n.childOffsetFracY;
+            if (n.kind == WidgetKind.scrollbar && n.barViewport == host.state.viewRows)
+            {
+                p.thumbFrac = n.barOffsetFrac;
+                p.barHeight = n.height.value;
+            }
+        }
+        return p;
+    }
+    const rest = paint();
+
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    host.adoptTarget(pixels, InputCapabilities.init);
+    cast(void) host.handleOverlay(notch, geometry);
+    assert(host.state.tick(0.05f), "mid-glide it wants frames");
+    const gliding = paint();
+    assert(gliding.shift > 0 && gliding.thumbFrac > 0,
+        text("the rows and the thumb sit between rows: ", gliding));
+    assert(gliding.rows == rest.rows + 1, text("one more row is painted: ", gliding, rest));
+    assert(gliding.barHeight == rest.barHeight, "and the list keeps its height");
+    foreach (_; 0 .. 120)
+        cast(void) host.state.tick(1.0f / 60);
+    assert(host.state.firstRow == 3 && paint().shift == 0, "it rests on a whole row");
+
+    host.adoptTarget(TargetCapabilities.init, InputCapabilities.init);
+    cast(void) host.handleOverlay(notch, geometry);
+    const stepped = paint();
+    assert(host.state.firstRow == 6 && stepped.shift == 0 && stepped.thumbFrac == 0
+        && stepped.rows == rest.rows, "a terminal steps whole rows");
 }
 
 @("picker.host.aTrackpadScrollsTheListByDistance")
@@ -1655,6 +1687,10 @@ unittest
     const geometry = PickerGeometry(panelCols: 34, panelRows: 14);
     cast(void) host.buildView(geometry); // sizes the list's window
     assert(host.state.rowCount > host.state.viewRows);
+    // In the window, whose list follows the fingers by the fraction (`SCV14`).
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    host.adoptTarget(pixels, InputCapabilities.init);
     // A swipe 10 ms apart per event, on a clock the test owns.
     static double now = 100;
     host.clock = () => now;
@@ -1675,7 +1711,7 @@ unittest
     // after it moves nothing.
     assert(host.handleOverlay(Event(WheelEvent(precise: true, ends: true,
         pos: Point(3, 3))), geometry) == PickerAction.consumed);
-    assert(host.listBody.motion.active, "the lift flings");
+    assert(host.state.scrolling, "the lift flings");
     assert(host.busy, "a coasting list keeps the loop ticking");
     const coasting = host.state.firstRow;
     cast(void) host.handleOverlay(Event(WheelEvent(precise: true, fdy: 5,
@@ -1685,7 +1721,7 @@ unittest
     // A key stops the coast and moves the selection, as before.
     const sel = host.state.selection;
     host.handleKey(KeyEvent(key: Key.down));
-    assert(!host.listBody.motion.active, "a key takes the list from a coast");
+    assert(!host.state.scrolling, "a key takes the list from a coast");
     assert(host.state.selection == sel + 1);
 }
 

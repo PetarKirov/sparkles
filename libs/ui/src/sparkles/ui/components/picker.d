@@ -2,8 +2,10 @@
 module sparkles.ui.components.picker;
 
 import sparkles.fuzzy : CandidateId, RankedResult, FuzzyError;
-import sparkles.input.events : Key, KeyEvent;
-import sparkles.ui.components.scroll_view : ScrollView;
+import sparkles.input.capability : InputCapabilities;
+import sparkles.input.events : Key, KeyEvent, WheelEvent;
+import sparkles.ui.components.scroll_view : ScrollExtents, ScrollView;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.editor.field : EditorField, FieldResult, FieldSetup, serveClipboard;
 
 /**
@@ -216,6 +218,110 @@ if (Capacity > 0 && PromptCapacity > 0)
         return true;
     }
 
+    /**
+    Takes the target's capabilities (`SCV14`): on one that paints between
+    cells a wheel notch glides the list through its rows and lifted fingers
+    fling it; on a cell target, or one asking for reduced motion, it steps
+    whole rows at once. The list's vertical position is its bar's axis,
+    `scroll.vAxis`, whose whole rows are $(LREF firstRow).
+    */
+    void adopt(in TargetCapabilities target, in InputCapabilities input) @safe pure nothrow @nogc
+    {
+        scroll.adopt(target, input);
+        target_ = target;
+        input_ = input;
+        adopted_ = true;
+    }
+
+    private TargetCapabilities target_;
+    private InputCapabilities input_;
+    private bool adopted_;
+
+    /**
+    A wheel event over the list at `seconds`, the caller's monotonic clock:
+    the view moves by the scroll's distance in rows (a notch eased, a
+    trackpad followed), and the selection is kept in view. True when the
+    painted rows or their fraction moved.
+    */
+    bool wheel(in WheelEvent w, double seconds) @safe pure nothrow @nogc
+    {
+        const before = position;
+        takeAxis();
+        scroll.vAxis.wheel(w, seconds);
+        showAxis();
+        return position != before;
+    }
+
+    /**
+    One frame of `dt` seconds: the list's glide or fling, coming to rest on a
+    whole row, and both bars' hover easing (`SCV13`). True while another
+    frame is wanted or the painted rows moved.
+    */
+    bool tick(float dt) @safe pure nothrow @nogc
+    {
+        const before = position;
+        takeAxis();
+        const more = scroll.tick(dt,
+            ScrollExtents(cast(long) rowCount_, cast(long) window),
+            ScrollExtents(cast(long) contentCols, cast(long) viewCols));
+        showAxis();
+        return more || position != before;
+    }
+
+    /// A press while the list glides: it stops on the nearest row first, so
+    /// the press lands on the row it shows.
+    void settle() @safe pure nothrow @nogc
+    {
+        takeAxis();
+        scroll.vAxis.settle();
+        showAxis();
+    }
+
+    /// Whether the list moves on its own (a glide or a fling).
+    bool scrolling() const @safe pure nothrow @nogc
+        => scroll.vAxis.motion.active;
+
+    /// The fraction of a row past $(LREF firstRow) the list is painted at
+    /// (`LAY7`): a pixel target shifts the rows up by it and slides the
+    /// thumb with them; 0 on a cell target and at rest.
+    float rowFrac() const @safe pure nothrow @nogc
+        => scroll.vAxis.offset == cast(long) firstRow_ ? scroll.vAxis.frac : 0;
+
+    /**
+    The rows a view paints: $(LREF visible), and the one more that a
+    fraction past `firstRow` brings half into view at the bottom. Indices
+    are window-relative, as `visible`'s are.
+    */
+    const(RankedResult)[] painted() const return scope @trusted pure nothrow @nogc
+    {
+        const extra = rowFrac > 0 ? 1 : 0;
+        const stop = firstRow_ + window + extra < rowCount_
+            ? firstRow_ + window + extra : rowCount_;
+        return firstRow_ < stop ? rows_[firstRow_ .. stop] : null;
+    }
+
+    private size_t window() const @safe pure nothrow @nogc
+        => viewRows == 0 ? 1 : viewRows;
+
+    // The list's position, fraction included.
+    private double position() const @safe pure nothrow @nogc
+        => firstRow_ + rowFrac;
+
+    // The axis takes up where a key, a bar or a new query left `firstRow`.
+    private void takeAxis() @safe pure nothrow @nogc
+    {
+        scroll.v = scroll.v.scrolledTo(cast(long) firstRow_);
+        scroll.vAxis.resize(cast(long) rowCount_, cast(long) window);
+        scroll.vAxis.follow(cast(long) firstRow_);
+    }
+
+    // The list shows the rows the axis reached; the bar mirrors them.
+    private void showAxis() @safe pure nothrow @nogc
+    {
+        cast(void) scrollRowsTo(scroll.vAxis.offset);
+        scroll.v = scroll.v.scrolledTo(cast(long) firstRow_);
+    }
+
     /// The whole kept ranking, deeper than the viewport.
     const(RankedResult)[] rows() const return scope @trusted pure nothrow @nogc
         => rows_[0 .. rowCount_];
@@ -260,6 +366,8 @@ if (Capacity > 0 && PromptCapacity > 0)
         selection = 0;
         firstRow_ = 0;
         scroll = ScrollView.init;
+        if (adopted_)
+            scroll.adopt(target_, input_); // a fresh list scrolls as its target does
         contentCols = 0;
         matchedTotal = 0;
         corpusTotal = 0;
@@ -373,4 +481,58 @@ public:
     assert(state.selection == 0 && state.selectedCorpusIndex == 12);
     state.close();
     assert(!state.active && !state.prompt.active);
+}
+
+/// `SCV14`: the list is one axis. On a target that paints between cells a
+/// notch glides: midway the rows sit a fraction past `firstRow`, one more
+/// row is painted for it, and the thumb slides with them; it comes to rest
+/// on a whole row. On a cell target the same notch steps at once. Under the
+/// pointer the bar widens and lights.
+@("ui.picker.theListGlidesWhereFractionsShow")
+@safe pure nothrow @nogc unittest
+{
+    import sparkles.ui.components.scroll_view : ScrollPointer;
+    import sparkles.ui.state : CaptureState;
+
+    static void fill(ref PickerState!32 s)
+    {
+        s.open();
+        RankedResult[32] rows;
+        foreach (i, ref r; rows)
+            r.id.low = i + 1;
+        s.viewRows = 8;
+        s.publish(rows, 1, false);
+    }
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    const notch = WheelEvent(dy: 3);
+
+    PickerState!32 s;
+    s.adopt(pixels, InputCapabilities.init);
+    fill(s);
+    assert(s.wheel(notch, 0) || s.scrolling, "the notch starts a glide");
+    assert(s.tick(0.05f), "mid-glide it wants frames");
+    assert(s.rowFrac > 0 && s.scroll.vAxis.view.offsetFrac > 0,
+        "the rows and the thumb sit between rows");
+    assert(s.painted.length == s.visible.length + 1, "one more row is painted");
+    assert(s.selection >= s.firstRow && s.selection < s.firstRow + s.viewRows,
+        "the selection stays in view");
+    foreach (_; 0 .. 120)
+        cast(void) s.tick(1.0f / 60);
+    assert(s.firstRow == 3 && s.rowFrac == 0 && s.painted.length == s.visible.length,
+        "it rests on a whole row");
+
+    PickerState!32 cells;
+    cells.adopt(TargetCapabilities.init, InputCapabilities.init);
+    fill(cells);
+    assert(cells.wheel(notch, 0));
+    assert(cells.firstRow == 3 && cells.rowFrac == 0 && !cells.scrolling,
+        "a cell target steps whole rows at once");
+
+    // Over the bar it widens and lights.
+    CaptureState capture;
+    capture = s.scroll.stepV(capture, 1, true, ScrollPointer(over: true, trackPos: 2),
+        cast(long) s.firstRow, ScrollExtents(32, 8, 8));
+    cast(void) s.tick(0.05f);
+    assert(s.scroll.vAnim.percent > 0 && s.scroll.vAxis.view.lit, "hovered, it widens and lights");
 }
