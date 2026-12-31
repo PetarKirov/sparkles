@@ -211,28 +211,86 @@ order, or equivalently a culled top-down frame-tree descent. The rules:
   same pure query function — an implementation detail, not an
   architecture.
 
+## Pointer shape (`INP29`–`INP31`)
+
+The pointer is the cheapest affordance there is: before a press, it says
+what the press will do. It regressed the way scrolling did — a shape was
+written by whichever host or app happened to need one, so the dock's
+dividers change it, the text never shows an I-beam, a link never shows
+the hand and a scrollbar shows nothing under a press. These rows put the
+decision in the toolkit and the write in every target.
+
+| ID    | Requirement                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Status  | Evidence                                                                                     |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------- |
+| INP29 | **Every interactive element names its pointer shape, under the pointer and while held**, from the table below, and the toolkit composes the **one wanted shape** of a frame: a held press or a capture (`STM10`, `STM11`) decides first and keeps its shape until release, even when the pointer has left the element; otherwise the topmost hit (reverse paint order) decides. A frame that wants nothing wants `default`, so no shape outlives the element that asked for it. An application never picks a shape by hand, and no target computes one. Violation: an I-beam missing over prose, a cell or a blank row a drag selects from (`SEL12`), a link without the hand, a scrollbar or a resize shape that reverts mid-drag, or one that stays after the pointer leaves. | partial | `PointerShape`; `wantedPointerShape`; `DockContainer.shape`                                  |
+| INP30 | **Every target writes the composed shape with its own pointer**, and says which shapes it cannot show (`F12`) rather than dropping them. A terminal writes OSC 22, gated on its `pointerShape` row and on hover motion being reported, and re-asserts the shape while a press is held, because some terminals reset it on a press. Wayland, X11, Win32 and macOS write their native cursor; Android writes a pointer icon for a mouse, a touchpad or a hovering stylus (desktop mode, DeX, ChromeOS, a paired mouse) and nothing for a finger; iPadOS returns a pointer style for the region under a trackpad or mouse pointer. The mapping is the table below; a shape a platform has no stock image for falls back as the table says, never to `default` silently.            | partial | `setCursor`; `setPointerIcon`; [`F12`](../window-system-integration/feature-requirements.md) |
+| INP31 | **The shape is tested where it is decided and where it is written.** Per component and per application, a table-driven test hovers and presses each element kind through the event vocabulary and asserts the composed shape, including that a held shape survives leaving the element and that the next frame after release and leave is `default`. Per target, a conformance test asserts the native write a shape produces (the escape a terminal is sent; the cursor a window backend sets).                                                                                                                                                                                                                                                                                | planned | —                                                                                            |
+
+### Which shape each element wants
+
+| Element                                                               | Under the pointer                                      | While held                                    |
+| --------------------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------- |
+| Selectable text: prose, code, a table cell, an input                  | `text`                                                 | `text`                                        |
+| A document's blank space a drag selects from (`SEL12`)                | `text`                                                 | `text`                                        |
+| A link, or a control a click activates: button, tab, tree row, toggle | `pointer`                                              | `pointer`                                     |
+| A scrollbar's track or thumb                                          | `ns-resize` (vertical), `ew-resize` (horizontal)       | the same, until custom shapes give a held one |
+| A divider or splitter                                                 | `ew-resize` or `ns-resize`, across the divider         | the same                                      |
+| A window edge or corner the application resizes (client-side frame)   | `ns-resize`, `ew-resize`, `nwse-resize`, `nesw-resize` | the same                                      |
+| Content dragged as a whole: a tab, a canvas that pans                 | `grab`                                                 | `grabbing`                                    |
+| Anything inert or disabled                                            | `default`                                              | the shape the press started on                |
+
+### How each target shows it
+
+| Shape         | Terminal (OSC 22) | Wayland (`cursor-shape-v1`) | X11 (cursor font)       | Win32 (`IDC_*`)               | macOS (`NSCursor`)                                                        | Android (`PointerIcon`, 7+)            | iPadOS (`UIPointerStyle`, 13.4+)    |
+| ------------- | ----------------- | --------------------------- | ----------------------- | ----------------------------- | ------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------- |
+| `default`     | `default`         | `default`                   | `left_ptr`              | `IDC_ARROW`                   | `arrow`                                                                   | `TYPE_ARROW`                           | the system pointer                  |
+| `text`        | `text`            | `text`                      | `xterm`                 | `IDC_IBEAM`                   | `IBeam`                                                                   | `TYPE_TEXT`                            | a vertical beam                     |
+| `pointer`     | `pointer`         | `pointer`                   | `hand2`                 | `IDC_HAND`                    | `pointingHand`                                                            | `TYPE_HAND`                            | the highlight effect on the control |
+| `ns-resize`   | `ns-resize`       | `ns_resize`                 | `sb_v_double_arrow`     | `IDC_SIZENS`                  | `resizeUpDown`                                                            | `TYPE_VERTICAL_DOUBLE_ARROW`           | a custom shape path                 |
+| `ew-resize`   | `ew-resize`       | `ew_resize`                 | `sb_h_double_arrow`     | `IDC_SIZEWE`                  | `resizeLeftRight`                                                         | `TYPE_HORIZONTAL_DOUBLE_ARROW`         | a custom shape path                 |
+| `nwse-resize` | `nwse-resize`     | `nwse_resize`               | `top_left_corner`       | `IDC_SIZENWSE`                | `crosshair` today; owed: the frame-resize cursor of macOS 15, or an image | `TYPE_TOP_LEFT_DIAGONAL_DOUBLE_ARROW`  | a custom shape path                 |
+| `nesw-resize` | `nesw-resize`     | `nesw_resize`               | `top_right_corner`      | `IDC_SIZENESW`                | `crosshair` today; owed: as above                                         | `TYPE_TOP_RIGHT_DIAGONAL_DOUBLE_ARROW` | a custom shape path                 |
+| `grab`        | `grab`            | `grab`                      | `fleur` (approximation) | `IDC_SIZEALL` (approximation) | `openHand`                                                                | `TYPE_GRAB`                            | a custom shape path                 |
+| `grabbing`    | `grabbing`        | `grabbing`                  | `fleur` (approximation) | `IDC_SIZEALL` (approximation) | `closedHand`                                                              | `TYPE_GRABBING`                        | a custom shape path                 |
+
+A scrollbar keeps its resize arrows through a drag, because the stock
+cursors of every platform have only one resize image per axis and a
+closed hand would read as panning the content. Custom pointer images
+(`F12`'s remaining half) will give the held bar and the held divider a
+shape of their own, distinct from hover; until then the theme's pressed
+colours (`SCV14`) are the press's feedback.
+
+A Wayland compositor without `cursor-shape-v1` gets the shape from the
+cursor theme on a cursor surface, and a terminal without a `pointerShape`
+row gets nothing, which is the one degradation the terminal reports
+instead of performing (`D43`). iPadOS has no backend yet (`POST2`); its
+column is what that backend owes.
+
 ## Milestones
 
-| Milestone | Scope                                                            | Status                                                                        | Requirements     |
-| --------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------- | ---------------- |
-| N0        | Package + event vocabulary + tier classification                 | full (`97f931e5`; widget declaration in M6)                                   | `INP1`–`INP5`    |
-| N1        | Terminal decoding retargeted to the shared vocabulary            | full (`b9aeb102`)                                                             | `INP7`           |
-| N2        | Hit identity plumbed through layout and the display list         | partial (`f166e099`; shared document consumes it, container routing remains)  | `INP10`          |
-| N3        | GPU adapter: event synthesis + pointer grab                      | partial (`INP8` full; pointer grab remains [`UI-O3`](./open-issues.md#ui-o3)) | `INP8`, `INP9`   |
-| N4        | Declared target tiers, with reported degradation                 | partial (`IXB10`; widget declaration/reporting remains)                       | `INP6`           |
-| N5        | Key levels, richer key identity, and the per-frame fold          | not started ([P0.3](../ui-app/PLAN.md#phase-0))                               | `INP15`–`INP17`  |
-| N6        | The hit-id registry: keyed blocks, the hand-picked bases retired | done ([editor M-a](../editor/PLAN.md#design-decisions))                       | `INP27`, `INP28` |
+| Milestone | Scope                                                            | Status                                                                                                                 | Requirements     |
+| --------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| N0        | Package + event vocabulary + tier classification                 | full (`97f931e5`; widget declaration in M6)                                                                            | `INP1`–`INP5`    |
+| N1        | Terminal decoding retargeted to the shared vocabulary            | full (`b9aeb102`)                                                                                                      | `INP7`           |
+| N2        | Hit identity plumbed through layout and the display list         | partial (`f166e099`; shared document consumes it, container routing remains)                                           | `INP10`          |
+| N3        | GPU adapter: event synthesis + pointer grab                      | partial (`INP8` full; pointer grab remains [`UI-O3`](./open-issues.md#ui-o3))                                          | `INP8`, `INP9`   |
+| N4        | Declared target tiers, with reported degradation                 | partial (`IXB10`; widget declaration/reporting remains)                                                                | `INP6`           |
+| N5        | Key levels, richer key identity, and the per-frame fold          | not started ([P0.3](../ui-app/PLAN.md#phase-0))                                                                        | `INP15`–`INP17`  |
+| N6        | The hit-id registry: keyed blocks, the hand-picked bases retired | done ([editor M-a](../editor/PLAN.md#design-decisions))                                                                | `INP27`, `INP28` |
+| N7        | One pointer shape per frame, hovered and held, on every target   | partial (the dock's dividers, tabs and bars compose today; text, links and the held bar do not; iPadOS has no backend) | `INP29`–`INP31`  |
 
 ## Module coverage
 
-| Source file                                         | Requirements                            |
-| --------------------------------------------------- | --------------------------------------- |
-| `libs/input/src/sparkles/input/`                    | `INP1`–`INP6`, `INP11`–`INP23`, `INP25` |
-| `libs/tui/src/sparkles/tui/input.d`                 | `INP7`                                  |
-| `libs/ui-raylib/src/`                               | `INP8`, `INP9`                          |
-| `libs/ui/src/sparkles/ui/hit_ids.d`                 | `INP27`, `INP28`                        |
-| `libs/ui/src/sparkles/ui/state.d`                   | `INP10` (the consumer)                  |
-| `libs/input/src/sparkles/input/frame.d` _(planned)_ | `INP17`                                 |
+| Source file                                            | Requirements                            |
+| ------------------------------------------------------ | --------------------------------------- |
+| `libs/input/src/sparkles/input/`                       | `INP1`–`INP6`, `INP11`–`INP23`, `INP25` |
+| `libs/tui/src/sparkles/tui/input.d`                    | `INP7`                                  |
+| `libs/ui-raylib/src/`                                  | `INP8`, `INP9`                          |
+| `libs/ui/src/sparkles/ui/hit_ids.d`                    | `INP27`, `INP28`                        |
+| `libs/ui/src/sparkles/ui/state.d`                      | `INP10` (the consumer)                  |
+| `libs/ui/src/sparkles/ui/state.d` `wantedPointerShape` | `INP29`                                 |
+| `libs/wsi/src/sparkles/wsi/platform/`                  | `INP30`                                 |
+| `libs/input/src/sparkles/input/frame.d` _(planned)_    | `INP17`                                 |
 
 ## Relationship to existing specs
 
