@@ -957,7 +957,9 @@ $(LIST
     * a tab's label (`gutter`) is the accent and bold when selected, and the
         focused band's colours while pressed;
     * a selected tree or property row (`inherit` + `selected`) is the
-        selection tint.
+        selection tint;
+    * a scrollbar's thumb under the pointer or held (`thumb` + `hover` /
+        `pressed`) is the accent (`SCV14`), its rest background kept.
 )
 */
 void addComponentStates(ref Palette p) pure nothrow @nogc
@@ -970,6 +972,32 @@ void addComponentStates(ref Palette p) pure nothrow @nogc
     p.overlay(S.selected).attrs[Slot.gutter] = TextAttr.bold.bits;
     p.stateAlias(S.pressed, Slot.gutter, Slot.chromeFocused);
     p.stateAlias(S.selected, Slot.inherit, Slot.selection);
+    static immutable S[2] onTheBar = [S.hover, S.pressed];
+    foreach (s; onTheBar)
+    {
+        auto o = &p.overlay(s);
+        o.fgAliased[Slot.thumb] = true;
+        o.fgFrom[Slot.thumb] = Slot.accentPrimary;
+    }
+}
+
+/// A scrollbar's thumb takes the accent under the pointer and while held, in
+/// every palette the components derive from (`SCV14`); its rest is untouched.
+@("ui.style.addComponentStates.theThumbTakesTheAccentOnHover")
+@safe pure nothrow @nogc
+unittest
+{
+    const fg = RgbColor(0x10, 0x10, 0x10), bg = RgbColor(0xf0, 0xf0, 0xf0);
+    foreach (scheme; [ColorScheme.light, ColorScheme.dark])
+    {
+        const pal = defaultTwoslashPalette(scheme);
+        const accent = resolveSlot(pal, Slot.accentPrimary, fg, bg).fg;
+        const rest = resolveSlot(pal, Slot.thumb, fg, bg);
+        assert(rest.fg != accent);
+        assert(resolveSlot(pal, Slot.thumb, fg, bg, StateSet.of(InteractionState.hover)).fg == accent);
+        assert(resolveSlot(pal, Slot.thumb, fg, bg, StateSet.of(InteractionState.pressed)).fg == accent);
+        assert(resolveSlot(pal, Slot.thumb, fg, bg, StateSet.of(InteractionState.hover)).bg == rest.bg);
+    }
 }
 
 /**
@@ -1245,34 +1273,34 @@ unittest
 
     const fg = RgbColor(0x10, 0x10, 0x10), bg = RgbColor(0xf0, 0xf0, 0xf0);
     auto pal = defaultTwoslashPalette();
-    const rest = resolveSlot(pal, Slot.thumb, fg, bg);
+    const rest = resolveSlot(pal, Slot.muted, fg, bg);
 
     // TOK4: no overlay set ⇒ every state set resolves exactly as rest.
     const all = StateSet.of(InteractionState.hover, InteractionState.focused,
         InteractionState.selected, InteractionState.pressed, InteractionState.disabled);
-    assert(resolveSlot(pal, Slot.thumb, fg, bg, all) == rest);
-    assert(resolveSlot(pal, Slot.thumb, fg, bg, StateSet.of(InteractionState.hover)) == rest);
+    assert(resolveSlot(pal, Slot.muted, fg, bg, all) == rest);
+    assert(resolveSlot(pal, Slot.muted, fg, bg, StateSet.of(InteractionState.hover)) == rest);
 
     // A hover overlay that sets only the fg: bg falls through to rest.
-    pal.overlay(InteractionState.hover).fg[Slot.thumb] = Color.fromRgb(0x33, 0x66, 0x99);
-    const hov = resolveSlot(pal, Slot.thumb, fg, bg, StateSet.of(InteractionState.hover));
+    pal.overlay(InteractionState.hover).fg[Slot.muted] = Color.fromRgb(0x33, 0x66, 0x99);
+    const hov = resolveSlot(pal, Slot.muted, fg, bg, StateSet.of(InteractionState.hover));
     assert(hov.fg == RgbColor(0x33, 0x66, 0x99) && hov.fgAlpha == 0xFF);
     assert(hov.hasBg == rest.hasBg && hov.bg == rest.bg);
     // …and a state with no overlay still reads as rest.
-    assert(resolveSlot(pal, Slot.thumb, fg, bg, StateSet.of(InteractionState.focused)) == rest);
+    assert(resolveSlot(pal, Slot.muted, fg, bg, StateSet.of(InteractionState.focused)) == rest);
 
     // TOK5: pressed outranks hover for the channel it sets; the channel it
     // does not set comes from the next state down that does.
-    pal.overlay(InteractionState.pressed).bg[Slot.thumb] = Color.fromRgb(0xaa, 0x00, 0x00);
-    pal.overlay(InteractionState.pressed).bgAlpha[Slot.thumb] = 0x80;
-    const both = resolveSlot(pal, Slot.thumb, fg, bg,
+    pal.overlay(InteractionState.pressed).bg[Slot.muted] = Color.fromRgb(0xaa, 0x00, 0x00);
+    pal.overlay(InteractionState.pressed).bgAlpha[Slot.muted] = 0x80;
+    const both = resolveSlot(pal, Slot.muted, fg, bg,
         StateSet.of(InteractionState.hover, InteractionState.pressed));
     assert(both.fg == RgbColor(0x33, 0x66, 0x99), "fg: only hover sets it");
     assert(both.hasBg && both.bg == RgbColor(0xaa, 0x00, 0x00) && both.bgAlpha == 0x80,
         "bg: pressed sets it");
     // disabled outranks everything it sets.
-    pal.overlay(InteractionState.disabled).fg[Slot.thumb] = Color.fromRgb(0x77, 0x77, 0x77);
-    const dis = resolveSlot(pal, Slot.thumb, fg, bg, all);
+    pal.overlay(InteractionState.disabled).fg[Slot.muted] = Color.fromRgb(0x77, 0x77, 0x77);
+    const dis = resolveSlot(pal, Slot.muted, fg, bg, all);
     assert(dis.fg == RgbColor(0x77, 0x77, 0x77) && dis.bg == RgbColor(0xaa, 0x00, 0x00));
 }
 
