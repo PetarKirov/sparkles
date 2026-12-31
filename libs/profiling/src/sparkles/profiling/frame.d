@@ -22,6 +22,11 @@ enum FramePhase : ubyte
     submit,  /// the queue submit
     present, /// the queue present
     rebuild, /// the swapchain and its targets, before the frame
+    /// The wait for the last present to be shown, which paces a loop with
+    /// no frame callback (X11's present wait). It precedes the frame and is
+    /// not its time: its span ends where the frame starts (`start` is minus
+    /// `took`), outside `FrameRecord.cpu`, so frame times stay the work's.
+    pace,
 }
 
 /// How many $(LREF FramePhase)s there are.
