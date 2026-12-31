@@ -42,7 +42,7 @@ accepted. Each implementation commit must build and pass its relevant tests.
 | U — Layout and input              | EAP17–EAP20                                       | Shared layout-backed navigation/hit-testing, Unicode corpus, terminal touch extraction and live IME on required native targets                                                                      | partial: bidi/wrap layout drives drawing, hits and motion; Unicode corpus replayed through the app; live GNOME preedit and caret rectangles verified; candidates, Android IME and touch pending |
 | F — Real documents                | EAP21–EAP25                                       | UTF-8 fidelity, safe desktop saves, system document access on Android, conflict and dirty-close decisions; fault/provider tests and real-device evidence                                            | partial: native open/save/conflict and dirty-close tests pass; live close/provider acceptance pending                                                                                           |
 | R — Session recovery              | EAP26                                             | Owner-accepted checkpoint/loss policy, versioned settings/session storage, dirty-buffer recovery and interruption/corruption tests; no implicit writes to originals                                 | partial: native checkpoint/restore, exit and versioned settings verified; lifecycle/resource limits and device latency pending                                                                  |
-| V — Acceptance and measurements   | EAP2, EAP27–EAP30 and all earlier obligations     | Required target matrix, 1/10 MiB and long-line workloads, independent adversarial review, docs and per-commit build checks                                                                          | partial: document workloads measured; per-edit work on 10 MiB and 1 MiB lines, device runs and final review pending                                                                             |
+| V — Acceptance and measurements   | EAP2, EAP27–EAP30 and all earlier obligations     | Required target matrix, 1/10 MiB and long-line workloads, independent adversarial review, docs and per-commit build checks                                                                          | partial: document workloads measured; edits recount only changed rows (10 MiB edit 1.3 ms); the 1 MiB line's per-edit layout, device runs and final review pending                              |
 
 ## Next slice: document workflows
 
@@ -246,9 +246,9 @@ evidence for a promised capability.
   hits and motion. Generated settings/fonts, complete recovery acceptance
   and the Unicode corpus, real-font hits, touch and IME remain open.
 - Evidence and reviews: [testing §6](./testing.md#6-evidence-ledger).
-- Next executable action (2026-11-16): drawing the document in its chosen
-  face (a widget subtree with its own cell metrics), incremental row counts
-  and windowed span production for 10 MiB files and 1 MiB lines, then the
+- Next executable action (2026-12-31): drawing the document in its chosen
+  face (a widget subtree with its own cell metrics), windowed span
+  production for 1 MiB lines (incremental row counts are delivered), then the
   device gates: Android live IME, keyboard insets, providers and lifecycle on
   the tablet, candidates with a candidate-producing input method, and touch
   selection. Presentation, the undo inspector, indentation and comments,

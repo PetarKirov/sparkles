@@ -1163,6 +1163,26 @@ miss a 120 Hz frame; incremental row counts and windowed span production
 are the next steps, and no 120 Hz claim is made. Input latency,
 presentation and GPU time on a device are measured separately.
 
+### Incremental row counts — 2026-12-31
+
+An edit no longer recounts every line's rows. The row index (`EDR6`) finds
+the bytes the edited text shares with the counted one at its front and back
+(`TXB-TEXT8`, which skips the subtrees both hold), recounts only the lines
+between them and shifts the rest. `editor.layout.rowIndex.incremental`
+checks it against a full count after 400 random edits that add and remove
+lines, wrap, and split and join CR LF. The same workload, `bench` build,
+this x86_64 host, wall milliseconds:
+
+| Document       | Edit + frame before | Edit + frame after |
+| -------------- | ------------------: | -----------------: |
+| 1 MiB source   |                5.80 |               1.21 |
+| 10 MiB source  |               47.43 |               1.33 |
+| 1 MiB one line |              263.96 |             243.73 |
+
+The other phases are unchanged. The long line still lays out and highlights
+its whole paragraph on an edit and on its first frame (446 ms); windowed
+span production remains the next step for it.
+
 ### Document font: choice, controls and persistence — 2026-11-16
 
 The document font is a setting (`DocumentFont` from `sparkles.font.families`:
