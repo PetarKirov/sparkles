@@ -216,7 +216,10 @@ struct Theme
 
         Color rgb(RgbColor c) => Color.fromRgb(c);
         set(Slot.surface, Color.init, rgb(mix(bg, fg, 0.08)));      // panel
-        set(Slot.chip, Color.init, rgb(mix(bg, fg, 0.12)));         // inline code
+        // Inline code: a tint, so it stands out as much on a popup's surface
+        // as on the page.
+        set(Slot.chip, Color.init, rgb(fg));
+        p.bgAlpha[Slot.chip] = 0x1F; // 0.12
         set(Slot.chrome, rgb(mix(fg, bg, 0.25)), rgb(mix(bg, fg, 0.16)));
         set(Slot.chromeFocused, rgb(fg), rgb(mix(bg, fg, 0.24)));   // > chrome
         set(Slot.gutter, rgb(mix(fg, bg, 0.5)), Color.init);
@@ -234,6 +237,7 @@ struct Theme
         // the bg; raised is a lighter step than the overlay surface, sunken a
         // darker well in either scheme; the strong border sits above the rule.
         set(Slot.textSecondary, rgb(mix(fg, bg, 0.2)), Color.init);
+        set(Slot.docs, rgb(mix(fg, bg, 0.2)), Color.init); // a popup's prose
         set(Slot.textDisabled, rgb(mix(fg, bg, 0.55)), Color.init);
         set(Slot.textInverse, rgb(bg), Color.init);
         set(Slot.surfaceRaised, Color.init, rgb(mix(bg, fg, 0.05)));
@@ -299,6 +303,9 @@ private RgbColor toRgbOr(in Color c, RgbColor fallback) pure nothrow @nogc
     assert(p.bg[Slot.chromeFocused] == Color.fromRgb(mix(bgA, fgFall, 0.24)));
     assert(p.bg[Slot.surface] == Color.fromRgb(mix(bgA, fgFall, 0.08)));
 
+    // Inline code is a tint of the text, seen on the page and on a panel.
+    assert(p.bg[Slot.chip] == Color.fromRgb(fgFall) && p.bgAlpha[Slot.chip] == 0x1F);
+
     // The gutter strip's band is its own tone — never the page, never the
     // code panel's surface.
     assert(p.bg[Slot.gutterBand] == Color.fromRgb(mix(bgA, fgFall, 0.04)));
@@ -313,6 +320,7 @@ private RgbColor toRgbOr(in Color c, RgbColor fallback) pure nothrow @nogc
     // The TOK3 roles track the page colors too: steps along the fg⇄bg axis,
     // ordered as the spec's fallback column says, and inverse text IS the bg.
     assert(p.fg[Slot.textSecondary] == Color.fromRgb(mix(fgFall, bgA, 0.2)));
+    assert(p.fg[Slot.docs] == p.fg[Slot.textSecondary]);
     assert(p.fg[Slot.textDisabled] == Color.fromRgb(mix(fgFall, bgA, 0.55)));
     assert(p.fg[Slot.textInverse] == Color.fromRgb(bgA));
     assert(p.bg[Slot.surfaceRaised] == Color.fromRgb(mix(bgA, fgFall, 0.05)));
