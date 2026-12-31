@@ -159,10 +159,13 @@ if (isFiberExecutor!X)
     /// LIFO cleanup hook, run at scope exit under `protect`. Fixed
     /// capacity (the open-issues storage question's simple arm); exceeding
     /// it is a defect.
-    void onExit(scope void delegate() nothrow hook) @trusted
+    ///
+    /// `@system`: the hook runs after the scope's body has returned, so what
+    /// it refers to must outlive the body, and only the caller can see that.
+    void onExit(scope void delegate() nothrow @nogc hook) @system
     in (_exitHookCount < _exitHooks.length, "onExit capacity exceeded")
     {
-        _exitHooks[_exitHookCount++] = cast(void delegate() nothrow) hook;
+        _exitHooks[_exitHookCount++] = cast(void delegate() nothrow @nogc) hook;
     }
 
 package:
@@ -287,7 +290,7 @@ package:
         ++joiner.protectDepth;
         scope (exit) --joiner.protectDepth;
         while (_exitHookCount > 0)
-            _exitHooks[--_exitHookCount]();
+            (() @trusted => _exitHooks[--_exitHookCount]())(); // vouched for in `onExit`
     }
 
     CancelContext node;
@@ -299,7 +302,7 @@ package:
     uint _childCount;
     uint _childDaemons;
     ScopeOptions _opts;
-    void delegate() nothrow[8] _exitHooks;
+    void delegate() nothrow @nogc[8] _exitHooks;
     ubyte _exitHookCount;
 }
 
@@ -570,26 +573,39 @@ private template runScope(alias fn, E)
                 return outcomeOk!E(move(value));
         }
 
-        try
-            return runBody();
-        catch (Throwable t)
-        {
-            // A body defect must not skip the join/disarm/unlink: the
-            // unwinding path used to leak the armed deadline (a second
-            // use-after-free route) and leave dangling tree links. This is
-            // an explicit handler rather than scope(exit) deliberately — an
-            // Error unwinding a nothrow frame may elide scope(exit)/finally
-            // cleanup, but a catch still runs.
-            restoreMembership(); // before the sweep: see the note above
-            sc.fail(Cause!E.fromDefect(t)); // cancelSiblings ends the children
-            unwind();
-            // The defect propagates only after the scope fully unwound: it
-            // reaches the fiber shell and the outer scope's Cause.die
-            // routing exactly once. (Deliberately not folded into the
-            // returned Outcome — a failed assert in a body must not become
-            // an ignorable Expected error.)
-            throw t;
-        }
+        // Catching a `Throwable` is not `@safe`, and what is trusted below must
+        // not hide what `fn` does: this call, which never happens, has the
+        // compiler infer from `runBody` as well.
+        if (false)
+            cast(void) runBody();
+
+        return (() @trusted {
+            try
+                return runBody();
+            catch (Throwable t)
+            {
+                // A body defect must not skip the join/disarm/unlink: the
+                // unwinding path used to leak the armed deadline (a second
+                // use-after-free route) and leave dangling tree links. This is
+                // an explicit handler rather than scope(exit) deliberately — an
+                // Error unwinding a nothrow frame may elide scope(exit)/finally
+                // cleanup, but a catch still runs.
+                restoreMembership(); // before the sweep: see the note above
+                sc.fail(Cause!E.fromDefect(t)); // cancelSiblings ends the children
+                unwind();
+                // The defect propagates only after the scope fully unwound: it
+                // reaches the fiber shell and the outer scope's Cause.die
+                // routing exactly once. (Deliberately not folded into the
+                // returned Outcome — a failed assert in a body must not become
+                // an ignorable Expected error.)
+                static if (is(typeof(() nothrow { fn(sc); })))
+                    // Only an `Error` leaves such a body, and saying so keeps the
+                    // scope usable from `nothrow` code.
+                    throw cast(Error) t;
+                else
+                    throw t;
+            }
+        })();
     }
 }
 
@@ -1127,6 +1143,63 @@ unittest
     assert(childInterrupted, "the defect cancelled and joined the child");
 }
 
+@("scope.nothrowNogc")
+@system unittest
+{
+    import core.time : msecs, seconds;
+    import sparkles.event_horizon.io : sleep;
+
+    // What an operation built on a scope may promise its caller (HX3).
+    static uint work(ref Sched s) @system nothrow @nogc
+    {
+        static struct Child
+        {
+            Sched* s;
+            uint* done;
+
+            void run() nothrow @nogc
+            {
+                cast(void) sleep(*s, 1.msecs);
+                ++*done;
+            }
+        }
+
+        uint done;
+        auto outcome = withDeadline!((ref sc) {
+            sc.spawnWith(Child(&s, &done), (ref Child c) nothrow @nogc { c.run(); });
+            cast(void) sleep(s, 5.msecs);
+            scope void delegate() nothrow @nogc last = () { ++done; };
+            sc.onExit(last);
+        })(s, 10.seconds);
+        return outcome.hasError ? 0 : done;
+    }
+
+    Sched s;
+    schedOrSkip(s);
+    auto r = s.run(() { assert(work(s) == 2); });
+    assert(!r.hasError);
+}
+
+@("scope.safety.isThatOfTheBody")
+@safe
+unittest
+{
+    import core.time : seconds;
+
+    static void danger() @system {}
+
+    static assert(__traits(compiles, (ref Sched s) @safe nothrow @nogc {
+        cast(void) withScope!((ref sc) {})(s);
+        cast(void) withDeadline!((ref sc) {})(s, 1.seconds);
+    }));
+    static assert(!__traits(compiles, (ref Sched s) @safe {
+        cast(void) withScope!((ref sc) { danger(); })(s);
+    }));
+    static assert(!__traits(compiles, (ref Sched s) @safe {
+        cast(void) withDeadline!((ref sc) { danger(); })(s, 1.seconds);
+    }));
+}
+
 @("scope.race.completionWins")
 @safe
 unittest
@@ -1289,7 +1362,7 @@ unittest
 }
 
 @("scope.onExit.lifoUnderShield")
-@safe
+@system
 unittest
 {
     Sched s;
@@ -1299,8 +1372,8 @@ unittest
     size_t i;
     auto r = s.run(() {
         cast(void) withScope!((ref sc) {
-            sc.onExit(() nothrow { order[i++] = 1; });
-            sc.onExit(() nothrow { order[i++] = 2; });
+            sc.onExit(() nothrow @nogc { order[i++] = 1; });
+            sc.onExit(() nothrow @nogc { order[i++] = 2; });
             sc.cancel(); // hooks still run, shielded
         })(s);
     });

@@ -91,7 +91,7 @@ IoResult!Buf recvSelect(Ring)(ref Stream s, ref Ring ring, uint maxLen)
 static if (canSubmitOp!(DefaultBackend, OpTimeout))
 {
     /// Parks the calling fiber for `d` (an in-ring timer, not a thread sleep).
-    IoResult!void sleep(ref Sched s, Duration d)
+    IoResult!void sleep(ref Sched s, Duration d) @safe nothrow @nogc
     {
         long secs, nsecs;
         d.split!("seconds", "nsecs")(secs, nsecs);
@@ -105,7 +105,7 @@ static if (canSubmitOp!(DefaultBackend, OpTimeout))
     /// zero-distance) deadline still parks once on a zero-length timer —
     /// every verb is a cancellation checkpoint and a fairness yield, and a
     /// hot caller looping on expired deadlines must not starve the loop.
-    IoResult!void sleepUntil(ref Sched s, MonoTime deadline)
+    IoResult!void sleepUntil(ref Sched s, MonoTime deadline) @safe nothrow @nogc
     {
         const rel = deadline - s.loop.now();
         return sleep(s, rel > Duration.zero ? rel : Duration.zero);
@@ -125,7 +125,7 @@ static if (canSubmitOp!(DefaultBackend, OpTimeout))
         private Duration _period;
 
         /// Starts the clock: the first tick is due one period from now.
-        static Ticker start(ref Sched s, Duration period)
+        static Ticker start(ref Sched s, Duration period) @safe nothrow @nogc
         in (period > Duration.zero, "a Ticker needs a positive period")
         {
             Ticker t;
@@ -137,7 +137,7 @@ static if (canSubmitOp!(DefaultBackend, OpTimeout))
         /// Parks until the current deadline is due, then advances it by one
         /// period. Returns how many whole periods were already missed on
         /// entry (0 in the steady state); those deadlines are skipped.
-        IoResult!uint tick(ref Sched s)
+        IoResult!uint tick(ref Sched s) @safe nothrow @nogc
         in (_period > Duration.zero, "tick on a default-constructed Ticker")
         {
             const now_ = s.loop.now();
@@ -180,14 +180,14 @@ static if (canSubmitOp!(DefaultBackend, OpPollAdd))
     /// Parks until `fd` is readable (SPEC §15.1): a readiness snapshot, not
     /// a byte count — the caller performs its own I/O (or calls the foreign
     /// library's dispatch) and re-arms as needed.
-    IoResult!PollEvents waitReadable(ref Sched s, int fd)
+    IoResult!PollEvents waitReadable(ref Sched s, int fd) @safe nothrow @nogc
         => waitReady(s, fd, PollEvents.readable);
 
     /// ditto, writable.
-    IoResult!PollEvents waitWritable(ref Sched s, int fd)
+    IoResult!PollEvents waitWritable(ref Sched s, int fd) @safe nothrow @nogc
         => waitReady(s, fd, PollEvents.writable);
 
-    private IoResult!PollEvents waitReady(ref Sched s, int fd, PollEvents events)
+    private IoResult!PollEvents waitReady(ref Sched s, int fd, PollEvents events) @safe nothrow @nogc
     {
         auto o = s.await(OpPollAdd(fd, events, false));
         if (o.res < 0)
@@ -197,7 +197,7 @@ static if (canSubmitOp!(DefaultBackend, OpPollAdd))
 }
 
 /// Cooperative reschedule (a checkpoint once M5's cancellation lands).
-IoResult!void yieldNow(ref Sched s)
+IoResult!void yieldNow(ref Sched s) @safe nothrow @nogc
 {
     s.yieldNow();
     return ioOk();
@@ -205,7 +205,7 @@ IoResult!void yieldNow(ref Sched s)
 
 /// A full ring round-trip that does nothing: parks on a NOP submission and
 /// resumes on its completion. The canonical await-overhead probe.
-IoResult!void nop(ref Sched s)
+IoResult!void nop(ref Sched s) @safe nothrow @nogc
 {
     auto o = s.await(OpNop());
     if (o.res < 0)

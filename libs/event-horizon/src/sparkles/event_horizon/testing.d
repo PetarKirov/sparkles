@@ -157,7 +157,7 @@ struct TestSched
     // ── deadlines in virtual time (`hasDeadlineTimer`, EHN44) ────────────
 
     /// Cancels `node`'s subtree when virtual time has advanced by `timeout`.
-    void armDeadline(CancelContext* node, Duration timeout) @trusted nothrow
+    void armDeadline(scope CancelContext* node, Duration timeout) @trusted nothrow
     in (!node.deadlineArmed, "node already carries a deadline")
     {
         node.deadlineAt = _now + timeout;
@@ -166,7 +166,7 @@ struct TestSched
     }
 
     /// Forgets `node`'s deadline; idempotent.
-    void disarmDeadline(CancelContext* node) @safe nothrow @nogc
+    void disarmDeadline(scope CancelContext* node) @safe nothrow @nogc
     {
         if (!node.deadlineArmed)
             return;
