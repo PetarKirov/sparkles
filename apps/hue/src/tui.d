@@ -75,7 +75,7 @@ import sparkles.ui.paragraph_state : CellSpan, clampParagraphs, keepParagraphs, 
 import sparkles.ui.state : DisclosureState, DocRow, HoverTarget,
     ScrollbarState, scrollbarThumb,
     Timeline;
-import sparkles.ui.style : defaultTwoslashPalette, schemeForBackground, Slot,
+import sparkles.ui.style : Slot,
     TextStyle;
 import sparkles.ui.widget : Builder, Widget, WidgetKind, WidgetTree;
 import popup_trigger : TwoslashTrigger;
@@ -1269,7 +1269,7 @@ struct PreviewTui
         const panel = frames[tree.root].rect;
         const y = height - panel.height;
         g.ops(pageBg, buildDisplayList(tree, frames,
-            defaultTwoslashPalette(schemeForBackground(pageBg)), pageFg, pageBg),
+            vm.palette, pageFg, pageBg),
             originX, y > 0 ? y : 0, Rect(0, 0, width, panel.height));
     }
 
@@ -1441,7 +1441,7 @@ struct PreviewTui
         {
             import sparkles.ui.style : resolveSlot;
 
-            const stroke = resolveSlot(defaultTwoslashPalette(schemeForBackground(pageBg)),
+            const stroke = resolveSlot(vm.palette,
                 Slot.hoverUnderline, pageFg, pageBg).fg;
             const shx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
             foreach (ref const r; rs)
@@ -1462,7 +1462,7 @@ struct PreviewTui
         // The room actually left at the anchor, capped by the theme's ceiling.
         // Without this the popup grows to whatever the signature measures and
         // walks off the pane.
-        const pal = defaultTwoslashPalette(schemeForBackground(pageBg));
+        const pal = vm.palette;
         const avail = width - (shownFrom + padX) - 1;
         // Through the *registry* overload: the ddoc is markdown, and without
         // it the popup shows `### Examples` and fence markers as literal text
@@ -1474,7 +1474,8 @@ struct PreviewTui
             expanded: hoverExpanded, nodeKey: hoverNodes[hoverSel] + 1,
             mdTheme: MdViewTheme.derive(vm.current, pageFg, pageBg),
             fenceRenderer: highlightedFenceRenderer(cache,
-                (() @trusted => &vm.current)(), pageFg));
+                (() @trusted => &vm.current)(), pageFg),
+            windowed: __traits(hasMember, T, "measure"));
         auto tree = cache !is null
             ? viewHoverPopup(tw, hoverNodes[hoverSel], cache.registry, opts)
             : viewHoverPopup(tw, hoverNodes[hoverSel], opts);
