@@ -743,6 +743,19 @@ struct PreviewTui
     /// The pane's width in cells, as last resized.
     int paneWidth() const @safe pure nothrow @nogc => width;
 
+    /**
+    Follows a new pane height without laying the document out again: the
+    scroll space takes the new row count and `top` stays on a real row. A
+    view's layout reads the height only to fit the preview's fences
+    (`ViewerModel.buildsPreview`); every other view is the same at any
+    height, so a window dragged taller keeps the rows it built.
+    */
+    void fitRows() @safe pure nothrow @nogc
+    {
+        vm.viewRows = bodyRows();
+        clampTop();
+    }
+
     /// The text waiting to reach the system clipboard, if any (cleared by the
     /// take). The frame hands it to the host, which knows how this target
     /// carries one — OSC 52 on a terminal, the window system's own call in a

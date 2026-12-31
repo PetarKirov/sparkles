@@ -76,9 +76,9 @@ remaining ones, since it changes how a whole pane selects.
 
 ## Window reflow (`WIN`)
 
-| ID   | Requirement                                                                            | Tier        | Status            | Supersedes | Traces to                                      |
-| ---- | -------------------------------------------------------------------------------------- | ----------- | ----------------- | ---------- | ---------------------------------------------- |
-| WIN3 | Resizing must reflow content: any change in the available column count re-runs layout. | interactive | full (`2febf905`) | —          | `ResizeDebounce.step` → `ViewerModel.relayout` |
+| ID   | Requirement                                                                            | Tier        | Status            | Supersedes | Traces to                                                                                                                                                                               |
+| ---- | -------------------------------------------------------------------------------------- | ----------- | ----------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WIN3 | Resizing must reflow content: any change in the available column count re-runs layout. | interactive | full (`2febf905`) | —          | `ResizeDebounce.step` → `ViewerModel.relayout`; in a window a view built whole lays out once the size holds (`relayoutViewer`), a height alone only moving the scroll space (`fitRows`) |
 
 ## Views & toggle (`VIW`)
 

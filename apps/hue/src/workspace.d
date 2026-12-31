@@ -324,14 +324,19 @@ struct WorkspaceTui
             tree.width = 0; // the paint/hit helpers read this as "no pane"
         if (treeVisible)
             tree.rebuild();
-        if (relayoutNow || viewer.paneWidth == laidOutWidth)
-        {
-            viewer.relayout();
-            laidOutWidth = viewer.paneWidth;
-            relayoutPending = false;
-        }
+        // A window's resize (`relayoutNow` false, a view built whole): a new
+        // width, or a height the preview's fences re-fit to, waits for the
+        // debounce in `view`; a height alone only moves the scroll space.
+        if (relayoutNow)
+            relayoutViewer();
         else
-            relayoutPending = true;
+        {
+            viewer.fitRows();
+            const vm = &viewer.vm;
+            relayoutPending = viewer.paneWidth != laidOutWidth
+                || (vm.buildsPreview && vm.codeMaxLines < 0
+                    && viewer.docViewRows != vm.fittedRows);
+        }
         if (initialLine > 0 && !initialLocApplied)
         {
             applyInitialLocation();
@@ -2411,14 +2416,32 @@ struct WorkspaceTui
     changes the width almost every frame, and a view built whole (a diff,
     twoslash) re-wraps only once the width has held for
     `ResizeDebounce.settleFrames` passes, painting the slightly stale
-    lines meanwhile. A view laid out as a window costs what the pane
-    shows, so it follows the drag; a terminal's resizes are discrete.
+    lines meanwhile. A height alone lays nothing out again — only the
+    preview's fences read it, and their re-fit is debounced the same way —
+    so a vertical drag keeps the built rows and scrolls in the new height.
+    A view laid out as a window costs what the pane shows, so it follows
+    the drag; a terminal's resizes are discrete.
     */
     private ResizeDebounce resizeDebounce;
     /// ditto
-    private int laidOutWidth = -1;
+    private int laidOutWidth = -1, laidOutRows = -1;
     /// ditto
     private bool relayoutPending;
+
+    // The viewer laid out at the pane's size, which the debounce compares
+    // the next frames against.
+    private void relayoutViewer() @system
+    {
+        viewer.relayout();
+        laidOutWidth = viewer.paneWidth;
+        laidOutRows = viewer.docViewRows;
+        relayoutPending = false;
+    }
+
+    // The pane's size as one value, so the debounce counts the frames the
+    // whole size holds, not the width alone.
+    private static int sizeKey(int cols, int rows) @safe pure nothrow @nogc
+        => cols * 0x1_0000 + rows;
     private bool seeded;
     private int shotFrames, shotSettledAt = -1, shotAt = -1;
     /// ditto: a worker that never settles must not hang the capture.
@@ -2954,11 +2977,10 @@ struct WorkspaceTui
         }
         if (relayoutPending)
         {
-            if (resizeDebounce.step(viewer.paneWidth, laidOutWidth))
+            if (resizeDebounce.step(sizeKey(viewer.paneWidth, viewer.docViewRows),
+                sizeKey(laidOutWidth, laidOutRows)))
             {
-                viewer.relayout();
-                laidOutWidth = viewer.paneWidth;
-                relayoutPending = false;
+                relayoutViewer();
                 commitPaneScrolls();
             }
             else
@@ -4292,6 +4314,69 @@ unittest
     t.size = Size(60, 24);
     cast(void) w.view(t);
     assert(!w.relayoutPending, "a terminal's resize is discrete");
+}
+
+@("workspace.windowResizeBuildsAWholeViewOnceSettled")
+@system
+unittest
+{
+    import sparkles.ui_app.record : RecordingHost;
+
+    // A view built whole (a diff, twoslash) costs a build per layout: a drag
+    // must pay one, once the size holds, whichever way it moves.
+    WorkspaceTui w;
+    auto tmp = fixtureWorkspace(w, "hue-workspace-drag-builds");
+    RecordingHost h;
+    h.size = Size(80, 24);
+    w.viewer.vm.windowed = false; // as a diff or twoslash lays out
+    cast(void) w.view(h);
+    const before = w.viewer.vm.layouts;
+
+    void settle()
+    {
+        foreach (_; 0 .. ResizeDebounce.settleFrames + 1)
+            cast(void) w.view(h);
+    }
+
+    // A burst sweeping both axes paints the built rows, then builds once.
+    foreach (i; 0 .. 6)
+    {
+        h.size = Size(78 - i, 23 - i);
+        cast(void) w.view(h);
+        assert(w.viewer.vm.layouts == before, "no build while the size moves");
+        assert(w.viewer.vm.viewRows == w.viewer.docViewRows,
+            "the scroll space follows the drag");
+    }
+    settle();
+    assert(w.viewer.vm.layouts == before + 1, "one build once it held");
+    assert(!w.relayoutPending);
+
+    // A drag of the height alone builds nothing: the rows are the same.
+    foreach (rows; [20, 22, 24, 21])
+    {
+        h.size = Size(73, rows);
+        cast(void) w.view(h);
+    }
+    settle();
+    assert(w.viewer.vm.layouts == before + 1, "a height builds no layout");
+    assert(w.viewer.vm.viewRows == w.viewer.docViewRows);
+    assert(!w.relayoutPending);
+
+    // A single resize still builds, after the same pause.
+    h.size = Size(90, 21);
+    cast(void) w.view(h);
+    assert(w.relayoutPending);
+    settle();
+    assert(w.viewer.vm.layouts == before + 2, "a lone resize builds once");
+
+    // Dragged back to the size it was built at, nothing is left pending.
+    h.size = Size(70, 21);
+    cast(void) w.view(h);
+    h.size = Size(90, 21);
+    cast(void) w.view(h);
+    assert(!w.relayoutPending, "back at the built width");
+    settle();
+    assert(w.viewer.vm.layouts == before + 2);
 }
 
 @("workspace.captureSeedsAndTheSettledShot")
