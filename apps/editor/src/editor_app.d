@@ -10,7 +10,8 @@ import sparkles.text_buffer.text : Text;
 import sparkles.ui.command_palette : PaletteChoice, PaletteEffect, PaletteEffectKind, PaletteInvocation, PaletteStatus;
 import sparkles.ui.command_palette_input : PaletteInput;
 import sparkles.ui.components.command_palette : PaletteViewOptions, viewCommandPalette;
-import sparkles.ui.components.scroll_body : ScrollBody, scrollSeconds, TouchPan, TouchStep;
+import sparkles.ui.components.scroll_body : barPointer, barSpec, overlayBar, ScrollBody, scrollSeconds, TouchPan,
+    TouchStep;
 import sparkles.ui.pointer_affordance : Affordance, PointerShapes;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.components.command_palette : PaletteHit, paletteHitAt, PaletteTouch;
@@ -86,6 +87,9 @@ private class DisplayedFrame
     /// The document's text area as drawn, blank rows and margin included:
     /// a press anywhere in it places the caret (`SEL12`). Empty: none drawn.
     Rect documentRect;
+    /// The document's and the palette's overlay bars as drawn (`SCV13`);
+    /// empty: none drawn.
+    Rect documentBar, paletteBar;
 
     /// The painted rows, top to bottom.
     inout(PaintedRow)[] rows() inout @safe pure nothrow @nogc => painted.rows;
@@ -1101,6 +1105,8 @@ struct EditorApp
     private PaintedRows shownRows;
     /// The document's text area in the tree `view` built; `uint.max`: none.
     private uint documentNode = uint.max;
+    /// The document's and the palette's overlay bars in that tree; `uint.max`: none.
+    private uint documentBarNode = uint.max, paletteBarNode = uint.max;
     /// Whether text input has been asked for since the text was last tapped.
     private bool keyboardAsked;
     private HoverTarget[] hits;
@@ -1134,7 +1140,9 @@ struct EditorApp
         // The find bar's controls: a command per hit (`Command` indexes the block), its
         // switches by `FindOption`, and its two fields.
         findCommandsKey = HitKey("editor.find.commands"), findOptionsKey = HitKey("editor.find.options"),
-        findFieldsKey = HitKey("editor.find.fields");
+        findFieldsKey = HitKey("editor.find.fields"),
+        // The overlay bars of the document and of the palette's list (`SCV13`).
+        documentBarKey = HitKey("editor.document.bar"), paletteBarKey = HitKey("editor.palette.bar");
 
     private size_t headerHit(HeaderControl control) @safe pure nothrow @nogc
         => hitIds.block(headerKey, HeaderControl.max + 1)[control];
@@ -1162,6 +1170,10 @@ struct EditorApp
         if (pathDialog) displayed.pathSource = Text(pathInput.state.text);
         displayed.painted = shownRows;
         if (documentNode < frames.length) displayed.documentRect = frames[documentNode].rect;
+        if (documentBarNode < frames.length)
+            displayed.documentBar = frames[documentBarNode].rect;
+        if (paletteBarNode < frames.length)
+            displayed.paletteBar = frames[paletteBarNode].rect;
         hits = hoverTargets(tree, frames);
         static if (__traits(hasMember, H, "textInputArea"))
         {
@@ -1306,9 +1318,9 @@ struct EditorApp
     /**
     What kind of element the hit `hit` at cell `point` is (`INP29`): the
     document's text area, blank rows and margin included, and every field
-    are selectable text; a header control, a tab, a palette row, a dialog's
-    or the find bar's button and an undo revision are controls a click
-    activates; the rest is inert.
+    are selectable text; an overlay bar scrolls; a header control, a tab, a
+    palette row, a dialog's or the find bar's button and an undo revision are
+    controls a click activates; the rest is inert.
     */
     private Affordance affordanceAt(size_t hit, Point point) const @safe
     {
@@ -1319,6 +1331,8 @@ struct EditorApp
             return hitIds.find(dialogKey).contains(hit) ? Affordance.activate : Affordance.inert;
         if (commands.palette.active)
         {
+            if (hitIds.find(paletteBarKey).contains(hit))
+                return Affordance.scrollY;
             if (hitIds.find(paletteKey).indexOf(hit, index))
                 return index == PaletteControl.query ? Affordance.text : Affordance.activate;
             return hitIds.find(paletteRowsKey).contains(hit) || hitIds.find(headerKey).contains(hit)
@@ -1330,6 +1344,8 @@ struct EditorApp
             || hitIds.find(findOptionsKey).contains(hit) || hitIds.find(undoKey).contains(hit)
             || hitIds.find(restoreKey).contains(hit) || hitIds.find(tabsKey).contains(hit))
             return Affordance.activate;
+        if (hitIds.find(documentBarKey).contains(hit))
+            return Affordance.scrollY;
         return displayed.documentRect.contains(point) ? Affordance.text : Affordance.inert;
     }
 
@@ -1344,7 +1360,8 @@ struct EditorApp
                 cells.cell(pointer.pos));
         if (pointer.action == PointerAction.press && pointer.button == PointerButton.left)
             shapes.pressed(over);
-        routePointer(host, pointer);
+        if (!routeBar(host, pointer))
+            routePointer(host, pointer);
         if (pointer.action == PointerAction.release || pointer.action == PointerAction.leave)
             shapes.released();
         const want = shapes.wanted(over);
@@ -1354,6 +1371,25 @@ struct EditorApp
                 shape = want;
                 host.pointerShape(want); // `@safe` on every host (`HST8`)
             }
+    }
+
+    // The overlay bar under the pointer, or the one it holds (`SCV13`,
+    // `SCV14`): the palette's list while the palette is open, else the
+    // document's. It hovers, grabs and drags the view; true when it took
+    // the event.
+    private bool routeBar(H)(ref H host, in PointerEvent pointer) @safe
+    {
+        if (displayed is null || displayed.dialogEpoch != dialogEpoch || modal || recoveryExit)
+            return false;
+        const cells = pointerCells(host);
+        PointerEvent local = pointer;
+        local.pos = cells.cell(pointer.pos);
+        if (commands.palette.active)
+            return barPointer(paletteScroll, local, displayed.paletteBar);
+        if (!barPointer(document.scroll, local, displayed.documentBar))
+            return false;
+        document.followCaret = false; // the bar, not the caret, places the view
+        return true;
     }
 
     private PointerShapes shapes;
@@ -2053,6 +2089,7 @@ struct EditorApp
         // draws is freed (INP27).
         hitIds.beginFrame();
         documentNode = uint.max; // the document draws it below, when it shows
+        documentBarNode = paletteBarNode = uint.max; // and so the bars
         adoptTarget(host);
         if (!recoveryExit) ensureInitialized();
         pollDocuments();
@@ -2283,6 +2320,7 @@ struct EditorApp
                         smoothScroll: true, hostCursor: true,
                         scrollWhole: paletteScroll.motion.whole,
                         scrollFrac: paletteScroll.motion.frac,
+                        hasBar: true, bar: barSpec(paletteScroll, hitIds.block(paletteBarKey).id),
                         placeholder: choosingTheme ? "Search themes" : choosingLanguage ? "Search languages"
                             : choosingFont ? "Search font families" : "Search commands",
                         title: choosingTheme ? "Themes"
@@ -2291,6 +2329,7 @@ struct EditorApp
                                 : allFamilies ? "All font families" : "Monospace fonts"
                             : "Commands"));
                 paletteChoices = paletteView.choices;
+                paletteBarNode = paletteScroll.barNode = paletteView.barNode;
                 children ~= b.add(Widget(kind: WidgetKind.column, children: [paletteView.root],
                     width: SizeSpec.grow(), alignX: Align.center));
                 const shownRowsCount = paletteView.choices.length < rows ? paletteView.choices.length : rows;
@@ -2323,6 +2362,10 @@ struct EditorApp
             document.scroll.viewport = cast(long) visible;
             if (document.followCaret)
             {
+                // The caret places the view, but the bar still widens,
+                // narrows and fades (`SCV13`).
+                static if (__traits(hasMember, H, "frameSeconds"))
+                    if (document.scroll.animate(host.frameSeconds)) host.requestFrame();
                 const primary = document.field.state.selection.primary;
                 scrollToCaret(*context, text, CaretTarget(primary.head, primary.affinity),
                     visible, document.firstLine, document.firstRow);
@@ -2419,7 +2462,11 @@ struct EditorApp
             else field = editorView(b, document.field.state, options);
             b.nodes[field].height = SizeSpec.grow();
             documentNode = field;
-            children ~= field;
+            // The overlay bar floats over the text's right edge, so the wrap
+            // width stays the field's (`SCV13`, `D65`).
+            children ~= overlayBar(b, document.scroll, field, cast(int) visible,
+                hitIds.block(documentBarKey).id);
+            documentBarNode = document.scroll.barNode;
         }
         if (lantern.shown)
         {
@@ -3907,6 +3954,81 @@ version (unittest)
     assert(host.shapes[$ - 1] == PointerShape.pointer, "let go over the header: its hand");
     app.handle(host, Event(PointerEvent(PointerAction.leave, PointerButton.none, header)));
     assert(host.shapes[$ - 1] == PointerShape.default_);
+}
+
+/// SCV13, SCV14: a long document draws its overlay bar over the text's right
+/// edge — the wrap width is the field's either way — and under the pointer
+/// the bar lights, widens and shows the resize arrows; held it is pressed,
+/// keeps the arrows off it and drags the view; on a touch screen it is wide
+/// and fades once the document is still. The palette's list has its own.
+@("editor.app.SCV14.theDocumentAndThePaletteHaveOverlayBars")
+@safe unittest
+{
+    import sparkles.base.term_control : PointerShape;
+    import sparkles.input : Point;
+    import sparkles.ui.geometry : Size;
+
+    auto shortDoc = new EditorApp;
+    scope (exit) destroy(*shortDoc);
+    shortDoc.document.field.setText("one\ntwo");
+    auto shortHost = pixelHost();
+    shortHost.size = Size(60, 24);
+    editorFrame(*shortDoc, shortHost);
+    assert(shortDoc.document.scroll.content <= shortDoc.document.scroll.viewport);
+    // Only the line-number gutter's digits differ between the two (`EAP5`).
+    const fits = shortDoc.document.field.context.options.wrapCells
+        - (lineNumberWidth(200) - lineNumberWidth(2));
+
+    auto app = new EditorApp;
+    scope (exit) destroy(*app);
+    app.document.field.setText(numberedLines(200));
+    app.document.field.run(EditCommand.setRange(0, 0));
+    auto host = pixelHost();
+    host.size = Size(60, 24);
+    editorFrame(*app, host);
+    const bar = app.displayed.documentBar;
+    assert(bar.width == 1 && bar.height > 4, "a long document has a bar");
+    assert(app.document.field.context.options.wrapCells == fits, "and keeps its wrap width");
+    assert(bar.x == app.displayed.documentRect.x + app.displayed.documentRect.width - 1,
+        "the bar floats over the text's right edge");
+
+    auto move(Point at) => Event(PointerEvent(PointerAction.move, PointerButton.none, at));
+    auto button(PointerAction action, Point at) => Event(PointerEvent(action, PointerButton.left, at));
+    const on = Point(bar.x, bar.y + bar.height / 2);
+    app.handle(host, move(on));
+    foreach (_; 0 .. 4)
+        editorFrame(*app, host);
+    assert(app.document.scroll.lit && app.document.scroll.expandPercent > 0, "hovered, it lights");
+    assert(host.shapes[$ - 1] == PointerShape.nsResize, "and shows the arrows");
+    app.handle(host, button(PointerAction.press, on));
+    assert(app.document.scroll.held, "held, it is pressed");
+    const grabbed = app.document.scroll.motion.pos;
+    assert(grabbed > 0, "a press on the track moves the view");
+    app.handle(host, button(PointerAction.drag, Point(5, bar.y)));
+    assert(host.shapes[$ - 1] == PointerShape.nsResize, "the arrows stay off the bar");
+    assert(app.document.scroll.motion.pos < grabbed, "the drag moves the view");
+    app.handle(host, button(PointerAction.release, Point(5, bar.y)));
+    assert(!app.document.scroll.held);
+
+    auto phone = new EditorApp;
+    scope (exit) destroy(*phone);
+    phone.document.field.setText(numberedLines(200));
+    auto touch = pixelHost();
+    touch.size = Size(60, 24);
+    touch.capabilities.hover = false;
+    editorFrame(*phone, touch);
+    assert(phone.document.scroll.expandPercent == 100, "a touch target's bar is wide");
+    foreach (_; 0 .. 90)
+        editorFrame(*phone, touch);
+    assert(phone.document.scroll.fadePercent == 0, "and fades once still");
+
+    app.execute(CommandId(Command.palette));
+    editorFrame(*app, host);
+    editorFrame(*app, host);
+    const listBar = app.displayed.paletteBar;
+    assert(listBar.width == 1 && listBar.height > 1, "the palette's list has its bar");
+    app.handle(host, move(Point(listBar.x, listBar.y)));
+    assert(app.paletteScroll.lit && host.shapes[$ - 1] == PointerShape.nsResize);
 }
 
 /// SEL12: a press anywhere in the text area places the caret at the nearest

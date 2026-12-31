@@ -5,7 +5,8 @@ import sparkles.ui.command_palette : CommandPalette, PaletteChoice;
 import sparkles.ui.hit_ids : HitBlock;
 import sparkles.ui.editor.state : EditorState;
 import sparkles.ui.components.editor : editorView, EditorViewOptions;
-import sparkles.ui.components.scroll_body : ScrollBody, TouchPan, TouchStep;
+import sparkles.ui.components.chrome : ScrollbarSpec;
+import sparkles.ui.components.scroll_body : overlayBar, ScrollBody, TouchPan, TouchStep;
 import sparkles.input : PointerEvent;
 import sparkles.ui.geometry : Insets, Point, SizeSpec;
 import sparkles.ui.style : Slot;
@@ -32,6 +33,11 @@ struct PaletteViewOptions
     string placeholder = "Search commands"; /// Query prompt for the catalog being searched.
     /// Leave the query's caret to the host's cursor (ui-app `HST20`): no glyph moves the text.
     bool hostCursor;
+    /// Float `bar` over the list's right edge (`SCV13`, `overlayBar`); the
+    /// list is `smoothScroll`'s, so only a scrolling palette has one.
+    bool hasBar;
+    /// The rows' overlay bar, as their scroller asks for it (`barSpec`).
+    ScrollbarSpec bar;
 }
 
 /// Retain these value-only actions with the displayed tree, not mutable list indices.
@@ -40,6 +46,8 @@ struct PaletteView(Cmd)
     uint root = uint.max;
     size_t firstRow;
     PaletteChoice!Cmd[] choices;
+    /// The overlay bar's node, when `PaletteViewOptions.hasBar` drew one.
+    uint barNode = uint.max;
 }
 
 /// Build from palette results and the shared query editor; no backend enters the view.
@@ -120,10 +128,12 @@ PaletteView!Cmd viewCommandPalette(Cmd, size_t Capacity, size_t QueryBytes, Cont
         const int contentH = cast(int)(rowNodes.length * rowH);
         const int maxH = cast(int)(count * rowH);
         const int viewportH = contentH < maxH ? contentH : maxH;
-        children ~= b.add(Widget(kind: WidgetKind.column, children: rowNodes, gap: 0,
+        const list = b.add(Widget(kind: WidgetKind.column, children: rowNodes, gap: 0,
             height: SizeSpec.fixed(viewportH), width: SizeSpec.grow(),
             clipY: true, childOffset: Point(0, cast(int) options.scrollWhole),
             childOffsetFracY: options.scrollFrac));
+        children ~= options.hasBar
+            ? overlayBar(b, options.bar, list, viewportH, result.barNode) : list;
     }
     if (!state.rowCount)
         children ~= b.add(Widget(kind: WidgetKind.text, text: "No commands match", slot: Slot.muted));
