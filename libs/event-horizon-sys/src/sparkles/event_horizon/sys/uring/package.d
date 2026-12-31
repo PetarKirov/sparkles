@@ -28,6 +28,8 @@
  *     * eight `RegisterOpCode` members note the release that added them, from the kernel's
  *       history: `CLOCK` and `CLONE_BUFFERS` 6.12, `SEND_MSG_RING` and `RESIZE_RINGS` 6.13,
  *       `ZCRX_IFQ` 6.15, `QUERY` 6.18, `ZCRX_CTRL` 6.19 and `BPF_FILTER` 7.0;
+ *     * `Uring.registerBuffers(ubyte[][])` registers every buffer: upstream passed the kernel a
+ *       count of 1. A refused registration no longer leaves the ring reporting `-EBUSY`;
  *     * the query interface (`linux/io_uring/query.h`, Linux 6.18), which upstream does not
  *       bind: `io_uring_query` and the `io_uring_query_*` structs.
  * )
@@ -631,6 +633,7 @@ struct Uring
         if (is(T == ubyte[]) || is(T == ubyte[][])) // TODO: something else?
     in (payload !is null, "Uring hasn't been initialized yet")
     in (buffers.length, "Empty buffer")
+    in (is(T == ubyte[]) || buffers.length <= uint.max, "Too many buffers")
     {
         if (payload.regBuffers !is null)
             return -EBUSY; // buffers were already registered
@@ -660,10 +663,18 @@ struct Uring
         immutable r = io_uring_register(
                 payload.fd,
                 RegisterOpCode.REGISTER_BUFFERS,
-                cast(const(void)*)payload.regBuffers.ptr, 1
+                cast(const(void)*)payload.regBuffers.ptr, cast(uint)payload.regBuffers.length
             );
 
-        if (_expect(r < 0, false)) return -errno;
+        if (_expect(r < 0, false))
+        {
+            // The kernel registered none of them, so the table must not say otherwise:
+            // it would refuse the next attempt with `-EBUSY`.
+            immutable err = errno;
+            free(cast(void*)payload.regBuffers.ptr);
+            payload.regBuffers = null;
+            return -err;
+        }
         return 0;
     }
 
