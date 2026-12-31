@@ -77,7 +77,8 @@ import sparkles.ui.geometry : Constraints, Point, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitRegistry;
 import sparkles.ui.layout : Frame, layout;
 import sparkles.ui.paragraph : Paragraphs;
-import sparkles.ui.paragraph_state : CellSpan, clampParagraphs, keepParagraphs, selectionSpans, sourceBoundaryAt;
+import sparkles.ui.paragraph_state : CellSpan, clampParagraphs, keepParagraphs, selectionSpans,
+    sourceNearestAt;
 import sparkles.ui.state : Axis, DisclosureState, DocRow, HoverTarget,
     ScrollbarState, scrollbarThumb,
     Timeline;
@@ -3109,7 +3110,10 @@ struct PreviewTui
                 ? box.x + box.width - 1 : p.x - popAt.x,
             p.y - popAt.y < box.y ? box.y : p.y - popAt.y >= box.y + box.height
                 ? box.y + box.height - 1 : p.y - popAt.y);
-        const off = sourceBoundaryAt(popTree, popFrames, popHost,
+        // `SEL12`: off its text — a margin, past a line's end, the line
+        // between blocks — the nearest boundary, so a press anywhere on the
+        // popup starts its selection.
+        const off = sourceNearestAt(popTree, popFrames, popHost,
             local.x + pointerWithin.x, local.y + pointerWithin.y);
         if (off >= 0)
         {
@@ -4243,6 +4247,17 @@ unittest
     t.copySelection();
     assert(t.takeClipboard() == "twice(int x)\nDou");
 
+    // `SEL12`: from the popup's blank past the signature's end, too — the
+    // nearest boundary is that line's end.
+    const sigEnd = cellOf(row(cast(ushort) sigY), "int twice") + cast(int) "int twice(int x)".length;
+    t.paint(g);
+    t.handle(at(PointerAction.press, sigEnd + 1, sigY));
+    t.handle(at(PointerAction.drag, dx + 3, docsY));
+    t.handle(at(PointerAction.release, dx + 3, docsY));
+    assert(!t.sel.active && t.popSel.active, "a press past the text starts the popup's selection");
+    t.copySelection();
+    assert(t.takeClipboard() == "\nDou");
+
     // A click on the popup selects nothing, and a press in the document
     // ends a popup selection.
     t.paint(g);
@@ -5034,6 +5049,69 @@ version (unittest)
     foreach (_; 0 .. 3)
         cells.handle(Event(WheelEvent(precise: true, fdy: 0.5f, pos: Point(5, 5))));
     assert(cells.top == 1 && cells.docFrac == 0, text(cells.top));
+}
+
+@("tui.selection.aDragStartsAnywhereInTheCodeView")
+@system unittest
+{
+    import sparkles.syntax : HighlightEvent, LabelSet;
+    import std.string : indexOf;
+
+    // `SEL12` in the code view: past a line's end, in the line numbers and
+    // below the last line, a press starts a selection at the nearest
+    // boundary, as it does in the rendered document.
+    const src = "alpha beta\nxy\ngamma delta\n";
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    PreviewTui t;
+    t.title = "lines.txt";
+    t.source = src;
+    t.events = [HighlightEvent.sourceSpan(0, src.length)];
+    t.labels = LabelSet.standard();
+    t.names = names[];
+    t.themes = themes[];
+    t.width = 40;
+    t.height = 12;
+    t.relayout();
+    Grid g;
+    g.resize(40, 12);
+    t.paint(g);
+    Point at(string needle)
+    {
+        import std.conv : to;
+
+        foreach (y; 0 .. g.rows)
+        {
+            dchar[] s;
+            foreach (x; 0 .. g.cols)
+                s ~= g[cast(ushort) x, cast(ushort) y].grapheme.to!(dchar[]);
+            const r = s.to!string;
+            const i = r.indexOf(needle);
+            if (i >= 0)
+                return Point(cast(int) i, y);
+        }
+        assert(0, needle);
+    }
+    string dragged(Point from, Point to)
+    {
+        t.handle(leftAt(PointerAction.press, from.x, from.y));
+        t.handle(leftAt(PointerAction.drag, to.x, to.y));
+        t.handle(leftAt(PointerAction.release, to.x, to.y));
+        return t.sel.active ? t.vm.source[t.sel.selMin .. t.sel.selMax].idup : null;
+    }
+    const alpha = at("alpha"), be = at("xy"), gamma = at("gamma");
+    assert(be.y == alpha.y + 1 && gamma.y == be.y + 1);
+
+    // Past "xy"'s end, on to inside "gamma".
+    assert(dragged(Point(be.x + 20, be.y), Point(gamma.x + 3, gamma.y)) == "\ngam",
+        dragged(Point(be.x + 20, be.y), Point(gamma.x + 3, gamma.y)));
+    // From the line numbers, into the line.
+    if (alpha.x > 0)
+        assert(dragged(Point(0, alpha.y), Point(alpha.x + 5, alpha.y)) == "alpha",
+            dragged(Point(0, alpha.y), Point(alpha.x + 5, alpha.y)));
+    // From below the last line, up into it.
+    assert(dragged(Point(gamma.x, gamma.y + 4), Point(gamma.x + 6, gamma.y)).length,
+        "a drag from below the end selects");
 }
 
 @("tui.selection.aDragStartsAnywhereInTheView")
