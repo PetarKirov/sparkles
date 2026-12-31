@@ -142,7 +142,9 @@ struct OpSendTo
 }
 
 /// Datagram receive with source address (lowered via `RECVMSG`; the address
-/// is copied into the completion's `Completion.peer`).
+/// is copied into the completion's `Completion.peer`). A datagram larger than
+/// the buffer completes with `-EMSGSIZE`: the kernel dropped the rest of it.
+/// The buffer then holds the part that fit, and `peer` still names the source.
 struct OpRecvFrom
 {
     enum kind = OpKind.recvFrom;

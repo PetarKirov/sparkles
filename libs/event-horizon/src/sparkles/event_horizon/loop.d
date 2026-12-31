@@ -11,9 +11,12 @@ door, obtained via `waker()`.
 */
 module sparkles.event_horizon.loop;
 
-import core.stdc.errno : EAGAIN, ECANCELED, EINTR, ENOBUFS, ENOMEM, ETIME;
+import core.stdc.errno : EAGAIN, ECANCELED, EINTR, EMSGSIZE, ENOBUFS, ENOMEM, ETIME;
 import core.lifetime : move;
 import core.time : Duration, MonoTime;
+
+version (Posix)
+    import core.sys.posix.sys.socket : MSG_TRUNC;
 
 import std.experimental.allocator.mallocator : Mallocator;
 
@@ -960,8 +963,10 @@ private:
         if (isFinal)
             done.buf = move(slot.pinned);
 
-        // Receive paths: the valid-byte count comes from the completion.
-        if (raw.res > 0 && !done.buf.empty
+        // Receive paths: the valid-byte count comes from the completion. Zero
+        // counts too (an empty datagram, the end of a stream): the length the
+        // caller submitted with describes other bytes.
+        if (raw.res >= 0 && !done.buf.empty
             && (slot.kind == OpKind.read || slot.kind == OpKind.recv
                 || slot.kind == OpKind.recvFrom))
             done.buf.length = cast(uint) raw.res <= done.buf.capacity
@@ -974,6 +979,11 @@ private:
         {
             done.peer = slot.peerOut;
             done.peer.len = slot.operands.msg.hdr.msg_namelen;
+
+            // The kernel drops what did not fit, and `res` counts only what
+            // did: without this a cut datagram looks like a whole one.
+            if (slot.operands.msg.hdr.msg_flags & MSG_TRUNC)
+                done.res = -EMSGSIZE;
         }
 
         const cb = slot.callback;
@@ -1541,6 +1551,132 @@ unittest
     assert(!loop.run().hasError);
     assert(seen.calls == 1 && seen.bytes == payload.length && seen.ok,
         "READ_FIXED delivered the bytes through the registered buffer");
+}
+
+/// Two loopback UDP sockets and the one buffer every datagram between
+/// them lands in, so each meets the length the previous one left behind.
+version (unittest)
+private struct Datagrams
+{
+    import sparkles.event_horizon.net : SockAddr;
+
+    int receiver = -1;
+    int sender = -1;
+    SockAddr to;
+    SockAddr from;
+    ubyte[8] store;
+
+    // The last completion.
+    int calls;
+    IoResult!uint result = ioOk(uint.max);
+    Buf buf;
+    SockAddr peer;
+
+    @disable this(this);
+
+    ~this() @system nothrow @nogc
+    {
+        import core.sys.posix.unistd : close;
+
+        const int[2] fds = [receiver, sender];
+        foreach (fd; fds)
+            if (fd >= 0)
+                close(fd);
+    }
+
+    void open() @system
+    {
+        import core.sys.posix.sys.socket : AF_INET, SOCK_DGRAM, socket;
+
+        receiver = socket(AF_INET, SOCK_DGRAM, 0);
+        sender = socket(AF_INET, SOCK_DGRAM, 0);
+        assert(receiver >= 0 && sender >= 0);
+        to = bindLoopback(receiver);
+        from = bindLoopback(sender);
+        buf = Buf.fromForeign(store[], null);
+    }
+
+    private static SockAddr bindLoopback(int fd) @system
+    {
+        import core.sys.posix.sys.socket : bind, getsockname, sockaddr, socklen_t;
+        import sparkles.event_horizon.net : ipv4;
+
+        auto at = ipv4("127.0.0.1", 0); // port 0: the kernel picks one
+        assert(bind(fd, cast(const(sockaddr)*) at.storage.ptr, at.len) == 0);
+        socklen_t len = at.storage.length;
+        assert(getsockname(fd, cast(sockaddr*) at.storage.ptr, &len) == 0);
+        at.len = len;
+        return at;
+    }
+
+    /// Sends `datagram` and receives it.
+    void exchange(ref DefaultLoop loop, string datagram) @system
+    {
+        import core.sys.posix.sys.socket : sendto, sockaddr;
+
+        static void onDatagram(void* ctx, ref Completion done) nothrow @nogc
+        {
+            auto self = cast(Datagrams*) ctx;
+            ++self.calls;
+            self.result = done.result;
+            self.buf = move(done.buf);
+            self.peer = done.peer;
+        }
+
+        assert(sendto(sender, datagram.ptr, datagram.length, 0,
+            cast(const(sockaddr)*) to.storage.ptr, to.len) == datagram.length);
+        calls = 0;
+        assert(loop.submit(OpRecvFrom(receiver, move(buf)), &onDatagram, &this).hasValue);
+        assert(!loop.run().hasError);
+        assert(calls == 1);
+        assert(peer == from, "the source address comes with every datagram");
+    }
+
+    /// Checks that the last datagram arrived whole, as `expected`.
+    void checkWhole(string expected) @system
+    {
+        assert(result.hasValue && result.value == expected.length);
+        assert(buf[] == cast(const(ubyte)[]) expected);
+    }
+}
+
+@("loop.recvFrom.theBufferHoldsExactlyTheDatagram")
+@system
+unittest
+{
+    DefaultLoop loop;
+    createOrSkip(loop);
+    Datagrams d;
+    d.open();
+
+    // The empty ones come first and after a full buffer.
+    static immutable string[5] datagrams = ["", "exactfit", "", "abc", ""];
+    foreach (sent; datagrams)
+    {
+        d.exchange(loop, sent);
+        d.checkWhole(sent);
+    }
+}
+
+@("loop.recvFrom.aDatagramLargerThanTheBufferIsAnError")
+@system
+unittest
+{
+    import core.stdc.errno : EMSGSIZE;
+
+    DefaultLoop loop;
+    createOrSkip(loop);
+    Datagrams d;
+    d.open();
+
+    d.exchange(loop, "oversized");
+    assert(d.result.hasError, "the datagram was cut silently");
+    assert(d.result.error.code == EMSGSIZE);
+    assert(d.buf[] == cast(const(ubyte)[]) "oversize", "what did fit is readable");
+
+    // The loss stays with its own datagram.
+    d.exchange(loop, "exactfit");
+    d.checkWhole("exactfit");
 }
 
 version (unittest)
