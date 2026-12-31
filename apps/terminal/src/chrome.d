@@ -212,6 +212,42 @@ private struct Placed
 }
 private Placed[8] placed;
 private size_t placedNext;
+// Keep motion out of the layout cache. A fling should not evict the
+// measured page or the other layers sharing the window.
+private Placed scrolled;
+
+/// The same measurement key used by the placement cache.
+int[6] chromeFaceKey() @safe nothrow @nogc
+    => haveChromeMeasure ? chromeFaces : typeof(chromeFaces).init;
+
+/**
+Prepare the next placement of a page whose only changes since measuring
+are its vertical viewport offset and scrollbar paint attributes. LAY7
+translates descendants by whole cells. Fractional motion and clipping
+are handled by the toolkit's hit and display-list walks. Floating popups
+need anchor placement again, so leave those trees to normal layout.
+*/
+void prepareScrolledPage(WidgetTree tree, Frame[] measured, uint port, int cols, int rows) @safe
+{
+    const dy = tree.nodes[port].childOffset.y;
+    auto frames = measured;
+    if (dy)
+    {
+        foreach (ref const node; tree.nodes)
+            if (node.kind == WidgetKind.popup)
+                return;
+        frames = measured.dup;
+        void shift(uint id) @safe
+        {
+            frames[id].rect.origin.y -= dy;
+            foreach (child; tree.nodes[id].children)
+                shift(child);
+        }
+        foreach (child; tree.nodes[port].children)
+            shift(child);
+    }
+    scrolled = Placed(tree, cols, rows, chromeFaceKey(), frames, hoverTargets(tree, frames));
+}
 
 /**
 $(LREF chromeLayout) at most `cols` × `rows`, through the same cache as
@@ -230,7 +266,15 @@ Frame[] cachedChromeLayout(WidgetTree tree, int cols, int rows) @safe
 private void placedLayout(WidgetTree tree, int cols, int rows,
     out Frame[] frames, out HoverTarget[] hits) @safe
 {
-    const faces = haveChromeMeasure ? chromeFaces : typeof(chromeFaces).init;
+    const faces = chromeFaceKey();
+    if (scrolled.frames.length && scrolled.tree.nodes is tree.nodes
+        && scrolled.tree.root == tree.root && scrolled.cols == cols
+        && scrolled.rows == rows && scrolled.faces == faces)
+    {
+        frames = scrolled.frames;
+        hits = scrolled.hits;
+        return;
+    }
     // The same nodes first: a surface that hands back its last tree must not
     // pay a deep comparison against every other one of the same size.
     static foreach (sameNodes; [true, false])

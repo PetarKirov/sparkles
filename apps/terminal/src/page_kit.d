@@ -33,7 +33,7 @@ import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 public import sparkles.ui.components.scroll_body : ScrollBody, scrollSeconds;
 import sparkles.ui.wrap : TextWrap;
 
-import chrome : button, cachedChromeLayout, chromeLayout, squareCols;
+import chrome : button, cachedChromeLayout, chromeLayout, prepareScrolledPage, squareCols;
 import settings : ButtonLabels;
 import surfaces : Pasteable, Placement, Scrollable, Surface, SurfaceContext, TextInputSurface;
 
@@ -602,7 +602,7 @@ WidgetTree finishPage(ref Builder b, uint[] top, uint content, uint[] bottom, in
     const v = scrollViewport(b, content, bodyRows, body);
     auto tree = b.finish(pageColumn(b, top ~ v.view ~ bottom));
     // An unchanged page reuses its layout; the scroll goes into a copy.
-    const frames = cachedChromeLayout(tree, cols, rows);
+    auto frames = cachedChromeLayout(tree, cols, rows);
     tree.nodes = tree.nodes.dup;
     const contentTop = frames[content].rect.y;
     long y0 = -1, y1 = -1;
@@ -613,6 +613,7 @@ WidgetTree finishPage(ref Builder b, uint[] top, uint content, uint[] bottom, in
         y1 = y0 + r.height;
     }
     settleViewport(tree, v, frames[content].rect.height, body, y0, y1);
+    prepareScrolledPage(tree, frames, v.port, cols, rows);
     return tree;
 }
 
