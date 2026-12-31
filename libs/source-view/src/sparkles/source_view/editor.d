@@ -52,11 +52,15 @@ TextSpan[] syntaxWindow(string source, scope const(StyledSpan)[] runs, size_t st
     assert(spans[2].text == "u" && spans[2].srcStart == 7 && spans[2].srcEnd == 8);
 }
 
-/// Overlay source-addressed syntax on one editor line, preserving synthetic preedit/carets.
+/**
+Overlay source-addressed syntax on one editor line, preserving synthetic
+preedit/carets; of its bytes `[from, to]` only, as `editorLineSpans` takes them.
+*/
 TextSpan[] highlightedEditorLine(in EditorState state, size_t line,
-    scope const(TextSpan)[] syntax, EditorViewOptions options = EditorViewOptions.init) @safe
+    scope const(TextSpan)[] syntax, EditorViewOptions options = EditorViewOptions.init,
+    size_t from = 0, size_t to = size_t.max) @safe
 {
-    auto decorated = editorLineSpans(state, line, options);
+    auto decorated = editorLineSpans(state, line, options, from, to);
     TextSpan[] result;
     size_t tokenIndex;
     foreach (ref editor; decorated)

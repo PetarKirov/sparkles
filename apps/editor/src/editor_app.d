@@ -2417,21 +2417,23 @@ struct EditorApp
                 auto channels = [GutterChannel(id: "lines", width: cast(int) digits)];
                 for (size_t line = document.firstLine; line < count && rows.length < renderLimit; ++line)
                 {
-                    const start = text.lineStart(line);
-                    const end = text.lineEnd(line);
+                    // Only the bytes of the rows drawn get spans, syntax and
+                    // marks: a long line costs its window, not its length.
+                    const layout = context.paragraph(text, line);
+                    const fromRow = line == document.firstLine ? document.firstRow : 0;
+                    const window = layout.rowBytes(fromRow, renderLimit - rows.length);
                     const plain = syntax !is null && syntax.spans.length
                         ? highlightedEditorLine(document.field.state, line,
-                            syntaxWindow(syntax.source, syntax.spans, start, end, syntaxTheme, theme.pageFg), options)
-                        : editorLineSpans(document.field.state, line, options);
+                            syntaxWindow(syntax.source, syntax.spans, window[0], window[1], syntaxTheme,
+                                theme.pageFg), options, window[0], window[1])
+                        : editorLineSpans(document.field.state, line, options, window[0], window[1]);
                     auto marks = appender(globalMarks.dup);
-                    findMarks(start, end, marks);
+                    findMarks(window[0], window[1], marks);
                     if (settings.view.trailingWhitespace)
-                        trailingWhitespaceMarks(marks, document.field.state, line);
+                        trailingWhitespaceMarks(marks, document.field.state, line, window[0], window[1]);
                     const logical = marks[].length ? markSpans(plain, marks[]) : plain;
-                    const layout = context.paragraph(text, line);
                     const current = settings.view.currentLine && line == caretLine && !composing
                         && selection.ranges.length == 1 && selection.primary.empty;
-                    const fromRow = line == document.firstLine ? document.firstRow : 0;
                     foreach (row; visualRows(logical, layout, document.field.state, fromRow, renderLimit - rows.length))
                     {
                         if (line == document.firstLine && row.row < document.firstRow) continue;

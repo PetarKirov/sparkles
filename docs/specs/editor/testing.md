@@ -1183,6 +1183,28 @@ The other phases are unchanged. The long line still lays out and highlights
 its whole paragraph on an edit and on its first frame (446 ms); windowed
 span production remains the next step for it.
 
+### Long lines draw their rows — 2026-12-31
+
+A line laid out to count its rows keeps that layout (`EDR8`); it was laid
+out once for the count and again for the caret, 188 and 184 ms for the
+1 MiB line. A frame now styles, highlights and searches only the bytes of
+the rows it draws (`ParagraphLayout.rowBytes`).
+`editor.view.windowedSpansDrawTheSameRows` checks every row window of a
+wrapped line against the whole line's spans, with a caret at every byte on
+either side of a soft wrap and selections across row edges; it fails
+without the caret position windowed spans need. Same workload, build and
+host, wall milliseconds:
+
+| 1 MiB one line | Before |  After |
+| -------------- | -----: | -----: |
+| First frame    | 445.80 | 248.63 |
+| Edit + frame   | 243.73 | 236.15 |
+| Find           | 173.30 |  44.63 |
+
+The 1 MiB and 10 MiB sources are unchanged. Of the edit, 204 ms is the one
+layout the edit makes of the whole line (9,119 rows of 1,048,577 clusters
+at 116 cells); laying out only what an edit touched is the next step.
+
 ### Document font: choice, controls and persistence — 2026-11-16
 
 The document font is a setting (`DocumentFont` from `sparkles.font.families`:

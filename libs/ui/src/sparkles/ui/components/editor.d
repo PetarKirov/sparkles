@@ -57,17 +57,24 @@ struct EditorViewOptions
 enum string caretGlyph = "▏";
 
 /**
-The spans of logical line `line` of `state`. Text spans borrow nothing: they
-hold copies, so the tree outlives the state.
+The spans of logical line `line` of `state`, or of its bytes `[from, to]`
+only: a view drawing a few rows of a long line asks for their bytes, and
+pays for them rather than for the line. While a composition is active the
+whole line is produced, since a preedit stands for text wherever its range
+begins. Text spans borrow nothing: they hold copies, so the tree outlives
+the state.
 */
-TextSpan[] editorLineSpans(in EditorState state, size_t line, in EditorViewOptions options)
-    @safe pure nothrow
+TextSpan[] editorLineSpans(in EditorState state, size_t line, in EditorViewOptions options,
+    size_t from = 0, size_t to = size_t.max) @safe pure nothrow
 {
     import sparkles.base.text.seek : nextGraphemeBoundary;
 
     const text = state.text;
-    const start = text.lineStart(line);
-    const end = text.lineEnd(line);
+    const lineStart = text.lineStart(line);
+    const lineEnd = text.lineEnd(line);
+    const whole = state.composition.active;
+    const start = !whole && from > lineStart ? (from < lineEnd ? from : lineEnd) : lineStart;
+    const end = !whole && to < lineEnd ? (to > start ? to : start) : lineEnd;
     const ranges = state.selection.ranges;
     const several = ranges.length > 1;
     const primaryIndex = state.selection.primaryIndex;
@@ -78,7 +85,7 @@ TextSpan[] editorLineSpans(in EditorState state, size_t line, in EditorViewOptio
     // every caret is visible and still no character moves.
     bool secondaryBlock(size_t j, in EditRange r)
         => options.hostCursor && options.caretVisible && several && !composing && r.empty
-            && j != primaryIndex && r.head < end;
+            && j != primaryIndex && r.head < lineEnd;
 
     // Every place the styling can change, sorted and unique.
     size_t[] cuts = [start, end];
@@ -235,8 +242,18 @@ VisualRow[] visualRows(scope const(TextSpan)[] logical, in ParagraphLayout layou
     static struct Group { size_t position; size_t first, last; size_t row, stop, hidden; Affinity affinity; }
     Group[] groups;
     size_t[] textSpans;
-    size_t cursor = layout.start;
     const composing = state.composition.active;
+    // Spans may cover only the rows asked for (`editorLineSpans`' window): an
+    // inserted span before the first text span stands where that span starts.
+    // A composition's spans are the whole line's, its preedit perhaps first.
+    size_t cursor = layout.start;
+    if (!composing)
+        foreach (ref span; logical)
+            if (span.srcStart != size_t.max && span.srcEnd - span.srcStart == span.text.length)
+            {
+                cursor = span.srcStart;
+                break;
+            }
     foreach (i, ref span; logical)
     {
         if (span.srcStart != size_t.max && span.srcEnd - span.srcStart == span.text.length)
@@ -805,6 +822,76 @@ private TextSpan piece(return scope const TextSpan span, size_t from, size_t to)
     result.srcStart = span.srcStart + from;
     result.srcEnd = span.srcStart + to;
     return result;
+}
+
+/// Spans for only the bytes of the rows drawn draw those rows as the whole
+/// line's spans do: selections and carets cut at row edges, caret glyphs
+/// and the host's caret column alike.
+@("editor.view.windowedSpansDrawTheSameRows")
+@safe pure nothrow unittest
+{
+    import sparkles.ui.editor.layout : LayoutOptions, ParagraphLayout;
+    import sparkles.ui.editor.selection : SelectionSet;
+    import sparkles.ui.editor.testing : parse;
+    import std.conv : text;
+
+    static string drawn(in VisualRow[] rows)
+    {
+        string result;
+        foreach (ref row; rows)
+        {
+            result ~= "|";
+            foreach (s; row.spans)
+                result ~= s.slot == Slot.selection ? "[" ~ s.text ~ "]"
+                    : s.slot == Slot.caret ? "<" ~ s.text ~ ">" : s.text;
+            foreach (i; row.inserted)
+                result ~= text("@", i[0], ",", i[1], ",", i[2]);
+            if (row.caretColumn >= 0)
+                result ~= text("^", row.caretColumn);
+        }
+        return result;
+    }
+
+    // A caret at every byte, a row's first among them, and selections across
+    // row edges.
+    enum line = "alpha beta gamma delta epsilon zeta eta theta";
+    string[] cases = ["alpha beta [gamma delta] epsilon| zeta eta| theta iota kappa lambda",
+        "alpha [beta gamma delta epsilon zeta eta theta] iota"];
+    foreach (at; 0 .. line.length + 1)
+        cases ~= line[0 .. at] ~ "|" ~ line[at .. $];
+    foreach (marked; cases)
+        foreach (hostCursor; [false, true])
+        foreach (affinity; [Affinity.before, Affinity.after])
+        {
+            auto state = parse(marked);
+            // `after` puts a caret at a soft wrap on the next row: at the
+            // first byte of a window that starts there.
+            EditRange[] ranges = state.selection.ranges.dup;
+            foreach (ref r; ranges)
+                r.affinity = affinity;
+            state.selection = SelectionSet.of(ranges, state.selection.primaryIndex);
+            const options = EditorViewOptions(hostCursor: hostCursor, caretVisible: true);
+            const layout = ParagraphLayout.of(state.text, 0, LayoutOptions(wrapCells: 8));
+            assert(layout.rows.length > 4);
+            const whole = editorLineSpans(state, 0, options);
+            foreach (first; 0 .. layout.rows.length)
+                foreach (limit; 1 .. layout.rows.length - first + 1)
+                {
+                    const window = layout.rowBytes(first, limit);
+                    const part = editorLineSpans(state, 0, options, window[0], window[1]);
+                    // The spans hold only the window's bytes, each at most once.
+                    size_t bytes;
+                    foreach (ref span; part)
+                        if (span.srcStart != size_t.max)
+                        {
+                            assert(window[0] <= span.srcStart && span.srcEnd <= window[1], marked);
+                            bytes += span.srcEnd - span.srcStart;
+                        }
+                    assert(bytes <= window[1] - window[0], marked);
+                    assert(drawn(visualRows(part, layout, state, first, limit))
+                        == drawn(visualRows(whole, layout, state, first, limit)), marked);
+                }
+        }
 }
 
 /// Guides stand at each stop of the leading spaces; text keeps its columns.
