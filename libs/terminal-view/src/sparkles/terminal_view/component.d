@@ -44,8 +44,11 @@ version (TerminalViewRaylib)
 import sparkles.base.term_color : RgbColor;
 import sparkles.ghostty;
 import sparkles.input : EndOfInput, Event, FocusEvent, Key, KeyAction, PasteEvent,
-    KeyEvent, match, Mods, mousePointer, PointerAction, PointerEvent, WheelEvent;
-import sparkles.ui.scroll_motion : ScrollMotion;
+    InputCapabilities, KeyEvent, match, Mods, mousePointer, PointerAction, PointerEvent,
+    WheelEvent;
+import sparkles.ui.scroll_motion : ScrollMomentum, ScrollMotion;
+import sparkles.ui.pointer_affordance : Affordance, PointerShapes;
+import sparkles.ui.tokens : TargetCapabilities;
 import core.time : MonoTime;
 import sparkles.event_horizon.stream_ingest : StreamId, StreamSink;
 import sparkles.terminal_view.child_env : sanitizeChildEnv;
@@ -1052,6 +1055,10 @@ struct TerminalView
     */
     bool frame(H)(ref H h, int paneCols, int paneRows)
     {
+        // What the scrollback's motion does follows from the host (`SCV14`).
+        static if (__traits(compiles, { TargetCapabilities t = h.target;
+                InputCapabilities c = h.capabilities; }))
+            adopt(h.target, h.capabilities);
         // First frame: the host's session exists now, so the pty can open
         // against its fonts and the pane's size. A failed open ends the run.
         if (!opened)
@@ -1355,6 +1362,7 @@ struct TerminalView
     /// At rest it settles on a whole row, so the cursor, a selection and a
     /// tap keep reading whole rows.
     ScrollMotion scrollMotion;
+    private ScrollMomentum scrollMomentum; // a trackpad's velocity and fling
     private float shiftRows = 0;
     private long syncedOffset = -1;
     private MonoTime lastScrollInput;
@@ -1376,23 +1384,39 @@ struct TerminalView
 
     /**
     A drag or a wheel notch walks the scrollback between rows: a drag 1:1,
-    a notch eased (`SCV12`). For an application that does not read the
-    mouse; one that does takes `sendWheel`. Nothing to walk (the alternate
-    screen keeps no history): nothing moves.
+    a notch eased, and a trackpad's lifted fingers (`WheelEvent.ends`) fling
+    it on (`SCV12`, `SCV14`, `ScrollMomentum.wheel`). For an application that
+    does not read the mouse; one that does takes `sendWheel`. Nothing to walk
+    (the alternate screen keeps no history): nothing moves. `seconds` is the
+    event's monotonic time; the other overload reads the clock.
     */
-    void scrollSmooth(in WheelEvent w) @system nothrow @nogc
+    void scrollSmooth(in WheelEvent w, double seconds) @system nothrow @nogc
     {
         if (!opened)
             return;
         const sb = scrollback();
         syncScroll(sb);
         const limit = sb.total > sb.len ? sb.total - sb.len : 0;
-        if (w.precise)
-            scrollMotion.drag(w.exactY, limit);
-        else
-            scrollMotion.nudge(w.exactY, limit);
+        cast(void) scrollMomentum.wheel(scrollMotion, limit, w, w.exactY, seconds);
         lastScrollInput = MonoTime.currTime;
         applyScroll(sb);
+    }
+
+    /// ditto
+    void scrollSmooth(in WheelEvent w) @system nothrow @nogc
+    {
+        scrollSmooth(w, (MonoTime.currTime - MonoTime.zero).total!"hnsecs" / 1e7);
+    }
+
+    /**
+    Takes the host's capabilities (`SCV14`): a target that cannot show a
+    fraction of a row, or that asks for reduced motion, walks the scrollback
+    in whole rows at once; any other glides by the pixel. An embedder hands
+    them on each frame; `frame` reads its own host's.
+    */
+    void adopt(in TargetCapabilities target, in InputCapabilities input) @safe pure nothrow @nogc
+    {
+        scrollMotion.instant = !target.subCellScroll || target.reducedMotion;
     }
 
     /**
@@ -1452,7 +1476,8 @@ struct TerminalView
 
     private void applyScroll(in Scrollback sb) @system nothrow @nogc
     {
-        const pos = scrollMotion.pos;
+        // A target that shows no fraction shows the whole rows (`SCV14`).
+        const pos = scrollMotion.instant ? cast(double) scrollMotion.whole : scrollMotion.pos;
         const limit = sb.total > sb.len ? sb.total - sb.len : 0;
         long top = cast(long) pos;
         if (top < pos)
@@ -1505,12 +1530,19 @@ struct TerminalView
     }
 
     /// The wheel, likewise: reports to a tracking program, else the
-    /// scrollback walks between rows on the next frame (`SCV12`).
+    /// scrollback walks between rows (`SCV12`) — the event itself, so a
+    /// trackpad's precise deltas follow the fingers and its lift flings
+    /// (`SCV14`).
     void wheelInPane(in WheelEvent w) @system nothrow @nogc
     {
         if (!beforePointer())
             return;
         ensurePane();
+        if (!mouseTracking)
+        {
+            scrollSmooth(w);
+            return;
+        }
         wheelEvent(s, w, wheelRows);
     }
 
@@ -3796,4 +3828,60 @@ private void openWithPlatform(scope const(char)[] uri) @system nothrow
     assert(tv.scrollPos == 6 && tv.shiftPx == 0);
     assert(!tv.animateScroll(1.0f / 60), "no motion after a bar jump");
     assert(tv.scrollPos == 6);
+}
+
+/// `SCV14`: a notch glides in a window — mid-ease the rows sit between
+/// cells — and walks whole rows at once on a target that shows no fraction;
+/// the view adopts which from its host.
+@("terminal_view.component.scrollback.aNotchGlidesInAWindowAndStepsOnACellTarget")
+@system unittest
+{
+    TerminalView tv;
+    assert(newTerminal(&tv.s.terminal, 10, 3, 1000) == GHOSTTY_SUCCESS);
+    scope (exit) ghostty_terminal_free(tv.s.terminal);
+    tv.opened = true;
+    scope (exit) tv.opened = false;
+    tv.s.cellHeight = 20;
+    foreach (i; 0 .. 40)
+        feedPtyChunk(tv.s, "line\r\n");
+    const bottom = tv.scrollback().offset;
+
+    TargetCapabilities window;
+    window.subCellScroll = true;
+    tv.adopt(window, InputCapabilities.init);
+    tv.scrollSmooth(WheelEvent(dy: -3));
+    cast(void) tv.animateScroll(1.0f / 60);
+    const p = tv.scrollPos;
+    assert(p < bottom && p > bottom - 3 && p != cast(long) p, "mid-ease, between rows");
+    assert(tv.shiftPx > 0);
+
+    tv.scrollTo(bottom);
+    tv.adopt(TargetCapabilities.init, InputCapabilities.init);
+    tv.scrollSmooth(WheelEvent(dy: -3));
+    assert(tv.scrollPos == bottom - 3 && tv.shiftPx == 0, "the notch lands at once");
+    assert(!tv.animateScroll(1.0f / 60) && tv.scrollPos == bottom - 3);
+}
+
+/// `SCV14`, `INP26`: a trackpad's lifted fingers fling the scrollback on,
+/// and the wheel reaches it as the event itself, not as rows summed a frame.
+@("terminal_view.component.scrollback.aPreciseScrollThatEndsKeepsMoving")
+@system unittest
+{
+    TerminalView tv;
+    assert(newTerminal(&tv.s.terminal, 10, 3, 1000) == GHOSTTY_SUCCESS);
+    scope (exit) ghostty_terminal_free(tv.s.terminal);
+    tv.opened = true;
+    scope (exit) tv.opened = false;
+    tv.s.cellHeight = 20;
+    foreach (i; 0 .. 200)
+        feedPtyChunk(tv.s, "line\r\n");
+    TargetCapabilities window;
+    window.subCellScroll = true;
+    tv.adopt(window, InputCapabilities.init);
+    tv.scrollSmooth(WheelEvent(precise: true, fdy: -0.5f, begins: true), 0);
+    foreach (i; 1 .. 6)
+        tv.scrollSmooth(WheelEvent(precise: true, fdy: -0.5f), i * 0.01);
+    const lifted = tv.scrollPos;
+    tv.scrollSmooth(WheelEvent(precise: true, ends: true), 0.06);
+    assert(tv.animateScroll(1.0f / 60) && tv.scrollPos < lifted, "it coasts on");
 }
