@@ -1,6 +1,6 @@
 /**
-The system calls that create, configure and query a TCP socket, for the systems
-the loop runs on. They never wait: what waits is an operation of the loop.
+The system calls that create, configure and query a stream socket (TCP, or
+Unix-domain on POSIX systems), for the systems the loop runs on. They never wait: what waits is an operation of the loop.
 
 A failure is an `errno` value and the name of the call that reported it.
 `socket` builds the handles and `RingNet` on top of this.
@@ -41,7 +41,7 @@ else
 {
     import core.stdc.errno : errno;
     import core.sys.posix.netinet.in_ : IPPROTO_IPV6, IPPROTO_TCP, IPV6_V6ONLY;
-    import core.sys.posix.sys.socket : AF_INET, AF_INET6, bind, getpeername, getsockname,
+    import core.sys.posix.sys.socket : AF_INET, AF_INET6, AF_UNIX, bind, getpeername, getsockname,
         listen, setsockopt, SHUT_WR, shutdown, SO_KEEPALIVE, SO_REUSEADDR, SOCK_STREAM,
         sockaddr, socket, socklen_t, SOL_SOCKET;
     import core.sys.posix.unistd : close;
@@ -92,14 +92,14 @@ private int lastError()
 private IoResult!T failure(T)(int code, string call)
     => ioErr!T(code, OpKind.none, IoErrorStage.setup, call);
 
-/// Creates an unconnected TCP socket for `family` with `options`. The caller
+/// Creates an unconnected stream socket for `family` with `options`. The caller
 /// owns the descriptor. No child process inherits it.
 IoResult!int openStream(AddressFamily family, in StreamOptions options)
 {
     auto made = openSocket(family);
     if (made.hasError)
         return made;
-    auto set = setStreamOptions(made.value, options);
+    auto set = setStreamOptions(made.value, family, options);
     if (set.hasError)
     {
         closeSocket(made.value);
@@ -108,7 +108,7 @@ IoResult!int openStream(AddressFamily family, in StreamOptions options)
     return made;
 }
 
-/// Creates a TCP socket that listens at `at`. The caller owns the descriptor.
+/// Creates a stream socket that listens at `at`. The caller owns the descriptor.
 IoResult!int openListener(in SockAddr at, in ListenOptions options)
 {
     auto made = openSocket(at.family);
@@ -126,6 +126,7 @@ IoResult!int openListener(in SockAddr at, in ListenOptions options)
 
 private IoResult!void prepareListener(int fd, in SockAddr at, in ListenOptions options)
 {
+    const isIp = at.isIp;
     if (at.family == AddressFamily.ipv6)
     {
         auto only = setOption(fd, IPPROTO_IPV6, IPV6_V6ONLY, options.v6Only, "IPV6_V6ONLY");
@@ -141,12 +142,15 @@ private IoResult!void prepareListener(int fd, in SockAddr at, in ListenOptions o
     }
     else
     {
-        if (options.reuseAddress)
+        if (options.reuseAddress && isIp)
         {
             auto reuse = setOption(fd, SOL_SOCKET, SO_REUSEADDR, 1, "SO_REUSEADDR");
             if (reuse.hasError)
                 return reuse;
         }
+        // A path belongs to one socket.
+        if (options.sharePort && !isIp)
+            return failure!void(EOPNOTSUPP, "SO_REUSEPORT");
         if (options.sharePort)
         {
             auto share = setOption(fd, SOL_SOCKET, SO_REUSEPORT, 1, "SO_REUSEPORT");
@@ -156,7 +160,7 @@ private IoResult!void prepareListener(int fd, in SockAddr at, in ListenOptions o
     }
     // Also where they are not inherited: a value the system refuses fails here,
     // so a refusal on an accepted connection speaks of that connection.
-    auto accepted = setStreamOptions(fd, options.accepted);
+    auto accepted = setStreamOptions(fd, at.family, options.accepted);
     if (accepted.hasError)
         return accepted;
     if ((() @trusted => bind(fd, cast(const(sockaddr)*) at.storage.ptr, at.len))() != 0)
@@ -174,6 +178,10 @@ private IoResult!int openSocket(AddressFamily family)
     {
         case AddressFamily.ipv4: native = AF_INET; break;
         case AddressFamily.ipv6: native = AF_INET6; break;
+        version (Posix)
+        {
+            case AddressFamily.unix: native = AF_UNIX; break;
+        }
         default: return failure!int(EAFNOSUPPORT, "socket");
     }
     version (Windows)
@@ -211,8 +219,11 @@ private IoResult!int openSocket(AddressFamily family)
 }
 
 /// Sets the options of a stream; one that the system refuses is `unsupported`.
-IoResult!void setStreamOptions(int fd, in StreamOptions options)
+IoResult!void setStreamOptions(int fd, AddressFamily family, in StreamOptions options)
 {
+    if (family == AddressFamily.unix)
+        return options.keepAlive > Duration.zero
+            ? failure!void(EOPNOTSUPP, "SO_KEEPALIVE") : ioOk();
     if (options.noDelay)
     {
         auto set = setOption(fd, IPPROTO_TCP, TCP_NODELAY, 1, "TCP_NODELAY");
@@ -240,12 +251,12 @@ IoResult!void setStreamOptions(int fd, in StreamOptions options)
 /// listener. Returns false if the system refuses: the listener has taken the
 /// same values, so the connection is already over. macOS refuses every option
 /// of a connection that its peer has reset.
-bool setAcceptedOptions(int fd, in StreamOptions options)
+bool setAcceptedOptions(int fd, AddressFamily family, in StreamOptions options)
 {
     static if (acceptedInherits)
         return true;
     else
-        return !setStreamOptions(fd, options).hasError;
+        return !setStreamOptions(fd, family, options).hasError;
 }
 
 private IoResult!void setOption(int fd, int level, int name, int value, string call)
@@ -278,6 +289,74 @@ IoResult!SockAddr peerAddressOf(int fd)
         return failure!SockAddr(lastError(), "getpeername");
     address.len = size;
     return ioOk(address);
+}
+
+/**
+The file that `bind` made for a Unix-domain listener, by its identity: another
+program may have put its own socket at the path since.
+*/
+version (Posix)
+struct BoundPath
+{
+    import core.sys.posix.sys.stat : lstat, stat_t;
+
+    private ulong _device, _inode;
+    private bool _exists;
+
+@safe nothrow @nogc:
+
+    /// Notes the file at `at`, which the caller has just bound.
+    static BoundPath of(in SockAddr at)
+    {
+        BoundPath made;
+        stat_t file;
+        if (statAt(at, file))
+        {
+            made._device = file.st_dev;
+            made._inode = file.st_ino;
+            made._exists = true;
+        }
+        return made;
+    }
+
+    /// Removes the file if it is still the one that was noted. `fd` is the
+    /// listener, still open.
+    void remove(int fd)
+    {
+        import core.sys.posix.unistd : unlink;
+
+        if (!_exists)
+            return;
+        _exists = false;
+        auto at = localAddressOf(fd);
+        stat_t file;
+        if (at.hasError || !statAt(at.value, file)
+            || file.st_dev != _device || file.st_ino != _inode)
+            return;
+        CPath path = void;
+        cast(void) (() @trusted => unlink(terminated(at.value, path)))();
+    }
+
+private:
+    alias CPath = char[SockAddr.storage.length + 1];
+
+    /// The path of `at` as a C string in `path`, or `null` if it has none.
+    static const(char)* terminated(in SockAddr at, return ref CPath path) @trusted
+    {
+        const text = at.unixPath;
+        if (text.length == 0 || text[0] == '\0')
+            return null;
+        path[0 .. text.length] = text[];
+        path[text.length] = '\0';
+        return path.ptr;
+    }
+
+    static bool statAt(in SockAddr at, out stat_t file) @trusted
+    {
+        CPath path = void;
+        const name = terminated(at, path);
+        return name !is null && lstat(name, &file) == 0;
+    }
 }
 
 /// Ends the sending direction, after the bytes the system has accepted.

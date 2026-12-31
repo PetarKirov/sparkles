@@ -39,15 +39,33 @@ static assert(!__traits(compiles, (ref RingNet.Stream s) { auto copy = s; }));
 static assert(!__traits(compiles, (ref RingNet.Listener l) { auto copy = l; }));
 static assert(!__traits(compiles, (ref Sim.Stream s) { auto copy = s; }));
 
-/// The loopback address of each family, any port.
+/// The loopback address of each IP family, any port.
 private SockAddr[2] loopbacks() @safe pure nothrow @nogc
     => [ipv4("127.0.0.1", 0), ipv6("::1", 0)];
+
+/// The addresses that the simulated network has: a path as well.
+private SockAddr[3] simulatedAddresses() @safe pure nothrow @nogc
+    => [ipv4("127.0.0.1", 0), ipv6("::1", 0), unixSocket("/run/sim.sock").value];
+
+/// A path that no other test uses.
+private string freshPath() @safe
+{
+    import core.atomic : atomicOp;
+    import std.conv : text;
+    import std.file : tempDir;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    static shared uint serial;
+    const n = (() @trusted => serial.atomicOp!"+="(1))();
+    return buildPath(tempDir, text("sparkles-", thisProcessID, "-", n, ".sock"));
+}
 
 /// Runs `scenario` on a simulated network of `link`, once per family, and
 /// checks that it leaves nothing behind (EHN41).
 private void simulated(alias scenario)(SimLink link = SimLink.init) @system
 {
-    foreach (at; loopbacks)
+    foreach (at; simulatedAddresses)
     {
         TestSched sched;
         auto net = Sim(sched.waker());
@@ -91,6 +109,34 @@ private void onLoopback(alias scenario)() @system
     }
 }
 
+/// Runs `scenario` over a Unix-domain socket of this machine, and checks that
+/// its file is gone afterwards. Without such sockets, listening is refused.
+private void onUnixSocket(alias scenario)() @system
+{
+    import std.file : exists;
+
+    const path = freshPath;
+    const at = unixSocket(path).value;
+    Sched s;
+    schedOrSkip(s);
+    bool done;
+    auto r = s.run(() {
+        auto net = RingNet(&s);
+        auto clock = RingClock(&s);
+        version (Windows)
+        {
+            assert(net.listen(at).error.kind == ErrorKind.unsupported);
+            assert(net.connect(at).error.kind == ErrorKind.unsupported);
+        }
+        else
+            scenario(s, net, clock, at);
+        done = true;
+    });
+    assert(!r.hasError);
+    assert(done, "the scenario did not reach its end");
+    assert(!path.exists, "the listener left its file behind");
+}
+
 private bool hasFamily(ref RingNet net, SockAddr at) @safe
 {
     auto listener = net.listen(at);
@@ -112,7 +158,7 @@ private Pair!N connected(X, N)(ref X exec, ref N net, SockAddr at,
 {
     auto listener = move(net.listen(at, listening).value);
     const bound = listener.localAddress.value;
-    assert(bound.port != 0, "port 0 lets the network choose one (EHN9)");
+    assert(!bound.isIp || bound.port != 0, "port 0 lets the network choose one (EHN9)");
     Pair!N pair;
     auto outcome = withScope!((ref sc) {
         sc.spawn(() { pair.server = move(listener.accept.value); });
@@ -267,6 +313,29 @@ private void threeEndings(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr 
     }
 }
 
+/// EHN12, EHN47: an orderly end over a Unix-domain socket. A peer that closes
+/// before it has read everything resets the connection on some systems and ends
+/// it in order on others; it is never anything else.
+private void unixEndings(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr at)
+{
+    ubyte[16] memory;
+    {
+        auto pair = connected(exec, net, at);
+        assert(pair.client.localAddress.value.unixPath.length == 0, "it is bound to nothing");
+        pair.server.close();
+        assert(pair.client.recvInto(memory).value == 0);
+        assert(pair.client.recvInto(memory).value == 0, "the end stays the end");
+    }
+    {
+        auto pair = connected(exec, net, at);
+        assert(!pair.client.sendAll(pattern(4)).hasError);
+        assert(!clock.sleep(1.msecs).hasError);
+        pair.server.close();
+        auto got = pair.client.recvInto(memory);
+        assert(got.hasValue ? got.value == 0 : got.error.kind == ErrorKind.connectionReset);
+    }
+}
+
 /// EHN12: a reset also ends a receive that is already waiting.
 private void resetWhileWaiting(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr at)
 {
@@ -300,14 +369,16 @@ private void peerGone(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr at)
     assert(sent.accepted == 0);
 }
 
-/// EHN14: a closed port and a port in use.
+/// EHN14: a closed port and a port in use. A path has no socket any more once
+/// its listener is closed (EHN47).
 private void refusedAndInUse(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr at)
 {
     auto listener = move(net.listen(at).value);
     const bound = listener.localAddress.value;
     assert(net.listen(bound).error.kind == ErrorKind.addressInUse);
     listener.close();
-    assert(net.connect(bound).error.kind == ErrorKind.connectionRefused);
+    assert(net.connect(bound).error.kind
+        == (bound.isIp ? ErrorKind.connectionRefused : ErrorKind.notFound));
     assert(net.listen(bound).hasValue, "a closed listener gives its port back");
 }
 
@@ -461,6 +532,8 @@ private void timesOnALink(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr 
 /// EHN39, EHN41: each scripted answer comes at its time and is in the log.
 private void scriptedAnswers(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr at)
 {
+    if (!at.isIp) // the scripted addresses differ in their port
+        return;
     alias Kind = SimBehaviour.Kind;
     alias Outcome = SimAttempt.Outcome;
     const start = clock.now;
@@ -613,18 +686,21 @@ private void raceAgainstSilence(X, N, C)(ref X exec, ref N net, ref C clock, Soc
 @system unittest
 {
     onLoopback!halfClose;
+    onUnixSocket!halfClose;
 }
 
 @("net.loopback.gatheredSend")
 @system unittest
 {
     onLoopback!(gathered!(8 << 20));
+    onUnixSocket!(gathered!(8 << 20));
 }
 
 @("net.loopback.cancelledSendIsExact")
 @system unittest
 {
     onLoopback!cancelledSend;
+    onUnixSocket!cancelledSend;
 }
 
 @("net.loopback.endings")
@@ -633,24 +709,29 @@ private void raceAgainstSilence(X, N, C)(ref X exec, ref N net, ref C clock, Soc
     onLoopback!threeEndings;
     onLoopback!resetWhileWaiting;
     onLoopback!usableAfterCancel;
+    onUnixSocket!usableAfterCancel;
+    onUnixSocket!unixEndings;
 }
 
 @("net.loopback.refusedAndInUse")
 @system unittest
 {
     onLoopback!refusedAndInUse;
+    onUnixSocket!refusedAndInUse;
 }
 
 @("net.loopback.handedOver")
 @system unittest
 {
     onLoopback!handedOver;
+    onUnixSocket!handedOver;
 }
 
 @("net.loopback.lending")
 @system unittest
 {
     onLoopback!lending;
+    onUnixSocket!lending;
 }
 
 /// The signal is counted: its default action would end the process.
@@ -676,6 +757,7 @@ private void raceAgainstSilence(X, N, C)(ref X exec, ref N net, ref C clock, Soc
         scope (exit)
             sigaction(SIGPIPE, &previous, null);
         onLoopback!peerGone;
+        onUnixSocket!peerGone;
         assert(atomicLoad(raised) == 0, "the send raised SIGPIPE");
     }
     else
@@ -840,27 +922,137 @@ private void notInherited(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr 
         }
     }
 
-    auto listener = move(net.listen(at).value);
-    assert(!inherited(listener.fd));
-    auto pair = connected(exec, net, at);
-    assert(!inherited(pair.client.fd));
-    assert(!inherited(pair.server.fd));
-
-    version (Posix)
+    static void check(int fd) @trusted
     {
-        import core.sys.posix.fcntl : F_GETFL, fcntl, O_NONBLOCK;
-        import sparkles.event_horizon.backend.select : DefaultBackend;
+        assert(!inherited(fd));
+        version (Posix)
+        {
+            import core.sys.posix.fcntl : F_GETFL, fcntl, O_NONBLOCK;
+            import sparkles.event_horizon.backend.select : DefaultBackend;
 
-        enum bool wanted = __traits(hasMember, DefaultBackend, "needsNonBlocking");
-        foreach (fd; [listener.fd, pair.client.fd, pair.server.fd])
+            enum bool wanted = __traits(hasMember, DefaultBackend, "needsNonBlocking");
             assert(((fcntl(fd, F_GETFL) & O_NONBLOCK) != 0) == wanted);
+        }
     }
+
+    {
+        auto listener = move(net.listen(at).value);
+        check(listener.fd);
+    }
+    auto pair = connected(exec, net, at);
+    check(pair.client.fd);
+    check(pair.server.fd);
 }
 
 @("net.loopback.notInherited")
 @system unittest
 {
     onLoopback!notInherited;
+    onUnixSocket!notInherited;
+}
+
+/// EHN47: a listener owns the file it made, and no other.
+@("net.unix.fileOfAListener")
+@system unittest
+{
+    static void run(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr at)
+    {
+        import std.file : exists, isFile, remove, rename, write;
+
+        const path = at.unixPath.idup;
+        assert(net.connect(at).error.kind == ErrorKind.notFound);
+
+        // A file that is no socket, and the file of a listener that is gone,
+        // both keep the path. Neither is removed.
+        write(path, "data");
+        assert(net.listen(at).error.kind == ErrorKind.addressInUse);
+        assert(path.isFile);
+        remove(path);
+        {
+            auto listener = move(net.listen(at).value);
+            rename(path, path ~ "-moved");
+        }
+        rename(path ~ "-moved", path);
+        assert(net.connect(at).error.kind == ErrorKind.connectionRefused);
+        assert(net.listen(at).error.kind == ErrorKind.addressInUse);
+        remove(path);
+
+        // The path now belongs to a second listener: the first leaves it.
+        auto first = move(net.listen(at).value);
+        remove(path);
+        auto second = move(net.listen(at).value);
+        first.close();
+        assert(path.exists);
+        assert(net.connect(at).hasValue);
+        second.close();
+        second.close();
+        assert(!path.exists);
+
+        // A refused option leaves no file.
+        assert(net.listen(at, ListenOptions(sharePort: true)).error.kind
+            == ErrorKind.unsupported);
+        assert(net.listen(at, ListenOptions(accepted: StreamOptions(keepAlive: 1.seconds)))
+            .error.kind == ErrorKind.unsupported);
+        assert(net.connect(at, StreamOptions(keepAlive: 1.seconds)).error.kind
+            == ErrorKind.unsupported);
+        assert(!path.exists);
+    }
+
+    onUnixSocket!run;
+}
+
+/// EHN47: when more clients connect than may wait, the others wait too, and
+/// one of them can be cancelled. macOS refuses them.
+version (linux)
+@("net.unix.fullQueue")
+@system unittest
+{
+    static void run(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr at)
+    {
+        enum uint count = 8;
+        auto listener = move(net.listen(at, ListenOptions(backlog: 1)).value);
+        uint connectedCount;
+        auto outcome = withScope!((ref sc) {
+            foreach (_; 0 .. count)
+                sc.spawn(() {
+                    auto client = move(net.connect(at).value);
+                    ++connectedCount;
+                    assert(!client.sendAll(pattern(4)).hasError);
+                });
+            assert(!clock.sleep(20.msecs).hasError);
+            assert(connectedCount < count, "the queue is full");
+            auto late = withDeadline!((ref sc) {
+                assert(net.connect(at).error.kind == ErrorKind.cancelled);
+            })(exec, 10.msecs);
+            assert(late.hasError && late.error.isTimeout);
+            foreach (_; 0 .. count)
+            {
+                auto server = move(listener.accept().value);
+                assert(drainPattern(server) == 4);
+            }
+        })(exec);
+        assert(!outcome.hasError);
+        assert(connectedCount == count);
+    }
+
+    onUnixSocket!run;
+}
+
+/// EHN46: a name that no file stands for.
+version (linux)
+@("net.unix.abstractName")
+@system unittest
+{
+    static void run(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr at)
+    {
+        const name = unixSocket("\0" ~ at.unixPath).value;
+        auto pair = connected(exec, net, name);
+        assert(pair.client.peerAddress.value.unixPath == name.unixPath);
+        assert(net.connect(name).error.kind == ErrorKind.connectionRefused,
+            "the name went with its listener");
+    }
+
+    onUnixSocket!run;
 }
 
 /// EHN7: a family that is none is an error value.

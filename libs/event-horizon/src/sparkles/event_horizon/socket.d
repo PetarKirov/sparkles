@@ -14,15 +14,15 @@ version (Windows) version = EhSocket;
 version (EhSocket)  :
 
 import core.lifetime : move;
-import core.stdc.errno : ECONNABORTED, ECONNRESET, EIO, ENOTCONN;
+import core.stdc.errno : EAGAIN, ECONNABORTED, ECONNRESET, EINTR, EIO, ENOTCONN;
 
-import sparkles.event_horizon.address : SockAddr;
+import sparkles.event_horizon.address : AddressFamily, SockAddr;
 import sparkles.event_horizon.buffer : Buf;
 import sparkles.event_horizon.errors : IoResult, OpKind, fromRes, ioErr, ioOk;
 import sparkles.event_horizon.net : ListenOptions, SendResult, StreamOptions,
     maxSendSegments;
-import sparkles.event_horizon.op : IoSegment, OpAccept, OpConnect, OpRecv, OpSendSegments,
-    ioSegment;
+import sparkles.event_horizon.op : IoSegment, KernelTimespec, OpAccept, OpConnect, OpRecv,
+    OpSendSegments, OpTimeout, ioSegment;
 import sparkles.event_horizon.sched : AwaitOutcome, Sched;
 import sparkles.event_horizon.socket_calls;
 import sparkles.event_horizon.sys.descriptor : BorrowedFd, NativeHandle;
@@ -121,7 +121,7 @@ private mixin template OwnedSocket()
     package AwaitOutcome await(Op)(Op op) => _socket.await(move(op));
 }
 
-/// A connected TCP stream.
+/// A connected stream: TCP, or Unix-domain.
 struct Stream
 {
     mixin OwnedSocket;
@@ -195,13 +195,37 @@ struct Stream
     IoResult!SockAddr peerAddress() const @safe nothrow @nogc => peerAddressOf(fd);
 }
 
-/// A TCP socket that connections arrive at.
+/**
+A socket that connections arrive at: TCP, or Unix-domain.
+
+One that `RingNet` bound to a path removes the file of that path when it closes,
+unless another socket has taken the path since.
+*/
 struct Listener
 {
     mixin OwnedSocket;
 
     static if (!acceptedInherits)
+    {
         private StreamOptions _accepted;
+        private AddressFamily _family;
+    }
+    version (Posix)
+        private BoundPath _path;
+
+    ~this() @safe nothrow @nogc
+    {
+        close();
+    }
+
+    /// Closes now; a second call does nothing. No fiber may be accepting.
+    void close() @safe nothrow @nogc
+    {
+        // The path goes first: a client then finds no socket, not a dead one.
+        version (Posix)
+            _path.remove(fd);
+        _socket.close();
+    }
 
     /// Parks until a connection arrives. One that its peer ended before it could
     /// be accepted is skipped: it is no fault of the listener.
@@ -216,7 +240,7 @@ struct Listener
                 return ioErr!Stream(-res, OpKind.accept);
             auto stream = Stream(res);
             static if (!acceptedInherits)
-                if (!setAcceptedOptions(res, _accepted))
+                if (!setAcceptedOptions(res, _family, _accepted))
                     continue;
             return ioOk(move(stream));
         }
@@ -229,7 +253,8 @@ struct DgramSocket
     mixin OwnedSocket;
 }
 
-/// The live network capability: TCP over IPv4 and IPv6 through the loop.
+/// The live network capability: TCP over IPv4 and IPv6, and Unix-domain streams
+/// on POSIX systems, through the loop.
 struct RingNet
 {
     enum string capName = "net";
@@ -249,7 +274,9 @@ struct RingNet
     }
 
     /// Creates a listener at `at`; port 0 lets the system choose one, which
-    /// `localAddress` tells.
+    /// `localAddress` tells. A path that exists fails with `addressInUse`, also
+    /// when nothing listens there any more: only the program knows whether the
+    /// file is its own.
     IoResult!Listener listen(SockAddr at, ListenOptions options = ListenOptions.init)
         @safe nothrow @nogc
     {
@@ -258,7 +285,13 @@ struct RingNet
             return ioErr!Listener(made.error);
         auto listener = Listener(made.value);
         static if (!acceptedInherits)
+        {
             listener._accepted = options.accepted;
+            listener._family = at.family;
+        }
+        version (Posix)
+            if (at.family == AddressFamily.unix)
+                listener._path = BoundPath.of(at);
         return ioOk(move(listener));
     }
 
@@ -272,7 +305,17 @@ struct RingNet
         if (made.hasError)
             return ioErr!Stream(made.error);
         auto stream = Stream(made.value);
-        const res = stream.await(OpConnect(stream.fd, to)).res;
+        int res = stream.await(OpConnect(stream.fd, to)).res;
+        // The queue of the listener is full. Where the backend makes the call
+        // itself, Linux says so at once and offers nothing to wait for; io_uring
+        // waits, and gives up when a signal reaches the thread that does.
+        while ((res == -EAGAIN || res == -EINTR) && to.family == AddressFamily.unix)
+        {
+            const slept = _sched.await(OpTimeout(KernelTimespec(0, 1_000_000))).res;
+            if (slept < 0)
+                return ioErr!Stream(-slept, OpKind.connect);
+            res = stream.await(OpConnect(stream.fd, to)).res;
+        }
         if (res < 0)
             return ioErr!Stream(-res, OpKind.connect);
         return ioOk(move(stream));
