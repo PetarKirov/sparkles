@@ -759,6 +759,18 @@ void shareBucket(size_t key, size_t other) @trusted
     exec.buckets[key] = modelBucketOf(other);
 }
 
+/**
+Why the heavy exhaustive scenarios (the `@slow` model tests) skip themselves
+under AddressSanitizer. The sanitize leg runs `@slow` tests, and these take
+about ten minutes there; their memory is GC-owned simulated threads,
+locations and parker records, and the model checks a record touched after
+its park returned itself (SYK8). The ordinary model tests run the same
+parking-lot and primitive code under ASan, and the Linux slow legs run these
+scenarios unsanitized.
+*/
+enum string sanitizerSkipReason = "a heavy exhaustive model scenario: its code runs "
+    ~ "under ASan in the ordinary model tests, and these schedules in the unsanitized slow legs";
+
 /// Keys below this are synthetic: hashed as in production.
 enum size_t syntheticKeys = 0x100_0000;
 

@@ -430,6 +430,11 @@ private void everyReaderBeforeAGrantedWriter(ref Scenario s)
 @("sync.model.SYH1.everyReaderBeforeAGrantedWriter")
 @slow @system unittest
 {
+    version (LDC_AddressSanitizer)
+    {
+        import sparkles.test_runner.skip : skipTest;
+        return skipTest(sanitizerSkipReason);
+    }
     exploreAll(ModelOptions(preemptionBound: 0, maxExecutions: 1_500_000), &everyReaderBeforeAGrantedWriter);
 }
 
@@ -443,6 +448,11 @@ private void everyReaderBeforeAGrantedWriter(ref Scenario s)
 @("sync.model.SYR2.anUpgradeCannotSplitARelease")
 @slow @system unittest
 {
+    version (LDC_AddressSanitizer)
+    {
+        import sparkles.test_runner.skip : skipTest;
+        return skipTest(sanitizerSkipReason);
+    }
     // U holds upgradable; a timed writer T and then a reader R queue. T
     // times out and its pass grants R shared mode as U upgrades: the
     // upgrade waits for the pass, so U and R never hold incompatible modes.
@@ -509,12 +519,22 @@ private void drainTimeoutAsTheLastReaderLeaves(bool colocated)(ref Scenario s)
 @("sync.model.SYR7.drainTimeoutAsTheLastReaderLeaves")
 @slow @system unittest
 {
+    version (LDC_AddressSanitizer)
+    {
+        import sparkles.test_runner.skip : skipTest;
+        return skipTest(sanitizerSkipReason);
+    }
     exploreAll(ModelOptions(preemptionBound: 2, maxExecutions: 1_500_000), &drainTimeoutAsTheLastReaderLeaves!false);
 }
 
 @("sync.model.SYP15.aDrainKeyInItsMainKeysBucket")
 @slow @system unittest
 {
+    version (LDC_AddressSanitizer)
+    {
+        import sparkles.test_runner.skip : skipTest;
+        return skipTest(sanitizerSkipReason);
+    }
     // The drain scenarios with the drain key in the main key's bucket: a
     // drainer's record must not keep the main key's parked bit set, and the
     // last reader's wake must still reach the drainer (SYP15).

@@ -263,6 +263,11 @@ private void sharing(uint n, size_t permits, bool timed, bool cancel)(ref Scenar
 @("sync.model.SYE2.aSetBegunBeforeAResetNeverReleasesALaterWaiter")
 @slow @system unittest
 {
+    version (LDC_AddressSanitizer)
+    {
+        import sparkles.test_runner.skip : skipTest;
+        return skipTest(sanitizerSkipReason);
+    }
     // W1 parks; S sets; R sees the set, resets, then waits. S's wake may be
     // late, but R's wait began after the only reset and no set follows it.
     exploreAll(ModelOptions(preemptionBound: 2, maxExecutions: 1_500_000), (ref Scenario s) {
