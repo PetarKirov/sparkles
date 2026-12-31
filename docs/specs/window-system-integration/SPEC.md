@@ -291,6 +291,15 @@ most 500 ppm, so a time a frame old converts within microseconds), and under any
 clock `shown` is unknown. X11, Win32, AppKit and Android do not offer the request yet;
 a consumer detects it by introspection, as it does `setBufferCrop`.
 
+X11 has no presentation feedback to carry a refresh interval, so its backend offers
+`refreshPeriod(window)` instead: the period of the RandR mode of the CRTC the window
+overlaps most, computed from the mode's pixel clock and totals (a double-scanned mode
+counts its lines twice, an interlaced one reports its field rate), or `Duration.zero`
+where it is unknown — a server without RandR 1.3, a window on no CRTC, or a mode
+without timings, as Xvfb's is. The first call for a window makes round trips; the
+answer is kept until the window is configured or RandR reports a screen or CRTC
+change. A consumer detects it by introspection too.
+
 ### 4.5 Event delivery under load
 
 A consumer that drains slowly must not be able to stop the loop. The rationale,
