@@ -267,8 +267,8 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
 
     private MotionKey motionKey() const @safe
         => MotionKey(scrollBody.motion.pos,
-            scrollBody.bar.expandPercent(scrollBody.wide),
-            scrollBody.bar.anim.fadePercent, scrollBody.lit, scrollBody.held);
+            scrollBody.expandPercent,
+            scrollBody.fadePercent, scrollBody.lit, scrollBody.held);
 
     private static struct Item
     {
@@ -397,7 +397,7 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
         scrollBody.content = contentBottom - view.y;
         scrollBody.viewport = view.height;
         scrollBody.barNode = bar;
-        auto m = &scrollBody.motion;
+        auto m = &scrollBody.motion();
         if (m.pos > scrollBody.limit)
             m.jumpTo(scrollBody.limit, scrollBody.limit);
         if (focusMoved && focus < itemIds.length)
@@ -422,7 +422,7 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
     {
         // Keep previously placed trees intact, including their hit geometry.
         memoTree.nodes = memoTree.nodes.dup;
-        auto m = &scrollBody.motion;
+        auto m = &scrollBody.motion();
         memoTree.nodes[viewport].childOffset = Point(0, cast(int) m.whole);
         memoTree.nodes[viewport].childOffsetFracY = m.frac;
         memoMotion = motionKey();
