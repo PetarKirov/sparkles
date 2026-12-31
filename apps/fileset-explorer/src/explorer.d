@@ -1200,9 +1200,9 @@ struct ExplorerApp
             // hover it is wide, and fades when idle.
             bar = scrollbar(b, ScrollbarSpec(axis: Axis.y, content: content, viewport: rows,
                 offset: cast(long) whole, offsetFrac: cast(float)(cells - whole),
-                expandPercent: body.bar.expandPercent(body.touch || body.wide),
+                expandPercent: body.expandPercent,
                 trackLit: body.lit, held: body.held,
-                fadePercent: body.touch ? body.bar.anim.fadePercent : 100, hitId: barHit(which)), rows);
+                fadePercent: body.fadePercent, hitId: barHit(which)), rows);
         }
         else
             bar = b.add(Widget(kind: WidgetKind.box, width: SizeSpec.fixed(1)));

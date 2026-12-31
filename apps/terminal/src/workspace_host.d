@@ -46,7 +46,6 @@ import settings : ButtonLabels, LinkAction, NotificationsConfig, OnExit, OpenTar
 import links : canOpen, LinkConfirm, openUri, schemeOf;
 import surfaces : pixelTarget, SurfaceContext, Surfaces;
 import sparkles.ui.components.scroll_body : ScrollBody;
-import sparkles.ui.components.scroll_view : OverlayBar;
 import sparkles.input : InputCapabilities, PointerShape;
 import sparkles.ui.pointer_affordance : Affordance, PointerShapes, shapeOf;
 import sparkles.ui.tokens : TargetCapabilities;
@@ -1239,7 +1238,7 @@ struct WorkspaceHost
         if (!down)
         {
             if (barHeld && barTarget(barPane, t))
-                t.bar.release();
+                t.body.bar.release();
             const was = barHeld;
             barHeld = false;
             if (was)
@@ -1254,18 +1253,18 @@ struct WorkspaceHost
             return barHeld = false;
         const whole = cast(long) t.pos;
         const idle = railIdlePx(cellW);
-        const thickness = idle + (railExpandedPx(cellW) - idle) * t.bar.expandPercent(t.wide) / 100;
+        const thickness = idle + (railExpandedPx(cellW) - idle) * t.body.expandPercent / 100;
         const rail = scrollbarRailPx(t.band, RuleEdge.right, t.content, t.viewport,
             whole, fracByte(cast(float)(t.pos - whole)), thickness, minThumbPx);
         if (!rail.live)
             return barHeld = false;
         if (pressed && !barHeld)
         {
-            if (touch && (t.bar.anim.fadePercent == 0
+            if (touch && (t.body.fadePercent == 0
                     || y < rail.thumb.y - zone / 4 || y >= rail.thumb.y + rail.thumb.height + zone / 4))
                 return false;
             double pos = t.pos;
-            if (!t.bar.press(x, y, rail.track, rail.thumb, zone, t.content, t.viewport, pos))
+            if (!t.body.bar.press(x, y, rail.track, rail.thumb, zone, t.content, t.viewport, pos))
                 return false;
             t.moveTo(pos);
             barHeld = true;
@@ -1274,7 +1273,7 @@ struct WorkspaceHost
         }
         if (barHeld)
         {
-            t.moveTo(t.bar.dragTo(y, rail.track, rail.thumb, t.content, t.viewport));
+            t.moveTo(t.body.bar.dragTo(y, rail.track, rail.thumb, t.content, t.viewport));
             repaint = true;
         }
         return barHeld;
@@ -1286,18 +1285,15 @@ struct WorkspaceHost
     private int minThumbPx = 24; // the canvas's, last frame (`SCV13`)
 
     // One overlay bar a pointer may take (`SCV13`): where it is, in window
-    // pixels, the extents it shows, and what moving it does.
+    // pixels, the extents it shows, what moving it does, and its scroller,
+    // which grabs, hovers, lights, holds and fades it (`SCV14`).
     private struct BarTarget
     {
-        OverlayBar* bar;
+        ScrollBody* body;
         Rect band;
         long content, viewport;
         double pos;
-        bool wide;
         void delegate(double) @system moveTo;
-        /// The bar's scroller, which hovers, lights and holds it (`SCV14`);
-        /// null for a viewer pane's, which keeps its own.
-        ScrollBody* body;
     }
 
     // The bar of pane `pane` — none: the top surface's.
@@ -1310,9 +1306,9 @@ struct WorkspaceHost
             if (sb is null || sb.barNode >= l.frames.length)
                 return false;
             const r = l.frames[sb.barNode].rect;
-            t = BarTarget(&sb.bar, Rect(l.x + r.x * l.cellW, l.y + r.y * l.cellH,
+            t = BarTarget(sb, Rect(l.x + r.x * l.cellW, l.y + r.y * l.cellH,
                 r.width * l.cellW, r.height * l.cellH), sb.content, sb.viewport,
-                sb.motion.pos, sb.wide, (double p) { sb.barTo(p); }, sb);
+                sb.motion.pos, (double p) { sb.barTo(p); });
             return true;
         }
         if (auto tv = pool.byId(pane))
@@ -1323,9 +1319,8 @@ struct WorkspaceHost
             const sb = tv.scrollback();
             if (sb.total <= sb.len)
                 return false;
-            auto pb = paneBar(pane);
-            t = BarTarget(&pb.bar, barBand(*b), sb.total, sb.len, tv.scrollPos(), pb.wide,
-                (double p) { tv.scrollTo(p); }, pb);
+            t = BarTarget(paneBar(pane), barBand(*b), sb.total, sb.len, tv.scrollPos(),
+                (double p) { tv.scrollTo(p); });
             return true;
         }
         if (auto v = viewer(pane))
@@ -1334,7 +1329,7 @@ struct WorkspaceHost
             long content, view;
             if (!v.barGeometry(band, content, view))
                 return false;
-            t = BarTarget(&v.bar, band, content, view, v.motion.pos, v.wide,
+            t = BarTarget(&v.scroller, band, content, view, v.motion.pos,
                 (double p) { v.barTo(p); });
             return true;
         }
@@ -1520,8 +1515,16 @@ struct WorkspaceHost
     {
         auto pb = &paneBars.require(id, ScrollBody.init);
         pb.adopt(target, input);
-        pb.wide = pb.touch && wideBars;
+        pb.thinOnTouch = !wideBars;
         return pb;
+    }
+
+    // A viewer pane's scroller takes this frame's capabilities, as a pane's
+    // bar does (`SCV14`): its user's touch width included.
+    private void adoptViewer(DocViewPane* v) @safe
+    {
+        v.scroller.adopt(target, input);
+        v.scroller.thinOnTouch = !wideBars;
     }
 
     // A terminal pane's overlay bar, where its scrollback is — fraction
@@ -1573,8 +1576,8 @@ struct WorkspaceHost
             trackAlpha: track.fgAlpha,
             trackLit: bar.lit,
             edge: RuleEdge.right,
-            expandPercent: bar.bar.expandPercent(bar.wide),
-            fadePercent: bar.touch ? bar.bar.anim.fadePercent : 100,
+            expandPercent: bar.expandPercent,
+            fadePercent: bar.fadePercent,
         );
     }
 
@@ -1852,8 +1855,7 @@ struct WorkspaceHost
             {
                 fill(b.outer.x, b.outer.y, b.outer.width, b.outer.height, viewerBg);
                 // The overlay bar in the pane's right padding (`SCV13`).
-                v.touch = !input.hover; // the host's pointer (`SCV14`)
-                v.wide = touch && wideBars;
+                adoptViewer(v); // the host's target and pointer (`SCV14`)
                 const right = b.content.x + b.content.width;
                 const band = Rect(right, b.content.y, b.outer.x + b.outer.width - right,
                     b.content.height);
@@ -2061,20 +2063,14 @@ struct WorkspaceHost
                 sb.hover(hit && hot.body is sb);
         }
         bool more = surfaces.animate(dt);
+        // A viewer pane's bar is its document's scroller's: adopted, hovered
+        // from the same hit test, eased and faded by its own axis.
         foreach (id, v; viewers)
+        {
+            adoptViewer(v);
+            v.scroller.hover(hit && hot.body is &v.scroller);
             more |= v.animate(dt);
-        // A viewer pane's bar is the document view's own (`OverlayBar`): it
-        // widens here while hovered or held.
-        if (!touch)
-            foreach (id, v; viewers)
-            {
-                auto b = &v.bar;
-                const on = (hit && b is hot.bar) || b.grabbed;
-                b.anim.step(on, dt);
-                const gap = b.anim.percent - (on ? 100.0f : 0.0f);
-                if (gap > 0.5f || gap < -0.5f)
-                    more = true;
-            }
+        }
         // A pane's bar shows while its scrollback moves, then fades on a touch
         // screen; under a pointer it widens while hovered (the scrollback's
         // own motion runs in `TerminalView.frame`).
@@ -2085,7 +2081,7 @@ struct WorkspaceHost
                 auto last = b.id in paneBarPos;
                 auto bar = paneBar(b.id);
                 if (last !is null && *last != p)
-                    bar.bar.anim.stepFade(true, 0);
+                    bar.reveal();
                 paneBarPos[b.id] = p;
                 bar.hover(hit && hot.body is bar);
                 more |= bar.animate(dt);
@@ -2791,10 +2787,10 @@ version (unittest)
     const x = t.band.x + t.band.width / 2, y = t.band.y + t.band.height / 2;
     h.notePointer(PointerEvent(action: PointerAction.move, pos: Point(x, y)));
     frames(h, 10);
-    assert(page.scrollBody.lit && page.scrollBody.bar.expandPercent(false) > 0);
+    assert(page.scrollBody.lit && page.scrollBody.expandPercent > 0);
     h.notePointer(PointerEvent(action: PointerAction.move, pos: Point(20, y)));
     frames(h, 60);
-    assert(!page.scrollBody.lit && page.scrollBody.bar.expandPercent(false) == 0);
+    assert(!page.scrollBody.lit && page.scrollBody.expandPercent == 0);
 
     // A touch screen: no hover, whatever the pointer's last position.
     h.touch = true;

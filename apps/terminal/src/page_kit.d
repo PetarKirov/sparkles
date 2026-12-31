@@ -81,31 +81,31 @@ HitBlock hitBlock(ref HitRegistry hits, HitKey key, size_t length) @safe pure no
 /**
 A surface's scroller takes its context's capabilities (`SCV14`): a target
 that shows a fraction glides, one without hover fades its bar, and neither
-is the surface's choice. `wide` stays the user's, for a touch bar
-(`scrollbar.touchWidth`, `SCV13`).
+is the surface's choice. The width stays the user's: a touch bar is the thin
+rail unless its user asks for it wide (`thinOnTouch`, `SCV13`).
 */
 void adoptContext(ref ScrollBody body, in SurfaceContext ctx) @safe pure nothrow @nogc
 {
     body.adopt(ctx.target, ctx.input);
-    body.wide = body.touch && ctx.wideBars;
+    body.thinOnTouch = !ctx.wideBars;
 }
 
 /// The overlay bar `body` shows (`SCV13`, `SCV14`): as wide as its hover has
 /// eased it, lit under the pointer — the theme's `scrollbar.thumb.hover` —
 /// and pressed while held.
 ScrollbarSpec barSpec(in ScrollBody body) @safe pure nothrow @nogc
-    => ScrollbarSpec(axis: Axis.y, expandPercent: body.bar.expandPercent(body.wide),
+    => ScrollbarSpec(axis: Axis.y, expandPercent: body.expandPercent,
         trackLit: body.lit, held: body.held);
 
 /// A bar node already built — a reused tree — brought up to `body`: its
 /// width, its light, its press and its fade (`SCV13`, `SCV14`).
 void presentBar(ref Widget bar, in ScrollBody body) @safe pure nothrow @nogc
 {
-    bar.barExpandPercent = body.bar.expandPercent(body.wide);
+    bar.barExpandPercent = body.expandPercent;
     bar.barTrackLit = body.lit;
     bar.states = body.held ? StateSet.of(InteractionState.pressed)
         : body.lit ? StateSet.of(InteractionState.hover) : StateSet.init;
-    bar.barFadePercent = body.touch ? body.bar.anim.fadePercent : 100;
+    bar.barFadePercent = body.fadePercent;
 }
 
 /// The clipboard a page's field copies to and pastes from (`EDY5`).

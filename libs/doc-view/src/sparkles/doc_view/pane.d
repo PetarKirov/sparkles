@@ -44,6 +44,7 @@ import sparkles.doc_view.document : DocumentPipeline;
 import sparkles.doc_view.kind : ViewKind, viewKindOf;
 import sparkles.doc_view.view_ops : emitVisibleOps;
 import sparkles.doc_view.viewer_model : ScrollAnchor, ViewerModel;
+import sparkles.ui.components.scroll_body : ScrollBody;
 import sparkles.ui.components.scroll_view : OverlayBar;
 import sparkles.ui.scroll_motion : ScrollMotion;
 import sparkles.doc_view.scroll_latch : ScrollLatch;
@@ -363,16 +364,19 @@ struct DocViewPane
 
     // ── scrolling between rows (`SCV12`) ────────────────────────────────
 
-    /// The document's motion, in visual rows: `vm.top` is its whole part,
-    /// and a pixel target paints its fraction (`LAY7`).
-    ScrollMotion motion;
-    /// The overlay bar's fade and grab (`SCV13`), when the host gives the
-    /// pane a band for it (`paint`'s `barBand`).
-    OverlayBar bar;
-    /// A touch screen: the bar fades when idle.
-    bool touch;
-    /// Draw the bar at its full width.
-    bool wide;
+    /**
+    The document's scroller (`SCV14`): its motion, in visual rows — `vm.top`
+    is its whole part, and a pixel target paints its fraction (`LAY7`) — and
+    the overlay bar's grab, hover, hold, easing and fade (`SCV13`), when the
+    host gives the pane a band for it (`paint`'s `barBand`). The host adopts
+    its target and pointer into it (`ScrollBody.adopt`) and says when the
+    pointer is over the bar (`ScrollBody.hover`).
+    */
+    ScrollBody scroller;
+    /// The document's motion: the scroller's.
+    ref inout(ScrollMotion) motion() inout return @safe pure nothrow @nogc => scroller.motion;
+    /// The overlay bar's pixel grab: the scroller's.
+    ref inout(OverlayBar) bar() inout return @safe pure nothrow @nogc => scroller.bar;
 
     /// Which scroller the current gesture belongs to (`SCV12`).
     ScrollLatch latch;
@@ -392,8 +396,11 @@ struct DocViewPane
     }
 
     // A key, a search, a goto moved `vm.top` itself: the motion starts there.
+    // The scroller's extents say the pane's limit, overshoot included.
     private void syncMotion() @safe pure nothrow @nogc
     {
+        scroller.viewport = docRows;
+        scroller.content = docRows + cast(long) limit;
         if (vm.top == movedTop)
             return;
         frac = 0;
@@ -444,12 +451,16 @@ struct DocViewPane
             motion.drag(dy, limit);
         else
             motion.nudge(dy, limit);
-        bar.anim.stepFade(true, 0);
+        scroller.reveal();
         return applyMotion();
     }
 
-    /// One frame of the motion and the bar's fade, `dt` seconds; true while
-    /// it needs the next.
+    /**
+    One frame of the motion and the bar, `dt` seconds (`ScrollBody.animate`):
+    the document glides, the bar eases wide under the pointer or while held,
+    and on a target without hover fades once still. True while it needs the
+    next.
+    */
     bool animate(float dt) @system
     {
         if (error.length || kind == ViewKind.image)
@@ -457,22 +468,52 @@ struct DocViewPane
         syncMotion();
         const nestedMoving = latch.step(vm, dt);
         dirty |= nestedMoving;
-        const more = motion.step(dt, limit) || nestedMoving;
+        const more = scroller.animate(dt);
         cast(void) applyMotion();
-        if (!touch)
-            return more;
-        bar.anim.stepFade(more || bar.grabbed, dt);
-        const fading = bar.anim.fading;
-        dirty |= fading;
-        return more || fading;
+        dirty |= more; // the bar's easing and fade are painted too
+        return more || nestedMoving;
+    }
+
+    /**
+    The vertical bar over `content` rows, `viewport` shown, in `rect`
+    (`SCV13`, `SCV14`): the scroller's position, fraction included, its
+    width, its fade, and the theme's thumb lit with its track under the
+    pointer and pressed while held.
+    */
+    Scrollbar barOp(in Rect rect, int content, int viewport) const @safe pure nothrow @nogc
+    {
+        import sparkles.ui.components.chrome : fracByte;
+        import sparkles.ui.style : InteractionState, resolveSlot, StateSet;
+
+        const states = scroller.held ? StateSet.of(InteractionState.pressed)
+            : scroller.lit ? StateSet.of(InteractionState.hover) : StateSet.init;
+        const thumb = resolveSlot(vm.palette, Slot.thumb, vm.pageFg, vm.pageBg, states);
+        const track = resolveSlot(vm.palette, Slot.track, vm.pageFg, vm.pageBg, states);
+        return Scrollbar(
+            rect: rect,
+            content: content,
+            viewport: viewport,
+            offset: cast(int) vm.top,
+            fg: thumb.fg,
+            fgAlpha: thumb.fgAlpha,
+            trackColor: track.fg,
+            trackAlpha: track.fgAlpha,
+            trackLit: scroller.lit,
+            edge: RuleEdge.right,
+            trackGlyph: '│',
+            thumbGlyph: '█',
+            slot: Slot.thumb,
+            offsetFrac: fracByte(frac),
+            fadePercent: scroller.fadePercent,
+            expandPercent: scroller.expandPercent,
+        );
     }
 
     /// The bar dragged the document to `pos` rows.
     void barTo(double pos) @system
     {
         syncMotion();
-        motion.jumpTo(pos, limit);
-        bar.anim.stepFade(true, 0);
+        scroller.barTo(pos);
         cast(void) applyMotion();
     }
 
@@ -935,23 +976,8 @@ struct DocViewPane
         const extent = vm.scrollExtent(docRows);
         if (extent > docRows)
         {
-            import sparkles.ui.components.chrome : fracByte;
-
-            auto sb = Scrollbar(
-                rect: Rect(cols - 1, y0, 1, docRows),
-                content: cast(int)(extent > int.max ? int.max : extent),
-                viewport: docRows,
-                offset: cast(int) vm.top,
-                fg: vm.sbThumb,
-                trackColor: vm.sbTrack,
-                edge: RuleEdge.right,
-                trackGlyph: '│',
-                thumbGlyph: '█',
-                slot: Slot.thumb,
-                offsetFrac: fracByte(frac),
-                fadePercent: touch ? bar.anim.fadePercent : 100,
-                expandPercent: bar.expandPercent(wide),
-            );
+            auto sb = barOp(Rect(cols - 1, y0, 1, docRows),
+                cast(int)(extent > int.max ? int.max : extent), docRows);
             if (overlay)
             {
                 c.popClip(); // the band is outside the pane
@@ -1358,6 +1384,63 @@ version (unittest)
 
     assert(pane.key(ch('q')) == PaneKey.close);
     assert(pane.key(named(Key.escape)) == PaneKey.close);
+}
+
+/// `SCV14`: the document's bar is its scroller's — under the pointer it
+/// widens and lights with its track, held it is pressed, on a touch target
+/// it is wide and fades once the document is still — and a notch mid-ease
+/// leaves a fraction on a pixel target and none on a cell one.
+@("pane.scroller.theBarLightsHoldsAndFades")
+@system unittest
+{
+    import std.array : replicate;
+    import std.file : remove;
+    import sparkles.input : InputCapabilities;
+    import sparkles.ui.style : InteractionState, resolveSlot, StateSet;
+    import sparkles.ui.tokens : TargetCapabilities;
+
+    auto env = DocViewEnv.create(GrammarRegistry.fromEnvironment());
+    const p = fixture("scroller.txt", "line\n".replicate(200));
+    scope (exit) remove(p);
+    auto pane = new DocViewPane;
+    assert(pane.open(env, p, chromeTheme(RgbColor(200, 200, 200), RgbColor(20, 20, 20))));
+    pane.vm.relayout(60);
+    pane.docRows = 20;
+    TargetCapabilities px;
+    px.subCellScroll = true;
+    pane.scroller.adopt(px, InputCapabilities.init);
+
+    const rest = pane.barOp(Rect.init, 200, 20);
+    assert(!rest.trackLit && rest.expandPercent == 0);
+    pane.scroller.hover(true);
+    foreach (_; 0 .. 3)
+        cast(void) pane.animate(1.0f / 30);
+    const lit = pane.barOp(Rect.init, 200, 20);
+    assert(lit.trackLit && lit.expandPercent > 0, "hovered, it widens and lights");
+    pane.bar.grabbed = true;
+    const held = pane.barOp(Rect.init, 200, 20);
+    assert(held.fg == resolveSlot(pane.vm.palette, Slot.thumb, pane.vm.pageFg, pane.vm.pageBg,
+        StateSet.of(InteractionState.pressed)).fg, "held, it is pressed");
+    pane.bar.release();
+    pane.scroller.hover(false);
+
+    cast(void) pane.wheel(0, 0, WheelEvent(dy: 3));
+    cast(void) pane.animate(0.05f);
+    assert(pane.motion.frac > 0, "a notch mid-ease leaves a fraction on a pixel target");
+    foreach (_; 0 .. 60)
+        cast(void) pane.animate(1.0f / 60);
+
+    pane.scroller.adopt(TargetCapabilities.init, InputCapabilities.init);
+    cast(void) pane.wheel(0, 0, WheelEvent(dy: 3));
+    cast(void) pane.animate(0.05f);
+    assert(pane.motion.frac == 0, "and none on a cell one");
+
+    pane.scroller.adopt(px, InputCapabilities(hover: false));
+    assert(pane.barOp(Rect.init, 200, 20).expandPercent == 100, "a touch target's bar is wide");
+    cast(void) pane.wheel(0, 0, WheelEvent(dy: 3));
+    foreach (_; 0 .. 90)
+        cast(void) pane.animate(1.0f / 30);
+    assert(pane.barOp(Rect.init, 200, 20).fadePercent == 0, "and fades once still");
 }
 
 @("pane.poll.reloadsKeepingTheLine")
