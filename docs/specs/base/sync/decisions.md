@@ -18,7 +18,8 @@ DS13–DS22 resolve; DS23, resolving a second review, and DS24 were accepted on
 2026-10-16. DS27, recording the protocol model's findings, was accepted on
 2026-10-17, and DS28, resolving a fifth and a sixth review, and DS29, on
 B4, on 2026-10-19. DS30, S3's implementation choices, resolving a seventh
-review, was accepted on 2026-10-20.
+review, was accepted on 2026-10-20, and DS31, bounded partial-order
+reduction, on 2026-12-31.
 
 ## DS1: A parking lot, not a futex word per lock
 
@@ -177,7 +178,8 @@ CHESS, and checks the safety properties of [testing.md](./testing.md).
 Native stress tests, ThreadSanitizer and benchmarks complement it.
 
 **Cost.** The policy indirection must compile away in production builds,
-which the benchmarks check. DS22 adds weak memory to the model.
+which the benchmarks check. DS22 adds weak memory to the model; DS31 keeps
+its partial-order reduction complete for the bound.
 
 ## DS13: Two kinds of lock, and interruptible waits
 
@@ -668,3 +670,49 @@ which every primitive but the barrier answers `false`.
 design's, or if a primitive gains a pair the litmus shape can reach.
 
 **Status.** Accepted 2026-10-20.
+
+## DS31: Bounded partial-order reduction
+
+**Question.** How does the explorer combine dynamic partial-order reduction
+with its preemption bound (DS12), so that a search that completes has run
+every schedule the bound allows?
+
+**Alternatives.** Drop a backtrack point the bound does not allow, as the
+explorer did until an independent review found that it misses schedules
+within the bound: over 400 random programs of three threads, bound 2 missed
+outcomes that plain enumeration of the bounded schedules finds in 293. Add,
+for every race, a conservative backtrack point at the last switch between
+threads before it (Coons, Musuvathi and McKinley's BPOR, 2013, which loom's
+`Path::backtrack` also implements). Add sleep sets to win back reduction:
+with a preemption bound they need a modified rule that was not available to
+check, and an unproven combination is the kind that failed here. Make the
+bound a property of the equivalence class rather than of the schedule:
+another oracle.
+
+**Choice.** BPOR. Each race gives the racing thread as an alternative at the
+racing step, within the bound, and at the last schedule node at or before it
+where the schedule switched threads, or at the first node. A switch there
+costs no preemption beyond the one already spent, so it always fits the
+bound and reaches the representative of the reordered schedules that does
+fit. `sync.model.DPOR.matchesBoundedEnumeration` compares the explorer
+with plain enumeration over seeded random programs at bounds 0 to 3, and
+`sync.model.DPOR.aRaceOverTheBoundBacktracksEarlier` keeps the smallest
+programs the old rule missed. A completed search's verdict holds for its
+stated bound.
+
+**Cost.** The sound search explores up to 1,900 times more schedules than
+the unsound one did (`SYP9.filterSelects`: 74 to 142,254), about a third to
+half of what no reduction at all explores. Five scenarios now take 20 to 50
+seconds in the debug build and are `@slow`; the four-thread scenarios of
+`SYM6` and `SYH1` did not finish at bound 1 (past 20 and 10 million
+executions), so they search exhaustively at bound 0 and add seeded PCT runs.
+Reusing fibers, clearing only touched buckets and indexing races by location
+halved each execution's cost to pay for part of it. The sound search found
+one wrong check, not a wrong primitive: `SYP8.requeueKeepsOrder` assumed
+that the thread that times out draws the first ticket.
+
+**Revisit** if a sound combination with sleep sets, or an optimal DPOR, is
+available to check against the differential, or if a primitive needs a
+four-thread scenario at bound 1.
+
+**Status.** Accepted 2026-12-31.
