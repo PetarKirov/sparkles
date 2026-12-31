@@ -81,6 +81,9 @@ struct TlsTrust
         return trust.handle.get.store is null ? TlsTrust.init : trust;
     }
 
+    /// Who judges.
+    package Decider decider() const pure => handle.get.decider;
+
     /// Trust without authorities, for the other two deciders.
     package static TlsTrust decidedBy(Decider who) @trusted
     in (who != Decider.library)
@@ -146,7 +149,9 @@ The authorities that this system trusts, or its own judgement where it has one.
 It reads files and so blocks. Keep the result; it does not follow later changes.
 On Linux the first of these that can be read is used, and has to hold a
 certificate: the files and directories in `SSL_CERT_FILE` and `SSL_CERT_DIR`, the
-file in `NIX_SSL_CERT_FILE`, then the places that distributions use.
+file in `NIX_SSL_CERT_FILE`, then the places that distributions use. macOS and
+Windows judge every chain themselves: a handshake then asks for a verdict, which
+$(REF systemVerdict, sparkles,tls,verdict) gives.
 */
 SystemTrustResult systemTrust() @safe nothrow @nogc
 {
@@ -157,13 +162,19 @@ SystemTrustResult systemTrust() @safe nothrow @nogc
         import core.stdc.stdlib : getenv;
 
         version (OSX)
-            return refuse("the system's judgement is not connected yet");
+            return askingTheSystem();
         else
             return firstOf((() @trusted => Places(getenv("SSL_CERT_FILE"), getenv("SSL_CERT_DIR"),
                 getenv("NIX_SSL_CERT_FILE"), linuxBundles))());
     }
     else
-        return refuse("the system's judgement is not connected yet");
+        return askingTheSystem();
+}
+
+private SystemTrustResult askingTheSystem() @safe nothrow @nogc
+{
+    auto trust = TlsTrust.decidedBy(Decider.system);
+    return trust.isSet ? ok!(SystemTrustError, NoGcHook)(trust) : refuse("no memory");
 }
 
 private SystemTrustResult refuse(scope const(char)[] why) @safe nothrow @nogc

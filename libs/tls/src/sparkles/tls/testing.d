@@ -56,6 +56,17 @@ final class TestAuthority
     string pem() @trusted => pemOf(_certificate, null);
 
     /// ditto
+    immutable(ubyte)[] der() @safe
+    {
+        import std.algorithm.iteration : filter;
+        import std.array : join;
+        import std.base64 : Base64;
+        import std.string : lineSplitter, startsWith;
+
+        return Base64.decode(pem.lineSplitter.filter!(l => !l.startsWith("-----")).join).idup;
+    }
+
+    /// Trust in this authority and no other.
     TlsTrust trust() @safe => TlsTrust.fromPem(pem).value;
 
     /// The PEM texts of a new certificate and its key.
