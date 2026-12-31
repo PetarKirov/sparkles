@@ -484,8 +484,7 @@ struct GalleryState
     size_t componentsAction = size_t.max; /// …and its last activated segment
     /// The Scrolling page's own viewport — a second `ScrollView` over a
     /// second document, so a reader can grab one without the other moving.
-    ScrollView demoView = ScrollView(
-        vAnim: ScrollbarAnim(percent: 0), hAnim: ScrollbarAnim(percent: 0));
+    ScrollView demoView;
     /// The Components page's four formula specimens. Unlike a screenshot of
     /// four offsets, each is a real machine: hover and grab demonstrate the
     /// same contract as the live scroll view below them.
@@ -497,16 +496,14 @@ struct GalleryState
     ];
     /// The Components page's live `scrollView` specimen, separate from its
     /// formula bars so grabbing a catalog sample cannot move the document.
-    ScrollView chromeView = ScrollView(
-        vAnim: ScrollbarAnim(percent: 0), hAnim: ScrollbarAnim(percent: 0));
+    ScrollView chromeView;
     /**
     The terminal pane's scrollback bar. The machine gives the bar its grab,
     capture arbitration and hover-expand easing — but ghostty owns the real
     offset, so each frame the shell applies this machine's intent as a
     viewport delta and mirrors the truth back (`syncTerminals`).
     */
-    ScrollView termView = ScrollView(
-        vAnim: ScrollbarAnim(percent: 0), hAnim: ScrollbarAnim(percent: 0));
+    ScrollView termView;
     /// The panel body's height at the last measurement — `contentRows`'s twin,
     /// for the same reason: the clamp and the thumb must share one number.
     int inspectorRows;

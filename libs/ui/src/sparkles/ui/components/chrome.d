@@ -35,14 +35,15 @@ A vertical scroll view (`WGT9`): a viewport of `height` rows that clips
 `content` and shifts it by `scroll.offset` — the `LAY7` primitive with the
 scroll state machine plugged in. `key` addresses the element's state across
 rebuilds (`WGT5`); pass the view's stable identity when the offset must
-survive a rebuild.
+survive a rebuild. `offsetFracY` is the fraction of a row past the offset a
+pixel target paints the content at while it glides (`SCV14`, `LAY7`).
 */
 /// The slots this component's views reference (design-system `TOK6`); bands, the focused band, accented text, rules, the bar's thumb, numbers.
 /// The tests assert every tree it builds stays inside this set.
 enum Slot[] chromeSlots = [Slot.chrome, Slot.chromeFocused, Slot.chromeAccent, Slot.border, Slot.thumb, Slot.gutter];
 
 uint scrollView(ref Builder b, uint content, int height,
-    in ScrollState scroll, size_t key = 0)
+    in ScrollState scroll, size_t key = 0, float offsetFracY = 0)
 {
     return b.add(Widget(
         kind: WidgetKind.column,
@@ -50,6 +51,7 @@ uint scrollView(ref Builder b, uint content, int height,
         height: SizeSpec.fixed(height),
         clipY: true,
         childOffset: Point(0, cast(int) scroll.offset),
+        childOffsetFracY: offsetFracY,
         key: key,
     ));
 }
@@ -225,19 +227,23 @@ struct ScrollbarView
     float offsetFrac = 0;
 }
 
-/// The vertical bar's presentation, read off the machine that animates it.
+/// The vertical bar's presentation, read off the machine that animates it:
+/// lit under the pointer or held, pressed while held, and the fraction the
+/// view glides between rows (`SCV14`) when `offset` is where it is.
 ScrollbarView vBar(in ScrollView sv, long offset,
     ScrollbarGlyphs glyphs = ScrollbarGlyphs.init, size_t hitId = 0)
     pure nothrow @nogc
-    => ScrollbarView(offset, cast(ubyte) sv.vAnim.percent,
-        sv.v.hovered || sv.v.dragging, glyphs, hitId, sv.v.dragging);
+    => ScrollbarView(offset, sv.vAnim.percentByte,
+        sv.v.hovered || sv.v.dragging, glyphs, hitId, sv.v.dragging,
+        offset == sv.v.offset ? sv.fracV : 0);
 
 /// ditto, for the horizontal bar.
 ScrollbarView hBar(in ScrollView sv, long offset,
     ScrollbarGlyphs glyphs = ScrollbarGlyphs.init, size_t hitId = 0)
     pure nothrow @nogc
-    => ScrollbarView(offset, cast(ubyte) sv.hAnim.percent,
-        sv.h.hovered || sv.h.dragging, glyphs, hitId, sv.h.dragging);
+    => ScrollbarView(offset, sv.hAnim.percentByte,
+        sv.h.hovered || sv.h.dragging, glyphs, hitId, sv.h.dragging,
+        offset == sv.h.offset ? sv.fracH : 0);
 
 /**
 The scroll-frame composition (`SCV10`): `content` clipped to the frame's
@@ -262,10 +268,15 @@ window, which is what a row-slicing tree view does.
 $(B Pinned chrome must be a sibling, never a child) (`GUT10`): everything
 inside the box scrolls with the content, so a line-number gutter placed within
 it travels off the left edge. Compose it beside the box instead.
+
+`contentFracY` is the fraction of a row past the offset a pixel target paints
+the content at while it glides (`SCV14`, `LAY7`): `v.offsetFrac` for a view
+whose bar and content move together. A caller that slices its rows paints one
+more row while it is not 0, so the row it reveals below is there.
 */
 uint scrollBox(ref Builder b, uint content, in ScrollLayout frame,
     in ScrollbarView v, in ScrollbarView h,
-    Point contentOffset = Point.init, size_t key = 0)
+    Point contentOffset = Point.init, size_t key = 0, float contentFracY = 0)
 {
     const box = b.add(Widget(
         kind: WidgetKind.column,
@@ -275,6 +286,7 @@ uint scrollBox(ref Builder b, uint content, in ScrollLayout frame,
         clipX: true,
         clipY: true,
         childOffset: contentOffset,
+        childOffsetFracY: contentFracY,
     ));
 
     uint body_ = box;

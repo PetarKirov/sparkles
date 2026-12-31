@@ -23,6 +23,9 @@ import sparkles.input : ColorSchemeEvent, CompositionEvent, Event, FocusEvent, i
 import sparkles.terminal_view.cell_paint : paintCells;
 import sparkles.ui.components.dock : Axis, DockContainer, PaneId, RouteKind;
 import sparkles.ui.components.chrome : headerBar, scrollView;
+import sparkles.ui.components.scroll_body : scrollSeconds;
+import sparkles.ui.pointer_affordance : Affordance, shapeOf;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.geometry : Constraints, Insets, Point, Rect, SizeSpec;
 import sparkles.ui.layout : CellMeasure, Frame, layout;
 import sparkles.ui.state : hoverTargets, keyedRects, ScrollState,
@@ -44,11 +47,23 @@ import sparkles.ui.lantern : ltnStep = step, StepKind;
 import kit;
 import pages.text_page : noteWidth;
 import pages.split_page : dividerKey, splitMax = maxPane, splitMin = minPane;
-import pages.terminal_page : paneHeight, termPaneKey, terminalOwns = ownsId;
+import pages.terminal_page : paneHeight, tabKey, termActionsKey, termBarKey, termPaneKey,
+    terminalOwns = ownsId;
+import pages.components_page : actionsKey, chromeBarKey, equalTabsKey, samplesKey, tabsKey;
+import pages.dock_page : dockAreaKey;
+import pages.machines_page : tilesKey;
+import pages.overlays_page : buttonKey, menuKey;
+import pages.property_page : rowsKey;
+import pages.scrolling_page : demoBarKey;
+import pages.text_page : noteKey;
+import pages.themes_page : themeRowsKey;
+import pages.tree_page : allOpenRowsKey, treeRowsKey;
+import inspector : inspectorTreeKey;
+import sparkles.ui.hit_ids : HitKey;
 import pages.overlays_page : closeOverlayMenu = closeMenu, cancelOverlayPress = cancelPress,
     overlayMenuPainted = painted;
 import registry : claimPageHits, overlaysPageIndex, pages, propertyPageIndex, stepPage,
-    terminalPageIndex;
+    dockPageIndex, terminalPageIndex;
 import sparkles.ui.overlay : DismissReason;
 import scrollbars;
 import sparkles.base.term_color : RgbColor;
@@ -94,6 +109,43 @@ The interval a shell's output can lag by when the sync `pump()` carries it —
 bill rather than the catalog's.
 */
 enum Duration ptyPollInterval = 50.msecs;
+
+/**
+What each element of the gallery is under the pointer (`INP29`): its one
+table, by the hit key that names the element. Rows, tabs, buttons, tiles and
+menu items activate; the note and the terminal pane are text; every bar
+scrolls; the Split divider moves across. Anything else — a page's blank
+space, an inert label — is inert, and wants `default`.
+*/
+Affordance affordanceOf(in GalleryState s, size_t hit) @safe pure nothrow @nogc
+{
+    static immutable HitKey[] activates = [navKey, inspectorTreeKey, themeRowsKey,
+        tabsKey, equalTabsKey, actionsKey, treeRowsKey, allOpenRowsKey, rowsKey,
+        tilesKey, menuKey, buttonKey, termActionsKey];
+    static immutable HitKey[] texts = [noteKey, termPaneKey];
+    static immutable HitKey[] bars = [contentBarKey, inspectorBarKey, demoBarKey,
+        samplesKey, chromeBarKey, termBarKey];
+
+    HitKey key;
+    size_t index;
+    if (hit == 0 || !s.hits.ownerOf(hit, key, index))
+        return Affordance.inert;
+    foreach (k; activates)
+        if (key == k)
+            return Affordance.activate;
+    // A terminal tab and its close box: one key per tab, by its id.
+    if (key.tag == tabKey(0).tag)
+        return Affordance.activate;
+    foreach (k; texts)
+        if (key == k)
+            return Affordance.text;
+    foreach (k; bars)
+        if (key == k)
+            return Affordance.scrollY;
+    if (key == dividerKey)
+        return Affordance.divideX;
+    return Affordance.inert;
+}
 
 /// A chord's display label, for the status bar and the help overlay. GC
 /// strings are fine — the gallery is not a `@nogc` surface, and the label
@@ -393,7 +445,9 @@ struct Gallery
         // animation rather than a jump: the frames it asks for are the frames
         // the ease needs.
         if ((s.toast.visible || pageAnimating
+                || dock.panesMoving
                 || easing(dock.scrollOf(paneContent), s.caps)
+                || easing(dock.scrollOf(paneNav), s.caps)
                 || easing(s.demoView, s.caps)
                 || easing(s.chromeView, s.caps)
                 || easing(s.termView, s.caps)
@@ -500,6 +554,11 @@ struct Gallery
         s.surface = h.size;
         s.backend = h.backend;
         s.caps = h.capabilities;
+        // `SCV14`: what every scroll does follows from the target the host
+        // paints for, the profile switch's narrowing included — a window
+        // glides by the pixel, a terminal steps whole rows at once.
+        static if (__traits(compiles, { TargetCapabilities t = h.target; }))
+            adoptScrollTarget(h.target);
         s.guiCellW = 0;
         s.guiCellH = 0;
         static if (__traits(compiles, h.cellWidth, h.cellHeight))
@@ -521,6 +580,17 @@ struct Gallery
             }
         dock.cellW = s.guiCellW > 0 ? s.guiCellW : 1;
         dock.cellH = s.guiCellH > 0 ? s.guiCellH : 1;
+    }
+
+    /// Every scroller the shell and its pages own takes the target (`SCV14`).
+    private void adoptScrollTarget(in TargetCapabilities target) @safe
+    {
+        dock.adopt(target, s.caps);
+        s.demoView.adopt(target, s.caps);
+        s.chromeView.adopt(target, s.caps);
+        foreach (ref bar; s.componentBars)
+            bar.adopt(target, s.caps);
+        s.prop.tv.adopt(target, s.caps);
     }
 
     /// One event.
@@ -1321,10 +1391,10 @@ struct Gallery
     }
 
     private void scrollInspector(int delta) @safe
-        => dock.scrollBy(paneInsp, 0, delta);
+        => dock.nudge(paneInsp, 0, delta);
 
     private void scrollContent(int delta) @safe
-        => dock.scrollBy(paneContent, 0, delta);
+        => dock.nudge(paneContent, 0, delta);
 
     private void setPage(size_t to) @safe
     {
@@ -1653,13 +1723,13 @@ struct Gallery
 
         // The producer already multiplied by `linesPerNotch`; multiplying again
         // here is the bug `INP12` names. Geometry comes from the dock's pane
-        // frames, including the reserved bar gutters.
+        // frames, including the reserved bar gutters. `SCV14`: the pane's axis
+        // takes the event whole — a notch glides where the target shows
+        // fractions, lifted fingers fling — so it gets the event, not `dy`.
         const route = dock.handle(Event(device));
-        if (route.kind == RouteKind.pane && route.pane == paneInsp)
-            return scrollInspector(w.dy);
-        if (route.kind == RouteKind.pane && route.pane == paneNav)
-            return dock.scrollBy(paneNav, 0, w.dy);
-        scrollContent(w.dy);
+        const pane = route.kind == RouteKind.pane
+            && (route.pane == paneInsp || route.pane == paneNav) ? route.pane : paneContent;
+        dock.wheel(pane, w, scrollSeconds());
     }
 
     /// Scrolls the active terminal's viewport — negative into history.
@@ -1682,16 +1752,43 @@ struct Gallery
     */
     private void reportPointerShape(H)(ref H h)
     {
-        // The dock's shape first: a live divider resize (or a hover over
-        // one) wants the resize cursor, and outranks every pane shape.
+        h.pointerShape(wantedShape());
+    }
+
+    /**
+    The frame's one wanted pointer shape (`INP29`), composed from the
+    gallery's one table ($(LREF affordanceOf)): a press the gallery holds
+    keeps its element's shape until release, wherever the pointer goes; then
+    the dock's (its dividers and pane bars, grabbed or hovered), the Dock
+    page's own container, the page bars and the Split divider; otherwise
+    the element under the pointer's, and `default` over nothing.
+    */
+    PointerShape wantedShape() const @safe
+    {
+        if (s.press.armed != 0)
+        {
+            const held = affordanceOf(s, s.press.armed);
+            if (held != Affordance.inert)
+                return shapeOf(held, true);
+        }
         const ds = dock.shape();
         if (ds != PointerShape.default_)
-            return h.pointerShape(ds);
-
+            return ds;
+        if (s.page == dockPageIndex && (s.dock.resizing || s.dock.dragHint().active
+                || s.hover.isHot(s.hitOf(dockAreaKey))))
+        {
+            const pageDock = s.dock.shape();
+            if (pageDock != PointerShape.default_)
+                return pageDock;
+        }
         const overDivider = s.pointerAffordances && s.hover.isHot(s.hitOf(dividerKey));
-        auto want = wantedPointerShape(s.split, overDivider,
-            s.demoView.v, s.demoView.h);
-        h.pointerShape(want);
+        const bars = wantedPointerShape(s.split, overDivider,
+            s.demoView.v, s.demoView.h, s.chromeView.v, s.componentBars[0].v,
+            s.componentBars[1].v, s.componentBars[2].v, s.componentBars[3].v,
+            s.termView.v);
+        if (bars != PointerShape.default_)
+            return bars;
+        return shapeOf(affordanceOf(s, s.hover.hot), false);
     }
 
     // ── views ───────────────────────────────────────────────────────────────
@@ -1792,7 +1889,7 @@ struct Gallery
         ));
         const f = dock.scrollFrameOf(paneNav);
         const view_ = scrollView(b, list, cast(int) f.vExtents.viewport,
-            ScrollState(dock.offsetV(paneNav)), keyNavScroll);
+            ScrollState(dock.offsetV(paneNav)), keyNavScroll, dock.fracV(paneNav));
         b.nodes[view_].width = SizeSpec.fixed(f.content.width);
         const bar = verticalBar(b, dock.scrollOf(paneNav),
             BarGeometry.ofFrame(f.vExtents), 0);
@@ -1826,7 +1923,7 @@ struct Gallery
     private uint inspectorPane(ref Builder b, uint bodyRoot, int viewport) @safe
     {
         const view_ = scrollView(b, bodyRoot, viewport,
-            ScrollState(dock.offsetV(paneInsp)), keyInspScroll);
+            ScrollState(dock.offsetV(paneInsp)), keyInspScroll, dock.fracV(paneInsp));
         const f = dock.scrollFrameOf(paneInsp);
         const bar = verticalBar(b, dock.scrollOf(paneInsp),
             BarGeometry.ofFrame(f.vExtents), s.hitOf(inspectorBarKey));
@@ -1853,7 +1950,8 @@ struct Gallery
     private uint contentPane(ref Builder b, uint pageRoot, int viewport) @safe
     {
         const view_ = scrollView(b, pageRoot, viewport,
-            ScrollState(dock.offsetV(paneContent)), keyContentScroll);
+            ScrollState(dock.offsetV(paneContent)), keyContentScroll,
+            dock.fracV(paneContent));
 
         // The gutter is always there; only the bar inside it comes and goes. A
         // track beside content that fits says nothing, but a gutter that
@@ -3358,4 +3456,119 @@ version (unittest)
     assert(g.s.prop.tv.filterQuery == "", "a preedit is not the query");
     g.handle(h, charEvent('テ'));
     assert(g.s.prop.tv.filterQuery == "テ" && !g.s.prop.tv.filter.state.composition.active);
+}
+
+/// `INP31`: the shell's pointer shapes, hovered and pressed through the
+/// event vocabulary, as the host receives them — a nav row activates, a bar
+/// scrolls, a held press keeps its element's shape off the element, the
+/// frame after release is the element under the pointer's and after leave
+/// `default`.
+@("ui_gallery.gallery.pointerShapesFollowTheTable")
+@safe unittest
+{
+    import registry : pageIndexOf;
+    import sparkles.ui.geometry : Constraints;
+
+    Gallery g;
+    g.s.page = pageIndexOf("slots");
+    RecordingHost h;
+    h.size = sizeOf(96, 24);
+    auto tree = g.view(h);
+    auto frames = layout(tree, Constraints(maxW: 96, maxH: 24));
+    const nav = rectOf(tree, frames, g.s.hitOf(navKey, 1));
+    const bar = rectOf(tree, frames, g.s.hitOf(contentBarKey));
+    assert(!nav.empty && !bar.empty);
+    const onNav = Point(nav.x + 1, nav.y);
+    const onBar = Point(bar.x, bar.y + 2);
+
+    PointerShape after(PointerAction a, Point at)
+    {
+        const button = a == PointerAction.press || a == PointerAction.release
+            ? PointerButton.left : PointerButton.none;
+        auto rec = drive(g, [Event(PointerEvent(action: a, button: button, pos: at))], 96, 24);
+        assert(rec.shapes.length, "every pointer event writes a shape");
+        return rec.shapes[$ - 1];
+    }
+
+    assert(after(PointerAction.move, onNav) == PointerShape.pointer, "a nav row activates");
+    assert(after(PointerAction.move, onBar) == PointerShape.nsResize, "a bar scrolls");
+    assert(after(PointerAction.move, onNav) == PointerShape.pointer);
+    assert(after(PointerAction.press, onNav) == PointerShape.pointer);
+    assert(after(PointerAction.drag, onBar) == PointerShape.pointer,
+        "held, the press decides over whatever the pointer crosses");
+    assert(after(PointerAction.release, onBar) == PointerShape.nsResize,
+        "released, the element under the pointer does");
+    assert(after(PointerAction.leave, onBar) == PointerShape.default_, "and after leave, nothing");
+
+    Gallery split;
+    split.s.page = pageIndexOf("split");
+    auto splitTree = split.view(h);
+    const divider = rectOf(splitTree, layout(splitTree, Constraints(maxW: 96, maxH: 24)),
+        split.s.hitOf(dividerKey));
+    assert(!divider.empty);
+    auto rec = drive(split, [Event(PointerEvent(action: PointerAction.move,
+        pos: Point(divider.x, divider.y + 1)))], 96, 24);
+    assert(rec.shapes[$ - 1] == PointerShape.ewResize, "the divider moves across");
+
+    Gallery text;
+    text.s.page = pageIndexOf("text");
+    // Tall enough that the note is on screen, not below the fold.
+    RecordingHost tall;
+    tall.size = sizeOf(96, 120);
+    auto textTree = text.view(tall);
+    const note = rectOf(textTree, layout(textTree, Constraints(maxW: 96, maxH: 120)),
+        text.s.hitOf(noteKey));
+    assert(!note.empty && note.bottom <= 120);
+    rec = drive(text, [Event(PointerEvent(action: PointerAction.move,
+        pos: Point(note.x + 1, note.y)))], 96, 120);
+    assert(rec.shapes[$ - 1] == PointerShape.text, "the note is text");
+}
+
+/// `SCV14`: on a target that paints between rows a wheel notch over the page
+/// glides — mid-way the content and its thumb are a fraction past the offset
+/// — and comes to rest on a whole row; a terminal steps the same notch at once.
+@("ui_gallery.gallery.theWheelGlidesWhereFractionsShow")
+@safe unittest
+{
+    import registry : pageIndexOf;
+    import sparkles.input.capability : mousePointer;
+    import sparkles.ui.components.chrome : vBar;
+
+    // A window's target: the recording host, painting between rows.
+    static struct PixelHost
+    {
+        RecordingHost rec;
+        alias rec this;
+        TargetCapabilities target() const @safe pure nothrow @nogc
+        {
+            TargetCapabilities t = rec.target;
+            t.subCellScroll = true;
+            return t;
+        }
+    }
+
+    Gallery g;
+    g.s.page = pageIndexOf("slots");
+    PixelHost h;
+    h.size = sizeOf(96, 24);
+    h.capabilities = mousePointer;
+    cast(void) g.view(h);
+    g.handle(h, Event(WheelEvent(dy: 3, pos: Point(40, 10))));
+    cast(void) g.dock.tickScroll(0.05f, mousePointer);
+    assert(g.dock.fracV(Gallery.paneContent) > 0, "mid-glide, between rows");
+    assert(vBar(g.dock.scrollOf(Gallery.paneContent),
+        g.dock.offsetV(Gallery.paneContent)).offsetFrac > 0, "the thumb too");
+    foreach (_; 0 .. 60)
+        cast(void) g.dock.tickScroll(1.0f / 60, mousePointer);
+    assert(g.dock.offsetV(Gallery.paneContent) == 3
+        && g.dock.fracV(Gallery.paneContent) == 0, "it rests on a row");
+
+    Gallery cells;
+    cells.s.page = pageIndexOf("slots");
+    RecordingHost t;
+    t.size = sizeOf(96, 24);
+    cast(void) cells.view(t);
+    cells.handle(t, Event(WheelEvent(dy: 3, pos: Point(40, 10))));
+    assert(cells.dock.offsetV(Gallery.paneContent) == 3
+        && cells.dock.fracV(Gallery.paneContent) == 0, "a terminal steps at once");
 }

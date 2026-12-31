@@ -22,6 +22,7 @@ import sparkles.ui.scroll_motion : ScrollMomentum, ScrollMotion;
 import sparkles.ui.state : Axis, CaptureState, ScrollbarState;
 import sparkles.ui.style : ScrollbarGlyphs;
 import sparkles.ui.tokens : TargetCapabilities;
+import std.math : round;
 
 @safe:
 
@@ -132,6 +133,44 @@ struct ScrollAxis
     void cancelDrag()
     {
         momentum.cancelDrag();
+    }
+
+    /**
+    The consumer's own whole offset, which something besides this axis may
+    have moved — a cursor that pulled the view along, a search hit, a resize,
+    a bar grabbed through another machine: the axis takes up from there. A
+    consumer that keeps its own offset calls this before feeding the axis and
+    writes `offset` back after, so between the two only the axis moves it.
+    */
+    void follow(long whole)
+    {
+        if (whole != motion.whole)
+            motion.jumpTo(whole, limit);
+    }
+
+    /// A press while the content glides: it stops on the nearest whole unit
+    /// first, so the press lands on the row it shows.
+    void settle()
+    {
+        if (motion.instant || (!motion.active && motion.frac == 0))
+            return;
+        motion.jumpTo(round(motion.pos), limit);
+    }
+
+    /**
+    One frame, as $(LREF tick), for a list whose rows a pointer hits: once
+    the motion is still it comes to rest on a whole unit (a fling stops
+    between rows), so a press always lands where the row is painted.
+    */
+    bool tickRows(float dt)
+    {
+        bool more = tick(dt);
+        if (!motion.instant && !motion.active && !momentum.dragging && motion.frac != 0)
+        {
+            motion.scrollTo(round(motion.pos), limit);
+            more = true;
+        }
+        return more;
     }
 
     /// The pointer shape the bar wants (`INP29`): its axis's resize shape
@@ -306,4 +345,30 @@ unittest
     foreach (_; 0 .. 60)
         cast(void) touch.tick(1.0f / 30);
     assert(touch.fadePercent == 0, "and fades once the content is still");
+}
+
+/// A consumer that keeps its own whole offset hands it over with `follow`:
+/// the axis takes up from where a key or a jump left it, and a list that
+/// flings comes to rest on a whole row.
+@("ui.scrollAxis.followsItsConsumerAndRestsOnRows")
+@safe pure nothrow @nogc
+unittest
+{
+    auto a = ScrollAxis(Axis.y);
+    a.resize(100, 10);
+    a.adopt(pixels(), InputCapabilities.init);
+    a.follow(20);
+    assert(a.offset == 20 && a.frac == 0, "taken up where the consumer left it");
+    a.wheel(notch(2), 0);
+    a.follow(20);
+    assert(a.motion.active, "an unchanged offset leaves the glide alone");
+    a.motion.fling(37);
+    foreach (_; 0 .. 240)
+        cast(void) a.tickRows(1.0f / 60);
+    assert(!a.motion.active && a.frac == 0, "a fling rests on a whole row");
+    a.wheel(notch(3), 0);
+    cast(void) a.tick(0.05f);
+    assert(a.frac != 0);
+    a.settle();
+    assert(a.frac == 0 && !a.motion.active, "a press stops it on a row");
 }

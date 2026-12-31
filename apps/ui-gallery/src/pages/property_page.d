@@ -251,10 +251,12 @@ void step(ref GalleryState s, int dtMs)
         return;
     if (!s.prop.built)
         s.prop.ensure();
-    import core.time : msecs;
-    import sparkles.input.capability : mousePointer;
-
-    s.prop.tv.tick(mousePointer, dtMs / 1000.0f);
+    // `SCV14`: the tree's glide and its bar's hover, through the axis, from
+    // the target the shell adopted; without a frame clock the width snaps.
+    if (dtMs > 0)
+        cast(void) s.prop.tv.tickScroll(dtMs / 1000.0f);
+    else
+        s.prop.tv.tick(s.caps, 0);
 }
 
 /// The live filter's typed-text seam: the shell offers every key here while

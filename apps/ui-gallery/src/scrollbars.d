@@ -20,11 +20,11 @@ module scrollbars;
 
 import sparkles.input : InputCapabilities, PointerAction, PointerButton,
     PointerEvent;
-import sparkles.ui.components.chrome : scrollbar;
+import sparkles.ui.components.chrome : scrollbar, ScrollbarSpec, vBar;
 import sparkles.ui.geometry : Rect, SizeSpec;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.components.scroll_view : ScrollExtents, ScrollPointer, ScrollView;
-import sparkles.ui.state : CaptureState, scrollbarThumbIntersectsCell;
+import sparkles.ui.state : Axis, CaptureState, scrollbarThumbIntersectsCell;
 import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.pixel_geometry : scrollbarMinExtentPx;
 
@@ -88,17 +88,31 @@ uint verticalBar(ref Builder b, in ScrollView sv, in BarGeometry g,
             width: SizeSpec.fixed(gutterCells),
         ));
 
-    return scrollbar(b, sv.v, g.content, g.viewport, g.track,
-        expandPercent: cast(ubyte) sv.vAnim.percent,
+    // `SCV14`: the bar the axis presents — widened, lit under the pointer
+    // (the theme's hover colours), pressed while held, and sliding by the
+    // fraction the content glides between rows.
+    const view = vBar(sv, sv.v.offset);
+    return scrollbar(b, ScrollbarSpec(
+        content: g.content,
+        viewport: g.viewport,
+        offset: view.offset,
+        axis: Axis.y,
+        expandPercent: view.expandPercent,
         gutter: gutterCells,
-        hitId: hitId);
+        trackLit: view.lit,
+        held: view.held,
+        offsetFrac: view.offsetFrac,
+        hitId: hitId,
+    ), g.track);
 }
 
-@("ui_gallery.scrollbars.hoverExpandsOnlyTheThumb")
+@("ui_gallery.scrollbars.hoverWidensAndLightsTheBar")
 @safe unittest
 {
-    // `barTrackLit` is a full-track pixel fill. The gallery's interaction is
-    // a widening handle, not a grey rectangle appearing behind it.
+    import sparkles.ui.style : InteractionState;
+
+    // `SCV14`: under the pointer the bar widens and its thumb and track take
+    // the theme's hover colours; held, its pressed ones.
     ScrollView sv;
     sv.v = sv.v.hoveredNow(true);
     sv.vAnim.percent = 100;
@@ -108,10 +122,16 @@ uint verticalBar(ref Builder b, in ScrollView sv, in BarGeometry g,
         BarGeometry(content: 40, viewport: 8, track: 8), 42);
     assert(b.nodes[node].kind == WidgetKind.scrollbar);
     assert(b.nodes[node].barExpandPercent == 100);
-    assert(!b.nodes[node].barTrackLit,
-        "hover must not request a full-height track fill");
+    assert(b.nodes[node].barTrackLit
+        && b.nodes[node].states.has(InteractionState.hover), "hovered, it is lit");
     assert(b.nodes[node].barTrackGlyph == dchar.init,
         "the cell fallback's track is the theme's own glyph, not a brighter one");
+
+    sv.v = sv.v.pressed(0, 40, 8, 8);
+    auto held = Builder();
+    const pressed = verticalBar(held, sv,
+        BarGeometry(content: 40, viewport: 8, track: 8), 42);
+    assert(held.nodes[pressed].states.has(InteractionState.pressed), "held, it is pressed");
 }
 
 /**
@@ -133,9 +153,38 @@ void easeVertical(ref ScrollView sv, in InputCapabilities caps, float dtSeconds)
 /// for another frame, so an animation that nobody is driving still finishes.
 bool easing(in ScrollView sv, in InputCapabilities caps) pure nothrow @nogc
 {
+    // A glide or a fling of the content wants frames as much as the width.
+    if (sv.vAxis.motion.active)
+        return true;
     const target = sv.v.expanded(caps) ? 100.0f : 0.0f;
     const delta = sv.vAnim.percent - target;
     return delta > 0.01f || delta < -0.01f;
+}
+
+/**
+One frame of a gallery viewport over `g` (`SCV14`): its glide or fling,
+resting on a whole row, and its bar's hover easing through the axis, from
+the target the shell adopted. Without a frame clock there is nothing to ease
+through, so the width snaps as $(LREF easeVertical) does (and a target
+without one steps whole rows at once anyway). True while it moves.
+*/
+bool glideVertical(ref ScrollView sv, in InputCapabilities caps, in BarGeometry g,
+    float dtSeconds)
+{
+    if (dtSeconds <= 0)
+    {
+        easeVertical(sv, caps, 0);
+        return false;
+    }
+    return sv.tick(dtSeconds, ScrollExtents(g.content, g.viewport, g.track),
+        ScrollExtents.init);
+}
+
+/// A key or a wheel moved a gallery viewport `rows` (`SCV14`): eased where
+/// the target shows fractions, at once where it does not.
+void scrollRows(ref ScrollView sv, in BarGeometry g, double rows)
+{
+    sv.byV(rows, ScrollExtents(g.content, g.viewport, g.track));
 }
 
 /**
@@ -154,6 +203,9 @@ bool driveVertical(ref ScrollView sv, ref CaptureState capture, size_t capId,
     in PointerEvent p, in Rect barRect, in BarGeometry g,
     int paintedCellPixels = 0, int deviceTrackPos = int.min)
 {
+    // A press while the view glides lands on the row it shows (`SCV14`).
+    if (p.action == PointerAction.press)
+        sv.settle();
     const grabbed = sv.v.dragging;
     const over = barRect.contains(p.pos);
     const precise = paintedCellPixels > 0 && deviceTrackPos != int.min;

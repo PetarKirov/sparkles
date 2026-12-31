@@ -21,7 +21,7 @@ import sparkles.ui.layout : Frame;
 import sparkles.ui.components.scroll_view : ScrollExtents, ScrollView;
 import sparkles.ui.components.controls : ControlSize, slider;
 import sparkles.ui.state : ScrollState, scrollbarThumb;
-import sparkles.ui.style : Slot, TextStyle;
+import sparkles.ui.style : InteractionState, Slot, StateSet, TextStyle;
 import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import kit;
@@ -187,7 +187,7 @@ uint view(ref Builder b, in GalleryState s)
             kind: WidgetKind.row,
             children: [
                 scrollView(b, longColumn(b), chromeViewRows,
-                    ScrollState(s.chromeView.v.offset)),
+                    ScrollState(s.chromeView.v.offset), offsetFracY: s.chromeView.fracV),
                 // Grabbable, hover-expanding, eased — the page's own pointer
                 // handler drives it by its painted rect, like every live bar
                 // in the catalog.
@@ -238,6 +238,10 @@ private uint glyphScrollbar(ref Builder b, in ScrollView sv,
                 glyph: inThumb ? glyphs.thumb
                     : thumbOnly ? ' ' : glyphs.track,
                 slot: inThumb ? Slot.thumb : Slot.track,
+                // `SCV14`: the thumb takes the theme's hover and pressed colours.
+                states: !inThumb ? StateSet.init
+                    : sv.v.dragging ? StateSet.of(InteractionState.pressed)
+                    : sv.v.hovered ? StateSet.of(InteractionState.hover) : StateSet.init,
             ));
         }
         return b.add(Widget(kind: WidgetKind.column, children: cells));
@@ -275,10 +279,10 @@ bool handleCommand(ref GalleryState s, GalleryCommand cmd, ubyte arg)
         case GalleryCommand.compScrollDown:
         case GalleryCommand.compScrollUp:
             // Through the machine, so the printed thumb and the drawn one move
-            // together — the same rule the Scrolling page states.
-            s.chromeView.wheeledV(
-                cmd == GalleryCommand.compScrollDown ? 1 : -1, ScrollExtents(
-                    chromeGeom.content, chromeGeom.viewport, chromeGeom.track));
+            // together — the same rule the Scrolling page states; eased where
+            // the target shows fractions (`SCV14`).
+            scrollRows(s.chromeView, chromeGeom,
+                cmd == GalleryCommand.compScrollDown ? 1 : -1);
             return true;
         default: return false;
     }
@@ -317,12 +321,13 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
     return handled || consumed;
 }
 
-/// Eases every bar's width. The shell owns the clock.
+/// Eases every bar's width and the live view's glide (`SCV14`). The shell
+/// owns the clock.
 void step(ref GalleryState s, int dtMs)
 {
     foreach (ref bar; s.componentBars)
-        easeVertical(bar, s.caps, dtMs / 1000.0f);
-    easeVertical(s.chromeView, s.caps, dtMs / 1000.0f);
+        cast(void) glideVertical(bar, s.caps, specimenGeom, dtMs / 1000.0f);
+    cast(void) glideVertical(s.chromeView, s.caps, chromeGeom, dtMs / 1000.0f);
 }
 
 /// Whether one of this page's bars still needs animation frames.
