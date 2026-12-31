@@ -15,56 +15,7 @@ import core.stdc.errno : ECONNREFUSED, ECONNRESET, ENOTCONN, EPIPE;
 import sparkles.event_horizon.capability : isCapability, isWaker;
 import sparkles.event_horizon.errors : IoErrorStage, IoResult, OpKind, ioErr, ioOk;
 
-/// A `sockaddr_storage`-sized POD plus its length — library-owned (SPEC
-/// §4.1): peer backends and test doubles use it without any libc coupling.
-struct SockAddr
-{
-    ubyte[128] storage; /// raw sockaddr bytes (or an opaque test-double key)
-    uint len;           /// valid length of `storage`
-
-    /// Value equality over the valid bytes (the test doubles key on it).
-    bool opEquals(in SockAddr rhs) const @safe pure nothrow @nogc
-        => len == rhs.len && storage[0 .. len] == rhs.storage[0 .. len];
-}
-
-/// Builds an IPv4 `SockAddr` (`AF_INET`, network byte order).
-SockAddr ipv4(string dottedQuad, ushort port) @safe pure nothrow @nogc
-{
-    // Hand-rolled parse: keeps this @nogc and CTFE-friendly.
-    uint addr;
-    uint octet;
-    uint seen;
-    foreach (c; dottedQuad)
-    {
-        if (c == '.')
-        {
-            addr = (addr << 8) | octet;
-            octet = 0;
-            ++seen;
-        }
-        else
-        {
-            assert(c >= '0' && c <= '9', "malformed IPv4 literal");
-            octet = octet * 10 + (c - '0');
-            assert(octet <= 255, "IPv4 octet out of range");
-        }
-    }
-    assert(seen == 3, "malformed IPv4 literal");
-    addr = (addr << 8) | octet;
-
-    // struct sockaddr_in { u16 family; u16 port(be); u32 addr(be); … }
-    SockAddr a;
-    a.storage[0] = 2; // AF_INET, little-endian u16
-    a.storage[1] = 0;
-    a.storage[2] = cast(ubyte) (port >> 8);
-    a.storage[3] = cast(ubyte) port;
-    a.storage[4] = cast(ubyte) (addr >> 24);
-    a.storage[5] = cast(ubyte) (addr >> 16);
-    a.storage[6] = cast(ubyte) (addr >> 8);
-    a.storage[7] = cast(ubyte) addr;
-    a.len = 16; // sockaddr_in.sizeof
-    return a;
-}
+public import sparkles.event_horizon.address;
 
 // ── the concepts (exact-expression traits, `isClock`-style) ─────────────────
 
@@ -315,21 +266,4 @@ private:
     W _waker;
     ListenerState[] _listeners;
     Conn*[] _accepted;
-}
-
-@("net.ipv4.encodesSockaddrIn")
-@safe pure nothrow @nogc
-unittest
-{
-    const a = ipv4("127.0.0.1", 8080);
-    assert(a.len == 16);
-    assert(a.storage[0] == 2); // AF_INET
-    assert(a.storage[2] == 0x1F && a.storage[3] == 0x90); // 8080 BE
-    assert(a.storage[4] == 127 && a.storage[7] == 1);
-
-    const b = ipv4("127.0.0.1", 8080);
-    assert(a == b);
-    assert(a != ipv4("127.0.0.1", 8081));
-
-    static assert(ipv4("10.0.0.1", 80).len == 16, "CTFE-usable");
 }
