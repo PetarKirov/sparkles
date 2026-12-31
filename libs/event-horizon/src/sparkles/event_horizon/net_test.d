@@ -923,3 +923,49 @@ private void notInherited(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr 
 
     simulated!run;
 }
+
+@("net.loopback.connectHost")
+@system unittest
+{
+    import sparkles.event_horizon.connect_racer : RacePhase;
+    import sparkles.event_horizon.connector : connectHost, IoStreamResult;
+    import sparkles.event_horizon.system_resolver : SystemResolver;
+
+    // What HTTP promises of its operations (HX3) holds from here on.
+    static IoStreamResult!RingNet reach(ref Sched s, in char[] host, ushort port)
+        @safe nothrow @nogc
+    {
+        auto net = RingNet((() @trusted => &s)());
+        auto clock = RingClock((() @trusted => &s)());
+        SystemResolver resolver;
+        return connectHost(s, net, resolver, clock, host, port);
+    }
+
+    Sched s;
+    schedOrSkip(s);
+    auto r = s.run(() {
+        auto net = RingNet(&s);
+        // Only IPv4 listens, so that `localhost` needs its second address.
+        auto listener = move(net.listen(ipv4("127.0.0.1", 0)).value);
+        const port = listener.localAddress.value.port;
+        foreach (host; ["localhost", "127.0.0.1", "LOCALHOST."])
+        {
+            auto made = reach(s, host, port);
+            assert(made.hasValue, host);
+            assert(made.value.peerAddress.value == ipv4("127.0.0.1", port));
+            auto peer = move(listener.accept().value);
+            made.value.close();
+            ubyte[1] none;
+            assert(peer.recvInto(none[]).value == 0);
+        }
+        listener.close();
+        const start = MonoTime.currTime;
+        const failure = reach(s, "localhost", port).error;
+        assert(failure.report.phase == RacePhase.connect && failure.report.tried == 2);
+        assert(failure.error.kind == ErrorKind.connectionRefused
+            || failure.error.kind == ErrorKind.unreachable);
+        assert(MonoTime.currTime - start < 5.seconds);
+        assert(reach(s, "[::1]", port).error.error.kind == ErrorKind.invalidArgument);
+    });
+    assert(!r.hasError);
+}

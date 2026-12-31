@@ -36,7 +36,8 @@ struct SystemResolver
     enum string capName = "resolver";
 
     /// The operation of the capability.
-    IoResult!void lookup(in char[] host, AddressFamily family, ref LookupResult result) @trusted
+    IoResult!void lookup(in char[] host, AddressFamily family, ref LookupResult result)
+        @trusted nothrow @nogc
         => lookupWith(workers, &getaddrinfo, host, family, result);
 }
 
@@ -92,7 +93,7 @@ struct Question
 }
 
 IoResult!void lookupWith(ref DetachedPool pool, Ask ask, in char[] host, AddressFamily family,
-    ref LookupResult result) @system
+    ref LookupResult result) @system nothrow @nogc
 in (family == AddressFamily.ipv4 || family == AddressFamily.ipv6)
 {
     result.clear();
@@ -190,6 +191,7 @@ version (unittest)
     import core.time : MonoTime, msecs, seconds;
 
     import sparkles.base.sync : ManualResetEvent;
+    import sparkles.event_horizon.blocking_pool : BlockingPool;
     import sparkles.event_horizon.io : sleep;
     import sparkles.event_horizon.resolver : resolveHost;
     import sparkles.event_horizon.sched : Sched, schedOrSkip;
@@ -304,6 +306,16 @@ version (unittest)
                 });
             while (pool.inFlight < 80)
                 cast(void) sleep(s, 1.msecs);
+
+            // The pool that file operations use is another one (EHN21).
+            BlockingPool files;
+            assert(!BlockingPool.create(files, 1).hasError);
+            scope (exit)
+                files.shutdown();
+            bool worked;
+            assert(!files.run(s, (void* p) { *cast(bool*) p = true; }, &worked).hasError);
+            assert(worked && left == 0);
+
             LookupResult found;
             assert(lookupWith(pool, ask, "b.example", AddressFamily.ipv4, found).error.kind
                 == ErrorKind.resourceExhausted);

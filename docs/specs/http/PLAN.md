@@ -173,4 +173,6 @@ terminal's Rex client running on it instead of on code of its own.
 | Slice  | State       | Pull requests            |
 | ------ | ----------- | ------------------------ |
 | S1     | in progress | 852 (prerequisite), done |
-| S2–S12 | not started | —                        |
+| S2a    | in progress | —                        |
+| S2b    | not started | —                        |
+| S3–S12 | not started | —                        |
