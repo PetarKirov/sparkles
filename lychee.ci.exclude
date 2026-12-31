@@ -190,3 +190,6 @@
 # WHP 309 and BT.2390/BT.2407.
 ^https?://downloads\.bbc\.co\.uk/
 ^https?://(www\.)?itu\.int/
+# openssl-library.org (its release policy, cited by research/http/tls.md) answers
+# GitHub Actions with HTTP 401; the page returns 200 locally (probed 2026-12-31).
+^https://openssl-library\.org/
