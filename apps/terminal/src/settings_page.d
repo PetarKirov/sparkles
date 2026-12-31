@@ -304,14 +304,19 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
 
     Placement placement() const @safe => Placement.page;
 
-    /// `PointerAffordances` (`INP29`): the filter is text to type in, the
+    /// `PointerAffordances` (`INP29`): the filter and a setting's text field
+    /// are text to type in (the pane says which, `sectionAffordance`), the
     /// panel's background and the scrim only take a tap; the rest are controls.
     Affordance affordanceOf(size_t id) const @safe
     {
         if (id == 0 || id == controls[SettingsControl.panel]
             || id == controls[SettingsControl.scrim])
             return Affordance.inert;
-        return id == controls[SettingsControl.filter] ? Affordance.text : Affordance.activate;
+        if (id == controls[SettingsControl.filter])
+            return Affordance.text;
+        if (pane !is null && sectionHits.contains(id))
+            return pane.sectionAffordance(sectionHits, id);
+        return Affordance.activate;
     }
 
     WidgetTree build(in SurfaceContext ctx, int cols, ref HitRegistry hits) @trusted
@@ -1348,6 +1353,23 @@ version (unittest)
     f.page.activate(hitFor(f.page, "behaviour.onExit", SectionPart.choice0 + 3));
     assert(f.store.resolved.behaviour.onExit == f.store.resolved.behaviour.onExit.hold);
     assert(f.applied & TerminalApply.behaviour);
+}
+
+/// `INP29`, `INP31`: a setting's text field shows the I-beam, its controls
+/// the hand, as the filter and the page's own controls do.
+@("settings_page.affordanceOf.aTextFieldIsTextAControlIsAControl")
+@system unittest
+{
+    auto fs = TmpFS.create();
+    auto f = new PageFixture(fs.dir);
+    f.open();
+    cast(void) f.page.build(phone(), 45, f.hits);
+    assert(f.page.affordanceOf(hitFor(f.page, "appearance.font.family", SectionPart.open))
+        == Affordance.text, "a text field");
+    assert(f.page.affordanceOf(hitFor(f.page, "appearance.font.size", SectionPart.inc))
+        == Affordance.activate, "a stepper");
+    assert(f.page.affordanceOf(f.page.controls[SettingsControl.filter]) == Affordance.text);
+    assert(f.page.affordanceOf(f.page.controls[SettingsControl.undo]) == Affordance.activate);
 }
 
 @("settings_page.activate.drillInAndBackPopTheLevel")
