@@ -19,6 +19,7 @@ import sparkles.fuzzy : CandidateSnapshot, DefaultFuzzyCaps, FuzzyLimits,
     Location, MatchConfig, MatcherWorkspace, parseQuery, positions,
     RankedResult, TextRange;
 import sparkles.input.capability : cellPointer, InputCapabilities;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.input.events : Event, Key, KeyEvent, match, PointerAction,
     PointerButton, PointerEvent, WheelEvent;
 import sparkles.ui.focus : ScopeFocus;
@@ -177,10 +178,23 @@ struct PickerHost
             easeArmed = true;
             return false;
         }
-        const before = state.scroll.hAnim.percent;
+        // Both bars: the vertical one's `vAnim` had no stepper either, so it
+        // never widened under the pointer (`SCV14`).
+        const h = state.scroll.hAnim.percent, v = state.scroll.vAnim.percent;
         const dt = cast(float)((now - lastEase).total!"hnsecs") / 10_000_000.0f;
         state.scroll.easeH(caps, dt);
-        return state.scroll.hAnim.percent != before;
+        state.scroll.easeV(caps, dt);
+        return state.scroll.hAnim.percent != h || state.scroll.vAnim.percent != v;
+    }
+
+    /**
+    Takes the target's capabilities (`SCV14`): on a target that cannot show a
+    fraction, or asks for reduced motion, the list steps whole rows at once;
+    elsewhere a notch eases through the rows.
+    */
+    void adoptTarget(in TargetCapabilities target, in InputCapabilities input) @safe pure nothrow @nogc
+    {
+        listBody.adopt(target, input);
     }
 
     private MonoTime lastEase;
@@ -1572,6 +1586,44 @@ unittest
     cast(void) host.handleOverlay(Event(PointerEvent(pos: Point(bar.x, bar.y),
         action: PointerAction.release, button: PointerButton.left)), geometry);
     assert(!host.state.scroll.v.dragging, "the grab ended");
+}
+
+@("picker.host.aNotchStepsOnATerminalAndEasesInTheWindow")
+@system
+unittest
+{
+    import std.conv : to;
+
+    // `SCV14`: the target decides — on a terminal a notch moves the list its
+    // whole rows at once; in the window it eases there.
+    auto fixture = pickerFixture("hue-picker-notch");
+    foreach (i; 0 .. 40)
+        fixture.writeFileAt("zeta" ~ i.to!string ~ ".d", "int x;\n");
+    auto owner = makeUnique!PickerHost();
+    auto host = &owner.get();
+    HitRegistry registry;
+    registry.beginFrame();
+    host.claimHits(registry);
+    scope (exit) host.shutdown();
+    host.open(fixture.dir);
+    foreach (ch; "zeta")
+        host.handleKey(KeyEvent(Key.char_, ch));
+    drain(*host);
+    const geometry = PickerGeometry(panelCols: 34, panelRows: 14);
+    cast(void) host.buildView(geometry);
+    assert(host.state.rowCount > host.state.viewRows);
+    const notch = Event(WheelEvent(dy: 3, pos: Point(3, 3)));
+
+    host.adoptTarget(TargetCapabilities.init, InputCapabilities.init);
+    cast(void) host.handleOverlay(notch, geometry);
+    assert(host.state.firstRow == 3 && !host.listBody.motion.active,
+        "a terminal steps at once");
+
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    host.adoptTarget(pixels, InputCapabilities.init);
+    cast(void) host.handleOverlay(notch, geometry);
+    assert(host.state.firstRow == 3 && host.listBody.motion.active, "the window eases");
 }
 
 @("picker.host.aTrackpadScrollsTheListByDistance")

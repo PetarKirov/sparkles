@@ -400,6 +400,9 @@ WidgetTree pickerView(size_t Capacity, size_t PromptCapacity)(
                 offset: cast(long) state.firstRow,
                 axis: Axis.y,
                 expandPercent: clampPercent(state.scroll.vAnim.percent),
+                // `SCV14`: lit under the pointer, pressed while held.
+                trackLit: state.scroll.v.hovered || state.scroll.v.dragging,
+                held: state.scroll.v.dragging,
                 hitId: hits.vBar.id),
                 cast(int) state.viewRows);
         else
@@ -433,6 +436,8 @@ WidgetTree pickerView(size_t Capacity, size_t PromptCapacity)(
             // never a pixel width, which is the bargain that let the five
             // rail-width copies be deleted.
             expandPercent: clampPercent(state.scroll.hAnim.percent),
+            trackLit: state.scroll.h.hovered || state.scroll.h.dragging,
+            held: state.scroll.h.dragging,
             hitId: hits.hBar.id), track);
     }
 

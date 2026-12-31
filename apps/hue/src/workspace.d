@@ -23,6 +23,9 @@ import sparkles.source_view.search : SearchPolicy;
 import sparkles.base.logger : warning;
 import sparkles.base.term_control : PointerShape;
 import sparkles.ui.pointer_affordance : Affordance, PointerShapes, shapeOf;
+import sparkles.ui.components.scroll_body : scrollSeconds;
+import sparkles.ui.scroll_axis : ScrollAxis;
+import std.math : round;
 import sparkles.base.unique : makeUnique;
 import sparkles.source_view.markdown : OverflowPolicy;
 import sparkles.syntax : HighlightEvent, LabelSet, resolveTheme, RgbColor,
@@ -588,6 +591,7 @@ struct WorkspaceTui
         if (treeVisible)
         {
             static if (groups) g.beginGroup(treeFocused);
+            tree.scrollFrac = treeFrac; // `LAY7`: 0 on a cell target, whose axis steps
             tree.paint(g, hitRegistry);
             static if (groups) g.endGroup();
             // The dividers the container placed: a full-height │ rule,
@@ -943,16 +947,92 @@ struct WorkspaceTui
     private bool tickScrolls(float dt) @system
     {
         const docTop = viewer.vm.top;
-        const more = viewer.tickScroll(dt);
+        bool more = viewer.tickScroll(dt);
         if (viewer.vm.top != docTop)
             commitPaneScrolls();
+        if (treeVisible)
+            more |= tickTree(dt);
         return more;
     }
 
     /// The fraction of a row past its whole-row offset a pane is painted at
     /// (`LAY7`, `SCV14`): its bar's thumb slides by it.
     private float paneFrac(PaneId pane) const @safe pure nothrow @nogc
-        => pane == docPane ? viewer.docFrac : 0;
+        => pane == docPane ? viewer.docFrac : pane == treePane ? treeFrac : 0;
+
+    /**
+    The explorer's vertical scroll (`SCV14`): in the window a notch glides
+    and lifted fingers fling, by the fraction of a row; on a terminal it
+    steps whole rows at once. The host's capabilities decide (`adopt`).
+    */
+    private ScrollAxis treeAxis = ScrollAxis(Axis.y);
+    private long treeAxisTop = -1; // the tree's `top` as the axis last left it
+    private float treeRest = 0; // a whole-row scroller's carried fraction
+
+    /// ditto, the fraction of a row past `tree.top` it is painted at.
+    private float treeFrac() const @safe pure nothrow @nogc
+        => treeAxisTop == tree.top ? treeAxis.frac : 0;
+
+    // The axis takes up where something else (a key, a reveal) left `top`.
+    private void syncTreeAxis() @safe pure nothrow @nogc
+    {
+        treeAxis.resize(cast(long) tree.rows.length, tree.bodyRows);
+        if (tree.top != treeAxisTop)
+            treeAxis.motion.jumpTo(tree.top, treeAxis.limit);
+    }
+
+    private void applyTreeAxis() @safe pure nothrow @nogc
+    {
+        dock.scrollTo(treePane, dock.offsetH(treePane), treeAxis.offset);
+        applyDockScrolls();
+        treeAxisTop = tree.top;
+    }
+
+    // A vertical wheel over the explorer: the axis's on a target that shows
+    // a fraction, whole rows on one that does not — a trackpad's distance
+    // carried on until it covers one.
+    private void treeWheel(in WheelEvent w) @system
+    {
+        if (treeAxis.motion.instant)
+        {
+            const sum = treeRest + w.exactY;
+            const whole = cast(int) sum;
+            treeRest = sum - whole;
+            dock.scrollBy(treePane, 0, whole);
+            return;
+        }
+        syncTreeAxis();
+        treeAxis.wheel(w, scrollSeconds());
+        applyTreeAxis();
+    }
+
+    // One frame of the explorer's glide; at rest it lands on a whole row,
+    // so a press always hits the row it shows. True while it moves.
+    private bool tickTree(float dt) @system
+    {
+        if (treeAxis.motion.instant || treeAxisTop != tree.top && !treeAxis.motion.active)
+            return false;
+        syncTreeAxis();
+        bool more = treeAxis.tick(dt);
+        if (!treeAxis.motion.active && treeAxis.frac != 0)
+        {
+            treeAxis.motion.scrollTo(round(treeAxis.motion.pos), treeAxis.limit);
+            more = true;
+        }
+        applyTreeAxis();
+        return more;
+    }
+
+    // A press while the explorer glides stops it on the nearest row first.
+    private void settleTree() @system
+    {
+        if (treeAxis.motion.instant || treeAxisTop != tree.top
+            || !treeAxis.motion.active && treeAxis.frac == 0)
+            return;
+        syncTreeAxis();
+        treeAxis.jumpTo(round(treeAxis.motion.pos));
+        applyTreeAxis();
+    }
 
     /// The open document's path — what the file watcher (`WCH1`) re-arms
     /// on and what a reload re-reads. Empty for an embedded document.
@@ -1618,6 +1698,11 @@ struct WorkspaceTui
 
     bool handle(in Event e) @system
     {
+        // A press while the explorer glides lands on the row it shows.
+        e.match!((in PointerEvent p) {
+            if (p.action == PointerAction.press)
+                settleTree();
+        }, (_) {});
         const go = handleEvent(e);
         // The shape is composed once the event reached what it addresses,
         // so it names what is under the pointer now, not before.
@@ -2131,6 +2216,8 @@ struct WorkspaceTui
                 publishPaneExtents();
                 dock.scrollTo(docPane, viewer.vm.hsb.offset, viewer.vm.top);
             }
+            else if (r.pane == treePane && !w.mods.shift && w.dx == 0)
+                treeWheel(w);
             else
                 dock.scrollBy(r.pane, w.dx + (w.mods.shift ? w.dy : 0),
                     w.mods.shift ? 0 : w.dy);
@@ -2948,7 +3035,12 @@ struct WorkspaceTui
             viewer.inputCapabilities(h.capabilities, frameClock: window);
         // `SCV14`: what the document's scroll does follows from the target.
         static if (__traits(compiles, h.target, h.capabilities))
+        {
             viewer.adoptTarget(h.target, h.capabilities);
+            treeAxis.adopt(h.target, h.capabilities);
+            if (!picker.empty)
+                picker.get.adoptTarget(h.target, h.capabilities);
+        }
         static if (window)
             viewer.tickHover(clockMs());
         if (e.match!((in ResizeEvent _) => true, _ => false))
@@ -5222,6 +5314,82 @@ unittest
         "left for nothing, nothing stays");
 }
 
+@("workspace.explorer.glidesInTheWindowAndStepsOnATerminal")
+@system
+unittest
+{
+    import cell_target : CanvasTarget;
+    import std.conv : text;
+    import sparkles.input.capability : InputCapabilities;
+    import sparkles.syntax : LabelSet;
+    import sparkles.ui.canvas : OpKind, RecordingCanvas;
+    import sparkles.ui.tokens : TargetCapabilities;
+
+    // `SCV14`, the explorer's oracles: in the window a notch glides — mid-way
+    // the rows are a fraction past `top`, painted shifted, and the thumb
+    // slides by it — and comes to rest on a whole row; lifted fingers coast;
+    // on a terminal the notch steps whole rows at once.
+    WorkspaceTui make(string stem)
+    {
+        auto tmp = TmpFS.create(stem);
+        foreach (i; 0 .. 40)
+            tmp.writeFileAt(text("f", i < 10 ? "0" : "", i, ".d"), "int x;\n");
+        static immutable(Theme)[1] themes = [builtinDark];
+        static immutable string[1] names = ["dark"];
+        WorkspaceTui w;
+        w.tree.root = tmp.dir;
+        w.tree.themeValue = &themes[0];
+        w.tree.theme = resolveTheme(themes[0], LabelSet.standard());
+        w.viewer.names = names[];
+        w.viewer.themes = themes[];
+        w.viewer.labels = LabelSet.standard();
+        w.treeVisible = true;
+        w.tree.rebuild();
+        w.arrange(100, 12);
+        w.commitPaneScrolls();
+        return w;
+    }
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    const notch = Event(WheelEvent(dy: 3, pos: Point(4, 5)));
+
+    auto w = make("hue-explorer-glide-test");
+    w.treeAxis.adopt(pixels, InputCapabilities.init);
+    w.handle(notch);
+    assert(w.tickScrolls(0.05f), "mid-glide it wants frames");
+    assert(w.treeFrac > 0, "between rows");
+    BarOps bars;
+    w.paintDockScrollbars(bars);
+    bool slid;
+    foreach (ref b; bars.bars)
+        slid = slid || b.rect.x < w.dock.dividers[0].rect.x && b.offsetFrac > 0;
+    assert(slid, "the explorer's thumb slides by the fraction");
+    RecordingCanvas rec;
+    auto target = CanvasTarget!(RecordingCanvas*)(&rec, 100, 12,
+        RgbColor(200, 200, 200), RgbColor(10, 10, 10));
+    w.paint(target);
+    bool shifted;
+    foreach (ref op; rec.ops)
+        shifted = shifted || op.kind == OpKind.pushShift;
+    assert(shifted, "the rows are painted a fraction up");
+    foreach (_; 0 .. 60)
+        cast(void) w.tickScrolls(1.0f / 60);
+    assert(w.tree.top == 3 && w.treeFrac == 0, text(w.tree.top, " ", w.treeFrac));
+
+    // Lifted fingers coast on.
+    w.handle(Event(WheelEvent(precise: true, begins: true, fdy: 0.5f, pos: Point(4, 5))));
+    foreach (_; 0 .. 4)
+        w.handle(Event(WheelEvent(precise: true, fdy: 0.5f, pos: Point(4, 5))));
+    w.handle(Event(WheelEvent(precise: true, ends: true, pos: Point(4, 5))));
+    const lifted = w.tree.top + w.treeFrac;
+    assert(w.tickScrolls(1.0f / 60) && w.tree.top + w.treeFrac > lifted, "it coasts on");
+
+    auto cells = make("hue-explorer-step-test");
+    cells.treeAxis.adopt(TargetCapabilities.init, InputCapabilities.init);
+    cells.handle(notch);
+    assert(cells.tree.top == 3 && cells.treeFrac == 0, "a terminal steps at once");
+}
+
 @("workspace.docBar.theThumbSlidesLightsAndHolds")
 @system
 unittest
@@ -6598,7 +6766,9 @@ unittest
 
     // Mark the bar hovered as a pointer over it would, then let frames pass.
     w.picker.get.state.scroll.h.hovered = true;
+    w.picker.get.state.scroll.v.hovered = true;
     const before = w.picker.get.state.scroll.hAnim.percent;
+    const vBefore = w.picker.get.state.scroll.vAnim.percent;
     foreach (_; 0 .. 40)
     {
         cast(void) w.pollAll();
@@ -6606,6 +6776,25 @@ unittest
     }
     assert(w.picker.get.state.scroll.hAnim.percent > before,
         "the bar must ease toward expanded while hovered");
+    assert(w.picker.get.state.scroll.vAnim.percent > vBefore,
+        "and so must the vertical one (`SCV14`)");
+
+    // Hovered, the bar the view builds is lit: its thumb resolves the
+    // theme's hover colour; held, its pressed one.
+    import sparkles.ui.widget : WidgetKind;
+    import sparkles.ui.style : InteractionState;
+
+    bool lit, held;
+    w.picker.get.state.scroll.h.dragging = true;
+    auto view = w.picker.get.buildView(w.pickerGeometry());
+    foreach (ref n; view.nodes)
+        if (n.kind == WidgetKind.scrollbar && n.hitId == w.picker.get.hits.hBar.id)
+        {
+            lit = n.barTrackLit;
+            held = n.states.has(InteractionState.pressed);
+        }
+    w.picker.get.state.scroll.h.dragging = false;
+    assert(lit && held, "the list's bar lights and holds");
 }
 
 @("workspace.typingRestartsTheListAtItsTopPick")

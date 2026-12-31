@@ -166,6 +166,9 @@ struct ExplorerTui
     alias tv this;
     /// Pointer ownership inside this pane; the dock owns cross-pane routing.
     CaptureState capture;
+    /// The fraction of a row past `top` the rows are painted at (`LAY7`):
+    /// the workspace's scroll axis sets it while the pane glides (`SCV14`).
+    float scrollFrac = 0;
     private enum size_t scrollCapBase = 1;
 
     /// Whether this pane holds the workspace focus — the header title
@@ -658,12 +661,23 @@ struct ExplorerTui
         import sparkles.ui.components.chrome : hBar, scrollBox, vBar;
 
         auto tb = Builder();
-        const tree2 = viewSlice(tb, data, tv,
+        // `SCV14`/`LAY7`: between rows, the window paints the rows a fraction
+        // up inside the body, and the row it reveals below.
+        auto slice = tv;
+        if (scrollFrac > 0)
+            slice.height += 1;
+        const tree2 = viewSlice(tb, data, slice,
             (uint i) @safe => filter.text.length != 0 || open.isOpen(data.nodes[i].value.path),
             explorerGlyphs(palette.glyphs), selBg,
             hasSelectionBg: true, hits: explorerRowHits(hits, data.nodes.length));
         Widget colW = Widget(kind: WidgetKind.column, children: [tree2],
             width: SizeSpec.fixed(width + hx));
+        if (scrollFrac > 0)
+        {
+            colW.height = SizeSpec.fixed(scrollFrame.content.height);
+            colW.clipY = true;
+            colW.childOffsetFracY = scrollFrac;
+        }
         const framed = scrollBox(tb, tb.add(colW), scrollFrame,
             vBar(tv.scroll, top), hBar(tv.scroll, hsb.offset),
             contentOffset: Point(-hx, 0));
