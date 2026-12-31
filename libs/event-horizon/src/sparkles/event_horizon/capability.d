@@ -16,7 +16,7 @@ auditability, and deterministic tests.
 */
 module sparkles.event_horizon.capability;
 
-import core.time : Duration;
+import core.time : Duration, MonoTime;
 
 import std.meta : allSatisfy, staticMap;
 
@@ -70,16 +70,42 @@ single-threaded `TestSched` — such a wait would block the only thread.
 */
 enum bool hasFiberParker(X) = __traits(compiles, { static assert(X.installsFiberParker); });
 
+/// How a park through the waker seam ended.
+enum ParkResult : ubyte
+{
+    woken,       /// a `wake` arrived; it wins over an interrupt of the same turn
+    interrupted, /// the task's scope was cancelled first, or already was
+}
+
 /**
 The minimal one-shot park/wake seam (SPEC §10.3) that lets effects-side
 capabilities (`TestClock`, `SimNet`) suspend the current task without
 importing the scheduler. Exactly one wake per prepared handle;
 wake-before-park makes the park a no-op (the lost-wakeup guard).
+
+A park ends early when the task's scope is cancelled (networking.md EHN44).
+Whoever stored the handle must then withdraw it before returning, because the
+handle names a task that no longer waits.
 */
 enum bool isWaker(W) = is(W.Handle) && __traits(compiles, (ref W w) {
     W.Handle h = w.prepare();
-    w.park(h);
+    ParkResult r = w.park(h);
     w.wake(h);
+});
+
+/**
+A waker whose executor also keeps virtual time: a prepared handle can be woken
+at an instant. Every capability built on one waker reads the same clock, so a
+simulated network's latency, a sleeper and a deadline are ordered against each
+other.
+*/
+enum bool isTimedWaker(W) = isWaker!W && __traits(compiles, (ref W w) {
+    W.Handle h = w.prepare();
+    MonoTime t = w.now();
+    w.wakeAt(h, t);       // at most one pending instant per handle
+    w.withdraw(h);        // forgets it; a no-op when there is none
+    w.advance(Duration.zero);
+    bool more = w.advanceToNext();
 });
 
 // ── the capability row (SPEC §10.1–10.2) ────────────────────────────────────

@@ -13,10 +13,12 @@ GC-backed storage is fine here — this is test infrastructure.
 module sparkles.event_horizon.testing;
 
 import core.thread.fiber : Fiber;
-import core.time : Duration;
+import core.time : Duration, MonoTime;
 
-import sparkles.event_horizon.capability : SpawnOptions, isFiberExecutor, isWaker;
-import sparkles.event_horizon.cause : CancelContext, FiberContext;
+import sparkles.event_horizon.capability : hasDeadlineTimer, isFiberExecutor, isTimedWaker,
+    ParkResult, SpawnOptions;
+import sparkles.event_horizon.cause : CancelContext, cancelTree, FiberContext, Interrupt,
+    interruptRequested, InterruptKind;
 import sparkles.event_horizon.clock : TestClock;
 
 /// The deterministic executor.
@@ -24,7 +26,7 @@ struct TestSched
 {
     @disable this(this);
 
-    /// The one-shot park/wake view (`isWaker`) capabilities suspend through.
+    /// The one-shot park/wake view (`isTimedWaker`) capabilities suspend through.
     static struct Waker
     {
         /// A prepared park identity: the task's context.
@@ -36,28 +38,78 @@ struct TestSched
         Handle prepare() @safe nothrow @nogc
             => sched.currentContext();
 
-        /// Parks until `wake(h)`; wake-before-park is a no-op park.
-        void park(Handle h) @trusted nothrow
+        /// Parks until `wake(h)`, or until the task's scope is cancelled;
+        /// wake-before-park is a no-op park.
+        ParkResult park(Handle h) @trusted nothrow
         {
             auto task = cast(TestTask) h.taskBacklink;
             if (task.wakePending)
             {
                 task.wakePending = false;
-                return;
+                return ParkResult.woken;
             }
+            if (interruptRequested(task.ectx))
+                return ParkResult.interrupted;
+            task.woken = false;
+            task.ectx.cancelFn = &interruptPark;
+            task.ectx.cancelCtx = cast(void*) task;
             Fiber.yield();
+            task.ectx.cancelFn = null;
+            task.ectx.cancelCtx = null;
+            return task.woken ? ParkResult.woken : ParkResult.interrupted;
+        }
+
+        private static void interruptPark(void* ctx, Interrupt) nothrow @nogc
+        {
+            auto task = (() @trusted => cast(TestTask) ctx)();
+            task.owner.enqueue(task);
         }
 
         /// Makes a parked task runnable (idempotent per prepared handle).
-        void wake(Handle h) @trusted nothrow
+        void wake(Handle h) @safe nothrow
         {
-            auto task = cast(TestTask) h.taskBacklink;
-            if (task.state == Fiber.State.EXEC)
-            {
-                task.wakePending = true; // wake-before-park guard
-                return;
-            }
-            sched.enqueue(task);
+            sched.wakeHandle(h);
+        }
+
+        // ── virtual time (`isTimedWaker`) ─────────────────────────────
+
+        /// The executor's virtual time.
+        MonoTime now() scope const @safe pure nothrow @nogc => sched._now;
+
+        /// Wakes `h` when virtual time reaches `at`.
+        void wakeAt(Handle h, MonoTime at) scope @safe nothrow
+        {
+            sched.insertTimer(Timer(at, h, null));
+        }
+
+        /// Forgets the instant `h` waits for, if there is one.
+        void withdraw(Handle h) scope @safe nothrow @nogc
+        {
+            sched.removeTimer((in Timer t) => t.sleeper is h);
+        }
+
+        /// Advances virtual time by `d`; everything due happens in order.
+        void advance(Duration d) scope @safe nothrow
+        {
+            sched.advanceTo(sched._now + d);
+        }
+
+        /// Advances exactly to the next pending instant; `false` if none.
+        bool advanceToNext() scope @safe nothrow
+        {
+            if (sched._timers.length == 0)
+                return false;
+            sched.advanceTo(sched._timers[0].at);
+            return true;
+        }
+
+        /// Handles that wait for an instant.
+        size_t pendingWakes() scope const @safe pure nothrow @nogc
+        {
+            size_t n;
+            foreach (ref t; sched._timers)
+                n += t.sleeper !is null;
+            return n;
         }
     }
 
@@ -98,6 +150,26 @@ struct TestSched
         enqueue(cast(TestTask) f.taskBacklink);
     }
 
+    // ── deadlines in virtual time (`hasDeadlineTimer`, EHN44) ────────────
+
+    /// Cancels `node`'s subtree when virtual time has advanced by `timeout`.
+    void armDeadline(CancelContext* node, Duration timeout) @trusted nothrow
+    in (!node.deadlineArmed, "node already carries a deadline")
+    {
+        node.deadlineAt = _now + timeout;
+        node.deadlineArmed = true;
+        insertTimer(Timer(node.deadlineAt, null, node));
+    }
+
+    /// Forgets `node`'s deadline; idempotent.
+    void disarmDeadline(CancelContext* node) @safe nothrow @nogc
+    {
+        if (!node.deadlineArmed)
+            return;
+        node.deadlineArmed = false;
+        removeTimer((in Timer t) => t.deadline is node);
+    }
+
     // ── driving ──────────────────────────────────────────────────────────
 
     /// Spawns `root` and settles.
@@ -134,6 +206,7 @@ private:
         TestTask nextReady;
         bool enqueued;
         bool wakePending;
+        bool woken; /// the last park ended by a `wake`, not by an interrupt
         void delegate() body_;
 
         this(TestSched* owner, void delegate() dg) @trusted nothrow
@@ -161,6 +234,67 @@ private:
             else
                 assert(defect is null, "defect escaped a scope-less test fiber");
         }
+    }
+
+    void wakeHandle(FiberContext* h) @trusted nothrow
+    {
+        auto task = cast(TestTask) h.taskBacklink;
+        if (task.state == Fiber.State.EXEC)
+        {
+            task.wakePending = true; // wake-before-park guard
+            return;
+        }
+        task.woken = true;
+        enqueue(task);
+    }
+
+    /// One pending instant: a handle to wake or a scope to cancel.
+    static struct Timer
+    {
+        MonoTime at;
+        FiberContext* sleeper;
+        CancelContext* deadline;
+    }
+
+    /// Keeps the instants in order, and equal ones in order of arrival.
+    void insertTimer(Timer t) @trusted nothrow
+    {
+        size_t i = _timers.length;
+        while (i > 0 && _timers[i - 1].at > t.at)
+            --i;
+        _timers = _timers[0 .. i] ~ t ~ _timers[i .. $];
+    }
+
+    void removeTimer(scope bool delegate(in Timer) @safe pure nothrow @nogc matches)
+        @safe nothrow @nogc
+    {
+        foreach (i, ref t; _timers)
+            if (matches(t))
+            {
+                foreach (j; i + 1 .. _timers.length)
+                    _timers[j - 1] = _timers[j];
+                _timers = _timers[0 .. $ - 1];
+                return;
+            }
+    }
+
+    void advanceTo(MonoTime target) @safe nothrow
+    {
+        while (_timers.length > 0 && _timers[0].at <= target)
+        {
+            const due = (() @trusted => _timers[0])();
+            _timers = _timers[1 .. $];
+            _now = due.at;
+            if (due.sleeper !is null)
+                wakeHandle((() @trusted => cast(FiberContext*) due.sleeper)());
+            else
+            {
+                auto node = (() @trusted => cast(CancelContext*) due.deadline)();
+                node.deadlineArmed = false;
+                cancelTree(node, Interrupt(InterruptKind.deadline));
+            }
+        }
+        _now = target;
     }
 
     void enqueue(TestTask t) @safe nothrow @nogc
@@ -192,10 +326,13 @@ private:
     TestTask _readyHead, _readyTail;
     TestTask _running;
     uint _liveFibers;
+    MonoTime _now = MonoTime.zero;
+    Timer[] _timers; // sorted by instant
 }
 
 static assert(isFiberExecutor!TestSched);
-static assert(isWaker!(TestSched.Waker));
+static assert(hasDeadlineTimer!TestSched);
+static assert(isTimedWaker!(TestSched.Waker));
 
 /// The quiescence discipline (SPEC §10.3): settle, advance virtual time to
 /// the next deadline, repeat — until no task is ready and no sleeper is
@@ -353,4 +490,96 @@ unittest
     advanceAndSettle(sched, clock);
     assert(winner == 2, "the faster contender wins");
     assert(sched.liveFibers == 0);
+}
+
+@("testing.interrupt.loserEndsWithTheWinner")
+@system
+unittest
+{
+    import core.time : msecs, seconds;
+
+    import sparkles.event_horizon.errors : ErrorKind, IoResult, ioOk;
+    import sparkles.event_horizon.schedule : race;
+    import sparkles.event_horizon.scope_ : withScope;
+
+    TestSched sched;
+    auto clock = TestClock!(TestSched.Waker)(sched.waker());
+    MonoTime loserEnded, raceEnded;
+    ErrorKind loserSaw;
+    sched.run(() @trusted {
+        cast(void) withScope!((ref sc) {
+            auto r = race(sc,
+                delegate IoResult!int() {
+                    cast(void) clock.sleep(10.msecs);
+                    return ioOk(1);
+                },
+                delegate IoResult!int() {
+                    auto slept = clock.sleep(30.seconds);
+                    loserSaw = slept.error.kind;
+                    loserEnded = clock.now;
+                    return ioOk(2);
+                });
+            assert(r.value == 1);
+            raceEnded = clock.now;
+        })(sched);
+    });
+    advanceAndSettle(sched, clock);
+    assert(loserSaw == ErrorKind.cancelled);
+    assert(loserEnded - MonoTime.zero == 10.msecs);
+    assert(raceEnded - MonoTime.zero == 10.msecs);
+    assert(clock.now - MonoTime.zero == 10.msecs, "no instant of the loser is left");
+    assert(clock.pendingSleepers == 0 && sched.liveFibers == 0);
+}
+
+@("testing.deadline.virtualTime")
+@system
+unittest
+{
+    import core.time : msecs, seconds;
+
+    import sparkles.event_horizon.scope_ : withDeadline;
+
+    TestSched sched;
+    auto clock = TestClock!(TestSched.Waker)(sched.waker());
+    MonoTime ended;
+    bool timedOut, second;
+    sched.run(() @trusted {
+        auto late = withDeadline!((ref sc) {
+            assert(clock.sleep(1.seconds * 60).hasError);
+        })(sched, 1.seconds);
+        timedOut = late.hasError && late.error.isTimeout;
+        ended = clock.now;
+
+        // A deadline that is not reached leaves nothing behind.
+        auto early = withDeadline!((ref sc) {
+            assert(!clock.sleep(5.msecs).hasError);
+        })(sched, 1.seconds);
+        second = !early.hasError;
+    });
+    advanceAndSettle(sched, clock);
+    assert(timedOut && second);
+    assert(ended - MonoTime.zero == 1.seconds);
+    assert(clock.now - MonoTime.zero == 1005.msecs);
+}
+
+@("testing.interrupt.wakeOfTheSameTurnWins")
+@system
+unittest
+{
+    import core.time : msecs;
+
+    import sparkles.event_horizon.scope_ : withDeadline;
+
+    TestSched sched;
+    auto clock = TestClock!(TestSched.Waker)(sched.waker());
+    bool slept;
+    sched.run(() @trusted {
+        // The deadline is armed first, so at 10 ms it fires before the
+        // sleeper is woken; both happen before the fiber runs again.
+        cast(void) withDeadline!((ref sc) {
+            slept = !clock.sleep(10.msecs).hasError;
+        })(sched, 10.msecs);
+    });
+    advanceAndSettle(sched, clock);
+    assert(slept);
 }
