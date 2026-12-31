@@ -1005,22 +1005,28 @@ void scrollToCaret(ref LayoutContext context, in Text text, CaretTarget caret, s
 /**
 The visual rows before each logical line of a text, at a layout context's
 wrap width (`EDR6`): the scroll position and length of a long document in
-rows are lookups, not a walk over its lines. The count is redone in full when
-the text or the wrap width changes, and only then.
+rows are lookups, not a walk over its lines. A new wrap width recounts every
+line; a new text recounts only the lines between the bytes it shares with
+the counted one at its front and at its back, and shifts the rest.
 */
 struct RowIndex
 {
     private UniqueBuffer!long prefix;
     private Text counted;
     private size_t countedWrap = size_t.max;
+    // Lines whose rows were counted, for the tests of what a refresh recounts.
+    debug private size_t linesCounted;
 
 @safe pure nothrow @nogc:
 
-    /// Recount when `text` or `context`'s wrap width changed since the last call.
+    /// Recount what changed since the last call: `text`, or `context`'s wrap width.
     void refresh(ref LayoutContext context, in Text text)
     {
-        if (countedWrap == context.options.wrapCells && counted == text && prefix.length)
-            return;
+        if (countedWrap == context.options.wrapCells && prefix.length)
+        {
+            if (counted == text || recountChanged(context, text))
+                return;
+        }
         const count = text.lineCount;
         prefix.clear(releaseStorage: false);
         long total;
@@ -1029,9 +1035,65 @@ struct RowIndex
             prefix.put(total);
             total += cast(long) context.rowCount(text, line);
         }
+        debug linesCounted += count;
         prefix.put(total);
         counted = Text(text);
         countedWrap = context.options.wrapCells;
+    }
+
+    /*
+    Recount only the lines `text` changed from `counted`, at the same wrap
+    width. A line's rows depend on its bytes alone, so the lines wholly inside
+    the shared front keep their counts, and the lines wholly inside the shared
+    back keep theirs, shifted by the change in rows and lines.
+    */
+    private bool recountChanged(ref LayoutContext context, in Text text)
+    {
+        const oldCount = counted.lineCount, newCount = text.lineCount;
+        if (prefix.length != oldCount + 1)
+            return false;
+        const oldLength = counted.length, newLength = text.length;
+        const front = counted.commonPrefix(text);
+        const shorter = oldLength < newLength ? oldLength : newLength;
+        size_t back = counted.commonSuffix(text);
+        if (back > shorter - front)
+            back = shorter - front;
+        // The line holding the first changed byte; a line's end (its LF, or
+        // a CR an inserted LF joins) belongs to it, so none before it changed.
+        const first = counted.lineOf(front);
+        const oldLast = counted.lineOf(oldLength - back);
+        const newLast = text.lineOf(newLength - back);
+        // The entries past the changed lines, the total last, move to their new lines.
+        const tail = oldCount - oldLast;
+        const oldAfter = prefix[][oldLast + 1];
+        if (newLast > oldLast)
+        {
+            prefix.length = newCount + 1;
+            auto p = prefix[];
+            foreach_reverse (k; 0 .. tail)
+                p[newLast + 1 + k] = p[oldLast + 1 + k];
+        }
+        else if (newLast < oldLast)
+        {
+            auto p = prefix[];
+            foreach (k; 0 .. tail)
+                p[newLast + 1 + k] = p[oldLast + 1 + k];
+            prefix.length = newCount + 1;
+        }
+        auto p = prefix[];
+        long total = p[first];
+        foreach (line; first .. newLast + 1)
+        {
+            p[line] = total;
+            total += cast(long) context.rowCount(text, line);
+        }
+        debug linesCounted += newLast + 1 - first;
+        const delta = total - oldAfter;
+        if (delta)
+            foreach (ref entry; p[newLast + 1 .. $])
+                entry += delta;
+        counted = Text(text);
+        return true;
     }
 
     /// Visual rows before logical line `line`; the total past the last line.
@@ -1065,6 +1127,53 @@ struct RowIndex
     text = Text("one");
     index.refresh(context, text);
     assert(index.total == 1);
+}
+
+/// After any edit the index recounts only what changed and agrees with a
+/// full count: lines added and removed, wrapped lines, CR LF split and joined.
+@("editor.layout.rowIndex.incremental")
+@safe pure nothrow @nogc unittest
+{
+    static immutable string[8] pieces = ["alpha beta gamma delta ", "x", "\n", "\r", "\r\n",
+        "a long line that wraps past the width more than once ", "", "\n\n"];
+    ulong seed = 0x9E3779B97F4A7C15;
+    size_t next(size_t bound)
+    {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return bound ? cast(size_t)(seed % bound) : 0;
+    }
+
+    LayoutContext context;
+    context.options.wrapCells = 12;
+    auto text = Text("start\n");
+    foreach (_; 0 .. 60)
+        text = text.append(Text(pieces[next(pieces.length)]));
+    RowIndex index;
+    index.refresh(context, text);
+    foreach (step; 0 .. 400)
+    {
+        const from = next(text.length + 1);
+        const span = text.length - from < 30 ? text.length - from : 30;
+        const to = from + next(span + 1);
+        const inserted = pieces[next(pieces.length)];
+        text = text.replace(from, to, Text(inserted));
+        debug const before = index.linesCounted;
+        index.refresh(context, text);
+        // Only the lines the edit reaches are recounted: from the line before
+        // the edit (a CR an inserted LF joins) to the line its end is on.
+        debug
+        {
+            const reach = text.lineOf(from + inserted.length) - text.lineOf(from ? from - 1 : 0) + 1;
+            assert(index.linesCounted - before <= reach, "a refresh recounted lines the edit left alone");
+        }
+        RowIndex fresh;
+        fresh.refresh(context, text);
+        assert(index.total == fresh.total, "the total drifted from a full count");
+        foreach (line; 0 .. text.lineCount + 1)
+            assert(index.rowsBefore(line) == fresh.rowsBefore(line), "a line's rows drifted");
+    }
 }
 
 /// Move the top (`line`, `row`) by `delta` visual rows (a wheel), within the text.
