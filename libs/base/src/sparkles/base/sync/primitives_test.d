@@ -177,6 +177,11 @@ private void handshake(bool all, bool fiber)(ref Scenario s)
 @("sync.model.SYC5.notifyRacesAFastPathLocker")
 @slow @system unittest
 {
+    version (LDC_AddressSanitizer)
+    {
+        import sparkles.test_runner.skip : skipTest;
+        return skipTest(sanitizerSkipReason);
+    }
     // The notifier finds the handoff lock free, a fast-path locker takes and
     // releases it before the notifier's next step: the waiter must still be
     // handed the lock, never left queued on a free one. The notifier's

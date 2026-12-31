@@ -147,6 +147,11 @@ private void timedOutDesignatedWaker(ref Scenario s)
 @("sync.model.SYM6.timedOutDesignatedWakerPassesItOn")
 @slow @system unittest
 {
+    version (LDC_AddressSanitizer)
+    {
+        import sparkles.test_runner.skip : skipTest;
+        return skipTest(sanitizerSkipReason);
+    }
     exploreAll(ModelOptions(preemptionBound: 0, maxExecutions: 6_000_000), &timedOutDesignatedWaker);
 }
 
