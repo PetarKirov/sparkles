@@ -272,10 +272,23 @@ struct Surfaces
         }
     }
 
-    /// Paints the toasts, then the stack bottom to top.
+    // A placed page covers the entire workspace, even under a sheet.
+    private size_t opaquePageIndex() const @safe pure nothrow @nogc
+    {
+        foreach_reverse (i, ref l; layers)
+            if (l.opaque && !l.empty)
+                return i;
+        return layers.length;
+    }
+
+    /// Whether this frame's layers hide the workspace.
+    bool coversWorkspace() const @safe pure nothrow @nogc => opaquePageIndex < layers.length;
+
+    /// Paint the visible stack bottom to top, then the toasts.
     void paint(H)(ref H h, in ChromeTheme theme) @system
     {
-        foreach (ref l; layers)
+        const start = opaquePageIndex;
+        foreach (ref l; layers[start == layers.length ? 0 : start .. $])
             paintLayer(h, l, theme);
         paintLayer(h, toastLayer, theme);
     }
@@ -782,4 +795,23 @@ version (unittest)
     ctx.area = Rect(0, 0, 500, 480);
     const narrow = placeOne(page, ctx, hits);
     assert(page.builtCols == 50 && narrow.x == 0);
+}
+
+@("surfaces.Surfaces.opaquePageStillCoversWorkspaceUnderSheet")
+@safe unittest
+{
+    SurfaceContext ctx = {area: Rect(0, 0, 800, 480), cellW: 10, cellH: 20};
+    HitRegistry hits;
+    Surfaces s;
+    s.push(new Probe(Placement.sheet, 2));
+    s.place(ctx, hits);
+    assert(!s.coversWorkspace);
+    s.push(new Probe(Placement.page, 3));
+    s.push(new Probe(Placement.sheet, 1));
+    s.place(ctx, hits);
+    assert(s.coversWorkspace && s.opaquePageIndex == 1);
+    s.pop();
+    assert(s.coversWorkspace);
+    s.pop();
+    assert(!s.coversWorkspace);
 }
