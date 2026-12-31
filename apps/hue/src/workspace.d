@@ -3604,9 +3604,7 @@ WorkspaceExit runWorkspace(string target, bool isDir,
             // interface face follows it: a popup's docs read at their scale
             // of the code beside them, and zoom with it (`GLY10`).
             cfg.uiFollowsCellFont = true;
-            // Taps, drags as scrolls, long-presses and pinches on a
-            // touchscreen, through the shared recogniser (`IXB8`).
-            cfg.touchGestures = TouchGestures.all;
+            askTouch(cfg);
             static if (raylibArm)
                 cfg.traceSink = &raylibTraceLog;
         }
@@ -3771,6 +3769,29 @@ private enum liveTickDefault = 33.msecs;
 /// ditto — the config's cadence when a store is wired (`timing.liveTickMs`).
 private Duration liveTick(ref WorkspaceTui w) @safe pure nothrow @nogc
     => w.cfg !is null ? w.cfg.resolved.timing.liveTickMs.msecs : liveTickDefault;
+
+/**
+What the window asks of a touchscreen (`AND6`, `AND15`): taps, drags as
+scrolls, long-presses and pinches through the shared recogniser (`IXB8`),
+and a long-press that then drags as the left button, so a finger held still
+starts the selection a drag extends while a finger that moves scrolls.
+*/
+package void askTouch(ref RunConfig cfg) @safe pure nothrow @nogc
+{
+    cfg.touchGestures = TouchGestures.all;
+    cfg.longPressDrags = true;
+}
+
+///
+@("workspace.askTouch.aLongPressSelects")
+@safe pure nothrow @nogc
+unittest
+{
+    RunConfig cfg;
+    askTouch(cfg);
+    assert(cfg.touchGestures == TouchGestures.all);
+    assert(cfg.longPressDrags, "a long-press starts a selection, a drag scrolls");
+}
 
 /**
 A pinch's font steps (`AND6`): the ratios it arrives in, multiplied, step
@@ -4378,6 +4399,70 @@ unittest
     assert(w.handle(Event(KeyEvent(Key.back))));
     assert(!w.settings.active, "Back closed the settings pane");
     assert(!w.handle(Event(KeyEvent(Key.back))), "then leaves");
+}
+
+@("workspace.touchDragScrollsAndALongPressSelects")
+@system
+unittest
+{
+    import sparkles.input.gesture : GestureRecognizer;
+    import sparkles.ui.tokens : TargetCapabilities;
+
+    // `AND6` through the workspace: what the recogniser makes of a finger
+    // on the document. A drag is a scroll and selects nothing; a tap is a
+    // click, which selects nothing either; a long-press, which the window
+    // asks to drag as the left button (`askTouch`), starts a selection the
+    // finger's drag extends.
+    WorkspaceTui w;
+    auto tmp = longDocWorkspace(w, "hue-workspace-touch-drag");
+    w.touch = true;
+    w.arrange(100, 12);
+    w.viewer.adoptTarget(TargetCapabilities.init, InputCapabilities.init);
+
+    // The recogniser's own events for a finger dragged up the pane.
+    GestureRecognizer g;
+    g.cfg.cellH = 20;
+    Event[] drag;
+    void feed(bool down, float y)
+    {
+        g.pointer(0, down, PointF(500, y));
+        g.tick(16);
+        for (auto e = g.next(); !isNoEvent(e); e = g.next())
+            drag ~= e;
+    }
+    feed(true, 200);
+    foreach (y; [180, 150, 120, 90, 60])
+        feed(true, y);
+    feed(false, 60);
+    assert(drag.length > 0);
+    foreach (e; drag)
+    {
+        // At the drag's anchor, as the host delivers them.
+        Event at = e.match!(
+            (in WheelEvent wh) => Event(WheelEvent(dx: wh.dx, dy: wh.dy, pos: Point(50, 5),
+                precise: wh.precise, fdx: wh.fdx, fdy: wh.fdy, begins: wh.begins)),
+            (in PointerEvent p) => Event(PointerEvent(action: p.action, button: p.button,
+                pos: Point(50, 5))),
+            (ref other) => Event(other));
+        w.handle(at);
+    }
+    assert(w.viewer.vm.top > 0, "the drag scrolled the document");
+    assert(!w.viewer.hasSelection, "and selected nothing");
+
+    // A tap: a press and a release where it landed.
+    foreach (a; [PointerAction.press, PointerAction.release])
+        w.handle(Event(PointerEvent(action: a, button: PointerButton.left, pos: Point(50, 5))));
+    assert(!w.viewer.hasSelection, "a tap selects nothing");
+
+    // A long-press, then the left button the host presses for it, dragged.
+    w.handle(Event(GestureEvent(gesture: Gesture.longPress, pos: Point(50, 3))));
+    w.handle(Event(PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(50, 3))));
+    w.handle(Event(PointerEvent(action: PointerAction.drag, button: PointerButton.left,
+        pos: Point(60, 6))));
+    w.handle(Event(PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: Point(60, 6))));
+    assert(w.viewer.hasSelection, "a long-press drag selects");
 }
 
 @("workspace.windowResizeDebouncesAWholeLayout")
