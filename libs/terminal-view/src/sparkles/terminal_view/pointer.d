@@ -16,7 +16,7 @@ module sparkles.terminal_view.pointer;
 import core.time : MonoTime;
 
 import sparkles.ghostty;
-import sparkles.input : mousePointer, PointerAction, PointerButton, PointerEvent, WheelEvent;
+import sparkles.input : Mods, mousePointer, PointerAction, PointerButton, PointerEvent, WheelEvent;
 import sparkles.terminal_view.core : CoreState;
 import sparkles.terminal_view.event_map : ghosttyButtonOf, ghosttyModsOf;
 import sparkles.terminal_view.input : detectLink, mouse_encode_and_write;
@@ -32,6 +32,7 @@ struct PointerTrack
     bool left, middle, right, back, forward; /// held
     Point pos;           /// in pane pixels
     bool known;          /// `pos` has been reported
+    Mods mods;           /// the modifiers the last event carried
 
     /// Whether any of the three main buttons is held.
     bool anyPressed() const @safe pure nothrow @nogc => left || middle || right;
@@ -50,6 +51,7 @@ struct PointerTrack
                 case PointerButton.none: break;
             }
         pos = p.pos;
+        mods = p.mods;
         known = true;
     }
 }

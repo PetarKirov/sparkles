@@ -184,6 +184,17 @@ interface Scrollable
     ScrollBody* scrolling() @safe;
 }
 
+/**
+A surface whose targets are not all controls a click activates (`INP29`):
+a text field wants the I-beam, a panel's background that only swallows a tap
+wants nothing. Optional: on any other surface every target is a control.
+*/
+interface PointerAffordances
+{
+    /// What kind of element target `id` — an id of the last build's — is.
+    Affordance affordanceOf(size_t id) const @safe;
+}
+
 /// A transient line: a refusal, "Copied by …", "Saved".
 struct Toast
 {
@@ -337,6 +348,27 @@ struct Surfaces
         stack[$ - 1].cancel();
         pop();
         return true;
+    }
+
+    /**
+    What the pointer at pixel (`x`, `y`) is over on the top surface
+    (`INP29`): a target is a control unless the surface says otherwise
+    ($(LREF PointerAffordances)); its blank space, and the scrim around it,
+    are inert. The bar is the caller's to test, which knows where it is drawn.
+    */
+    Affordance affordanceAt(int x, int y) @system
+    {
+        if (!stack.length || !layers.length)
+            return Affordance.inert;
+        auto top = &layers[$ - 1];
+        if (!top.contains(x, y))
+            return Affordance.inert;
+        const id = top.hitAt(x, y);
+        if (id == 0)
+            return Affordance.inert;
+        if (auto a = cast(PointerAffordances) stack[$ - 1])
+            return a.affordanceOf(id);
+        return Affordance.activate;
     }
 
     /// Delivers raw pointer phases before discrete tap or scroll handling.
