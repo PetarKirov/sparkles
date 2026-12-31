@@ -5,12 +5,13 @@ above it, configured the way Termux configures it, so nix-on-droid's users
 keep their `~/.termux/termux.properties`.
 
 This module is the pure half: the Termux properties format, the key
-vocabulary, and the latching modifiers. Drawing and hit-testing are
+vocabulary, the latching modifiers and the row widgets. Placement is
 `droid_terminal.d`'s.
 */
 module extra_keys;
 
 import sparkles.input : Key, KeyAction, KeyEvent, Mods;
+import sparkles.ui.widget : WidgetTree;
 
 import settings : ExtraKeysVisibility;
 
@@ -527,5 +528,80 @@ private struct SpecParser
                 break;
         }
         return expect('}') && key.length > 0;
+    }
+}
+
+/// The same boundaries divide the widget row and its raw touch targets.
+/// Leave a partial cell at each end for the outermost keys.
+private int boundary(size_t index, size_t count, int cols) @safe pure nothrow @nogc
+    => cast(int)((index * cols + count / 2) / count);
+
+/// Find a key even in the sub-cell margins around the centred row.
+size_t extraKeyAt(int x, int width, int cellW, size_t count) @safe pure nothrow @nogc
+{
+    if (x < 0 || x >= width || count == 0)
+        return size_t.max;
+    const cols = width / cellW;
+    if (cols < count)
+        return x * count / width;
+    const origin = (width - cols * cellW) / 2;
+    foreach (i; 1 .. count)
+        if (x < origin + boundary(i, count, cols) * cellW)
+            return i - 1;
+    return count - 1;
+}
+
+/// A row of centred key caps. The contact machine owns presses and latching.
+WidgetTree extraKeyRow(in ExtraKey[] keys, in Latch latch,
+    ptrdiff_t pressed, int cols, int rows) @safe
+{
+    import sparkles.base.text.grapheme : visibleWidth;
+    import sparkles.ui.geometry : SizeSpec;
+    import sparkles.ui.style : Decoration, FontRole, Slot, TextStyle, TypeStep;
+    import sparkles.ui.widget : Align, Builder, Widget, WidgetKind;
+
+    Builder b;
+    uint[] caps;
+    foreach (i, ref key; keys)
+    {
+        const lit = key.kind == ExtraKeyKind.modifier && latch.isOn(key.key);
+        const down = i == pressed;
+        const slot = lit ? Slot.controlOn : down ? Slot.surfaceRaised : Slot.surfaceSunken;
+        const symbol = visibleWidth(key.label) == 1 && key.label[0] >= 0x80;
+        const label = b.add(Widget(kind: WidgetKind.text, text: key.label,
+            slot: lit ? Slot.controlOn : Slot.textPrimary, alignX: Align.center,
+            height: SizeSpec.grow(), clipX: true, textStyle: TextStyle(
+                fontRole: FontRole.uiMono, typeStep: symbol ? TypeStep.title : TypeStep.label)));
+        const width = boundary(i + 1, keys.length, cols) - boundary(i, keys.length, cols);
+        caps ~= b.add(Widget(kind: WidgetKind.panel, children: [label],
+            width: SizeSpec.fixed(width), height: SizeSpec.fixed(rows), alignX: Align.center,
+            slot: slot, paintBackground: lit || down, decoration: Decoration(borderRadius: 6)));
+    }
+    return b.finish(b.add(Widget(kind: WidgetKind.row, children: caps,
+        width: SizeSpec.fixed(cols), height: SizeSpec.fixed(rows), clipX: true, clipY: true)));
+}
+
+@("extra_keys.extraKeyRow.touchAndLatchFollowWidgets")
+@safe unittest
+{
+    import chrome : place;
+    import sparkles.ui.style : Slot;
+
+    auto keys = extraKeysFrom("")[1];
+    Latch latch;
+    latch.press(Key.ctrl);
+    auto tree = extraKeyRow(keys, latch, 3, 45, 3);
+    auto layer = place(tree, 45, 3, 0, 0, 10, 20);
+    foreach (i, id; tree.nodes[tree.root].children)
+    {
+        const r = layer.frames[id].rect;
+        const label = layer.frames[tree.nodes[id].children[0]].rect;
+        assert(label.x == r.x + (r.width - label.width) / 2);
+        assert(label.width < r.width && label.height == r.height);
+        assert(extraKeyAt(3 + r.x * 10, 457, 10, keys.length) == i);
+        assert(extraKeyAt(2 + (r.x + r.width) * 10, 457, 10, keys.length) == i);
+        assert(tree.nodes[id].paintBackground == (i == 1 || i == 3));
+        if (i == 1)
+            assert(tree.nodes[id].slot == Slot.controlOn);
     }
 }

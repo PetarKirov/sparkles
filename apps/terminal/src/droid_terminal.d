@@ -724,68 +724,26 @@ struct DroidTerminal
     /// labels centred in the cell font at the label step (`uiMono`).
     private void paintKeys(H)(ref H h, in Geometry g)
     {
-        import chrome : fillPixels;
-        import sparkles.ui.geometry : Rect;
-        import sparkles.base.text.grapheme : visibleWidth;
-        import sparkles.ui.style : FontRole, resolveSlot, Slot, TypeStep, Visual;
+        import chrome : fillPixels, paintLayer, place, Place;
+        import extra_keys : extraKeyRow;
+        import sparkles.ui.style : Slot;
 
         if (keys.length == 0 || g.keysHeight == 0)
             return;
-        const t = host.theme;
-        RgbColor fill(Slot s) { const v = resolveSlot(t.palette, s, t.fg, t.bg); return v.hasBg ? v.bg : t.bg; }
-        const band = fill(Slot.surfaceSunken), pressed = fill(Slot.surfaceRaised), on = fill(Slot.controlOn);
-        const onText = resolveSlot(t.palette, Slot.controlOn, t.fg, t.bg).fg;
-        const rule = resolveSlot(t.palette, Slot.border, t.fg, t.bg).fg;
-        fillPixels(h, 0, g.keysTop, g.width, g.keysHeight, band);
-        fillPixels(h, 0, g.keysTop, g.width, host.ruleWidth, rule);
-        auto c = h.canvas;
+        // Only the edge-to-edge backing and its pixel rule extend past the grid.
+        fillPixels(h, 0, g.keysTop, g.width, g.keysHeight, host.theme.slotFill(Slot.surfaceSunken));
+        const cols = g.width / cellW, rows = g.keyHeight / cellH;
         foreach (r, row; keys)
         {
-            if (row.length == 0)
+            if (!row.length)
                 continue;
             const y = g.keysTop + cast(int) r * g.keyHeight;
-            foreach (i, key; row)
-            {
-                const x0 = cast(int)(i * g.width / row.length);
-                const x1 = cast(int)((i + 1) * g.width / row.length);
-                const lit = key.kind == ExtraKeyKind.modifier && latch.isOn(key.key);
-                const down = r == pressedRow && i == pressedCol;
-                const inset = host.ruleWidth * 3;
-                if (lit || down)
-                    fillPixels(h, x0 + inset, y + inset, x1 - x0 - 2 * inset,
-                        g.keyHeight - 2 * inset, lit ? on : pressed);
-                static if (isNative!H)
-                {
-                    // The label centred in the key, in the cell font,
-                    // composited over the key it sits on.
-                    import sparkles.shaders : v4;
-
-                    static auto rgba(RgbColor k) => v4(k.r / 255.0f, k.g / 255.0f, k.b / 255.0f, 1);
-                    const size = c.labelSizePx(key.label);
-                    c.labelPx(key.label, x0 + ((x1 - x0) - size[0]) / 2,
-                        y + (g.keyHeight - size[1]) / 2, rgba(lit ? onText : t.fg),
-                        rgba(lit ? on : down ? pressed : band));
-                }
-                else
-                {
-                    // The label centred in the key, whole cells laid over it.
-                    const cols = (x1 - x0) / cellW, rows = g.keyHeight / cellH;
-                    c.originX = x0 + ((x1 - x0) - cols * cellW) / 2;
-                    c.originY = y + (g.keyHeight - rows * cellH) / 2;
-                    Visual v;
-                    v.fg = lit ? onText : t.fg;
-                    v.fontRole = FontRole.uiMono;
-                    // A lone symbol (an arrow, ☰) reads at the title size; a name or a
-                    // character at the label size.
-                    v.typeStep = visibleWidth(key.label) == 1 && key.label[0] >= 0x80
-                        ? TypeStep.title : TypeStep.label;
-                    v.textAlign = 1;
-                    c.textRunIn(Rect(0, 0, cols > 0 ? cols : 1, rows > 0 ? rows : 1), key.label, v);
-                }
-            }
+            auto tree = extraKeyRow(row, latch, r == pressedRow ? pressedCol : -1, cols, rows);
+            auto layer = place(tree, cols, rows, (g.width - cols * cellW) / 2,
+                y + (g.keyHeight - rows * cellH) / 2, cellW, cellH, Place.top);
+            paintLayer(h, layer, host.theme);
         }
-        static if (!isNative!H)
-            c.originX = c.originY = 0;
+        fillPixels(h, 0, g.keysTop, g.width, host.ruleWidth, host.theme.slotInk(Slot.border));
     }
 
     /**
@@ -850,11 +808,10 @@ struct DroidTerminal
         r = (y - g.keysTop) / g.keyHeight;
         if (r >= keys.length || keys[r].length == 0)
             return false;
-        const at = x * cast(int) keys[r].length / (g.width > 0 ? g.width : 1);
-        if (at < 0 || at >= keys[r].length)
-            return false;
-        i = at;
-        return true;
+        import extra_keys : extraKeyAt;
+
+        i = extraKeyAt(x, g.width, cellW, keys[r].length);
+        return i != size_t.max;
     }
 
     // ── touch ───────────────────────────────────────────────────────────────
