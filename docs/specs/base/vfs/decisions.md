@@ -97,7 +97,8 @@ operations that take a path ([`VFO1`](./SPEC.md#vfo1-names),
 [`VFO3`](./SPEC.md#vfo3-the-operation-set)). The guarantee of each
 single-name operation is then one syscall with `O_NOFOLLOW`, and the resolver
 is one function to verify. Following a symlink named as the final component
-of a file open is deferred.
+of a file open is the business of `walkFile`
+([DV34](#dv34-opening-a-file-by-path)).
 
 ### DV7: No symlinks by default; beneath implemented too
 
@@ -524,6 +525,29 @@ one store path, grants exactly that subtree. (a) is (d) with a capability to
 **Revisit if** a backend cannot report a directory's path (Windows, until
 `GetFinalPathNameByHandleW` is wired), or a consumer needs to recreate a
 link to a target that no longer exists, which no handle can name.
+
+### DV34: Opening a file by path
+
+**Status.** Accepted, for the [HTTP file handler](../../http/files.md).
+
+**Question.** A file server gets a whole relative path per request, and its
+default policy follows links beneath the root. With one-name operations it
+would `walk` to the parent and `openFile` the last name, which costs a second
+call and refuses a link as the last name whatever the policy.
+
+**Alternatives.** (a) Let `openFile` follow under `beneath`: this breaks the
+rule that a single-name operation never follows
+([`VFO2`](./SPEC.md#vfo2-the-named-entry-is-never-followed)). (b) Let the
+server read the link and walk again: a second resolver outside this library.
+(c) A third path operation for reading only.
+
+**Choice.** (c), `walkFile` ([`VFO13`](./SPEC.md#vfo13-open-a-file-by-path)). It
+uses the existing resolver, so the attack table applies to it as it is. Writing
+through a link stays impossible.
+
+**Evidence.** For a path of three names, one `openat2` took 2.4 µs where `walk`
+and `openFile` took 4.8 µs
+([static files research](../../../research/http/static-files.md#containment-is-a-property-of-the-open)).
 
 ## Open
 

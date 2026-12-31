@@ -201,6 +201,19 @@ lookup that follows. Its decision A10 is updated.
 finds no normative text duplicating this one.
 **Excludes.** Implementing the fileset machine.
 
+## M6: files by path, for servers
+
+**Obligations.** [`VFO13`](./SPEC.md#vfo13-open-a-file-by-path),
+[`VFO14`](./SPEC.md#vfo14-positional-read) on all three backends.
+**Prerequisites.** M3. **Consumer.** Slice S7 of the [HTTP
+plan](../../http/PLAN.md). **Deliverable.** The two operations, with `RingVfs`
+issuing whole-path opens and positional reads on the ring where the kernel has
+them, and on Windows a handle for overlapped I/O beside or instead of the
+synchronous one. **Acceptance.** The checks listed for both in
+[testing.md](./testing.md), and [oracle
+1](./testing.md#oracle-1-the-attack-table)'s table through `walkFile` on every
+leg. **Excludes.** Writing by path.
+
 ## Progress
 
 | Milestone | State                                                                                                                                 | Pull request |
@@ -213,3 +226,4 @@ finds no normative text duplicating this one.
 | M5        | delivered                                                                                                                             | #628         |
 | Mapping   | `VFO11`, `VFB7`, `VFM6`, delivered with font M7                                                                                       | —            |
 | Identity  | `VFO6`'s file identity delivered for the filesets' D6, and its change time for their M7 ([DV32](./decisions.md#dv32-the-change-time)) | —            |
+| M6        | not started                                                                                                                           | —            |
