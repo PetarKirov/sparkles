@@ -8,12 +8,13 @@ module rex_catalog;
 import core.atomic : atomicLoad, atomicStore;
 import core.thread : Thread;
 import core.time : msecs;
-import std.json : JSONValue;
+import std.typecons : Nullable;
 
 import sparkles.base.sync.mutex : Mutex;
-import sparkles.rex : RexControl, RexEndpoint, RexErrorKind, RexEvent, RexSessionInfo,
-    RexSessionView, parseBootstrap, parseSessionList, parseView, rexThreadCleanup;
-import sparkles.rex.json : jsonString, jsonULong;
+import sparkles.rex : RexBootstrapRequest, RexControl, RexEndpoint, RexErrorKind, RexEvent,
+    RexSessionInfo, RexSessionView, RexSessionViewChangedPayload, parseBootstrap,
+    rexThreadCleanup;
+import sparkles.rex.json : decodeWire;
 
 /// What a catalog worker sends the frame loop.
 enum RexCatalogUpdateKind : ubyte
@@ -129,11 +130,10 @@ class RexCatalog
             c.timeoutMs = spec.requestTimeoutMs;
             reconnectToken = c.reconnectToken;
 
-            JSONValue payload = JSONValue.emptyObject;
-            payload["event_scope"] = JSONValue("session");
-            JSONValue[] noSessions;
-            payload["attach_session_ids"] = JSONValue(noSessions);
-            auto reply = c.request("session.bootstrap", payload);
+            RexBootstrapRequest args;
+            args.eventScope = "session";
+            args.attachSessionIds = Nullable!(string[])([]);
+            auto reply = c.request("session.bootstrap", args);
             if (reply.hasError)
             {
                 const msg = reply.error.toString;
@@ -224,11 +224,12 @@ class RexCatalog
     {
         if (e.name == "session_view_changed")
         {
+            auto p = decodeWire!RexSessionViewChangedPayload(e.payload);
             const id = e.sessionId.length ? e.sessionId
-                : jsonString(e.payload, "session_id");
+                : (p.hasValue ? p.value.sessionId : null);
             if (id.length == 0)
                 return;
-            const rev = jsonULong(e.payload, "revision");
+            const rev = p.hasValue ? p.value.revision : 0;
             auto known = id in revisions;
             if (rev > (known is null ? 0 : *known))
                 fetchView(c, id, revisions);
@@ -241,13 +242,9 @@ class RexCatalog
 
     private void refreshSessions(RexControl c, ref ulong[string] revisions) @system
     {
-        auto r = c.request("session.list", JSONValue.emptyObject);
-        if (r.hasError)
-            return;
-        auto list = parseSessionList(r.value.payload);
+        auto list = c.sessionList();
         if (list.hasError)
             return;
-
         auto sessions = list.value;
         string[] gone;
         foreach (id; revisions.keys)
@@ -278,12 +275,10 @@ class RexCatalog
     {
         if (sessionId.length == 0)
             return;
-        JSONValue payload = JSONValue.emptyObject;
-        payload["session_id"] = JSONValue(sessionId);
-        auto r = c.request("session.view", payload);
-        if (r.hasError)
+        auto vr = c.sessionView(sessionId);
+        if (vr.hasError)
             return;
-        auto v = parseView(r.value.payload);
+        auto v = vr.value;
         if (v.sessionId.length == 0)
             v.sessionId = sessionId;
         if (v.sessionId.length == 0 && v.windows.length == 0)

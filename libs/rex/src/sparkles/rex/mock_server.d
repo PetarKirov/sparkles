@@ -10,14 +10,29 @@ import core.thread : Thread;
 import core.time : MonoTime, msecs;
 import std.base64 : Base64URLNoPadding;
 import std.conv : to;
-import std.json : JSONValue, parseJSON;
+import std.json : JSONType, JSONValue, parseJSON;
 import std.socket : InternetAddress, Socket, SocketOption, SocketOptionLevel, SocketSet,
     SocketShutdown, TcpSocket;
 import std.string : indexOf, strip, toLower;
 
 import sparkles.base.sync.mutex : Mutex;
-import sparkles.rex.json : jsonField, jsonString;
 import sparkles.rex.websocket : WebSocket;
+
+// The mock server parses with std.json and keeps its own field readers, so a
+// shared Wired encoder mistake cannot make both sides of a fixture agree.
+private JSONValue mockField(JSONValue v, string key) @safe
+{
+    if (v.type != JSONType.object)
+        return JSONValue.init;
+    auto p = key in v;
+    return p is null ? JSONValue.init : *p;
+}
+
+private string mockString(JSONValue v, string key) @safe
+{
+    auto f = mockField(v, key);
+    return f.type == JSONType.string ? f.str : null;
+}
 
 /// A mock Rex server on an ephemeral loopback TCP port.
 final class MockRexServer
@@ -30,6 +45,10 @@ final class MockRexServer
     bool resumeAccepted = true;
     /// How many upcoming `data.connect` requests return an API error.
     int dataConnectFailures;
+    /// When true, the control handshake answers with a wrong protocol.
+    bool badControlWelcome;
+    /// How many upcoming fresh data handshakes are rejected after ticket issuance.
+    int dataHandshakeFailures;
 
     private TcpSocket listener;
     private Thread acceptThread;
@@ -239,7 +258,10 @@ final class MockRexServer
             controlCount++;
             controlSocket = conn;
         }
-        sendText(conn, `{"type":"welcome","protocol":"rex.control.v1","api_revision":64,"api_server_revision":64,"api_min_revision":0,"limits":{"max_message_bytes":1048576},"client":{"id":"client:1","reconnect_token":"reconnect","resumed":false},"features":[]}`);
+        const welcome = badControlWelcome
+            ? `{"type":"welcome","protocol":"wrong","api_revision":64,"api_server_revision":64,"api_min_revision":0,"limits":{"max_message_bytes":1048576},"client":{"id":"client:1","reconnect_token":"reconnect","resumed":false},"features":[]}`
+            : `{"type":"welcome","protocol":"rex.control.v1","api_revision":64,"api_server_revision":64,"api_min_revision":0,"limits":{"max_message_bytes":1048576},"client":{"id":"client:1","reconnect_token":"reconnect","resumed":false},"features":[]}`;
+        sendText(conn, welcome);
         WsFrame frame;
         while (readFrame(conn, frame))
         {
@@ -268,11 +290,11 @@ final class MockRexServer
             root = parseJSON(text);
         catch (Exception)
             return;
-        if (jsonString(root, "type") != "request")
+        if (mockString(root, "type") != "request")
             return;
-        const id = jsonString(root, "id");
-        const method = jsonString(root, "method");
-        auto payload = jsonField(root, "payload");
+        const id = mockString(root, "id");
+        const method = mockString(root, "method");
+        auto payload = mockField(root, "payload");
         bool failConnect = false;
         {
             auto g = lock.guard();
@@ -352,6 +374,21 @@ final class MockRexServer
         const kind = frame.payload[0];
         if (kind == 1)
         {
+            bool rejectHandshake = false;
+            {
+                auto g = lock.guard();
+                if (dataHandshakeFailures > 0)
+                {
+                    dataHandshakeFailures--;
+                    rejectHandshake = true;
+                }
+            }
+            if (rejectHandshake)
+            {
+                ubyte[2] reject = [0x82, 0x02];
+                sendFrame(conn, 0x2, reject[]);
+                return;
+            }
             sendDataWelcome(conn, dataNonce);
             sendDataChunk(conn, snapshotChunk());
         }

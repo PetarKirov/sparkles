@@ -16,14 +16,16 @@ also carry the server's code and status. The public surface is re-exported by
 
 ## Control connection — `sparkles.rex.control`
 
-| Symbol                                                  | Meaning                                                                                  |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `rexApiRevision`, `rexMinApiRevision`                   | The offered API revision (64) and minimum accepted revision (0)                          |
-| `RexControlCore`                                        | Pure state machine for HELLO/WELCOME, request ids, replies, events and sequence ordering |
-| `RexControl.connect(endpoint, ...)`                     | Opens `/api/control` with `rex.control.v1`, sends HELLO and accepts WELCOME              |
-| `RexControl.request(method, payload)`                   | Sends a request, waits for its matching reply and queues interleaved events              |
-| `RexControl.pollEvents()`, `takeEvents()`, `close()`    | Reads new text messages, drains queued events and closes the socket                      |
-| `RexWelcome`, `RexReply`, `RexEvent`, `RexHelloOptions` | Parsed control protocol values                                                           |
+| Symbol                                                                                                        | Meaning                                                                                  |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `rexApiRevision`, `rexMinApiRevision`                                                                         | The offered API revision (64) and minimum accepted revision (0)                          |
+| `RexControlCore`                                                                                              | Pure state machine for HELLO/WELCOME, request ids, replies, events and sequence ordering |
+| `RexControl.connect(endpoint, ...)`                                                                           | Opens `/api/control` with `rex.control.v1`, sends HELLO and accepts WELCOME              |
+| `RexControl.request(method, args)`                                                                            | Sends a typed request, waits for its reply and queues interleaved events                 |
+| `RexControl.sessionList()`, `sessionView(id)`                                                                 | Shared typed `session.list` and `session.view` requests and replies                      |
+| `RexControl.pollEvents()`, `takeEvents()`, `close()`                                                          | Reads new text messages, drains queued events and closes the socket                      |
+| `RexWelcome`, `RexReply`, `RexEvent`, `RexHelloOptions`                                                       | Parsed control protocol values; variable payloads are owned `JSONValue`s                 |
+| `RexSessionViewChangedPayload`, `RexBlockClosedPayload`, `RexSessionDestroyedPayload`, `RexBlockEventPayload` | Typed event payloads decoded by `sparkles:wired`                                         |
 
 ## Terminal data stream — `sparkles.rex.data`
 
@@ -33,17 +35,20 @@ also carry the server's code and status. The public surface is re-exported by
 | `RexDataStream.resume(endpoint, token, offset, nonce)` | Reopens a dropped stream with RESUME and verifies the channel nonce                           |
 | `RexDataStream.readChunk()`, `disconnect()`, `close()` | Reads a binary chunk, records resume state without a close frame, or closes                   |
 | `SnapshotBuffer.push(chunk)`                           | Finds the `GHOSTSNP` snapshot's FINISH record across arbitrary chunk boundaries               |
-| `RexApcParser.feed(chunk, sink)`                       | Splits nonce-matched Rex APCs from live VT output                                             |
-| `parseResizeApc`, `parseThemeApc`, `parseChildExitApc` | Typed Rex APC metadata                                                                        |
+| `RexApcParser.feed(chunk, sink)`                       | Splits nonce-matched Rex APCs from live VT output and decodes typed metadata                  |
+| `RexApcMetadata`, `RexResizeApc`, `RexThemeApc`        | Owned APC metadata; `parseResizeApc`, `parseThemeApc`, `parseChildExitApc` read it            |
 | `rexMaxDataChunk`, `rexSnapshotLimit`, `rexApcLimit`   | Framing limits: 64 KiB chunk, 128 MiB snapshot, 1 MiB APC                                     |
 
 ## Session views — `sparkles.rex.view`
 
 `parseView`, `parseSessionList`, `parseAttach` and `parseBootstrap` decode
 Rex's server-authoritative layout into `RexSessionView`, `RexWindow`,
-`RexLayer`, `RexLayoutNode`, `RexSplit` and `RexLayerBlock`. Unknown fields are
-ignored; `RexLayerBlock.isTerminal` recognizes API-64 `ui` blocks and older
-servers' `com.superlogical.terminal` creator.
+`RexLayer`, `RexLayoutNode`, `RexSplit` and `RexLayerBlock` through
+`sparkles:wired` typed records. `RexSessionListRequest`, `RexSessionViewRequest`,
+`RexSessionAttachRequest`, `RexBootstrapRequest`, `RexDataConnectRequest` and
+`RexDataConnectReply` hold the shared request and reply spellings. Unknown
+fields are ignored; `RexLayerBlock.isTerminal` recognizes API-64 `ui` blocks and
+older servers' `com.superlogical.terminal` creator.
 
 ## WebSocket and transports
 
@@ -53,5 +58,5 @@ servers' `com.superlogical.terminal` creator.
 | `sparkles.rex.transport`   | `connectEndpoint`; desktop `PosixStream` and `TlsStream`; Android `AndroidSocketStream`; `rexThreadCleanup`                               |
 | `sparkles.rex.stream`      | `RexStream`, `MemoryStream`, `rexPollIntervalMs`                                                                                          |
 | `sparkles.rex.errors`      | `RexResult`, `RexError`, `RexErrorKind`, `rexFail`                                                                                        |
-| `sparkles.rex.json`        | `parseJson`, `jsonField`, `jsonString`, `jsonBool`, `jsonStrings`, `jsonULong`                                                            |
+| `sparkles.rex.json`        | `decodeWire`, `decodeWireView`, `encodeWire`, `ownJson`, `wireField`, `wireString`, `wireULong` over `sparkles:wired`                     |
 | `sparkles.rex.mock_server` | `MockRexServer`: loopback control/data server with handshake, bootstrap, request recording, control/data drops and resume/reject behavior |

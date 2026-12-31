@@ -1,125 +1,119 @@
 /**
-Small helpers over `std.json` for the Rex wire vocabulary. Rex servers add
-fields and events; every reader here treats an absent or unexpected field as
-its default, so a newer server never makes an older client fail.
+Rex protocol JSON helpers over `sparkles:wired`.
+
+The wire vocabulary lives in typed records decoded and encoded by Wired; this
+module maps Wired failures to Rex protocol errors and carries the few
+borrowed-view readers used to inspect discriminators before decoding.
 */
 module sparkles.rex.json;
 
-import std.json : JSONException, JSONType, JSONValue, parseJSON;
+import std.json : JSONValue;
+
+import sparkles.base.text.errors : ParseError;
+import sparkles.wired : fromJSON, toJSON;
+import sparkles.wired.json : JsonKind, JsonValue, parseStageError;
 
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
 
-/// Parses one JSON text, mapping Phobos' exception to a protocol error.
-RexResult!JSONValue parseJson(scope const(char)[] text) @system
+/// Decodes JSON text into `T` with Wired.
+RexResult!T decodeWire(T)(scope const(char)[] text) @system
 {
-    try
-        return RexResult!JSONValue(parseJSON(text));
-    catch (JSONException e)
-        return rexFail!JSONValue(RexErrorKind.protocol, "invalid JSON: " ~ e.msg);
+    auto r = fromJSON!T(text);
+    if (r.hasError)
+        return rexFail!T(RexErrorKind.protocol, r.error.toString());
+    return RexResult!T(r.value);
 }
 
-/// Whether `v` is an object carrying `key`.
-bool jsonHas(JSONValue v, string key) @safe
-    => v.type == JSONType.object && (key in v) !is null;
-
-/// `v[key]`, or a null JSON value when absent or `v` is not an object.
-JSONValue jsonField(JSONValue v, string key) @safe
+/// Decodes an owned JSON value into `T` with Wired.
+RexResult!T decodeWire(T)(JSONValue json) @system
 {
-    if (v.type != JSONType.object)
-        return JSONValue.init;
-    auto p = key in v;
-    return p is null ? JSONValue.init : *p;
+    auto r = fromJSON!T(json);
+    if (r.hasError)
+        return rexFail!T(RexErrorKind.protocol, r.error.toString());
+    return RexResult!T(r.value);
 }
 
-/// A string field, or `fallback` when absent or another type.
-string jsonString(JSONValue v, string key, string fallback = null) @safe
+/// Decodes a borrowed Wired view into `T`; the result owns its strings.
+RexResult!T decodeWireView(T)(scope JsonValue view) @system
 {
-    auto f = jsonField(v, key);
-    return f.type == JSONType.string ? f.str : fallback;
+    auto r = fromJSON!T(view);
+    if (r.hasError)
+        return rexFail!T(RexErrorKind.protocol, r.error.toString());
+    return RexResult!T(r.value);
 }
 
-/// A signed integer field, or `fallback`.
-long jsonLong(JSONValue v, string key, long fallback = 0) @safe
+/// Encodes `value` as minified JSON text with Wired.
+RexResult!string encodeWire(T)(const ref T value) @system
 {
-    auto f = jsonField(v, key);
-    if (f.type == JSONType.integer)
-        return f.integer;
-    if (f.type == JSONType.uinteger && f.uinteger <= long.max)
-        return cast(long) f.uinteger;
-    return fallback;
+    auto r = toJSON(value);
+    if (r.hasError)
+        return rexFail!string(RexErrorKind.protocol, r.error.toString());
+    return RexResult!string(r.value[].idup);
 }
 
-/// An unsigned integer field, or `fallback`.
-ulong jsonULong(JSONValue v, string key, ulong fallback = 0) @safe
+/// Materializes a borrowed Wired view as an owned `JSONValue`.
+RexResult!JSONValue ownJson(scope JsonValue view) @system
 {
-    auto f = jsonField(v, key);
-    if (f.type == JSONType.uinteger)
+    auto r = fromJSON!JSONValue(view);
+    if (r.hasError)
+        return rexFail!JSONValue(RexErrorKind.protocol, r.error.toString());
+    return RexResult!JSONValue(r.value);
+}
+
+/// Formats a parse failure as the protocol's invalid-JSON message.
+string invalidJson(const ref ParseError e, scope const(char)[] text) @safe
+    => "invalid JSON: " ~ parseStageError(e, text).toString();
+
+/// A borrowed object field, or an invalid view when absent or not an object.
+JsonValue wireField(JsonValue v, scope const(char)[] key) @safe pure nothrow @nogc
+{
+    if (v.kind != JsonKind.object)
+        return JsonValue.init;
+    return v.objectGet(key);
+}
+
+/// A borrowed string field, or null when absent or another kind.
+const(char)[] wireString(JsonValue v, scope const(char)[] key) @safe pure nothrow @nogc
+{
+    auto f = wireField(v, key);
+    return f.kind == JsonKind.string_ ? f.str : null;
+}
+
+/// A borrowed unsigned integer field, or `fallback`.
+ulong wireULong(JsonValue v, scope const(char)[] key, ulong fallback = 0)
+    @safe pure nothrow @nogc
+{
+    auto f = wireField(v, key);
+    if (f.kind == JsonKind.uinteger)
         return f.uinteger;
-    if (f.type == JSONType.integer && f.integer >= 0)
+    if (f.kind == JsonKind.integer && f.integer >= 0)
         return cast(ulong) f.integer;
     return fallback;
 }
 
-/// A boolean field, or `fallback`.
-bool jsonBool(JSONValue v, string key, bool fallback = false) @safe
-{
-    auto f = jsonField(v, key);
-    if (f.type == JSONType.true_)
-        return true;
-    if (f.type == JSONType.false_)
-        return false;
-    return fallback;
-}
-
-/// A floating-point field, or `fallback`.
-double jsonDouble(JSONValue v, string key, double fallback = 0) @safe
-{
-    auto f = jsonField(v, key);
-    if (f.type == JSONType.float_)
-        return f.floating;
-    if (f.type == JSONType.integer)
-        return cast(double) f.integer;
-    if (f.type == JSONType.uinteger)
-        return cast(double) f.uinteger;
-    return fallback;
-}
-
-/// An array field's elements, or an empty slice.
-JSONValue[] jsonArray(JSONValue v, string key) @safe
-{
-    auto f = jsonField(v, key);
-    if (f.type != JSONType.array)
-        return null;
-    return (() @trusted => f.array)();
-}
-
-/// A string array field, skipping non-string elements.
-string[] jsonStrings(JSONValue v, string key) @safe
-{
-    string[] out_;
-    foreach (e; jsonArray(v, key))
-        if (e.type == JSONType.string)
-            out_ ~= e.str;
-    return out_;
-}
-
 // Tests.
 
-@("rex.json.readsFieldsWithoutThrowing")
+@("rex.json.decodesAndEncodesWithWired")
 @system unittest
 {
-    auto v = parseJson(`{"s":"x","n":7,"u":-3,"b":true,"f":1.5,"a":[1,"two"],"o":{}}`);
-    assert(v.hasValue);
-    assert(jsonString(v.value, "s") == "x");
-    assert(jsonString(v.value, "missing", "d") == "d");
-    assert(jsonLong(v.value, "n") == 7);
-    assert(jsonLong(v.value, "u") == -3);
-    assert(jsonBool(v.value, "b"));
-    assert(jsonDouble(v.value, "f") == 1.5);
-    assert(jsonStrings(v.value, "a") == ["two"]);
-    assert(jsonField(v.value, "o").type == JSONType.object);
-    assert(jsonField(v.value, "missing").type == JSONType.null_);
+    import sparkles.wired : WireName, WireOptional, WireSkip;
 
-    auto bad = parseJson(`{"s":`);
+    static struct Sample
+    {
+        @WireName("snake_name") string snakeName;
+        @WireOptional(WireSkip.whenDefault) int optional;
+    }
+
+    auto v = decodeWire!Sample(`{"snake_name":"x","unknown":{"deep":[1,2]}}`);
+    assert(v.hasValue, v.error.toString);
+    assert(v.value.snakeName == "x" && v.value.optional == 0);
+
+    auto encoded = encodeWire(v.value);
+    assert(encoded.hasValue, encoded.error.toString);
+    assert(encoded.value == `{"snake_name":"x"}`);
+
+    auto bad = decodeWire!Sample(`{"snake_name":`);
     assert(bad.hasError && bad.error.kind == RexErrorKind.protocol);
+    auto missing = decodeWire!Sample(`{}`);
+    assert(missing.hasError && missing.error.kind == RexErrorKind.protocol);
 }

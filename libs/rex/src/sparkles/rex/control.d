@@ -14,10 +14,16 @@ import core.time : MonoTime, msecs;
 import std.conv : to;
 import std.json : JSONType, JSONValue;
 import std.string : replace;
+import std.typecons : Nullable;
+
+import sparkles.test_runner.attributes : serial;
+import sparkles.wired : WireName, WireOptional, WireSkip;
+import sparkles.wired.json : JsonKind, parseJsonDocument;
 
 import sparkles.rex.endpoint : RexEndpoint;
 import sparkles.rex.errors : RexError, RexErrorKind, RexResult, rexFail;
-import sparkles.rex.json;
+import sparkles.rex.json : decodeWire, decodeWireView, encodeWire, invalidJson,
+    ownJson, wireField, wireString, wireULong;
 import sparkles.rex.transport : connectEndpoint;
 import sparkles.rex.view;
 import sparkles.rex.websocket : WebSocket, WebSocketKind, rexControlSubprotocol;
@@ -33,6 +39,11 @@ enum string rexControlPath = "/api/control";
 enum string rexDataPath = "/api/data";
 /// The largest hello the server accepts, in bytes.
 enum size_t rexMaxHelloBytes = 512;
+
+/// An empty request payload.
+struct RexEmptyArgs
+{
+}
 
 /// The client's description in a HELLO.
 struct RexClientInfo
@@ -90,6 +101,61 @@ struct RexEvent
         => sessionId.length != 0;
 }
 
+/// The payload of a `session_view_changed` event.
+struct RexSessionViewChangedPayload
+{
+    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    string sessionId;
+    @WireOptional(WireSkip.whenDefault)
+    ulong revision;
+}
+
+/// The payload of a `block_closed` event.
+struct RexBlockClosedPayload
+{
+    @WireName("block_id") @WireOptional(WireSkip.whenDefault)
+    string blockId;
+}
+
+/// The payload of a `session_destroyed` event.
+struct RexSessionDestroyedPayload
+{
+    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    string sessionId;
+}
+
+/// The inner event of a `block_event`.
+struct RexBlockEventInner
+{
+    @WireOptional(WireSkip.whenDefault)
+    string type;
+    @WireOptional(WireSkip.whenDefault)
+    JSONValue payload;
+}
+
+/// The payload of a `block_event` event.
+struct RexBlockEventPayload
+{
+    @WireName("block_id") @WireOptional(WireSkip.whenDefault)
+    string blockId;
+    @WireOptional(WireSkip.whenDefault)
+    RexBlockEventInner event;
+}
+
+/// The payload of a `title_changed` block event.
+struct RexTitleChangedPayload
+{
+    @WireOptional(WireSkip.whenDefault)
+    string title;
+}
+
+/// The payload of a `pwd_changed` block event.
+struct RexPwdChangedPayload
+{
+    @WireOptional(WireSkip.whenDefault)
+    string pwd;
+}
+
 /// What one received text message was.
 struct RexIncoming
 {
@@ -97,6 +163,140 @@ struct RexIncoming
     Kind kind;
     RexReply reply;
     RexEvent event;
+}
+
+// Wired records for the stable control envelopes.
+private struct RexClientInfoWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    string kind;
+    @WireOptional(WireSkip.whenDefault)
+    string platform;
+    @WireOptional(WireSkip.whenDefault)
+    string name;
+    @WireName("version") @WireOptional(WireSkip.whenDefault)
+    string versionText;
+    @WireOptional(WireSkip.whenDefault)
+    string label;
+}
+
+private struct RexHelloWire
+{
+    string type = "hello";
+    @WireName("api_revision")
+    uint apiRevision;
+    @WireName("api_min_revision")
+    uint apiMinRevision;
+    RexClientInfoWire client;
+    @WireName("reconnect_token") @WireOptional(WireSkip.whenDefault)
+    string reconnectToken;
+}
+
+private struct RexWelcomeLimitsWire
+{
+    @WireName("max_message_bytes")
+    @WireOptional(WireSkip.whenDefault)
+    ulong maxMessageBytes = 1_048_576;
+}
+
+private struct RexWelcomeClientWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    string id;
+    @WireName("reconnect_token")
+    @WireOptional(WireSkip.whenDefault)
+    string reconnectToken;
+    @WireOptional(WireSkip.whenDefault)
+    bool resumed;
+}
+
+private struct RexWelcomeWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    string type;
+    @WireOptional(WireSkip.whenDefault)
+    string protocol;
+    @WireName("api_revision")
+    @WireOptional(WireSkip.whenDefault)
+    uint apiRevision;
+    @WireName("api_server_revision")
+    @WireOptional(WireSkip.whenDefault)
+    uint apiServerRevision;
+    @WireName("api_min_revision")
+    @WireOptional(WireSkip.whenDefault)
+    uint apiMinRevision;
+    @WireOptional(WireSkip.whenDefault)
+    RexWelcomeLimitsWire limits;
+    @WireOptional(WireSkip.whenDefault)
+    RexWelcomeClientWire client;
+    @WireOptional(WireSkip.whenDefault)
+    string[] features;
+}
+
+private struct RexErrorWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    string message;
+    @WireOptional(WireSkip.whenDefault)
+    string code;
+    @WireOptional(WireSkip.whenDefault)
+    int status;
+}
+
+private struct RexResponseWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    string type;
+    @WireOptional(WireSkip.whenDefault)
+    string id;
+    @WireOptional(WireSkip.whenDefault)
+    ulong seq;
+    @WireOptional(WireSkip.whenDefault)
+    JSONValue payload;
+    @WireOptional(WireSkip.whenDefault)
+    Nullable!RexErrorWire error;
+}
+
+private struct RexEventHeaderWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    string type;
+    @WireOptional(WireSkip.whenDefault)
+    ulong seq;
+}
+
+private struct RexInnerEventWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    string type;
+    @WireOptional(WireSkip.whenDefault)
+    JSONValue payload;
+}
+
+private struct RexSessionEventWire
+{
+    @WireName("session_id")
+    @WireOptional(WireSkip.whenDefault)
+    string sessionId;
+    @WireOptional(WireSkip.whenDefault)
+    RexInnerEventWire event;
+}
+
+private struct RexDirectEventHeaderWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    string type;
+    @WireName("session_id")
+    @WireOptional(WireSkip.whenDefault)
+    string sessionId;
+}
+
+private struct RexRequestWire(Payload)
+{
+    string type = "request";
+    string id;
+    string method;
+    Payload payload;
 }
 
 /// The pure control protocol state machine.
@@ -111,132 +311,151 @@ class RexControlCore
     /// Builds a HELLO text. It must be under 512 bytes.
     static RexResult!string hello(RexHelloOptions opts) @system
     {
-        JSONValue root = JSONValue.emptyObject;
-        root["type"] = JSONValue("hello");
-        root["api_revision"] = JSONValue(opts.apiRevision);
-        root["api_min_revision"] = JSONValue(opts.apiMinRevision);
-        JSONValue client = JSONValue.emptyObject;
-        if (opts.client.kind.length)
-            client["kind"] = JSONValue(opts.client.kind);
-        if (opts.client.platform.length)
-            client["platform"] = JSONValue(opts.client.platform);
-        if (opts.client.name.length)
-            client["name"] = JSONValue(opts.client.name);
-        if (opts.client.versionText.length)
-            client["version"] = JSONValue(opts.client.versionText);
-        if (opts.client.label.length)
-            client["label"] = JSONValue(opts.client.label);
-        root["client"] = client;
-        if (opts.reconnectToken.length)
-            root["reconnect_token"] = JSONValue(opts.reconnectToken);
-        string text = root.toString();
-        if (text.length >= rexMaxHelloBytes)
+        RexHelloWire wire;
+        wire.apiRevision = opts.apiRevision;
+        wire.apiMinRevision = opts.apiMinRevision;
+        wire.client.kind = opts.client.kind.length ? opts.client.kind : null;
+        wire.client.platform = opts.client.platform.length ? opts.client.platform : null;
+        wire.client.name = opts.client.name.length ? opts.client.name : null;
+        wire.client.versionText = opts.client.versionText.length ? opts.client.versionText : null;
+        wire.client.label = opts.client.label.length ? opts.client.label : null;
+        wire.reconnectToken = opts.reconnectToken.length ? opts.reconnectToken : null;
+        auto encoded = encodeWire(wire);
+        if (encoded.hasError)
+            return rexFail!string(encoded.error.kind, encoded.error.message);
+        if (encoded.value.length >= rexMaxHelloBytes)
             return rexFail!string(RexErrorKind.config,
-                "the hello is " ~ text.length.to!string ~ " bytes; the server accepts less than " ~ rexMaxHelloBytes.to!string);
-        return RexResult!string(text);
+                "the hello is " ~ encoded.value.length.to!string ~ " bytes; the server accepts less than " ~ rexMaxHelloBytes.to!string);
+        return encoded;
     }
 
     /// Reads the server's first message, which must be a WELCOME.
     static RexResult!RexControlCore accept(scope const(char)[] text) @system
     {
-        auto parsed = parseJson(text);
+        auto parsed = parseJsonDocument(text);
         if (parsed.hasError)
-            return rexFail!RexControlCore(parsed.error.kind, parsed.error.message);
-        auto root = parsed.value;
-        if (jsonString(root, "type") != "welcome")
+            return rexFail!RexControlCore(RexErrorKind.protocol, invalidJson(parsed.error, text));
+        auto decoded = decodeWireView!RexWelcomeWire(parsed.document.root);
+        if (decoded.hasError)
+            return rexFail!RexControlCore(decoded.error.kind, decoded.error.message);
+        auto w = decoded.value;
+        if (w.type != "welcome")
             return rexFail!RexControlCore(RexErrorKind.protocol, "the first message was not a welcome");
-        auto core = new RexControlCore;
-        core.welcome.protocol = jsonString(root, "protocol");
-        if (core.welcome.protocol != rexControlSubprotocol)
+        if (w.protocol != rexControlSubprotocol)
             return rexFail!RexControlCore(RexErrorKind.protocol,
-                "unexpected control protocol: " ~ core.welcome.protocol);
-        core.welcome.apiRevision = cast(uint) jsonULong(root, "api_revision");
-        core.welcome.apiServerRevision = cast(uint) jsonULong(root, "api_server_revision");
-        core.welcome.apiMinRevision = cast(uint) jsonULong(root, "api_min_revision");
-        auto limits = jsonField(root, "limits");
-        const max = jsonULong(limits, "max_message_bytes", 1_048_576);
-        if (max == 0)
+                "unexpected control protocol: " ~ w.protocol);
+        if (w.limits.maxMessageBytes == 0)
             return rexFail!RexControlCore(RexErrorKind.protocol, "the server's max_message_bytes is zero");
-        core.welcome.maxMessageBytes = cast(size_t) max;
-        auto client = jsonField(root, "client");
-        if (client.type == JSONType.object)
-        {
-            core.welcome.clientId = jsonString(client, "id");
-            core.welcome.reconnectToken = jsonString(client, "reconnect_token");
-            core.welcome.resumed = jsonBool(client, "resumed");
-        }
-        core.welcome.features = jsonStrings(root, "features");
+        auto core = new RexControlCore;
+        core.welcome.protocol = w.protocol;
+        core.welcome.apiRevision = w.apiRevision;
+        core.welcome.apiServerRevision = w.apiServerRevision;
+        core.welcome.apiMinRevision = w.apiMinRevision;
+        core.welcome.maxMessageBytes = cast(size_t) w.limits.maxMessageBytes;
+        core.welcome.clientId = w.client.id;
+        core.welcome.reconnectToken = w.client.reconnectToken;
+        core.welcome.resumed = w.client.resumed;
+        core.welcome.features = w.features;
         core.accepted = true;
         return RexResult!RexControlCore(core);
     }
 
     /// Builds a request text and returns its id and text.
-    RexResult!string makeRequest(string method, JSONValue payload, out string id) @system
+    RexResult!string makeRequest(Payload)(string method, Payload payload,
+        out string id) @system
     {
         if (!accepted)
             return rexFail!string(RexErrorKind.protocol, "the control connection has no welcome yet");
         id = nextId.to!string;
         nextId++;
-        JSONValue root = JSONValue.emptyObject;
-        root["type"] = JSONValue("request");
-        root["id"] = JSONValue(id);
-        root["method"] = JSONValue(method);
-        root["payload"] = payload.type == JSONType.null_ ? JSONValue.emptyObject : payload;
-        string text = root.toString();
-        if (text.length > welcome.maxMessageBytes)
+        RexRequestWire!Payload root;
+        root.id = id;
+        root.method = method;
+        root.payload = payload;
+        auto encoded = encodeWire(root);
+        if (encoded.hasError)
+            return rexFail!string(encoded.error.kind, encoded.error.message);
+        if (encoded.value.length > welcome.maxMessageBytes)
             return rexFail!string(RexErrorKind.tooLarge, "the request exceeds the server's message limit");
-        return RexResult!string(text);
+        return encoded;
+    }
+
+    /// ditto — a generic owned JSON payload.
+    RexResult!string makeRequest(string method, JSONValue payload, out string id) @system
+    {
+        auto args = payload.type == JSONType.null_ ? JSONValue.emptyObject : payload;
+        return makeRequest!JSONValue(method, args, id);
     }
 
     /// Feeds one text message from the server.
     RexResult!RexIncoming receive(scope const(char)[] text) @system
     {
-        auto parsed = parseJson(text);
+        auto parsed = parseJsonDocument(text);
         if (parsed.hasError)
-            return rexFail!RexIncoming(parsed.error.kind, parsed.error.message);
-        auto root = parsed.value;
-        const type = jsonString(root, "type");
+            return rexFail!RexIncoming(RexErrorKind.protocol, invalidJson(parsed.error, text));
+        auto root = parsed.document.root;
+        if (root.kind != JsonKind.object)
+            return RexResult!RexIncoming(RexIncoming(RexIncoming.Kind.none));
+        const type = wireString(root, "type");
         if (type == "response")
         {
+            auto decoded = decodeWireView!RexResponseWire(root);
+            if (decoded.hasError)
+                return rexFail!RexIncoming(decoded.error.kind, decoded.error.message);
+            auto w = decoded.value;
             RexIncoming in_;
             in_.kind = RexIncoming.Kind.reply;
-            in_.reply.id = jsonString(root, "id");
-            in_.reply.seq = jsonULong(root, "seq");
-            auto err = jsonField(root, "error");
-            if (err.type == JSONType.object)
+            in_.reply.id = w.id;
+            in_.reply.seq = w.seq;
+            if (!w.error.isNull)
             {
+                auto e = w.error.get;
                 in_.reply.ok = false;
-                in_.reply.error = RexError(RexErrorKind.api,
-                    jsonString(err, "message"), jsonString(err, "code"),
-                    cast(int) jsonLong(err, "status"));
+                in_.reply.error = RexError(RexErrorKind.api, e.message, e.code, e.status);
             }
             else
-            {
-                auto payload = jsonField(root, "payload");
-                in_.reply.payload = payload.type == JSONType.null_ ? JSONValue.emptyObject : payload;
-            }
+                in_.reply.payload = w.payload.type == JSONType.null_ ? JSONValue.emptyObject : w.payload;
             return RexResult!RexIncoming(in_);
         }
         if (type == "event")
         {
+            auto header = decodeWireView!RexEventHeaderWire(root);
+            if (header.hasError)
+                return rexFail!RexIncoming(header.error.kind, header.error.message);
             RexIncoming in_;
             in_.kind = RexIncoming.Kind.event;
-            in_.event.seq = jsonULong(root, "seq");
-            auto ev = jsonField(root, "payload");
-            const evType = jsonString(ev, "type");
-            auto evPayload = jsonField(ev, "payload");
+            in_.event.seq = header.value.seq;
+            auto wrapper = wireField(root, "payload");
+            const evType = wireString(wrapper, "type");
+            auto evPayload = wireField(wrapper, "payload");
             if (evType == "session_event")
             {
-                in_.event.sessionId = jsonString(evPayload, "session_id");
-                auto inner = jsonField(evPayload, "event");
-                in_.event.name = jsonString(inner, "type");
-                in_.event.payload = jsonField(inner, "payload");
+                auto decoded = decodeWireView!RexSessionEventWire(evPayload);
+                if (decoded.hasError)
+                    return rexFail!RexIncoming(decoded.error.kind, decoded.error.message);
+                in_.event.sessionId = decoded.value.sessionId;
+                in_.event.name = decoded.value.event.type;
+                in_.event.payload = decoded.value.event.payload;
             }
             else
             {
-                in_.event.name = evType;
-                in_.event.payload = evPayload;
-                in_.event.sessionId = jsonString(evPayload, "session_id");
+                in_.event.name = evType.length ? evType.idup : null;
+                if (evPayload.kind == JsonKind.object)
+                {
+                    auto decoded = decodeWireView!RexDirectEventHeaderWire(evPayload);
+                    if (decoded.hasError)
+                        return rexFail!RexIncoming(decoded.error.kind, decoded.error.message);
+                    in_.event.sessionId = decoded.value.sessionId;
+                }
+                if (evPayload.kind != JsonKind.none)
+                {
+                    auto owned = ownJson(evPayload);
+                    if (owned.hasError)
+                        return rexFail!RexIncoming(owned.error.kind, owned.error.message);
+                    in_.event.payload = owned.value;
+                }
+                else
+                    in_.event.payload = JSONValue.init;
             }
             queued ~= in_.event;
             return RexResult!RexIncoming(in_);
@@ -279,6 +498,10 @@ class RexControl
 
         auto ctl = new RexControl;
         ctl.ws = ws.value;
+        bool transferred;
+        scope (exit)
+            if (!transferred && ctl.ws !is null)
+                ctl.ws.abort();
         ctl.endpoint = endpoint;
         ctl.timeoutMs = timeoutMs;
         if (platform.length == 0)
@@ -326,6 +549,7 @@ class RexControl
             ctl.ws.setMaxMessage(ctl.core.welcome.maxMessageBytes);
             ctl.reconnectToken = ctl.core.welcome.reconnectToken;
             ctl.ws.setTimeout(rexPollIntervalMs);
+            transferred = true;
             return RexResult!RexControl(ctl);
         }
     }
@@ -337,7 +561,22 @@ class RexControl
         auto text = core.makeRequest(method, payload, id);
         if (text.hasError)
             return rexFail!RexReply(text.error.kind, text.error.message);
-        auto sent = ws.sendText(text.value);
+        return requestText(id, text.value);
+    }
+
+    /// ditto — a typed request payload encoded by Wired.
+    RexResult!RexReply request(Payload)(string method, Payload payload) @system
+    {
+        string id;
+        auto text = core.makeRequest(method, payload, id);
+        if (text.hasError)
+            return rexFail!RexReply(text.error.kind, text.error.message);
+        return requestText(id, text.value);
+    }
+
+    private RexResult!RexReply requestText(string id, string text) @system
+    {
+        auto sent = ws.sendText(text);
         if (sent.hasError)
             return rexFail!RexReply(sent.error.kind, sent.error.message);
         auto deadline = MonoTime.currTime + timeoutMs.msecs;
@@ -371,6 +610,26 @@ class RexControl
                 return RexResult!RexReply(in_.value.reply);
             }
         }
+    }
+
+    /// Requests the server's session list.
+    RexResult!(RexSessionInfo[]) sessionList() @system
+    {
+        auto r = request("session.list", RexSessionListRequest());
+        if (r.hasError)
+            return rexFail!(RexSessionInfo[])(r.error.kind, r.error.message,
+                r.error.code, r.error.status);
+        return parseSessionList(r.value.payload);
+    }
+
+    /// Requests one session's view.
+    RexResult!RexSessionView sessionView(string sessionId) @system
+    {
+        auto r = request("session.view", RexSessionViewRequest(sessionId));
+        if (r.hasError)
+            return rexFail!RexSessionView(r.error.kind, r.error.message,
+                r.error.code, r.error.status);
+        return parseView(r.value.payload);
     }
 
     /**
@@ -425,18 +684,24 @@ private string welcomeJson()
 @("rex.control.helloNamesRevisionAndFits")
 @system unittest
 {
+    import sparkles.rex.json : decodeWire;
+    import sparkles.wired.json : JsonKind, JsonValue, parseJsonDocument;
+
     RexHelloOptions opts;
     opts.client = RexClientInfo("app", "linux", "sparkles:terminal", "1.0", "laptop");
     auto hello = RexControlCore.hello(opts);
     assert(hello.hasValue, hello.error.toString);
-    auto parsed = parseJson(hello.value);
+    auto parsed = parseJsonDocument(hello.value);
     assert(parsed.hasValue);
-    assert(jsonString(parsed.value, "type") == "hello");
-    assert(jsonULong(parsed.value, "api_revision") == 64);
-    assert(jsonULong(parsed.value, "api_min_revision") == 0);
-    assert(jsonString(jsonField(parsed.value, "client"), "name") == "sparkles:terminal");
-    assert(jsonString(jsonField(parsed.value, "client"), "platform") == "linux");
-    assert(!jsonHas(parsed.value, "reconnect_token"));
+    auto root = parsed.document.root;
+    assert(root.kind == JsonKind.object);
+    assert(wireString(root, "type") == "hello");
+    assert(wireULong(root, "api_revision") == 64);
+    assert(wireULong(root, "api_min_revision") == 0);
+    auto client = wireField(root, "client");
+    assert(wireString(client, "name") == "sparkles:terminal");
+    assert(wireString(client, "platform") == "linux");
+    assert(wireField(root, "reconnect_token").kind == JsonKind.none);
 
     opts.client.label = new char[600].idup;
     assert(RexControlCore.hello(opts).hasError);
@@ -445,6 +710,9 @@ private string welcomeJson()
 @("rex.control.acceptAndDemultiplex")
 @system unittest
 {
+    import sparkles.rex.json : decodeWire;
+    import sparkles.wired.json : parseJsonDocument;
+
     auto core = RexControlCore.accept(welcomeJson());
     assert(core.hasValue, core.error.toString);
     assert(core.value.welcome.protocol == "rex.control.v1");
@@ -461,21 +729,24 @@ private string welcomeJson()
     string id;
     auto req = core.value.makeRequest("session.view", JSONValue(["session_id": "session:1"]), id);
     assert(req.hasValue, req.error.toString);
-    auto reqJson = parseJson(req.value);
-    assert(reqJson.hasValue);
-    assert(jsonString(reqJson.value, "type") == "request" && jsonString(reqJson.value, "id") == id);
-    assert(jsonString(reqJson.value, "method") == "session.view");
-    assert(jsonString(jsonField(reqJson.value, "payload"), "session_id") == "session:1");
+    auto reqDoc = parseJsonDocument(req.value);
+    assert(reqDoc.hasValue);
+    auto reqRoot = reqDoc.document.root;
+    assert(wireString(reqRoot, "type") == "request" && wireString(reqRoot, "id") == id);
+    assert(wireString(reqRoot, "method") == "session.view");
+    assert(wireString(wireField(reqRoot, "payload"), "session_id") == "session:1");
 
     // An event queues; the response matches its id and carries the seq.
     auto ev = core.value.receive(`{"type":"event","seq":3,"payload":{"type":"session_event","payload":{"session_id":"session:1","event":{"type":"block_closed","payload":{"block_id":"block:1"}}}}}`);
     assert(ev.hasValue && ev.value.kind == RexIncoming.Kind.event);
     assert(ev.value.event.seq == 3 && ev.value.event.sessionId == "session:1");
-    assert(ev.value.event.name == "block_closed" && jsonString(ev.value.event.payload, "block_id") == "block:1");
+    assert(ev.value.event.name == "block_closed");
+    auto evPayload = decodeWire!RexBlockClosedPayload(ev.value.event.payload);
+    assert(evPayload.hasValue && evPayload.value.blockId == "block:1");
     auto resp = core.value.receive(`{"type":"response","id":"` ~ id ~ `","seq":3,"payload":{"revision":9}}`);
     assert(resp.hasValue && resp.value.kind == RexIncoming.Kind.reply);
     assert(resp.value.reply.id == id && resp.value.reply.seq == 3 && resp.value.reply.ok);
-    assert(jsonULong(resp.value.reply.payload, "revision") == 9);
+    assert(resp.value.reply.payload["revision"].integer == 9);
     assert(core.value.takeEvents().length == 1);
     assert(core.value.takeEvents().length == 0);
 
@@ -483,4 +754,72 @@ private string welcomeJson()
     assert(err.hasValue && !err.value.reply.ok);
     assert(err.value.reply.error.kind == RexErrorKind.api
         && err.value.reply.error.code == "session_not_found" && err.value.reply.error.status == 404);
+}
+
+@("rex.control.wireFixturesUnknownAndDefaults")
+@system unittest
+{
+    // Missing optional fields default; unknown fields and events are ignored.
+    auto core = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","future":{"x":1}}`);
+    assert(core.hasValue, core.error.toString);
+    assert(core.value.welcome.maxMessageBytes == 1_048_576);
+    assert(core.value.welcome.clientId is null);
+
+    auto unknown = core.value.receive(`{"type":"event","seq":4,"payload":{"type":"future_event","payload":{"session_id":"s1","extra":true}}}`);
+    assert(unknown.hasValue && unknown.value.kind == RexIncoming.Kind.event);
+    assert(unknown.value.event.name == "future_event");
+    assert(unknown.value.event.sessionId == "s1");
+    assert(unknown.value.event.payload["extra"].type == JSONType.true_);
+
+    auto direct = core.value.receive(`{"type":"event","seq":5,"payload":{"type":"block_closed","payload":{"block_id":"b1"}}}`);
+    assert(direct.hasValue && direct.value.event.name == "block_closed");
+    auto p = decodeWire!RexBlockClosedPayload(direct.value.event.payload);
+    assert(p.hasValue && p.value.blockId == "b1");
+
+    // Malformed required fields and integer bounds map to protocol errors.
+    auto badRequired = core.value.receive(`{"type":"event","seq":"nope","payload":{"type":"x"}}`);
+    assert(badRequired.hasError && badRequired.error.kind == RexErrorKind.protocol);
+    auto badRange = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","api_revision":4294967296}`);
+    assert(badRange.hasError && badRange.error.kind == RexErrorKind.protocol);
+    auto zeroLimit = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","limits":{"max_message_bytes":0}}`);
+    assert(zeroLimit.hasError);
+}
+
+@("rex.control.rejectedHandshakeClosesTransport")
+@serial @system unittest
+{
+    version (linux)
+    {
+        import core.memory : GC;
+        import core.thread : Thread;
+        import std.file : dirEntries, SpanMode;
+        import std.range : walkLength;
+        import sparkles.rex.endpoint : RexEndpoint;
+        import sparkles.rex.mock_server : MockRexServer;
+
+        ulong openFds() @system
+            => dirEntries("/proc/self/fd", SpanMode.shallow).walkLength;
+
+        const before = openFds();
+        auto server = new MockRexServer(false);
+        server.badControlWelcome = true;
+        scope (exit) server.stop();
+        auto ep = RexEndpoint.parse(server.endpoint);
+        assert(ep.hasValue);
+        foreach (_; 0 .. 12)
+        {
+            auto r = RexControl.connect(ep.value, "test", "dev", null, 1000);
+            assert(r.hasError);
+        }
+        foreach (_; 0 .. 6)
+        {
+            auto r = RexControl.connect(ep.value, new char[600].idup, "dev", null, 1000);
+            assert(r.hasError);
+        }
+        server.stop();
+        Thread.sleep(50.msecs);
+        GC.collect();
+        const after = openFds();
+        assert(after <= before + 2, "rejected control handshakes leaked sockets");
+    }
 }

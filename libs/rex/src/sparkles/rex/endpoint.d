@@ -16,6 +16,11 @@ import std.conv : to;
 import std.process : environment;
 import std.string : indexOf, lastIndexOf, toLower;
 
+import sparkles.base.buffer : SharedBuffer;
+import sparkles.base.text.errors : ParseErrorCode;
+import sparkles.base.text.percent : decodePercentComponent;
+import sparkles.base.text.readers : readInteger;
+
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
 
 /// The transport an endpoint names.
@@ -279,16 +284,19 @@ private RexResult!ushort parsePort(string text) @safe pure nothrow @nogc
 {
     if (text.length == 0 || text.length > 5)
         return rexFail!ushort(RexErrorKind.invalidEndpoint, "the port is not a number");
-    uint value;
-    foreach (c; text)
+    const(char)[] cursor = text;
+    auto parsed = readInteger!ushort(cursor);
+    if (parsed.hasError)
     {
-        if (c < '0' || c > '9')
-            return rexFail!ushort(RexErrorKind.invalidEndpoint, "the port is not a number");
-        value = value * 10 + (c - '0');
+        if (parsed.error.code == ParseErrorCode.numericOverflow)
+            return rexFail!ushort(RexErrorKind.invalidEndpoint, "the port is out of range");
+        return rexFail!ushort(RexErrorKind.invalidEndpoint, "the port is not a number");
     }
-    if (value == 0 || value > 65535)
+    if (cursor.length != 0)
+        return rexFail!ushort(RexErrorKind.invalidEndpoint, "the port is not a number");
+    if (parsed.value == 0)
         return rexFail!ushort(RexErrorKind.invalidEndpoint, "the port is out of range");
-    return RexResult!ushort(cast(ushort) value);
+    return RexResult!ushort(parsed.value);
 }
 
 private RexResult!RexEndpoint parseSsh(string rest) @safe
@@ -363,37 +371,19 @@ private RexResult!RexEndpoint parseSsh(string rest) @safe
         explicitPort, socketPath, user));
 }
 
-private RexResult!string percentDecode(string text) @safe pure nothrow
+private RexResult!string percentDecode(string text) @safe
 {
-    char[] out_;
-    for (size_t i = 0; i < text.length; ++i)
+    SharedBuffer!(ubyte, 64) buf;
+    auto decoded = decodePercentComponent(buf, text);
+    if (decoded.hasError)
     {
-        if (text[i] == '%')
-        {
-            if (i + 2 >= text.length)
-                return rexFail!string(RexErrorKind.invalidEndpoint, "truncated percent escape");
-            const hi = hexValue(text[i + 1]);
-            const lo = hexValue(text[i + 2]);
-            if (hi < 0 || lo < 0)
-                return rexFail!string(RexErrorKind.invalidEndpoint, "malformed percent escape");
-            out_ ~= cast(char)((hi << 4) | lo);
-            i += 2;
-        }
-        else
-            out_ ~= text[i];
+        const message = decoded.error.code == ParseErrorCode.unexpectedEnd
+            ? "truncated percent escape" : "malformed percent escape";
+        return rexFail!string(RexErrorKind.invalidEndpoint, message);
     }
-    return RexResult!string(out_.idup);
-}
-
-private int hexValue(char c) @safe pure nothrow @nogc
-{
-    if (c >= '0' && c <= '9')
-        return c - '0';
-    if (c >= 'a' && c <= 'f')
-        return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F')
-        return c - 'A' + 10;
-    return -1;
+    auto bytes = buf[].idup;
+    auto s = (() @trusted => cast(string) bytes)();
+    return RexResult!string(s);
 }
 
 private bool hasWhitespace(string s) @safe pure nothrow @nogc
@@ -434,9 +424,15 @@ private ptrdiff_t indexOfAnyChar(string s, string chars) @safe pure nothrow @nog
     assert(e.value.wsUrl("/api/control") == "ws://localhost/api/control");
     assert(e.value.toString == "unix:///a b/server.sock");
 
+    auto plus = RexEndpoint.parse("unix:///a+b%2Bc");
+    assert(plus.hasValue && plus.value.socketPath == "/a+b+c");
+
     auto bare = RexEndpoint.parse("/tmp/rex.sock");
     assert(bare.hasValue && bare.value.socketPath == "/tmp/rex.sock");
     assert(RexEndpoint.parse("unix://").hasError);
+
+    foreach (bad; ["unix:///a%", "unix:///a%2", "unix:///a%ZZ", "unix:///a%2G", "unix:///a%G2"])
+        assert(RexEndpoint.parse(bad).hasError, bad);
 }
 
 @("rex.endpoint.parsesTcpAndTlsWithDefaults")
@@ -463,6 +459,12 @@ private ptrdiff_t indexOfAnyChar(string s, string chars) @safe pure nothrow @nog
     auto tcp = RexEndpoint.parse("tcp://example.com:7000");
     assert(tcp.hasValue && tcp.value.scheme == RexScheme.tcp && tcp.value.port == 7000);
     assert(RexEndpoint.parse("tcp://example.com").hasError);
+
+    assert(RexEndpoint.parse("ws://example.com:65535").hasValue);
+    assert(RexEndpoint.parse("ws://example.com:00001").value.port == 1);
+    foreach (bad; ["ws://example.com:0", "ws://example.com:00000", "ws://example.com:65536",
+        "ws://example.com:99999", "ws://example.com:12x", "ws://example.com:123456"])
+        assert(RexEndpoint.parse(bad).hasError, bad);
 }
 
 @("rex.endpoint.parsesSsh")
