@@ -12,14 +12,19 @@ the same weight where it is variable.
 module kit;
 
 import std.file : exists, read;
-import std.math : cos, PI, pow, round;
+import std.math : ceil, cos, PI, pow, round;
 import std.path : buildPath;
 
 import sparkles.base.buffer : UniqueBuffer;
 import sparkles.font.cluster_shaping : ClusterDirection;
 import sparkles.font.errors : Tag;
 import sparkles.font.instance : UserCoordinate;
-import sparkles.input : PointerAction, PointerEvent;
+import sparkles.input : InputCapabilities, PointerAction, PointerEvent, WheelEvent;
+import sparkles.ui.components.scroll_body : scrollSeconds;
+public import sparkles.ui.pointer_affordance : Affordance;
+import sparkles.ui.scroll_axis : ScrollAxis;
+import sparkles.ui.state : Axis;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.shaders : v4, vec4;
 import sparkles.text_layout;
 import sparkles.ui.canvas : GlyphRecord;
@@ -598,12 +603,92 @@ struct Frame
     double pointerX = double.nan, pointerY = double.nan;
     /// Set by a page that animates: another frame follows.
     bool animating;
-    /// The cursor a page asks for.
-    PointerKind cursor;
+    /// The kind of element under the pointer (`INP29`): the shell resolves
+    /// its shape from the toolkit's one table, so no page picks one.
+    Affordance cursor;
+    /// The press that began on it is held: a dragged element grabs.
+    bool cursorHeld;
+    /// What the window can show and how it is pointed at: a page's scroll
+    /// adopts them (`SCV14`, $(LREF PageScroll)).
+    TargetCapabilities target;
+    /// ditto
+    InputCapabilities input;
     /// Time spent laying text out this frame, by the page's own account (µs).
     double layoutMicros = 0;
     /// Set by a page that drew its own credit; otherwise the shell draws it.
     bool creditDrawn;
+}
+
+/**
+A page's vertical scroll, in CSS pixels: one `SCV14` axis, so a page eases,
+flings and clamps as every other scroller does. A wheel notch moves it
+`notchPx`; a page calls $(LREF PageScroll.begin) before painting for where
+to draw from, and $(LREF PageScroll.end) once it knows its content's height.
+*/
+struct PageScroll
+{
+    /// The CSS pixels one wheel notch moves.
+    enum double notchPx = 40;
+
+    /// The axis, its position in pixels.
+    ScrollAxis axis = ScrollAxis(Axis.y);
+
+    /// A wheel event: a notch eases, a trackpad follows the fingers and
+    /// flings when they lift.
+    void wheel(in WheelEvent w) @safe nothrow @nogc
+    {
+        WheelEvent px = w;
+        px.dy = 0;
+        px.fdy = cast(float)(w.exactY * notchPx);
+        axis.wheel(px, scrollSeconds());
+    }
+
+    /// The frame begins: the motion advances by its `dt` on what its target
+    /// can show; another frame is asked for while it moves. Returns where
+    /// the page is scrolled to.
+    double begin(ref Frame f) @safe pure nothrow @nogc
+    {
+        axis.adopt(f.target, f.input);
+        if (axis.tick(cast(float) f.dt))
+            f.animating = true;
+        return axis.offset + axis.frac;
+    }
+
+    /// The page's content is `content` pixels tall in a view `viewport`
+    /// tall: the position stays within them.
+    void end(double content, double viewport) @safe pure nothrow @nogc
+    {
+        axis.resize(cast(long) ceil(content), cast(long) viewport);
+    }
+}
+
+/// A notch glides by the pixel in a window and steps at once where a target
+/// cannot show a fraction; a trackpad's lift flings in a window only.
+@("kit.pageScroll.followsItsTarget")
+@safe unittest
+{
+    Frame window;
+    window.target.subCellScroll = true;
+    window.dt = 1.0 / 60;
+    PageScroll s;
+    s.end(4000, 600);
+    cast(void) s.begin(window);
+    s.wheel(WheelEvent(dy: 1));
+    const mid = s.begin(window);
+    assert(mid > 0 && mid < PageScroll.notchPx && window.animating, "a notch glides");
+    s.wheel(WheelEvent(precise: true, fdy: 0.5f, begins: true));
+    foreach (_; 0 .. 4)
+        s.wheel(WheelEvent(precise: true, fdy: 0.5f));
+    s.wheel(WheelEvent(precise: true, ends: true));
+    assert(s.axis.motion.active, "the lift flings");
+
+    Frame cells;
+    cells.dt = 1.0 / 60;
+    PageScroll t;
+    t.end(4000, 600);
+    cast(void) t.begin(cells);
+    t.wheel(WheelEvent(dy: 1));
+    assert(t.begin(cells) == PageScroll.notchPx, "a target without fractions steps at once");
 }
 
 /// A prepared paragraph and the glyphs it was measured with: what a page
@@ -617,9 +702,6 @@ struct Paragraph
 
 private ref const(Prepared) preparedOf(return ref const Prepared p) => p;
 private ref const(Prepared) preparedOf(return ref const Paragraph p) => p.prepared;
-
-/// Pointer shapes a page can ask for.
-enum PointerKind : ubyte { arrow, hand, grab, grabbing }
 
 /// A demo page.
 interface Page

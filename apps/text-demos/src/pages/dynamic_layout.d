@@ -486,7 +486,7 @@ final class DynamicLayout : Page
         hovered_ = px != px ? -1 : isPointInPolygon(emblems_[Side.left].hitPlaced, px, py) ? Side.left
             : isPointInPolygon(emblems_[Side.right].hitPlaced, px, py) ? Side.right : -1;
         if (hovered_ >= 0)
-            f.cursor = PointerKind.hand;
+            f.cursor = Affordance.activate;
 
         // Paint: paper, atmosphere, text, emblems, the hint.
         const ox = f.x, oy = f.y;

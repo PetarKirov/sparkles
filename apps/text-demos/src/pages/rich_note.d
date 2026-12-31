@@ -494,7 +494,7 @@ final class RichNote : Page
                         hovered = fr.item;
                 }
         if (hovered != size_t.max)
-            f.cursor = PointerKind.hand;
+            f.cursor = Affordance.activate;
         vec4 linkInk(size_t item) => item == hovered ? rgb(0x6b3f21) : accent;
 
         foreach (ref line; lines)

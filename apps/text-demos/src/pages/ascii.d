@@ -60,7 +60,8 @@ final class Ascii : Page
     private ubyte[] rgba_;
     private ImageHandle image_;
     private Paragraph subtitle_;
-    private double scroll_ = 0;
+    private PageScroll scroll; // one `SCV14` axis, in pixels
+    private double scroll_ = 0; // where this frame is drawn from
     private PropGlyph[cols][rows] glyphs_;
     private size_t[rows] counts_;
     private float[rows] widths_;
@@ -152,6 +153,7 @@ final class Ascii : Page
 
         background(f);
         const white = rgb(0xffffff);
+        scroll_ = scroll.begin(f);
         double y = f.y + 32 - scroll_;
         kit.textCentred(title, Style(Family.sans, 24, 600), f.x + f.width / 2,
             kit.baselineIn(y, 24 * 1.3, Style(Family.sans, 24, 600)), fade(white, 0.9f));
@@ -180,7 +182,7 @@ final class Ascii : Page
         }
         const lines = (3 + perLine - 1) / perLine;
         const contentBottom = y + lines * (20 + boxH) + (lines - 1) * panelGap + 60 + scroll_;
-        scroll_ = max(0.0, min(scroll_, contentBottom - (f.y + f.height)));
+        scroll.end(contentBottom - f.y, f.height);
 
         const meta = Style(Family.sans, 11);
         f.creditDrawn = true;
@@ -276,7 +278,7 @@ final class Ascii : Page
     void event(ref Frame f, in Event e)
     {
         e.match!(
-            (in WheelEvent w) { scroll_ += w.exactY * 40; },
+            (in WheelEvent w) { scroll.wheel(w); },
             (in _) {},
         );
     }

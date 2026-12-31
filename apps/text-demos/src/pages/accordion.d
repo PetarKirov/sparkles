@@ -144,7 +144,7 @@ final class Accordion : Page
             if (hover)
             {
                 kit.fill(x0, y + (i ? 1 : 0), pageWidth, headerHeight - (i ? 1 : 0), rgb(0x000000, 0.02));
-                f.cursor = PointerKind.hand;
+                f.cursor = Affordance.activate;
             }
             kit.text(it.title, Style(Family.sans, 17, 600), x0 + 20, y + 35, ink);
             const meta = format!"Measurement: %s lines · %.0fpx"(metrics[i].lineCount, metrics[i].height);

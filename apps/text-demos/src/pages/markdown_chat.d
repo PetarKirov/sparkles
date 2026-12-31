@@ -347,7 +347,7 @@ final class MarkdownChat : Page
         paintBanners(kit, f, banner, chatWidth);
         paintScrollbar(kit, f, canvasHeight);
         if (button_.contains(f.pointerX, f.pointerY))
-            f.cursor = PointerKind.hand;
+            f.cursor = Affordance.activate;
 
         const frameUs = micros(frame0);
         if (relayout && conv_.chatWidth >= 0 && firstFrameMs_ > 0)
