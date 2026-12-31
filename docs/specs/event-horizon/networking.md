@@ -9,7 +9,8 @@ reviewed: 2026-12-31
 ## Abstract
 
 `sparkles:event-horizon`, the Sparkles event loop, lets programs connect to a
-network and accept connections over IPv4 and IPv6. It resolves names within a
+network and accept connections over IPv4 and IPv6, and with programs on the same
+machine over Unix-domain sockets. It resolves names within a
 deadline, tries several addresses of a host and keeps the first that connects,
 and sends and receives without extra copies. It behaves the same on Linux,
 macOS, Android and Windows. A test can replace the network with a simulated one,
@@ -39,8 +40,8 @@ capabilities that do the I/O are values passed in, so the same connector runs
 over a real network and a simulated one.
 
 TLS, HTTP and QUIC are not here: they are consumers. Raw sockets and multicast
-are out of scope because no HTTP program needs them. A program that connects to
-a Unix-domain socket opens it itself, as `sparkles:dbus` does. A DNS protocol
+are out of scope because no HTTP program needs them. So are passing descriptors
+and reading a peer's credentials over a Unix-domain socket. A DNS protocol
 implementation is out of scope because the system's resolver knows the machine's
 configuration. Proxies belong to the protocol that speaks them.
 
@@ -107,6 +108,20 @@ classified by the IPv4 address as well: it is reachable only if both are. An
 entry for which the registry gives no answer counts as not reachable, 6to4
 excepted. The source names the registry edition it was made from.
 
+<a id="ehn46-unix-addresses"></a>
+**EHN46: Unix-domain addresses.** `unixSocket(path)` **must** return a
+`SockAddr` with the layout of the platform's `sockaddr_un`. It **must** fail with
+`invalidArgument` for an empty path, a path with a NUL byte in it, and a path
+that does not fit the structure with its closing NUL (107 bytes, on macOS 103).
+On Linux and Android a path that begins with a NUL byte and has more behind it is
+an abstract name, for which no file exists; elsewhere it fails. `unixPath`
+returns what the address was built from, and nothing for a socket that is bound
+to nothing. Two such addresses are equal when their paths are. `writeSockAddr`
+**must** write `unix:` and the path, an abstract name as `@` and the name, with
+control bytes and backslashes escaped. No such address is globally reachable.
+
+_Rationale:_ A path that is cut short names another socket.
+
 ## 3. Streams and listeners
 
 <a id="ehn5-ownership"></a>
@@ -140,7 +155,35 @@ moment it exists where the system offers that atomically.
 <a id="ehn7-families"></a>
 **EHN7: Families.** `connect` and `listen` **must** take the socket's family
 from the address and work for IPv4 and IPv6 on every backend. A family the
-system does not support fails with `unsupported`.
+system does not support fails with `unsupported`. A Unix-domain address works in
+the same way, by [EHN47](#ehn47-unix-streams).
+
+<a id="ehn47-unix-streams"></a>
+**EHN47: Unix-domain streams.** On Linux, macOS and Android `connect` and
+`listen` **must** accept the addresses of [EHN46](#ehn46-unix-addresses), and
+their streams satisfy every requirement of sections 3 and 4, with these
+differences. On Windows both fail with `unsupported`.
+
+- **The file.** `listen` creates the socket's file and **must** fail with
+  `addressInUse` when anything exists at the path. Closing the listener **must**
+  remove the file, unless the path no longer leads to the file that `listen`
+  made. Connecting to a path without a file fails with `notFound`, and to a file
+  whose listener is gone with `connectionRefused`.
+- **Options.** `keepAlive` and `sharePort` are `unsupported`. `noDelay`,
+  `reuseAddress` and `v6Only` ask for nothing there and are accepted.
+- **A full queue.** When as many connections wait as the listener allows,
+  `connect` **must** go on waiting on Linux and Android, and stay cancellable.
+  macOS refuses the connection.
+- **Reset.** When a peer closes before it has read everything, the other end
+  sees `connectionReset` on some systems and an orderly end on others. A protocol
+  **must not** rely on either.
+
+_Rationale:_ A file left by a program that crashed keeps the path. The library
+does not remove it, because a connection attempt cannot tell a dead listener
+from one that is about to start, and only the program knows whether the path is
+its own. Who may connect is decided by the permissions of the file and of its
+directory; a program that needs privacy puts the socket into a directory that
+only its user can enter.
 
 <a id="ehn8-options"></a>
 **EHN8: Options.** Creation takes options as a value:
@@ -531,6 +574,8 @@ network.
 | EHN4         | table with the first, last and neighbouring address of each registry entry, and each embedded IPv4 form                                                                                                                                                                                                            |
 | EHN5, EHN45  | model: open-handle count is zero after moves, early close, cancellation and `race`; ten streams accepted in one loop are each used by their own child after the loop has ended; a refused spawn closes its stream; compile-fail: copying a stream                                                                  |
 | EHN6         | loopback: a child process lists its descriptors; a large send on an accepted socket to a peer that does not read leaves the loop responsive                                                                                                                                                                        |
+| EHN46        | table: empty, one byte too long, NUL inside, an abstract name on each system, a line feed in the text; the bytes compared with the platform's own structure                                                                                                                                                        |
+| EHN47        | the shared scenarios over a path on `SimNet` and on a real socket; a file that is no socket, a dead one, and one that another listener put in the place of the first; eight clients for a queue of one, and a cancelled ninth                                                                                      |
 | EHN7 to 9    | loopback over `127.0.0.1` and `::1`; each option read back from the system; two listeners on one port                                                                                                                                                                                                              |
 | EHN10        | model with segment sizes 1, 2 and 7 and a pipe that fills; loopback with 16 slices and 8 MiB to a slow reader; failure in the middle reports the accepted count                                                                                                                                                    |
 | EHN11, EHN12 | loopback and model: half-close then receive; reset by an abortive close; the three endings give three results                                                                                                                                                                                                      |
@@ -568,12 +613,12 @@ Further rows for the racer, with the delays of the research table:
 No requirement of this page is implemented as specified. The IPv4 stream verbs
 that exist are specified in the [main specification](./SPEC.md).
 
-| Requirement          | Status      | Evidence                                                                                                                                                                    |
-| -------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| EHN1 to EHN18, EHN45 | not started | gaps listed in the [platform table](../../research/http/platforms.md#capability-table); lent slices tried in the [zero-copy research](../../research/http/zero-copy.md)     |
-| EHN19 to EHN31       | not started | a connector prototype measured in the [name-resolution research](../../research/http/name-resolution.md)                                                                    |
-| EHN32 to EHN37       | not started | control messages, segmentation and zero-copy measured in [UDP](../../research/http/udp-io.md) and [zero-copy](../../research/http/zero-copy.md); no card for EHN37 was used |
-| EHN38 to EHN44       | not started | —                                                                                                                                                                           |
+| Requirement                   | Status      | Evidence                                                                                                                                                                    |
+| ----------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| EHN1 to EHN18, EHN45 to EHN47 | not started | gaps listed in the [platform table](../../research/http/platforms.md#capability-table); lent slices tried in the [zero-copy research](../../research/http/zero-copy.md)     |
+| EHN19 to EHN31                | not started | a connector prototype measured in the [name-resolution research](../../research/http/name-resolution.md)                                                                    |
+| EHN32 to EHN37                | not started | control messages, segmentation and zero-copy measured in [UDP](../../research/http/udp-io.md) and [zero-copy](../../research/http/zero-copy.md); no card for EHN37 was used |
+| EHN38 to EHN44                | not started | —                                                                                                                                                                           |
 
 ## 11. Decisions
 
@@ -598,6 +643,13 @@ derived from earlier round trips. Revisit when the pool keeps such a history.
 **EHN-D5: No sorting by [RFC 6724](https://www.rfc-editor.org/rfc/rfc6724)
 (accepted).** A host with only a unique local IPv6 address pays up to 250 ms
 per new connection to a global address. Revisit on the first report.
+
+**EHN-D6: Unix-domain sockets are streams of this capability (accepted).** The
+desktop bus, local services and terminal multiplexers listen on them. Opened by
+each program they had no deadline, no simulation and no cancellation. The
+alternative, a capability of its own, would double every protocol's code. On
+Windows the system has such sockets too, but not with the operations that the
+loop uses there; this is revisited when a program needs it.
 
 This page settles [O19](./open-issues.md#o19-datagram-ops) and the
 network part of
