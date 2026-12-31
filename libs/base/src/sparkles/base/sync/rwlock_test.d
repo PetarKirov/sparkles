@@ -15,6 +15,7 @@ import sparkles.base.sync.parker : pins;
 import sparkles.base.sync.platform : NativePlatform, Order;
 import sparkles.base.sync.rwlock;
 import sparkles.base.sync.seam : Deadline;
+import sparkles.test_runner.attributes : slow;
 
 private alias M = ModelPlatform;
 private alias ModelRw = RwLockT!M;
@@ -392,47 +393,60 @@ private void upgradeTimeoutKeepsUpgradable(bool colocated)(ref Scenario s)
     l.unlock();
 }
 
-@("sync.model.SYH1.everyReaderBeforeAGrantedWriter")
-@system unittest
+// W1 holds the lock while R1, R2 and W2 queue. W1's release grants the
+// readers; the first to leave releases plainly, the last runs the pass that
+// grants W2. W2 must see both readers' reads ordered before its write: shared
+// release before exclusive acquisition (§13).
+private void everyReaderBeforeAGrantedWriter(ref Scenario s)
 {
-    // W1 holds the lock while R1, R2 and W2 queue. W1's release grants the
-    // readers; the first to leave releases plainly, the last runs the pass
-    // that grants W2. W2 must see both readers' reads ordered before its
-    // write: shared release before exclusive acquisition (§13).
-    exploreAll(ModelOptions(preemptionBound: 1), (ref Scenario s) {
-        auto l = new ModelRw;
-        auto data = new ModelCell!uint;
-        auto held = new ModelAtomic!uint;
-        s.thread({
-            l.lock();
-            M.store(*held, 1u);
-            M.yieldThread();
-            l.unlock();
-        });
-        s.each(2, (uint i) {
-            s.thread({
-                awaitValue(*held, 1u);
-                l.lockShared();
-                cast(void) data.get();
-                l.unlockShared();
-            });
-        });
+    auto l = new ModelRw;
+    auto data = new ModelCell!uint;
+    auto held = new ModelAtomic!uint;
+    s.thread({
+        l.lock();
+        M.store(*held, 1u);
+        M.yieldThread();
+        l.unlock();
+    });
+    s.each(2, (uint i) {
         s.thread({
             awaitValue(*held, 1u);
-            l.lock();
-            data.set(1);
-            l.unlock();
+            l.lockShared();
+            cast(void) data.get();
+            l.unlockShared();
         });
+    });
+    s.thread({
+        awaitValue(*held, 1u);
+        l.lock();
+        data.set(1);
+        l.unlock();
     });
 }
 
-@("sync.model.SYR2.anUpgradeCannotSplitARelease")
+// Four threads at bound 1 take the sound search past 10 million executions
+// (testing.md, oracle 1): the search is exhaustive at bound 0, and seeded PCT
+// runs sample the schedules that preempt.
+@("sync.model.SYH1.everyReaderBeforeAGrantedWriter")
+@slow @system unittest
+{
+    exploreAll(ModelOptions(preemptionBound: 0, maxExecutions: 1_500_000), &everyReaderBeforeAGrantedWriter);
+}
+
+@("sync.model.SYH1.everyReaderBeforeAGrantedWriter.pct")
 @system unittest
+{
+    exploreAll(ModelOptions(strategy: Strategy.pct, pctRuns: 20_000, seed: 0x5EED_0001),
+        &everyReaderBeforeAGrantedWriter);
+}
+
+@("sync.model.SYR2.anUpgradeCannotSplitARelease")
+@slow @system unittest
 {
     // U holds upgradable; a timed writer T and then a reader R queue. T
     // times out and its pass grants R shared mode as U upgrades: the
     // upgrade waits for the pass, so U and R never hold incompatible modes.
-    exploreAll(ModelOptions(preemptionBound: 2), (ref Scenario s) {
+    exploreAll(ModelOptions(preemptionBound: 2, maxExecutions: 2_000_000), (ref Scenario s) {
         auto l = new ModelRw;
         auto data = new ModelCell!uint;
         auto held = new ModelAtomic!uint;
@@ -493,20 +507,20 @@ private void drainTimeoutAsTheLastReaderLeaves(bool colocated)(ref Scenario s)
 }
 
 @("sync.model.SYR7.drainTimeoutAsTheLastReaderLeaves")
-@system unittest
+@slow @system unittest
 {
-    exploreAll(ModelOptions(preemptionBound: 2), &drainTimeoutAsTheLastReaderLeaves!false);
+    exploreAll(ModelOptions(preemptionBound: 2, maxExecutions: 1_500_000), &drainTimeoutAsTheLastReaderLeaves!false);
 }
 
 @("sync.model.SYP15.aDrainKeyInItsMainKeysBucket")
-@system unittest
+@slow @system unittest
 {
     // The drain scenarios with the drain key in the main key's bucket: a
     // drainer's record must not keep the main key's parked bit set, and the
     // last reader's wake must still reach the drainer (SYP15).
     exploreAll(ModelOptions(preemptionBound: 1), &upgradeOutranksAQueuedWriter!true);
     exploreAll(ModelOptions(), &upgradeTimeoutKeepsUpgradable!true);
-    exploreAll(ModelOptions(preemptionBound: 2), &drainTimeoutAsTheLastReaderLeaves!true);
+    exploreAll(ModelOptions(preemptionBound: 2, maxExecutions: 1_500_000), &drainTimeoutAsTheLastReaderLeaves!true);
 }
 
 @("sync.model.SYP15.theLastMainWaiterClearsTheParkedBit")

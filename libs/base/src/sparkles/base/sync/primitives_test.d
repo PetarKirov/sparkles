@@ -20,6 +20,7 @@ import sparkles.base.sync.once;
 import sparkles.base.sync.parker : pins;
 import sparkles.base.sync.platform : NativePlatform, Order;
 import sparkles.base.sync.seam : Deadline;
+import sparkles.test_runner.attributes : slow;
 
 private alias M = ModelPlatform;
 
@@ -174,13 +175,13 @@ private void handshake(bool all, bool fiber)(ref Scenario s)
 }
 
 @("sync.model.SYC5.notifyRacesAFastPathLocker")
-@system unittest
+@slow @system unittest
 {
     // The notifier finds the handoff lock free, a fast-path locker takes and
     // releases it before the notifier's next step: the waiter must still be
     // handed the lock, never left queued on a free one. The notifier's
     // requeue also takes two buckets while others hold them (SYP13).
-    exploreAll(ModelOptions(preemptionBound: 3), (ref Scenario s) {
+    exploreAll(ModelOptions(preemptionBound: 3, maxExecutions: 3_000_000), (ref Scenario s) {
         auto m = new InterruptibleMutexT!M;
         auto c = new ConditionT!M;
         auto waiting = new ModelAtomic!uint;

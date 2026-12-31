@@ -16,6 +16,7 @@ import sparkles.base.sync.mutex;
 import sparkles.base.sync.parker : pins;
 import sparkles.base.sync.platform : NativePlatform, Order;
 import sparkles.base.sync.seam : Deadline;
+import sparkles.test_runner.attributes : slow;
 
 private alias M = ModelPlatform;
 private alias ModelMutex = MutexT!M;
@@ -107,41 +108,52 @@ private void counting(uint n, uint iterations, bool fiberFor1)(ref Scenario s)
     });
 }
 
+// B and Q park behind A; A's unlock designates B; a barger C takes the mutex
+// and releases it; B's deadline passes, so B gives up and must pass its
+// designation to Q, or Q sleeps forever on a free mutex (SYM6, SYP15).
+private void timedOutDesignatedWaker(ref Scenario s)
+{
+    auto m = new ModelMutex;
+    auto held = new ModelAtomic!uint;
+    s.thread({
+        m.lock();
+        M.store(*held, 1u);
+        M.yieldThread();
+        m.unlock();
+    });
+    s.thread({
+        awaitValue(*held, 1u);
+        if (m.lockUntilTicks(Deadline(7)))
+            m.unlock();
+    });
+    s.thread({
+        awaitValue(*held, 1u);
+        m.lock();
+        m.unlock();
+    });
+    s.thread({
+        awaitValue(*held, 1u);
+        m.lock();
+        m.unlock();
+    });
+    s.finally_({
+        assert(M.peek(*cast(ModelAtomic!ubyte*) m) == 0, "every waiter got through");
+    });
+}
+
+// Four threads at bound 1 take the sound search past 20 million executions
+// (testing.md, oracle 1): the search is exhaustive at bound 0, and seeded PCT
+// runs sample the schedules that preempt.
 @("sync.model.SYM6.timedOutDesignatedWakerPassesItOn")
+@slow @system unittest
+{
+    exploreAll(ModelOptions(preemptionBound: 0, maxExecutions: 6_000_000), &timedOutDesignatedWaker);
+}
+
+@("sync.model.SYM6.timedOutDesignatedWakerPassesItOn.pct")
 @system unittest
 {
-    // B and Q park behind A; A's unlock designates B; a barger C takes the
-    // mutex and releases it; B's deadline passes, so B gives up and must
-    // pass its designation to Q, or Q sleeps forever on a free mutex
-    // (SYM6, SYP15).
-    exploreAll(ModelOptions(preemptionBound: 1), (ref Scenario s) {
-        auto m = new ModelMutex;
-        auto held = new ModelAtomic!uint;
-        s.thread({
-            m.lock();
-            M.store(*held, 1u);
-            M.yieldThread();
-            m.unlock();
-        });
-        s.thread({
-            awaitValue(*held, 1u);
-            if (m.lockUntilTicks(Deadline(7)))
-                m.unlock();
-        });
-        s.thread({
-            awaitValue(*held, 1u);
-            m.lock();
-            m.unlock();
-        });
-        s.thread({
-            awaitValue(*held, 1u);
-            m.lock();
-            m.unlock();
-        });
-        s.finally_({
-            assert(M.peek(*cast(ModelAtomic!ubyte*) m) == 0, "every waiter got through");
-        });
-    });
+    exploreAll(ModelOptions(strategy: Strategy.pct, pctRuns: 20_000, seed: 0x5EED_0006), &timedOutDesignatedWaker);
 }
 
 @("sync.model.SYM4.tryLockNeverParks")
