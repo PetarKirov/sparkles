@@ -510,6 +510,12 @@ struct HoverViewOptions
     /// ditto
     TextSpan[][] delegate(const(char)[] infoLang, const(char)[] body_) @safe
         fenceRenderer;
+
+    /// Whether the target is a window. There a row is a quarter taller than
+    /// its text and a rule takes none, so the blank row a terminal has inside
+    /// the popup's top edge goes above the documentation instead, and the
+    /// effects sit under the signature with no rule between.
+    bool windowed;
 }
 
 /// The key a collapsible region carries as its `Widget.key`, unique across the
@@ -600,6 +606,12 @@ in (nodeIndex < tw.nodes.length)
 private WidgetTree finishHoverPopup(ref Builder b, const Node node, size_t hit,
     uint[] docsRows, uint[] tagRows, HoverViewOptions opts)
 {
+    // The documentation has a measure of its own, so a signature that ran past
+    // it would leave an empty half beside the prose. It breaks there instead.
+    enum docsPopupWidth = M.docsMaxWidth + 2 * (M.overlayPadX + M.borderWeight);
+    if (docsRows.length && opts.maxWidth > docsPopupWidth)
+        opts.maxWidth = docsPopupWidth;
+
     // Signature (CSS `.twoslash-popup-code`): the code face at 1em — as
     // resolved syntax-colored spans when the caller supplied them
     // (signatureSpans), so no backend re-highlights over the painted popup.
@@ -617,7 +629,11 @@ private WidgetTree finishHoverPopup(ref Builder b, const Node node, size_t hit,
     // without it (a TypeScript payload, or a node predating the field) it is
     // one run and the space-wrapping above is all there is.
     const structured = node.signature != SignatureLayout.init;
-    uint[] sigRows = signatureBlock(b, node, hit, opts, sigStyle, sigWidth, sigWrap);
+    // It breaks to the room its section leaves it, not to the popup's edge.
+    auto sigOpts = opts;
+    if (sigWidth.max > 0)
+        sigOpts.maxWidth = sigWidth.max;
+    uint[] sigRows = signatureBlock(b, node, hit, sigOpts, sigStyle, sigWidth, sigWrap);
 
     uint[] sections = [popupSection(b, sigRows, divider: false)];
     // Functions only: the producer reports effects for nothing else, and a
@@ -625,9 +641,10 @@ private WidgetTree finishHoverPopup(ref Builder b, const Node node, size_t hit,
     if (structured && node.signature.effects != Effects.init)
         sections ~= popupSection(b,
             effectChips(b, node.signature.effects, hit, opts.unicode),
-            divider: true);
+            divider: !opts.windowed);
     if (docsRows.length)
-        sections ~= popupSection(b, docsRows, divider: true);
+        sections ~= popupSection(b, docsRows, divider: true,
+            above: opts.windowed ? 1 : 0);
     if (tagRows.length)
         sections ~= popupSection(b, tagRows, divider: true);
 
@@ -638,7 +655,7 @@ private WidgetTree finishHoverPopup(ref Builder b, const Node node, size_t hit,
     if (opts.maxWidth > 0)
         width.max = opts.maxWidth;
     const popup = b.add(Widget(kind: WidgetKind.popup, slot: Slot.surface,
-        width: width, padding: Insets(1, 0, 1, 0), paintBackground: true,
+        width: width, padding: Insets(opts.windowed ? 0 : 1, 0, 1, 0), paintBackground: true,
         decoration: surfaceDeco(arrow: true), children: [col], hitId: hit));
     return b.finish(popup);
 }
@@ -692,7 +709,7 @@ private uint[] signatureRows(ref Builder b, const Node node, size_t hit,
     {
         // The indent is padding, not leading spaces: spaces would enter the
         // identity channel and land in a selection or a copy.
-        const pad = Insets(0, row.indent, 0, 0);
+        const pad = Insets(0, 0, 0, row.indent);
         if (row.isLiteral)
         {
             rows ~= b.add(Widget(kind: WidgetKind.text, text: row.literal,
@@ -860,10 +877,11 @@ private uint chipWidget(ref Builder b, string text, Slot slot, size_t hit)
 /// A full-width popup section: a `stretch` column with its own horizontal padding
 /// (`6px 8px` in the CSS) and, when `divider`, a 1px top border that — because the
 /// section stretches to the popup width and the popup has no horizontal padding —
-/// spans border-to-border as the section separator.
-private uint popupSection(ref Builder b, uint[] rows, bool divider)
+/// spans border-to-border as the section separator. `above` is the blank rows
+/// before the first one.
+private uint popupSection(ref Builder b, uint[] rows, bool divider, int above = 0)
     => b.add(Widget(kind: WidgetKind.column, children: rows, stretch: true,
-        padding: Insets(0, 1, 0, 1),
+        padding: Insets(above, 1, 0, 1),
         decoration: divider
             ? Decoration(borderWidth: Insets(M.borderWeight, 0, 0, 0),
                 borderStyle: BorderStyle.solid, borderSlot: Slot.border) : Decoration.init));
@@ -1321,6 +1339,55 @@ version (unittest)
     const all = painted.join("|");
     assert(painted.canFind!(t => t.canFind("int first,")), all);
     assert(painted.canFind!(t => t.canFind("int second")), all);
+
+    // And indented under the name.
+    int at(string s)
+    {
+        foreach (op; capped.ops)
+            if (op.text.canFind(s))
+                return op.rect.x;
+        assert(0, s);
+    }
+    assert(at("int first,") == at("FilterResult") + M.signatureIndent);
+}
+
+@("render_widgets.viewHoverPopup.aSignatureKeepsToTheDocumentationsWidth")
+@safe unittest
+{
+    enum long_ = "int wrap(int first, int second, int third, int fourth, "
+        ~ "int fifth, int sixth, int seventh, int eighth)";
+    TwoslashReturn of(string docs)
+        => TwoslashReturn(code: "f()\n",
+            nodes: [Node(type: NodeType.hover, start: 0, length: 1, line: 0,
+                character: 0, text: long_, docs: docs)]);
+    auto opts = HoverViewOptions(maxWidth: 120);
+
+    // The prose stops at its measure, so a wider popup would be empty there.
+    assert(rightEdge(render(viewHoverPopup(of("Wraps."), 0, opts)))
+        <= M.docsMaxWidth + 4);
+    // With nothing under it the signature has all the room.
+    assert(rightEdge(render(viewHoverPopup(of(null), 0, opts))) > 90);
+}
+
+@("render_widgets.viewHoverPopup.windowsPutTheBlankRowAboveTheDocs")
+@safe unittest
+{
+    const tw = TwoslashReturn(code: "f()\n",
+        nodes: [Node(type: NodeType.hover, start: 0, length: 1, line: 0,
+            character: 0, text: "int f()", docs: "Wraps.")]);
+    int[2] rows(bool windowed)
+    {
+        int[2] at = -1;
+        foreach (op; render(viewHoverPopup(tw, 0, HoverViewOptions(windowed: windowed))).ops)
+            if (op.text == "int f()")
+                at[0] = op.rect.y;
+            else if (op.text == "Wraps.")
+                at[1] = op.rect.y;
+        return at;
+    }
+
+    assert(rows(windowed: false) == [1, 2]);
+    assert(rows(windowed: true) == [0, 2]);
 }
 
 @("render_widgets.viewHoverPopup.maxWidthZeroStaysUnbounded")
