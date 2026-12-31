@@ -20,6 +20,7 @@ import sparkles.base.sync.latch;
 import sparkles.base.sync.model;
 import sparkles.base.sync.platform : NativePlatform, Order;
 import sparkles.base.sync.seam : Deadline;
+import sparkles.test_runner.attributes : slow;
 import sparkles.base.sync.semaphore;
 
 private alias M = ModelPlatform;
@@ -260,11 +261,11 @@ private void sharing(uint n, size_t permits, bool timed, bool cancel)(ref Scenar
 }
 
 @("sync.model.SYE2.aSetBegunBeforeAResetNeverReleasesALaterWaiter")
-@system unittest
+@slow @system unittest
 {
     // W1 parks; S sets; R sees the set, resets, then waits. S's wake may be
     // late, but R's wait began after the only reset and no set follows it.
-    exploreAll(ModelOptions(preemptionBound: 2), (ref Scenario s) {
+    exploreAll(ModelOptions(preemptionBound: 2, maxExecutions: 1_500_000), (ref Scenario s) {
         auto e = new ManualResetEventT!M;
         s.thread({
             cast(void) e.waitTicks(Deadline(4), false);
