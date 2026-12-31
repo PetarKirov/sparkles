@@ -469,6 +469,7 @@ struct DroidTerminal
         next.policy = base.policy;
         next.scrollbackLimit = base.scrollbackLimit;
         host.onExit = config.effective.behaviour.onExit;
+        host.rexCloseConfirm = config.effective.rex.workspace.closeConfirm;
         host.labels = config.effective.ui.buttonLabels;
         host.overlayStyle = config.effective.ui.overlayStyle;
         host.notificationsConfig = config.effective.notifications;

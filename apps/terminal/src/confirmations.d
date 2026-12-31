@@ -206,6 +206,83 @@ final class ClipboardRead : Surface
     bool key(in KeyEvent k) @system => false;
 }
 
+private enum CloseButton : ubyte
+{
+    cancel,
+    close,
+}
+
+/// A Rex pane or tab close confirmation (`TRX8`).
+final class CloseConfirm : Surface
+{
+    private string title, detail;
+    private void delegate() accept;
+    private HitBlock hits_;
+
+    this(string title, string detail, void delegate() accept) @safe pure nothrow
+    {
+        this.title = title;
+        this.detail = detail;
+        this.accept = accept;
+    }
+
+    WidgetTree build(in SurfaceContext ctx, int cols, ref HitRegistry hits) @safe
+    {
+        hits_ = hits.block(HitKey("terminal.close-confirm"), CloseButton.max + 1);
+        Builder b;
+        uint[] body_;
+        body_ ~= uiLabel(b, title, Slot.textPrimary, bold: true, step: TypeStep.title);
+        if (detail.length)
+            body_ ~= prose(b, detail);
+        body_ ~= row(b, [
+            button(b, "✕", "Cancel", ctx.labels, hits_[CloseButton.cancel],
+                minRows: ctx.targetRows),
+            button(b, "×", "Close", ctx.labels, hits_[CloseButton.close], primary: true,
+                minRows: ctx.targetRows),
+        ]);
+        return b.finish(band(b, body_, fullWidth: false));
+    }
+
+    Placement placement() const @safe => Placement.sheet;
+
+    bool activate(size_t id) @system
+    {
+        size_t i;
+        return hits_.indexOf(id, i) && press(cast(CloseButton) i);
+    }
+
+    private bool press(CloseButton which) @system
+    {
+        final switch (which)
+        {
+            case CloseButton.cancel:
+                return true;
+            case CloseButton.close:
+                if (accept !is null)
+                    accept();
+                return true;
+        }
+    }
+
+    bool confirm() @system => press(CloseButton.close);
+    void cancel() @system {}
+    bool key(in KeyEvent k) @system => false;
+}
+
+@("confirmations.CloseConfirm.cancelDoesNotAccept")
+@system unittest
+{
+    int accepted;
+    auto s = new CloseConfirm("Close pane?", `Tab "zsh", pane 1`, () { accepted++; });
+    HitRegistry hits;
+    s.build(SurfaceContext.init, 40, hits);
+    s.cancel();
+    assert(!accepted);
+    assert(s.activate(s.hits_[CloseButton.cancel]));
+    assert(!accepted);
+    assert(s.activate(s.hits_[CloseButton.close]));
+    assert(accepted == 1);
+}
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests.
 // ─────────────────────────────────────────────────────────────────────────────

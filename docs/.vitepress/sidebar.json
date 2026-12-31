@@ -851,6 +851,23 @@
         ]
       },
       {
+        "text": "rex",
+        "link": "/libs/rex/",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Reference",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "API",
+                "link": "/libs/rex/reference/api"
+              }
+            ]
+          }
+        ]
+      },
+      {
         "text": "shaders",
         "link": "/libs/shaders/"
       },

@@ -50,6 +50,22 @@ class WebSocket
     private size_t maxMessage;
     private bool closeSent;
     private bool closed;
+    private enum RecvStage : ubyte { header, extended, mask, payload }
+    private RecvStage stage;
+    private ubyte[2] hdr;
+    private size_t hdrGot;
+    private ubyte[8] ext;
+    private size_t extGot, extNeed;
+    private ubyte[4] mask;
+    private size_t maskGot;
+    private bool frameFin, frameMasked;
+    private ubyte frameOpcode;
+    private ulong frameLen;
+    private ubyte[] framePayload;
+    private size_t payloadGot;
+    private ubyte[] fragments;
+    private ubyte fragmentOpcode;
+    private bool inFragment;
 
     /// The `Sec-WebSocket-Accept` value for a client key.
     static string acceptKey(string key) @safe
@@ -265,82 +281,113 @@ class WebSocket
             stream.setTimeout(ms);
     }
 
-    /**
-    Reads the next application message. Ping is answered with pong and pong
-    is ignored; a close frame is returned as `WebSocketKind.close`.
-    */
     RexResult!WebSocketMessage recv()
     {
-        ubyte[] fragments;
-        ubyte fragmentOpcode;
-        bool inFragment;
-
         for (;;)
         {
-            ubyte[2] hdr = void;
-            auto hr = readExact(hdr[]);
-            if (hr.hasError)
-                return rexFail!WebSocketMessage(hr.error.kind, hr.error.message);
-            const fin = (hdr[0] & 0x80) != 0;
-            const rsv = hdr[0] & 0x70;
-            const opcode = hdr[0] & 0x0f;
-            const masked = (hdr[1] & 0x80) != 0;
-            ulong len = hdr[1] & 0x7f;
-            if (rsv != 0)
-                return rexFail!WebSocketMessage(RexErrorKind.protocol, "a reserved WebSocket bit is set");
-            if (len == 126)
+            if (stage == RecvStage.header)
             {
-                ubyte[2] b = void;
-                auto rr2 = readExact(b[]);
-                if (rr2.hasError)
-                    return rexFail!WebSocketMessage(rr2.error.kind, rr2.error.message);
-                len = (cast(ulong) b[0] << 8) | b[1];
+                if (hdrGot < hdr.length)
+                {
+                    auto r = readInto(hdr[], hdrGot);
+                    if (r.hasError)
+                        return rexFail!WebSocketMessage(r.error.kind, r.error.message);
+                }
+                const fin = (hdr[0] & 0x80) != 0;
+                const rsv = hdr[0] & 0x70;
+                const opcode = hdr[0] & 0x0f;
+                const masked = (hdr[1] & 0x80) != 0;
+                ulong len = hdr[1] & 0x7f;
+                if (rsv != 0)
+                {
+                    resetFrame();
+                    return rexFail!WebSocketMessage(RexErrorKind.protocol, "a reserved WebSocket bit is set");
+                }
+                frameFin = fin;
+                frameMasked = masked;
+                frameOpcode = opcode;
+                if (len == 126)
+                {
+                    extNeed = 2;
+                    extGot = 0;
+                    stage = RecvStage.extended;
+                    continue;
+                }
+                if (len == 127)
+                {
+                    extNeed = 8;
+                    extGot = 0;
+                    stage = RecvStage.extended;
+                    continue;
+                }
+                auto fh = finishFrameHeader(len);
+                if (fh.hasError)
+                {
+                    resetFrame();
+                    return rexFail!WebSocketMessage(fh.error.kind, fh.error.message);
+                }
+                continue;
             }
-            else if (len == 127)
+            if (stage == RecvStage.extended)
             {
-                ubyte[8] b = void;
-                auto rr8 = readExact(b[]);
-                if (rr8.hasError)
-                    return rexFail!WebSocketMessage(rr8.error.kind, rr8.error.message);
-                len = 0;
-                foreach (i; 0 .. 8)
-                    len = (len << 8) | b[i];
+                if (extGot < extNeed)
+                {
+                    auto r = readInto(ext[0 .. extNeed], extGot);
+                    if (r.hasError)
+                        return rexFail!WebSocketMessage(r.error.kind, r.error.message);
+                }
+                ulong len;
+                if (extNeed == 2)
+                    len = (cast(ulong) ext[0] << 8) | ext[1];
+                else
+                {
+                    len = 0;
+                    foreach (i; 0 .. 8)
+                        len = (len << 8) | ext[i];
+                }
+                auto fh = finishFrameHeader(len);
+                if (fh.hasError)
+                {
+                    resetFrame();
+                    return rexFail!WebSocketMessage(fh.error.kind, fh.error.message);
+                }
+                continue;
             }
-            const control = opcode >= 0x8;
-            if (control && (!fin || len > 125))
-                return rexFail!WebSocketMessage(RexErrorKind.protocol, "a malformed WebSocket control frame");
-            if (len > maxMessage)
-                return rexFail!WebSocketMessage(RexErrorKind.tooLarge, "the WebSocket message exceeds the connection limit");
-            if (len > size_t.max)
-                return rexFail!WebSocketMessage(RexErrorKind.tooLarge, "the WebSocket message is too large");
-
-            ubyte[4] maskKey = void;
-            if (masked)
+            if (stage == RecvStage.mask)
             {
-                auto rmk = readExact(maskKey[]);
-                if (rmk.hasError)
-                    return rexFail!WebSocketMessage(rmk.error.kind, rmk.error.message);
+                if (maskGot < mask.length)
+                {
+                    auto r = readInto(mask[], maskGot);
+                    if (r.hasError)
+                        return rexFail!WebSocketMessage(r.error.kind, r.error.message);
+                }
+                framePayload = new ubyte[cast(size_t) frameLen];
+                payloadGot = 0;
+                stage = RecvStage.payload;
+                continue;
             }
-            ubyte[] payload = new ubyte[cast(size_t) len];
-            if (len)
+            if (payloadGot < framePayload.length)
             {
-                auto rp = readExact(payload);
-                if (rp.hasError)
-                    return rexFail!WebSocketMessage(rp.error.kind, rp.error.message);
+                auto r = readInto(framePayload, payloadGot);
+                if (r.hasError)
+                    return rexFail!WebSocketMessage(r.error.kind, r.error.message);
             }
-            if (masked)
+            auto payload = framePayload;
+            if (frameMasked)
                 foreach (i; 0 .. payload.length)
-                    payload[i] ^= maskKey[i & 3];
-
+                    payload[i] ^= mask[i & 3];
+            const opcode = frameOpcode;
+            const fin = frameFin;
+            resetFrame();
             switch (opcode)
             {
                 case 0x9: // ping
-                    {
-                        auto rpong = sendFrame(0xa, true, payload);
-                        if (rpong.hasError)
-                            return rexFail!WebSocketMessage(rpong.error.kind, rpong.error.message);
-                    }
+                {
+                    auto rpong = sendFrame(0xa, true, payload);
+                    if (rpong.hasError)
+                        return rexFail!WebSocketMessage(rpong.error.kind, rpong.error.message);
                     continue;
+                }
                 case 0xa: // pong
                     continue;
                 case 0x8: // close
@@ -357,27 +404,39 @@ class WebSocket
                         closeSent = true;
                         cast(void) sendFrame(0x8, true, payload);
                     }
+                    resetFragments();
                     return RexResult!WebSocketMessage(WebSocketMessage(WebSocketKind.close,
                         payload, code, reason));
                 }
                 case 0x0: // continuation
                     if (!inFragment)
+                    {
+                        resetFragments();
                         return rexFail!WebSocketMessage(RexErrorKind.protocol, "an unexpected continuation frame");
+                    }
                     fragments ~= payload;
                     if (fragments.length > maxMessage)
+                    {
+                        resetFragments();
                         return rexFail!WebSocketMessage(RexErrorKind.tooLarge, "the fragmented message exceeds the connection limit");
+                    }
                     if (fin)
                     {
-                        inFragment = false;
+                        const messageOpcode = fragmentOpcode;
+                        auto message = fragments;
+                        resetFragments();
                         return RexResult!WebSocketMessage(WebSocketMessage(
-                            fragmentOpcode == 0x1 ? WebSocketKind.text : WebSocketKind.binary,
-                            fragments));
+                            messageOpcode == 0x1 ? WebSocketKind.text : WebSocketKind.binary,
+                            message));
                     }
                     break;
                 case 0x1: // text
                 case 0x2: // binary
                     if (inFragment)
+                    {
+                        resetFragments();
                         return rexFail!WebSocketMessage(RexErrorKind.protocol, "a new message began inside a fragmented one");
+                    }
                     if (fin)
                         return RexResult!WebSocketMessage(WebSocketMessage(
                             opcode == 0x1 ? WebSocketKind.text : WebSocketKind.binary, payload));
@@ -386,9 +445,53 @@ class WebSocket
                     fragments = payload;
                     break;
                 default:
+                    resetFragments();
                     return rexFail!WebSocketMessage(RexErrorKind.protocol, "an unknown WebSocket opcode");
             }
         }
+    }
+
+    private void resetFrame() @safe pure nothrow @nogc
+    {
+        stage = RecvStage.header;
+        hdrGot = 0;
+        extGot = 0;
+        extNeed = 0;
+        maskGot = 0;
+        frameFin = false;
+        frameMasked = false;
+        frameOpcode = 0;
+        frameLen = 0;
+        framePayload = null;
+        payloadGot = 0;
+    }
+
+    private void resetFragments() @safe pure nothrow @nogc
+    {
+        fragments = null;
+        fragmentOpcode = 0;
+        inFragment = false;
+    }
+
+    private RexResult!void finishFrameHeader(ulong len) @system
+    {
+        if (len > maxMessage)
+            return rexFail!void(RexErrorKind.tooLarge, "the WebSocket message exceeds the connection limit");
+        if (len > size_t.max)
+            return rexFail!void(RexErrorKind.tooLarge, "the WebSocket message is too large");
+        const control = frameOpcode >= 0x8;
+        if (control && (!frameFin || len > 125))
+            return rexFail!void(RexErrorKind.protocol, "a malformed WebSocket control frame");
+        frameLen = len;
+        if (frameMasked)
+            stage = RecvStage.mask;
+        else
+        {
+            framePayload = new ubyte[cast(size_t) len];
+            payloadGot = 0;
+            stage = RecvStage.payload;
+        }
+        return RexResult!void();
     }
 
     private RexResult!void sendFrame(ubyte opcode, bool fin, scope const(ubyte)[] payload)
@@ -421,25 +524,24 @@ class WebSocket
         return stream.writeAll(frame);
     }
 
-    private RexResult!void readExact(scope ubyte[] buf)
+    private RexResult!void readInto(scope ubyte[] buf, ref size_t got) @system
     {
-        size_t done;
-        while (done < buf.length)
+        while (got < buf.length)
         {
             if (pending.length)
             {
-                const n = pending.length < buf.length - done ? pending.length : buf.length - done;
-                buf[done .. done + n] = pending[0 .. n];
+                const n = pending.length < buf.length - got ? pending.length : buf.length - got;
+                buf[got .. got + n] = pending[0 .. n];
                 pending = pending[n .. $];
-                done += n;
+                got += n;
                 continue;
             }
-            auto r = stream.read(buf[done .. $]);
+            auto r = stream.read(buf[got .. $]);
             if (r.hasError)
                 return rexFail!void(r.error.kind, r.error.message);
             if (r.value == 0)
                 return rexFail!void(RexErrorKind.closed, "the peer closed the WebSocket");
-            done += r.value;
+            got += cast(size_t) r.value;
         }
         return RexResult!void();
     }
@@ -568,4 +670,98 @@ private ubyte[] maskedClientFrame(ubyte opcode, const(ubyte)[] payload, bool fin
     auto g = stream.takeWritten();
     assert(g[0] == 0x81 && g[1] == (0x80 | 126));
     assert(((cast(ushort) g[2] << 8) | g[3]) == 200);
+}
+
+private class TimeoutStream : RexStream
+{
+    private ubyte[] input;
+    private size_t pos;
+    private ubyte[] output;
+    private bool closed;
+
+    void pushInput(scope const(ubyte)[] bytes)
+    {
+        input ~= bytes;
+    }
+
+    override RexResult!ptrdiff_t read(scope ubyte[] buf) @system
+    {
+        if (closed)
+            return rexFail!ptrdiff_t(RexErrorKind.closed, "stream is closed");
+        const avail = input.length - pos;
+        if (avail == 0)
+            return rexFail!ptrdiff_t(RexErrorKind.timeout, "timeout");
+        const n = buf.length < avail ? buf.length : avail;
+        buf[0 .. n] = input[pos .. pos + n];
+        pos += n;
+        return RexResult!ptrdiff_t(cast(ptrdiff_t) n);
+    }
+
+    override RexResult!void write(scope const(ubyte)[] data) @system
+    {
+        if (closed)
+            return rexFail!void(RexErrorKind.closed, "stream is closed");
+        output ~= data;
+        return RexResult!void();
+    }
+
+    override void close() nothrow
+    {
+        closed = true;
+    }
+}
+
+@("rex.websocket.timeoutsPreserveFrameState")
+@system unittest
+{
+    enum ubyte[16] key = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    const accept = WebSocket.acceptKey(Base64.encode(key[]).idup);
+    const response = "HTTP/1.1 101 Switching Protocols\r\n"
+        ~ "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+        ~ "Sec-WebSocket-Accept: " ~ accept ~ "\r\n"
+        ~ "Sec-WebSocket-Protocol: rex.control.v1\r\n\r\n";
+    auto stream = new TimeoutStream;
+    stream.pushInput(cast(const(ubyte)[]) response);
+    auto ws = WebSocket.connect(stream, "h", "/api/control", rexControlSubprotocol, keyOverride: key[]);
+    assert(ws.hasValue, ws.error.toString);
+    auto w = ws.value;
+
+    // Mid-header.
+    auto frame = serverFrame(0x1, cast(const(ubyte)[]) "hello");
+    stream.pushInput(frame[0 .. 1]);
+    auto r = w.recv();
+    assert(r.hasError && r.error.kind == RexErrorKind.timeout);
+    stream.pushInput(frame[1 .. $]);
+    auto m = w.recv();
+    assert(m.hasValue && cast(const(char)[]) m.value.data == "hello");
+
+    // Mid-payload.
+    frame = serverFrame(0x1, cast(const(ubyte)[]) "abcdef");
+    stream.pushInput(frame[0 .. 4]);
+    r = w.recv();
+    assert(r.hasError && r.error.kind == RexErrorKind.timeout);
+    stream.pushInput(frame[4 .. $]);
+    m = w.recv();
+    assert(m.hasValue && cast(const(char)[]) m.value.data == "abcdef");
+
+    // Mid-extended-length header and payload.
+    auto big = new ubyte[200];
+    big[] = cast(ubyte) 'x';
+    frame = serverFrame(0x2, big);
+    stream.pushInput(frame[0 .. 3]);
+    r = w.recv();
+    assert(r.hasError && r.error.kind == RexErrorKind.timeout);
+    stream.pushInput(frame[3 .. $]);
+    m = w.recv();
+    assert(m.hasValue && m.value.kind == WebSocketKind.binary && m.value.data.length == 200);
+
+    // Between continuation frames.
+    auto f1 = serverFrame(0x1, cast(const(ubyte)[]) "frag", false);
+    auto f2 = serverFrame(0x0, cast(const(ubyte)[]) "ment", true);
+    stream.pushInput(f1);
+    r = w.recv();
+    assert(r.hasError && r.error.kind == RexErrorKind.timeout);
+    stream.pushInput(f2);
+    m = w.recv();
+    assert(m.hasValue && cast(const(char)[]) m.value.data == "fragment");
 }

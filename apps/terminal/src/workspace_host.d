@@ -38,13 +38,13 @@ import page_kit : pageClipboard;
 import tab_tree : TreePane, TreeTab;
 import global_tree : GlobalNode, GlobalNodeKind, GlobalTree;
 import session_picker : SessionEntry, SessionPicker;
-import confirmations : ClipboardRead, PasteConfirm;
+import confirmations : ClipboardRead, CloseConfirm, PasteConfirm;
 import sparkles.terminal_view.notification_log : NotificationLog, NotificationRoute;
 import sparkles.terminal_view.osc_scan : Notification;
 import sparkles.terminal_view.protocols : PasteConfirmRequest;
 import keymap : KeyCommand, TermCommand;
 import settings : ButtonLabels, LinkAction, NotificationsConfig, OnExit, OpenTarget,
-    OverlayStyle, PaneChrome, TabsOpener;
+    OverlayStyle, PaneChrome, RexCloseConfirm, TabsOpener;
 import links : canOpen, LinkConfirm, openUri, schemeOf;
 import surfaces : pixelTarget, SurfaceContext, Surfaces;
 import sparkles.ui.components.scroll_body : ScrollBody;
@@ -140,6 +140,8 @@ struct WorkspaceHost
     TerminalPool!(maxTabs * maxPanesPerTab) pool;
     /// `behaviour.onExit`.
     OnExit onExit = OnExit.promptOnFailure;
+    /// `rex.workspace.closeConfirm` for Rex pane and tab closes.
+    RexCloseConfirm rexCloseConfirm = RexCloseConfirm.always;
     /**
     The options a pane starts with: the configuration's (colours, policy,
     scrollback) plus what `spec` runs — its command (null: the user's shell,
@@ -319,9 +321,9 @@ struct WorkspaceHost
     RexPaneBridge[PaneId] rexBridges;
     /// Whether a Rex session is attached.
     bool rexAttached;
-    /// The local workspace saved when Rex took over (`TRX8`).
-    SavedWorkspace localSaved;
-    bool hasLocalSaved;
+    /// The local workspace kept alive while Rex is visible (`TRX8`).
+    Workspace localWorkspace;
+    bool hasLocalWorkspace;
     /// Last selected Rex target saved in workspace state.
     string rexRestoreHostId, rexRestoreSessionId;
     string rexRestoreWindowId, rexRestoreFocusedBlockId;
@@ -344,6 +346,16 @@ struct WorkspaceHost
     }
 
     @disable this(this);
+
+    /// The workspace that owns pane `id`, active or kept local.
+    private Workspace* workspaceOf(PaneId id) @safe pure nothrow @nogc return
+    {
+        if (ws.spec(id) !is null)
+            return &ws;
+        if (hasLocalWorkspace && localWorkspace.spec(id) !is null)
+            return &localWorkspace;
+        return null;
+    }
 
     // ── reading ─────────────────────────────────────────────────────────
 
@@ -402,9 +414,9 @@ struct WorkspaceHost
     /// The saved form, for restore.
     SavedWorkspace snapshot() @system
     {
-        if (rexAttached)
+        if (hasLocalWorkspace || rexAttached)
         {
-            SavedWorkspace out_ = hasLocalSaved ? localSaved : SavedWorkspace.init;
+            SavedWorkspace out_ = hasLocalWorkspace ? saved(localWorkspace) : SavedWorkspace.init;
             out_.rexHostId = rex !is null ? rex.hostId : rexRestoreHostId;
             out_.rexSessionId = rexSessionId.length ? rexSessionId : rexRestoreSessionId;
             if (auto spec = ws.spec(ws.focused))
@@ -422,29 +434,32 @@ struct WorkspaceHost
         return out_;
     }
     /// `TRX8`: attaches a Rex controller; its view replaces the workspace while
-    /// the local snapshot stays untouched.
+    /// the local workspace and its panes stay alive.
     void attachRex(RexController ctl) @system
     {
         if (rex is ctl)
             return;
         if (rex !is null)
+        {
             rex.stop();
+            rexPane = null;
+            rexBridges = null;
+            rexTakePending = null;
+            rexDeclinedControl = null;
+        }
         rex = ctl;
         rexAttached = false;
         rexConnected = false;
         rexLastError = null;
         rexRestorePending = false;
         rexSessionId = null;
-        if (!hasLocalSaved)
-        {
-            localSaved = saved(ws);
-            hasLocalSaved = true;
-        }
+        rexSessionLabel = null;
+        rexClientId = null;
         if (rex !is null)
             rex.start();
     }
 
-    /// `TRX8`: detaches the controller and restores the local workspace.
+    /// `TRX8`: detaches the controller and restores the live local workspace.
     void detachRex() @system
     {
         if (rex !is null)
@@ -457,29 +472,23 @@ struct WorkspaceHost
         rexLastError = null;
         rexRestorePending = false;
         rexSessionId = null;
-        PaneId[] old;
-        foreach (p; ws.panes)
-            old ~= p.id;
-        ws = Workspace.init;
-        foreach (id; old)
-            closePane(id);
-        if (hasLocalSaved)
+        rexSessionLabel = null;
+        rexClientId = null;
+        rexTakePending = null;
+        rexDeclinedControl = null;
+        if (hasLocalWorkspace)
         {
-            auto w = restored(localSaved);
-            localSaved = SavedWorkspace.init;
-            hasLocalSaved = false;
-            if (!w.empty)
-            {
-                ws = w;
-                foreach (ref spec; ws.panes)
-                {
-                    if (spec.command.length)
-                        restoredCommand[spec.id] = true;
-                    if (!create(spec.id))
-                        break;
-                }
-            }
+            PaneId[] old;
+            foreach (p; ws.panes)
+                old ~= p.id;
+            foreach (id; old)
+                closePane(id);
+            ws = localWorkspace;
+            localWorkspace = Workspace.init;
+            hasLocalWorkspace = false;
         }
+        rexPane = null;
+        rexBridges = null;
         repaint = true;
     }
 
@@ -765,22 +774,25 @@ struct WorkspaceHost
             PaneId id;
             if (auto old = block.blockId in rexPane)
             {
-                id = *old;
-                if (auto oldSpec = ws.spec(id))
-                {
-                    next.panes ~= *oldSpec;
-                    if (auto s = next.spec(id))
+                const oldId = *old;
+                if (auto oldSpec = ws.spec(oldId))
+                    if (oldSpec.remote && oldSpec.rexHostId == hostId
+                        && oldSpec.rexSessionId == sessionId && pool.byId(oldId) !is null)
                     {
-                        s.titlePin = block.label;
-                        s.rexHostId = hostId;
-                        s.rexSessionId = sessionId;
-                        s.rexWindowId = w.windowId;
-                        s.rexBlockId = block.blockId;
-                        s.rexCreator = block.creatorName;
-                        s.rexFlavor = block.flavor;
-                        s.rexOwner = block.owner;
+                        id = oldId;
+                        next.panes ~= *oldSpec;
+                        if (auto s = next.spec(id))
+                        {
+                            s.titlePin = block.label;
+                            s.rexHostId = hostId;
+                            s.rexSessionId = sessionId;
+                            s.rexWindowId = w.windowId;
+                            s.rexBlockId = block.blockId;
+                            s.rexCreator = block.creatorName;
+                            s.rexFlavor = block.flavor;
+                            s.rexOwner = block.owner;
+                        }
                     }
-                }
             }
             if (id == 0)
                 id = next.mintRemote(block.label, hostId, sessionId, w.windowId,
@@ -897,6 +909,11 @@ struct WorkspaceHost
         PaneId[] oldIds;
         foreach (ref p; ws.panes)
             oldIds ~= p.id;
+        if (!rexAttached && !hasLocalWorkspace)
+        {
+            localWorkspace = ws;
+            hasLocalWorkspace = true;
+        }
 
         const hostId = rex !is null ? rex.hostId : null;
         const restoring = restoreTarget && rexRestoreSessionId.length
@@ -966,7 +983,11 @@ struct WorkspaceHost
         dirty = true;
         foreach (id; oldIds)
             if (ws.spec(id) is null)
+            {
+                if (hasLocalWorkspace && localWorkspace.spec(id) !is null)
+                    continue;
                 closePane(id);
+            }
         foreach (ref spec; ws.panes)
             if (pool.byId(spec.id) is null)
                 cast(void) create(spec.id);
@@ -1227,10 +1248,13 @@ struct WorkspaceHost
                     continue;
                 try
                 {
-                    const dir = readLink(text("/proc/", tv.s.child, "/cwd"));
-                    if (auto s = ws.spec(id))
-                        if (s.cwd != dir)
-                            ws.setCwd(id, dir);
+                    if (auto w = workspaceOf(id))
+                        if (auto s = w.spec(id))
+                        {
+                            const dir = readLink(text("/proc/%d/cwd", tv.s.child));
+                            if (s.cwd != dir)
+                                w.setCwd(id, dir);
+                        }
                 }
                 catch (Exception) {} // the shell went: keep the last known
             }
@@ -1338,7 +1362,8 @@ struct WorkspaceHost
         o.hooks.cwdChanged = (scope const(char)[] p) {
             trace(i"pane $(id): directory $(p)");
             self.osc7[id] = true;
-            self.ws.setCwd(id, p.idup);
+            if (auto w = self.workspaceOf(id))
+                w.setCwd(id, p.idup);
             self.dirty = true;
         };
         // One log for every pane, each entry naming its pane (`TPG9`, `TPG10`).
@@ -1552,15 +1577,68 @@ struct WorkspaceHost
         return w;
     }
 
+    private bool rexCloseAsks(const ref PaneSpec spec) @safe pure nothrow @nogc
+    {
+        final switch (rexCloseConfirm)
+        {
+            case RexCloseConfirm.always:
+                return true;
+            case RexCloseConfirm.ifProgram:
+                return spec.rexFlavor != "com.superlogical.terminal.shell";
+            case RexCloseConfirm.never:
+                return false;
+        }
+    }
+
+    private void closeRexBlock(PaneId id, const ref PaneSpec spec) @system
+    {
+        if (rex is null)
+            return;
+        const blockId = spec.rexBlockId;
+        if (!rexCloseAsks(spec))
+        {
+            rex.closeBlock(blockId);
+            return;
+        }
+        auto self = &this;
+        const detail = paneWhere(id) ~ ": " ~ paneTitle(id);
+        surfaces.push(new CloseConfirm("Close pane?", detail, () {
+            if (self.rex !is null)
+                self.rex.closeBlock(blockId);
+        }));
+        repaint = true;
+    }
+
+    private void closeRexWindow(PaneId pane, const ref PaneSpec spec) @system
+    {
+        if (rex is null)
+            return;
+        const windowId = spec.rexWindowId;
+        if (!rexCloseAsks(spec))
+        {
+            rex.closeWindow(windowId);
+            return;
+        }
+        auto self = &this;
+        const name = tabTitle(pane);
+        const detail = name.length ? "Tab \"" ~ name ~ "\"" : paneWhere(pane);
+        surfaces.push(new CloseConfirm("Close tab?", detail, () {
+            if (self.rex !is null)
+                self.rex.closeWindow(windowId);
+        }));
+        repaint = true;
+    }
+
     /// Closes pane `id`: its program is hung up, its tab closes with it when
     /// it was the last.
     void closePane(PaneId id) @system
     {
-        auto spec = ws.spec(id);
+        auto owner = workspaceOf(id);
+        auto spec = owner !is null ? owner.spec(id) : null;
         if (rexAttached && rex !is null && spec !is null && spec.remote
             && (spec.rexBlockId in rexPane) !is null)
         {
-            rex.closeBlock(spec.rexBlockId);
+            closeRexBlock(id, *spec);
             return;
         }
         if (auto p = id in viewers)
@@ -1578,7 +1656,10 @@ struct WorkspaceHost
         ended.remove(id);
         banners.remove(id);
         restoredCommand.remove(id);
-        ws.close(id);
+        if (owner !is null)
+            owner.close(id);
+        else
+            ws.close(id);
         dirty = true;
     }
 
@@ -2675,10 +2756,10 @@ struct WorkspaceHost
         root.kind = GlobalNodeKind.localRoot;
         root.title = "Local";
         root.icon = "⌂";
-        root.badge = rexAttached ? "saved" : "active";
-        root.current = !rexAttached;
+        root.badge = rexAttached || hasLocalWorkspace ? "saved" : "active";
+        root.current = !rexAttached && !hasLocalWorkspace;
         root.searchText = "local workspace native tabs panes";
-        if (!rexAttached)
+        if (!rexAttached && !hasLocalWorkspace)
         {
             foreach (ti, ref t; treeTabs())
             {
@@ -2731,14 +2812,15 @@ struct WorkspaceHost
         }
         else
         {
-            foreach (ti, ref t; localSaved.tabs)
+            foreach (ti, ref t; localWorkspace.tabs)
             {
                 const ids = t.layout.panes();
                 GlobalNode[] panes;
                 foreach (id; ids)
                 {
                     PaneSpec* spec;
-                    foreach (ref p; localSaved.panes)
+                    foreach (ref p; localWorkspace.panes)
+                        if (p.id == id)
                         if (p.id == id)
                         {
                             spec = &p;
@@ -3277,10 +3359,13 @@ struct WorkspaceHost
     {
         import std.conv : text;
 
-        const t = ws.tabOf(id);
+        auto w = workspaceOf(id);
+        if (w is null)
+            return "A pane";
+        const t = w.tabOf(id);
         if (t == size_t.max)
             return "A pane";
-        const panes = ws.panesOf(t);
+        const panes = w.panesOf(t);
         size_t n = 1;
         foreach (i, p; panes)
             if (p == id)
@@ -3292,10 +3377,13 @@ struct WorkspaceHost
     /// pane's program.
     private string tabTitle(PaneId id) @system
     {
-        const t = ws.tabOf(id);
+        auto w = workspaceOf(id);
+        if (w is null)
+            return null;
+        const t = w.tabOf(id);
         if (t == size_t.max)
             return null;
-        return ws.tabs[t].titlePin.length ? ws.tabs[t].titlePin : programName(ws.panesOf(t)[0]);
+        return w.tabs[t].titlePin.length ? w.tabs[t].titlePin : programName(w.panesOf(t)[0]);
     }
 
     /**
@@ -3550,7 +3638,8 @@ struct WorkspaceHost
         {
             if (!tv.s.childExited || !tv.s.childReaped || (id in prompting) !is null)
                 continue;
-            const spec = ws.spec(id);
+            auto owner = workspaceOf(id);
+            const spec = owner !is null ? owner.spec(id) : null;
             const explicit = spec !is null && spec.command.length > 0;
             const action = spec !is null && spec.remote ? ExitAction.hold
                 : exitActionFor(onExit, explicit || (id in restoredCommand) !is null, tv.s.childStatus);
@@ -3713,7 +3802,7 @@ struct WorkspaceHost
                     if (tabPanes.length)
                         if (auto spec = ws.spec(tabPanes[0]))
                             if (spec.rexWindowId.length)
-                                rex.closeWindow(spec.rexWindowId);
+                                closeRexWindow(tabPanes[0], *spec);
                     break;
                 }
                 foreach (id; ws.panesOf(ws.current))
@@ -4609,4 +4698,188 @@ version (unittest)
 
     h.syncRexCatalogs([]);
     assert(h.rexCatalogs.length == 0);
+}
+
+version (unittest)
+{
+    private class TestRex : RexController
+    {
+        int blocks, windows;
+
+        this(string hostId = "rungen")
+        {
+            import sparkles.rex.endpoint : RexEndpoint;
+            auto ep = RexEndpoint.parse("tcp://127.0.0.1:1");
+            assert(ep.hasValue);
+            super(ep.value, hostId);
+        }
+
+        override void closeBlock(string id) { blocks++; }
+        override void closeWindow(string id) { windows++; }
+        override void own(string id, bool take) {}
+        override void focus(string id) {}
+        override void focusWindow(string id) {}
+        override void paste(string id, scope const(char)[] text) {}
+        override void sendInput(string id, scope const(ubyte)[] bytes) {}
+        override void resize(string id, ushort cols, ushort rows, int cw, int ch) {}
+    }
+
+    private RexSessionView sampleRemoteView()
+    {
+        RexSessionView view;
+        view.sessionId = "session:1";
+        view.label = "Baringa";
+        view.revision = 1;
+        view.activeWindowId = "window:1";
+        RexWindow w;
+        w.windowId = "window:1";
+        w.label = "shell";
+        w.focusedBlockId = "block:1";
+        RexLayer layer;
+        layer.kind = "tiled";
+        RexLayerBlock b;
+        b.blockId = "block:1";
+        b.label = "zsh";
+        b.creatorName = "com.superlogical.terminal";
+        b.flavor = "com.superlogical.terminal.shell";
+        b.ui = ["terminal"];
+        layer.blocks = [b];
+        w.layers = [layer];
+        view.windows = [w];
+        return view;
+    }
+}
+
+@("workspace_host.detachRex.keepsLocalPanesAlive")
+@system unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
+    import std.algorithm.searching : canFind;
+
+    static immutable(char)*[4] argv = ["sh", "-c",
+        "printf 'LOCAL-READY\\n'; while :; do sleep 1; done", null];
+    auto h = new WorkspaceHost;
+    h.paneOptions = (in PaneSpec spec, bool shell) {
+        if (spec.remote)
+            return TerminalViewOptions.init;
+        return TerminalViewOptions(program: "/bin/sh", argv: cast(const(char)*[]) argv[],
+            exitBehavior: ExitBehavior.hold);
+    };
+    assert(h.start("/tmp", null));
+    const localId = h.ws.focused;
+    auto tv = h.pool.byId(localId);
+    assert(tv !is null && tv.openCore(40, 4, 0, 0));
+    scope (exit) cast(void) h.pool.closeAll();
+    for (const deadline = MonoTime.currTime + 5.seconds; MonoTime.currTime < deadline;)
+    {
+        tv.pump();
+        if (tv.screenText().canFind("LOCAL-READY"))
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(tv.screenText().canFind("LOCAL-READY"), tv.screenText());
+    const pid = tv.s.child;
+    assert(pid > 0 && !tv.s.childExited);
+
+    auto rex = new TestRex;
+    rex.takeControl = false;
+    h.rex = rex;
+    const view = sampleRemoteView();
+    h.applyRexView(view);
+    assert(h.ws.focused != localId);
+    assert(h.pool.byId(localId) is tv, "local pane stays alive under Rex");
+    assert(tv.s.child == pid && !tv.s.childExited);
+    assert(tv.screenText().canFind("LOCAL-READY"));
+
+    h.detachRex();
+    assert(h.ws.focused == localId && h.pool.byId(localId) is tv);
+    assert(tv.s.child == pid && !tv.s.childExited, "the shell PID survives");
+    assert(tv.screenText().canFind("LOCAL-READY"), "scrollback survives");
+    bool jobAlive;
+    for (const deadline = MonoTime.currTime + seconds(2); MonoTime.currTime < deadline;)
+    {
+        tv.pump();
+        if (tv.foregroundProcessName.length)
+        {
+            jobAlive = true;
+            break;
+        }
+        Thread.sleep(10.msecs);
+    }
+    assert(jobAlive, "the running job survives");
+}
+
+@("workspace_host.detachRex.clearsPaneMappingsAndMintsOnReturn")
+@system unittest
+{
+    auto h = new WorkspaceHost;
+    h.paneOptions = (in PaneSpec spec, bool shell) => TerminalViewOptions.init;
+    scope (exit) cast(void) h.pool.closeAll();
+
+    auto rex = new TestRex;
+    rex.takeControl = false;
+    h.rex = rex;
+    const view = sampleRemoteView();
+    h.applyRexView(view);
+    const first = h.rexPane["block:1"];
+    assert(first && h.ws.spec(first) !is null && h.pool.byId(first) !is null);
+
+    h.detachRex();
+    assert(h.rexPane.length == 0 && h.rexBridges.length == 0);
+    assert(h.ws.panes.length == 0);
+
+    rex = new TestRex;
+    rex.takeControl = false;
+    h.rex = rex;
+    const returned = sampleRemoteView();
+    h.applyRexView(returned);
+    const again = h.rexPane["block:1"];
+    assert(again && h.ws.spec(again) !is null && h.pool.byId(again) !is null,
+        "the same Rex block mints a live pane after returning");
+    assert(h.ws.panes.length == 1);
+}
+
+@("workspace_host.rexClose.confirmPaneAndTab")
+@system unittest
+{
+    auto h = new WorkspaceHost;
+    h.paneOptions = (in PaneSpec spec, bool shell) => TerminalViewOptions.init;
+    scope (exit) cast(void) h.pool.closeAll();
+
+    auto rex = new TestRex;
+    rex.takeControl = false;
+    h.rex = rex;
+    const view = sampleRemoteView();
+    h.applyRexView(view);
+    const pane = h.rexPane["block:1"];
+    assert(pane && h.ws.spec(pane) !is null);
+
+    // Pane close: always asks; cancelling sends nothing, confirming sends once.
+    h.closePane(pane);
+    assert(rex.blocks == 0 && h.surfaces.stack.length == 1);
+    assert(cast(CloseConfirm) h.surfaces.stack[$ - 1] !is null);
+    h.surfaces.cancel();
+    assert(rex.blocks == 0 && h.surfaces.stack.length == 0);
+    h.closePane(pane);
+    h.surfaces.confirm();
+    assert(rex.blocks == 1 && h.surfaces.stack.length == 0);
+
+    // Tab close follows the same policy.
+    h.rexCloseConfirm = RexCloseConfirm.always;
+    h.closeRexWindow(pane, *h.ws.spec(pane));
+    assert(rex.windows == 0 && h.surfaces.stack.length == 1);
+    h.surfaces.cancel();
+    assert(rex.windows == 0 && h.surfaces.stack.length == 0);
+    h.closeRexWindow(pane, *h.ws.spec(pane));
+    h.surfaces.confirm();
+    assert(rex.windows == 1 && h.surfaces.stack.length == 0);
+
+    // Never closes immediately; ifProgram skips a shell block.
+    h.rexCloseConfirm = RexCloseConfirm.never;
+    h.closeRexWindow(pane, *h.ws.spec(pane));
+    assert(rex.windows == 2 && h.surfaces.stack.length == 0);
+    h.rexCloseConfirm = RexCloseConfirm.ifProgram;
+    h.closePane(pane);
+    assert(rex.blocks == 2 && h.surfaces.stack.length == 0);
 }
