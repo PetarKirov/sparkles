@@ -32,7 +32,7 @@ import sparkles.base.text.bidi : BidiCell, BidiDirection, BidiLineWorkspace, Bid
 import sparkles.base.text.line_break : LineBreakWorkspaceEntry, lineOpportunities;
 import sparkles.base.text.seek : nextGraphemeBoundary;
 import sparkles.base.text.unicode_algorithm : UnicodeBoundary, UnicodeBoundaryKind;
-import sparkles.base.text.unicode_tables : BidiClass, bidiClass, bidiMirror;
+import sparkles.base.text.unicode_tables : BidiClass, LineBreakClass, bidiClass, bidiMirror;
 import sparkles.base.text.utf : UtfMode, UtfToken, decodeToken;
 import sparkles.base.text.width : ClusterWidthState;
 import sparkles.text_buffer.summary : Affinity;
@@ -59,6 +59,8 @@ struct LayoutCluster
     dchar mirrored;
     /// It is white space a soft wrap may leave hanging past the row's end.
     bool space;
+    /// A row may end after it (UAX #14); never after the paragraph's last.
+    bool breakAfter;
 
 @safe pure nothrow @nogc:
     /// Whether it reads right to left.
@@ -139,6 +141,10 @@ struct ParagraphLayout
     size_t line;
     /// The paragraph embedding level: 1 for a right-to-left paragraph.
     ubyte baseLevel;
+    /// Its levels were resolved (UAX #9): it holds right-to-left or explicit
+    /// bidi text, or was asked to read right to left. An edit lays such a
+    /// paragraph out whole (`edit`).
+    bool bidi;
     SharedBuffer!(LayoutCluster, 8) clusters;
     SharedBuffer!(LayoutRow, 1) rows;
     /// Per row, logical cluster indices from the left: row `r`'s are
@@ -374,93 +380,18 @@ struct ParagraphLayout
 
     private void build(scope const(char)[] bytes, in LayoutOptions options)
     {
-        const n = bytes.length;
         UniqueBuffer!(UtfToken, 64) tokens;
-        bool needsBidi = options.direction == BidiDirection.rtl;
-        for (size_t i = 0; i < n;)
-        {
-            const decoded = decodeToken(bytes[i .. $], UtfMode.replacement, true, start + i);
-            const consumed = decoded.result.consumed ? decoded.result.consumed : 1;
-            UtfToken token = decoded.token;
-            token.start = start + i;
-            token.end = start + i + consumed;
-            tokens.put(token);
-            if (!needsBidi && token.scalar >= 0x0590)
-                needsBidi = strongOrExplicit(bidiClass(token.scalar));
-            i += consumed;
-        }
-
-        // Clusters, with the first token of each so levels and breaks map back.
         UniqueBuffer!(size_t, 64) firstToken;
+        const needsBidi = analyse(bytes, start, options, clusters, tokens, firstToken);
+        // A long line is edited in place (`edit`): room for what typing adds,
+        // so a keystroke does not copy every cluster to grow by one.
+        if (bytes.length >= reflowMinimum)
         {
-            size_t t;
-            for (size_t at = 0; at < n;)
-            {
-                const next = nextGraphemeBoundary(bytes, at);
-                ClusterWidthState width;
-                firstToken.put(t);
-                size_t scalars;
-                dchar first;
-                while (t < tokens.length && tokens[t].start < start + next)
-                {
-                    if (scalars == 0) first = tokens[t].scalar;
-                    width.push(tokens[t].scalar, false);
-                    ++scalars;
-                    ++t;
-                }
-                LayoutCluster cluster;
-                cluster.start = start + at;
-                cluster.end = start + next;
-                cluster.cells = width.width < 0 ? 0 : width.width;
-                const cls = bidiClass(first);
-                cluster.space = cls == BidiClass.WS || cls == BidiClass.S;
-                cluster.mirrored = scalars == 1 && bidiMirror(first) != first ? bidiMirror(first) : 0;
-                clusters.put(cluster);
-                at = next;
-            }
-            firstToken.put(tokens.length);
+            clusters.reserve(withRoom(clusters.length));
+            order.reserve(withRoom(clusters.length));
         }
-
-        // Rows: greedy over UAX #14 opportunities; white space may hang.
-        UniqueBuffer!(UnicodeBoundary, 64) breaks;
-        if (options.wrapCells && clusters.length)
-        {
-            UniqueBuffer!(LineBreakWorkspaceEntry, 1) scratch;
-            scratch.length = tokens.length;
-            breaks.length = tokens.length + 1;
-            if (!lineOpportunities(tokens[], breaks[], scratch[]).succeeded)
-                breaks.clear();
-        }
-        bool breakAfter(size_t c)
-            => breaks.length && breaks[firstToken[c + 1]].kind != UnicodeBoundaryKind.prohibited;
-
-        size_t rowFirst;
-        size_t width;
-        size_t lastBreak = size_t.max;
-        foreach (c; 0 .. clusters.length)
-        {
-            const cells = clusters[c].cells;
-            if (options.wrapCells && c > rowFirst && !clusters[c].space && width + cells > options.wrapCells)
-            {
-                const stop = lastBreak != size_t.max && lastBreak > rowFirst ? lastBreak : c;
-                addRow(rowFirst, stop);
-                rowFirst = stop;
-                width = 0;
-                foreach (k; stop .. c) width += clusters[k].cells;
-                lastBreak = size_t.max;
-                // What followed the opportunity may itself not fit with this cluster.
-                if (c > rowFirst && width + cells > options.wrapCells)
-                {
-                    addRow(rowFirst, c);
-                    rowFirst = c;
-                    width = 0;
-                }
-            }
-            width += cells;
-            if (c + 1 < clusters.length && breakAfter(c))
-                lastBreak = c + 1;
-        }
-        addRow(rowFirst, clusters.length);
+        bidi = needsBidi;
+        wrapRows!((size_t first) => false)(this, 0, options.wrapCells);
 
         // Levels (UAX #9). A paragraph separator (B) inside the line — a lone
         // CR, NEL, U+2029 — ends a bidi paragraph, so each piece is resolved
@@ -551,6 +482,323 @@ struct ParagraphLayout
         }
     }
 
+    /*
+    The clusters of `bytes`, at source offset `at`, appended to `clusters`
+    (empty), each with whether a row may end after it; the tokens they hold
+    in `tokens`, cluster `c`'s first at `firstToken[c]` and their count
+    last. Whether any token needs the bidi algorithm, or `options` asks for
+    a right-to-left paragraph.
+    */
+    private static bool analyse(Clusters)(scope const(char)[] bytes, size_t at, in LayoutOptions options,
+        ref Clusters clusters, ref UniqueBuffer!(UtfToken, 64) tokens, ref UniqueBuffer!(size_t, 64) firstToken)
+    {
+        const n = bytes.length;
+        bool needsBidi = options.direction == BidiDirection.rtl;
+        for (size_t i = 0; i < n;)
+        {
+            const decoded = decodeToken(bytes[i .. $], UtfMode.replacement, true, at + i);
+            const consumed = decoded.result.consumed ? decoded.result.consumed : 1;
+            UtfToken token = decoded.token;
+            token.start = at + i;
+            token.end = at + i + consumed;
+            tokens.put(token);
+            if (!needsBidi && token.scalar >= 0x0590)
+                needsBidi = strongOrExplicit(bidiClass(token.scalar));
+            i += consumed;
+        }
+
+        // Clusters, with the first token of each so levels and breaks map back.
+        size_t t;
+        for (size_t from = 0; from < n;)
+        {
+            const next = nextGraphemeBoundary(bytes, from);
+            ClusterWidthState width;
+            firstToken.put(t);
+            size_t scalars;
+            dchar first;
+            while (t < tokens.length && tokens[t].start < at + next)
+            {
+                if (scalars == 0) first = tokens[t].scalar;
+                width.push(tokens[t].scalar, false);
+                ++scalars;
+                ++t;
+            }
+            LayoutCluster cluster;
+            cluster.start = at + from;
+            cluster.end = at + next;
+            cluster.cells = width.width < 0 ? 0 : width.width;
+            const cls = bidiClass(first);
+            cluster.space = cls == BidiClass.WS || cls == BidiClass.S;
+            cluster.mirrored = scalars == 1 && bidiMirror(first) != first ? bidiMirror(first) : 0;
+            clusters.put(cluster);
+            from = next;
+        }
+        firstToken.put(tokens.length);
+
+        // Where a row may end (UAX #14), wherever it wraps.
+        if (options.wrapCells && clusters.length)
+        {
+            UniqueBuffer!(UnicodeBoundary, 64) breaks;
+            UniqueBuffer!(LineBreakWorkspaceEntry, 1) scratch;
+            scratch.length = tokens.length;
+            breaks.length = tokens.length + 1;
+            if (lineOpportunities(tokens[], breaks[], scratch[]).succeeded)
+                foreach (c; 0 .. clusters.length - 1)
+                    clusters[c].breakAfter = breaks[firstToken[c + 1]].kind != UnicodeBoundaryKind.prohibited;
+        }
+        return needsBidi;
+    }
+
+
+    /**
+    Lays `layout`, line `layout.line` of `before` at `options`, out again for
+    `text`, which differs from `before` only inside that line (`EDR9`). The
+    clusters and rows the edit cannot reach stay, moved by the change in
+    length, and the rest is laid out again from context taken before the
+    edit, which must reproduce the old layout there. The result equals
+    `of(text, layout.line, options)`; buffers `layout` shares with a copy
+    are copied first.
+
+    The line is laid out whole where the edit's reach has no bound to find:
+    a short line, a paragraph holding or reading right to left, an edit
+    across the line's break, or context that does not reproduce the layout.
+    */
+    static void edit(ref ParagraphLayout layout, in Text before, in Text text, in LayoutOptions options)
+    {
+        bool reused;
+        edit(layout, before, text, options, reused);
+    }
+
+    // ditto; `reused` says whether the layout was, or the line laid out whole.
+    private static void edit(ref ParagraphLayout layout, in Text before, in Text text,
+        in LayoutOptions options, out bool reused)
+    {
+        // Read through `const` until the splice, so reading copies nothing.
+        ref const ParagraphLayout old = layout;
+        const line = old.line;
+        void whole()
+        {
+            layout = of(text, line, options);
+        }
+        if (old.bidi || old.baseLevel || options.direction == BidiDirection.rtl
+            || old.end - old.start < reflowMinimum || old.clusters.length == 0
+            || line >= before.lineCount || line >= text.lineCount
+            || before.lineStart(line) != old.start || before.lineEnd(line) != old.end)
+            return whole();
+        const long delta = cast(long) text.length - cast(long) before.length;
+        const newEnd = text.lineEnd(line);
+        if (text.lineStart(line) != old.start || newEnd != moved(old.end, delta))
+            return whole();
+        const front = before.commonPrefix(text);
+        const shorter = before.length < text.length ? before.length : text.length;
+        size_t back = before.commonSuffix(text);
+        if (back > shorter - front)
+            back = shorter - front;
+        const oldEditEnd = before.length - back, newEditEnd = text.length - back;
+        if (front < old.start || oldEditEnd > old.end)
+            return whole();
+
+        // Context: from well before the edit, and before any run that carries
+        // line-break or grapheme context (spaces, marks, digits, regional
+        // indicators) into it.
+        const n = old.clusters.length;
+        const ci = firstIndex!(c => old.clusters[c].end > front)(n);
+        // The clusters before the edit whose breaks it may change: a break
+        // looks ahead at most `reachTokens` tokens, past any marks and
+        // joiners, which do not count (UAX #14 LB9).
+        size_t editStart = ci;
+        for (size_t seen; editStart > 0 && seen < reachTokens;)
+        {
+            --editStart;
+            if (ci - editStart > contextLimit)
+                return whole();
+            if (significant(firstScalar(text, old.clusters[editStart])))
+                ++seen;
+        }
+        // The window's first cluster is analysed as the paragraph's first:
+        // a quote there would look back to the start instead of to what
+        // stands before it, and carry that across its spaces (LB15a, LB19a);
+        // marks and controls there would hide what they continue (LB9).
+        size_t c0 = editStart > warmClusters ? editStart - warmClusters : 0;
+        while (c0 > 0 && (carriesContext(text, old.clusters[c0 - 1])
+            || startsFromBefore(firstScalar(text, old.clusters[c0]))))
+        {
+            if (ci - c0 >= contextLimit)
+                return whole();
+            --c0;
+        }
+        const skip = c0 ? warmSkip : 0;
+        const cj = firstIndex!(c => old.clusters[c].end > oldEditEnd)(n);
+
+        UniqueBuffer!(LayoutCluster, 64) fresh;
+        size_t a, b = size_t.max, bj;
+        for (size_t reach = 4 * (settleClusters + lookClusters); b == size_t.max; reach *= 4)
+        {
+            const e = reach < n - cj ? cj + reach : n;
+            const atEnd = e == n;
+            const windowStart = old.clusters[c0].start;
+            const windowEnd = atEnd ? newEnd : moved(old.clusters[e].start, delta);
+            UniqueBuffer!(char, 256) bytes;
+            bytes.length = windowEnd - windowStart;
+            text.copyTo(windowStart, windowEnd, bytes[]);
+            UniqueBuffer!(UtfToken, 64) tokens;
+            UniqueBuffer!(size_t, 64) firstToken;
+            fresh.clear();
+            if (analyse(bytes[], windowStart, options, fresh, tokens, firstToken))
+                return whole(); // right-to-left text arrived
+            const m = fresh.length;
+            foreach (ref c; fresh[])
+                c.mirrored = 0;
+
+            // The window agrees with the layout up to what the edit
+            // reaches, past its warm-up.
+            a = skip;
+            while (a < m && a < ci - c0 && sameCluster(fresh[a], old.clusters[c0 + a], 0))
+                ++a;
+            if (c0 + a < editStart)
+                return whole();
+
+            // And again past it: there the layout holds the rest, moved.
+            if (atEnd)
+            {
+                b = m;
+                bj = n;
+            }
+            else
+                foreach (k; a .. m)
+                {
+                    if (k + settleClusters + lookClusters > m)
+                        break;
+                    // Past the edit, where both texts hold the same bytes,
+                    // and after no cluster, in either, whose run carries
+                    // what precedes it further than the clusters compared.
+                    // A cluster that counts starts it, and enough more
+                    // follow it that what came before reaches no break
+                    // past the compared clusters, nor its last break past
+                    // them.
+                    if (fresh[k].start < newEditEnd || k == 0
+                        || !significant(tokens[firstToken[k]].scalar)
+                        || carriesContext(tokens[firstToken[k] - 1].scalar))
+                        continue;
+                    size_t counted;
+                    foreach (s; 0 .. settleClusters)
+                        counted += significant(tokens[firstToken[k + s]].scalar);
+                    if (counted < reachTokens)
+                        continue;
+                    const target = moved(fresh[k].start, -delta);
+                    const j = firstIndex!(c => old.clusters[c].start >= target)(n);
+                    // The line's start carries context too (UAX #14 sot).
+                    if (j == 0 || j + settleClusters > n || old.clusters[j].start != target
+                        || carriesContext(before, old.clusters[j - 1]))
+                        continue;
+                    bool agree = true;
+                    foreach (s; 0 .. settleClusters)
+                        if (!sameCluster(fresh[k + s], old.clusters[j + s], delta))
+                        {
+                            agree = false;
+                            break;
+                        }
+                    if (agree)
+                    {
+                        b = k;
+                        bj = j;
+                        break;
+                    }
+                }
+            // Not settled within the window: widen it.
+        }
+
+        // A row's end is decided by the cluster that overflows it, at most
+        // the first of the row after next (when what followed its break did
+        // not fit either). Rows wrap again from three before the first
+        // changed cluster's, which may be that cluster, until one starts
+        // where an old row starts in the moved tail: from there they are the
+        // old ones.
+        const firstChanged = c0 + a;
+        const holding = firstIndex!(r => old.rows[r].first > firstChanged)(old.rows.length);
+        const r0 = holding > 3 ? holding - 4 : 0;
+        const restart = old.rows[r0].first;
+        UniqueBuffer!(LayoutRow, 16) oldRows;
+        oldRows.put(old.rows[r0 .. $]);
+
+        // The window's clusters in place of the old ones, the tail moved.
+        const added = b - a, removed = bj - firstChanged;
+        const total = n - removed + added, tailFrom = firstChanged + added;
+        if (total > layout.clusters.capacity)
+            layout.clusters.reserve(withRoom(total));
+        if (total > layout.order.capacity)
+            layout.order.reserve(withRoom(total));
+        if (added > removed)
+        {
+            layout.clusters.length = total;
+            auto clusters = layout.clusters[];
+            foreach_reverse (i; bj .. n)
+                clusters[i + added - removed] = clusters[i];
+        }
+        else if (added < removed)
+        {
+            auto clusters = layout.clusters[];
+            foreach (i; bj .. n)
+                clusters[i + added - removed] = clusters[i];
+            layout.clusters.length = total;
+        }
+        {
+            auto clusters = layout.clusters[];
+            clusters[firstChanged .. tailFrom] = fresh[a .. b];
+            // Offsets are absolute: the tail moves by the edit's change in
+            // length, a pass over the rest of the line unless that is none.
+            if (delta)
+                foreach (ref c; clusters[tailFrom .. total])
+                {
+                    c.start = moved(c.start, delta);
+                    c.end = moved(c.end, delta);
+                }
+        }
+        layout.end = newEnd;
+        layout.rows.length = r0;
+        layout.order.length = restart;
+
+        const long shift = cast(long) tailFrom - cast(long) bj;
+        size_t oldRow;
+        bool settled(size_t first)
+        {
+            if (first < tailFrom)
+                return false;
+            const j = moved(first, -shift);
+            oldRow = firstIndex!(r => oldRows[r].first >= j)(oldRows.length);
+            return oldRow < oldRows.length && oldRows[oldRow].first == j && oldRows[oldRow].last > j;
+        }
+        const at = wrapRows!settled(layout, restart, options.wrapCells);
+        const wrapped = layout.rows.length;
+        if (at < total)
+        {
+            foreach (ref const r; oldRows[oldRow .. $])
+            {
+                LayoutRow row = r;
+                row.first = moved(r.first, shift);
+                row.last = moved(r.last, shift);
+                row.start = moved(r.start, delta);
+                row.end = moved(r.end, delta);
+                layout.rows.put(row);
+            }
+            layout.order.length = total;
+            foreach (c, ref o; layout.order[at .. total])
+                o = cast(uint)(at + c);
+        }
+        // Left to right, a row's visual order is its logical one.
+        foreach (r; r0 .. wrapped)
+        {
+            ref row = layout.rows[r];
+            foreach (c; row.first .. row.last)
+            {
+                row.cells += layout.clusters[c].cells;
+                layout.clusters[c].visual = cast(uint)(c - row.first);
+            }
+        }
+        reused = true;
+    }
+
+
     private void addRow(size_t first, size_t last)
     {
         LayoutRow row;
@@ -600,6 +848,166 @@ struct ParagraphLayout
     }
 }
 
+// `ParagraphLayout.edit`: a line shorter than this is laid out whole; a
+// break looks ahead or back at most this many tokens that count (UAX #14
+// LB25 and LB28a look two ahead), marks and joiners aside; the edit's
+// context starts this many clusters before what it reaches, the first of
+// them only warming the analysis up, and at most `contextLimit` before the
+// edit; and the window settles where this many clusters agree with the old
+// layout, followed by as many of lookahead.
+private enum size_t reflowMinimum = 4096, reachTokens = 3, warmClusters = 64, warmSkip = 16,
+    contextLimit = 4096, settleClusters = 32, lookClusters = 32;
+
+/*
+Rows of `p` from cluster `from`, greedy over the break opportunities with
+white space hanging. A row holds the same clusters however far back wrapping
+began, so it may begin at any row's first cluster. Stops before a row whose
+first cluster `settled` accepts and returns that cluster, else adds rows to
+the end and returns the cluster count.
+*/
+private size_t wrapRows(alias settled)(ref ParagraphLayout p, size_t from, size_t wrapCells)
+{
+    size_t rowFirst = from;
+    size_t width;
+    size_t lastBreak = size_t.max;
+    foreach (c; from .. p.clusters.length)
+    {
+        const cells = p.clusters[c].cells;
+        if (wrapCells && c > rowFirst && !p.clusters[c].space && width + cells > wrapCells)
+        {
+            const stop = lastBreak != size_t.max && lastBreak > rowFirst ? lastBreak : c;
+            p.addRow(rowFirst, stop);
+            rowFirst = stop;
+            if (settled(rowFirst))
+                return rowFirst;
+            width = 0;
+            foreach (k; stop .. c) width += p.clusters[k].cells;
+            lastBreak = size_t.max;
+            // What followed the opportunity may itself not fit with this cluster.
+            if (c > rowFirst && width + cells > wrapCells)
+            {
+                p.addRow(rowFirst, c);
+                rowFirst = c;
+                if (settled(rowFirst))
+                    return rowFirst;
+                width = 0;
+            }
+        }
+        width += cells;
+        if (p.clusters[c].breakAfter)
+            lastBreak = c + 1;
+    }
+    p.addRow(rowFirst, p.clusters.length);
+    return p.clusters.length;
+}
+
+// The first of `[0, n)` that `pred` holds for, which holds for all after it;
+// `n` when none.
+private size_t firstIndex(alias pred)(size_t n)
+{
+    size_t low, high = n;
+    while (low < high)
+    {
+        const middle = low + (high - low) / 2;
+        if (pred(middle))
+            high = middle;
+        else
+            low = middle + 1;
+    }
+    return low;
+}
+
+// Capacity for `count` elements and a sixteenth more, for edits to grow into.
+private size_t withRoom(size_t count) @safe pure nothrow @nogc => count + count / 16 + 64;
+
+private size_t moved(size_t offset, long delta) @safe pure nothrow @nogc
+    => cast(size_t)(cast(long) offset + delta);
+
+// Cluster `a` is `b` moved by `delta` bytes, its row order aside.
+private bool sameCluster(in LayoutCluster a, in LayoutCluster b, long delta) @safe pure nothrow @nogc
+    => a.start == moved(b.start, delta) && a.end == moved(b.end, delta) && a.cells == b.cells
+        && a.level == b.level && a.mirrored == b.mirrored && a.space == b.space
+        && a.breakAfter == b.breakAfter;
+
+// Whether `cluster` of `text` ends in a scalar whose run carries context
+// arbitrarily far into what follows: white space, marks and joiners,
+// regional indicators, the parts of a number, and what an opening quote
+// looks back to across its spaces (UAX #14 LB9, LB14–LB17, LB15a, LB25,
+// LB30a; UAX #29 GB11–GB13).
+private bool carriesContext(in Text text, in LayoutCluster cluster) @safe pure nothrow @nogc
+{
+    UniqueBuffer!(char, 32) bytes;
+    bytes.length = cluster.end - cluster.start;
+    text.copyTo(cluster.start, cluster.end, bytes[]);
+    dchar last;
+    for (size_t i = 0; i < bytes.length;)
+    {
+        const decoded = decodeToken(bytes[i .. $], UtfMode.replacement, true, i);
+        last = decoded.token.scalar;
+        i += decoded.result.consumed ? decoded.result.consumed : 1;
+    }
+    return carriesContext(last);
+}
+
+// ditto, of the scalar ending a cluster.
+private bool carriesContext(dchar last) @safe pure nothrow @nogc
+{
+    import sparkles.base.text.unicode_tables : LineBreakClass;
+
+    with (LineBreakClass) switch (resolvedClass(last))
+    {
+    // And what an opening quote looks back to before its spaces (LB15a).
+    case SP, CM, ZWJ, RI, NU, SY, IS, ZW, OP, QU, CL, CP, B2, GL, BK, CR, LF, NL:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Whether a window may not start on a cluster starting with `first`: a
+// quote looks back to what stands before it, and a mark or joiner continues it.
+private bool startsFromBefore(dchar first) @safe pure nothrow @nogc
+    => !significant(first) || resolvedClass(first) == LineBreakClass.QU;
+
+// Whether a cluster starting with `first` counts as a token a break looks
+// past to, or may be a mark or joiner, which does not (UAX #14 LB9).
+private bool significant(dchar first) @safe pure nothrow @nogc
+{
+    import sparkles.base.text.unicode_tables : LineBreakClass;
+
+    const resolved = resolvedClass(first);
+    return resolved != LineBreakClass.CM && resolved != LineBreakClass.ZWJ;
+}
+
+// The first scalar of `cluster` of `text`.
+private dchar firstScalar(in Text text, in LayoutCluster cluster) @safe pure nothrow @nogc
+{
+    char[4] bytes;
+    const to = cluster.end - cluster.start < bytes.length ? cluster.end : cluster.start + bytes.length;
+    text.copyTo(cluster.start, to, bytes[0 .. to - cluster.start]);
+    return decodeToken(bytes[0 .. to - cluster.start], UtfMode.replacement, true, 0).token.scalar;
+}
+
+// `c`'s line-break class as UAX #14 LB1 resolves it, as
+// `sparkles.base.text.line_break` does: a Thai mark is a combining mark.
+private LineBreakClass resolvedClass(dchar c) @safe pure nothrow @nogc
+{
+    import sparkles.base.text.unicode_tables : GeneralCategory, generalCategory, lineBreakClass;
+
+    with (LineBreakClass) switch (lineBreakClass(c))
+    {
+    case AI, SG, XX:
+        return AL;
+    case CJ:
+        return NS;
+    case SA:
+        const category = generalCategory(c);
+        return category == GeneralCategory.Mn || category == GeneralCategory.Mc ? CM : AL;
+    default:
+        return lineBreakClass(c);
+    }
+}
+
 /// Classes that make a paragraph need the full algorithm: anything else
 /// resolves to level 0 in left-to-right order.
 private bool strongOrExplicit(BidiClass c) @safe pure nothrow @nogc
@@ -646,7 +1054,9 @@ struct LayoutContextOf(Layouts)
     private ParagraphLayout[cacheSize] cached;
     private LayoutOptions[cacheSize] cachedOptions;
     private bool[cacheSize] cachedValid;
-    private size_t nextSlot;
+    // When each slot was last used; the least recently used is replaced.
+    private ulong[cacheSize] cachedUse;
+    private ulong uses;
 
 @safe:
 
@@ -667,9 +1077,27 @@ struct LayoutContextOf(Layouts)
         foreach (i; 0 .. cacheSize)
             if (cachedValid[i] && cached[i].line == line && cachedOptions[i] == options
                 && cachedText[i] == text)
+            {
+                cachedUse[i] = ++uses;
                 return cached[i];
-        const slot = nextSlot;
-        nextSlot = (nextSlot + 1) % cacheSize;
+            }
+        // The line as an earlier text laid it out becomes the edited text's,
+        // where `layouts` can lay it out again in place (`EDR9`).
+        static if (is(typeof(layouts.edit(cached[0], cachedText[0], text, options))))
+            foreach (i; 0 .. cacheSize)
+                if (cachedValid[i] && cached[i].line == line && cachedOptions[i] == options)
+                {
+                    layouts.edit(cached[i], cachedText[i], text, options);
+                    cachedText[i] = Text(text);
+                    cachedUse[i] = ++uses;
+                    return cached[i];
+                }
+        size_t slot;
+        foreach (i; 1 .. cacheSize)
+            if (!cachedValid[i] && cachedValid[slot] || cachedValid[i] == cachedValid[slot]
+                && cachedUse[i] < cachedUse[slot])
+                slot = i;
+        cachedUse[slot] = ++uses;
         cached[slot] = layouts.of(text, line, options);
         cachedText[slot] = Text(text);
         cachedOptions[slot] = options;
@@ -955,6 +1383,12 @@ struct CellLayouts
     /// Logical line `line` of `text`.
     ParagraphLayout of(in Text text, size_t line, in LayoutOptions options) const @safe pure nothrow @nogc
         => ParagraphLayout.of(text, line, options);
+
+    /// `layout`, of a line of `before`, laid out again for `text`
+    /// (`ParagraphLayout.edit`).
+    void edit(ref ParagraphLayout layout, in Text before, in Text text, in LayoutOptions options)
+        const @safe pure nothrow @nogc
+        => ParagraphLayout.edit(layout, before, text, options);
 }
 
 /// An edit context on the cell grid.
@@ -982,6 +1416,156 @@ alias LayoutContext = LayoutContextOf!CellLayouts;
     assert(context.paragraph(text, 1).rows.length == context.rowCount(text, 1));
     assert(context.layouts.calls == 1, "the count's layout was thrown away and built again");
     assert(context.rowCount(text, 0) == 1 && context.layouts.calls == 1, "a short line needs no layout");
+}
+
+/// An edited line's layout is the one laid out whole, while what the edit
+/// cannot reach is reused: through marks, joined emoji, flags, numbers,
+/// runs of spaces, wide text, tabs and bad bytes, wrapped or not.
+@("editor.layout.editedIsTheWholeLayout")
+@safe pure nothrow unittest
+{
+    // The last two make a paragraph bidi or split it: laid out whole.
+    static immutable string[] pieces = ["alpha ", "beta", "  ", "                                        ",
+        "1,234.56", "$100 ", "e\u0301", "\u0301", "👩\u200D👩\u200D👧", "\u200D", "🇩🇪", "🇫🇷🇩", "漢字かな",
+        "(", ") ", "\"quoted\" ", "\u00AB ", "\u00BB", "\u00A0\u00AB", "-", "\u00A0", "\xff", "\t", "\r",
+        "\u2028", "\u0E01\u0E31", "\u0E31", "\x01\x01\x01", "\u00BB", "x", "",
+        "a.b,c ", "\u05D0", "\n"];
+    enum plain = pieces.length - 2;
+    uint seed = 12_345;
+    uint next(size_t bound)
+    {
+        seed = seed * 1_103_515_245 + 12_345;
+        return cast(uint)((seed >> 8) % bound);
+    }
+    static bool same(in ParagraphLayout a, in ParagraphLayout b)
+        => a.start == b.start && a.end == b.end && a.line == b.line && a.baseLevel == b.baseLevel
+            && a.bidi == b.bidi && a.clusters[] == b.clusters[] && a.rows[] == b.rows[]
+            && a.order[] == b.order[];
+
+    foreach (wrap; [0, 1, 7, 40, 116])
+    {
+        string base = "head\n";
+        while (base.length < 6000)
+            base ~= pieces[next(plain)];
+        base ~= "\ntail";
+        const options = LayoutOptions(wrapCells: wrap);
+        auto text = Text(base);
+        auto layout = ParagraphLayout.of(text, 1, options);
+        size_t reused, edits;
+        foreach (step; 0 .. 200)
+        {
+            const lineStart = text.lineStart(1), lineEnd = text.lineEnd(1);
+            // The line's first byte often: what an edit there settles after is
+            // the line's start.
+            const from = lineStart + (next(8) ? next(lineEnd - lineStart + 1) : 0);
+            const cut = next(4) ? next(12) : 0;
+            const to = from + cut <= lineEnd ? from + cut : lineEnd;
+            const special = next(30) == 0;
+            const piece = special ? pieces[plain + next(2)] : pieces[next(plain)];
+            auto after = text.replace(from, to, piece);
+            bool wasReused;
+            auto incremental = layout; // shares its buffers until edited
+            ParagraphLayout.edit(incremental, text, after, options, wasReused);
+            assert(same(layout, ParagraphLayout.of(text, 1, options)), "the copy edited changed the original");
+            assert(same(incremental, ParagraphLayout.of(after, 1, options)), "differs from the whole layout");
+            if (special)
+                continue; // a paragraph that is laid out whole from here on
+            reused += wasReused;
+            ++edits;
+            text = after;
+            layout = incremental;
+        }
+        assert(reused * 10 >= edits * 9, "the old layout was rarely reused");
+    }
+}
+
+/// Edits whose effect on breaks reaches past runs a window must look across,
+/// each found once to differ from the whole layout:
+/// - an opening quote looks back one character across its spaces (UAX #14
+///   LB15a): after a no-break space no row ends past them, after a letter
+///   one may, 40 spaces on;
+/// - a Thai mark is a combining mark (LB1), so it carries the bracket before
+///   it across 40 spaces (LB9, LB14);
+/// - a closing quote looks ahead past 100 ignored controls (LB9, LB15b): the
+///   edit after them changes the break before the quote.
+@("editor.layout.editedContextReaches")
+@safe pure nothrow unittest
+{
+    import std.array : replicate;
+
+    static struct Case { string before, removed, inserted, after; size_t wrap; }
+    static immutable Case[] cases = [
+        Case("alpha beta ".replicate(450), "\u00A0", "a",
+            "\u00AB" ~ " ".replicate(40) ~ "x" ~ " gamma delta".replicate(330), 40),
+        Case("a".replicate(4500), "(", "a", "\u0E31" ~ " ".replicate(40) ~ "x" ~ "beta ".replicate(150), 45),
+        Case("a".replicate(4500) ~ " \u00BB" ~ "\x01".replicate(100), " ", "a", "xyz" ~ "beta ".replicate(150), 8),
+        Case("a".replicate(4500) ~ "\u00AB" ~ " ".replicate(100), "x", "y", "b".replicate(200), 150),
+        // Ordinary text alternating with what carries context is still
+        // edited, not laid out whole.
+        Case("a ".replicate(3500), "a", "b", "a ".replicate(1500), 80),
+        Case("a,".replicate(3500), "a", "b", "a,".replicate(1500), 80),
+        // A quote looks back past the controls before it (LB9) to the
+        // East Asian character before them (LB19a).
+        Case("a".replicate(4500) ~ "\u6F22" ~ "\x01".replicate(64) ~ "\u00BB\u6F22a", "x", "y", "b".replicate(400), 8),
+    ];
+    foreach (c; cases)
+        foreach (wrap; [c.wrap, 7, 116])
+        {
+            const options = LayoutOptions(wrapCells: wrap);
+            const text = Text("head\n" ~ c.before ~ c.removed ~ c.after ~ "\ntail");
+            const at = 5 + c.before.length;
+            auto layout = ParagraphLayout.of(text, 1, options);
+            const after = text.replace(at, at + c.removed.length, c.inserted);
+            bool reused;
+            ParagraphLayout.edit(layout, text, after, options, reused);
+            const whole = ParagraphLayout.of(after, 1, options);
+            assert(reused && layout.clusters[] == whole.clusters[] && layout.rows[] == whole.rows[]);
+        }
+}
+
+/// A line laid out for an earlier text is where an edit's layout starts,
+/// where the layouts can start from one.
+@("editor.layout.context.startsFromTheEarlierLayout")
+@safe pure nothrow @nogc unittest
+{
+    static struct Editing
+    {
+        enum oneCellAByte = true;
+        size_t whole, edits;
+        ParagraphLayout of(in Text text, size_t line, in LayoutOptions options)
+        {
+            ++whole;
+            return ParagraphLayout.of(text, line, options);
+        }
+        void edit(ref ParagraphLayout layout, in Text before, in Text text, in LayoutOptions options)
+        {
+            ++edits;
+            ParagraphLayout.edit(layout, before, text, options);
+        }
+    }
+    LayoutContextOf!Editing context;
+    context.options.wrapCells = 10;
+    const text = Text("short\nalpha beta gamma delta epsilon zeta\nend");
+    const end = context.paragraph(text, 1).end;
+    const typed = text.replace(12, 12, "x");
+    assert(context.paragraph(typed, 1).end == end + 1);
+    assert(context.layouts.whole == 1 && context.layouts.edits == 1);
+    assert(context.paragraph(typed, 0).end == 5);
+    assert(context.layouts.whole == 2 && context.layouts.edits == 1, "another line: from that line's layout only");
+
+    // The four lines used last are kept: one edited or read again stays when
+    // a fifth is laid out, in place of the one used least recently.
+    LayoutContextOf!Editing lru;
+    lru.options.wrapCells = 10;
+    const many = Text("a b c\nd e f\ng h i\nj k l\nm n o\np q r");
+    foreach (line; 0 .. 4)
+        lru.paragraph(many, line);
+    const edited = many.replace(1, 1, "x");
+    lru.paragraph(edited, 0);
+    assert(lru.layouts.whole == 4 && lru.layouts.edits == 1);
+    lru.paragraph(edited, 4);
+    lru.paragraph(edited, 0);
+    assert(lru.layouts.whole == 5, "the line edited last was replaced");
 }
 
 static assert(isEditContext!LayoutContext);
