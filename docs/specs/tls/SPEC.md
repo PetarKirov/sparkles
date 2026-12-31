@@ -92,6 +92,7 @@ struct TlsEngine // heap-pinned and move-only behind an owning handle
     size_t feed(scope const(ubyte)[] cipher);    // bytes accepted
     void feedEnd();                              // the transport ended
     size_t drain(scope ubyte[] cipher);          // bytes to send, copied out
+    size_t pendingOutput() const;                // how many there are
     TlsStep handshake();
     TlsStep read(scope ubyte[] plain, out size_t n);
     TlsStep write(scope const(ubyte)[] plain, out size_t n);
@@ -100,6 +101,7 @@ struct TlsEngine // heap-pinned and move-only behind an owning handle
     size_t copyCertificate(size_t i, scope ubyte[] der) const; // 0 is the leaf; its size
     void supplyVerdict(TrustVerdict);            // answers wantVerdict
     size_t takeKeyLog(scope char[] lines);       // only when a key log is configured
+    TlsSession takeSession();                    // one that a later connection may resume
     TlsError error() const;
 }
 ```
@@ -137,9 +139,9 @@ alert. An engine that calls the library only when a whole record fits its output
 avoids the state.
 
 <a id="tle5-bounded-output"></a>
-**TLE5: Bounded buffers.** The engine **must** hold at most one TLS record of
-ciphertext in each direction outside the TLS library, and return `wantOutput`
-instead of growing.
+**TLE5: Bounded buffers.** In each direction the engine **must** hold at most
+as much ciphertext outside the TLS library as the largest TLS record and an
+alert take, and return `wantOutput` instead of growing.
 
 <a id="tle6-endings"></a>
 **TLE6: Endings.** After `feedEnd`, `read` **must** return the remaining
@@ -154,7 +156,7 @@ damaged after `truncated`.
 <a id="tle7-closing"></a>
 **TLE7: Closing.** `close` **must** produce the `close_notify` alert once, after
 all accepted plaintext, and not wait for the peer's. After `close`, `write`
-fails and `read` continues.
+takes nothing and returns `closed`, and `read` continues.
 
 <a id="tle8-errors"></a>
 **TLE8: Errors.** `failed` is terminal. `TlsError` **must** hold a kind, the
@@ -218,8 +220,9 @@ nothing.
 | Android | the platform's trust manager when the program has a Java virtual machine, otherwise the TLS library with the system's certificate directory                                         |
 | Windows | the system's chain engine and its TLS server policy                                                                                                                                 |
 
-When no source is found, `systemTrust()` **must** fail with an error that names
-every path it tried, and **must not** return an empty trust. A certificate
+The first source that can be read decides, also when it holds no certificate.
+When none can be read or it holds none, `systemTrust()` **must** fail with an
+error that names every path it tried, and **must not** return an empty trust. A certificate
 directory **must** be read completely by `systemTrust()`, and never through the
 TLS library's lookup by hash. `systemTrust()` blocks; the package of the stream
 adapter offers a form that runs it on another thread.
