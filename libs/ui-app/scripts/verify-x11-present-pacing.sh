@@ -64,6 +64,10 @@ echo ">> X11: 300 frames, paced by present wait ..."
 read -r frames shown fps < <(run plain "frames=300,gpu-timing" | tee /dev/stderr | tail -n 1)
 check plain "$frames" "$shown" "$fps" 290
 grep -q 'latency .* mean, .* worst' "$work/plain.log"
+# The wait that paces each frame is in the trace, as the frame's `pace` phase.
+paces=$(grep -o '"name":"pace","cat":"phase"' "$work/plain.json" | wc -l)
+echo ">> plain: $paces pacing waits traced"
+[ "$paces" -ge 290 ] || { echo "too few pacing waits traced: $paces" >&2; exit 1; }
 
 echo ">> X11: resize-stressed, a swapchain rebuilt every 30 frames ..."
 read -r frames shown fps < <(run stress "resize-stress,frames=300" | tee /dev/stderr | tail -n 1)

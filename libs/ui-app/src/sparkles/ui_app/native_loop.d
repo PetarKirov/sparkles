@@ -2952,6 +2952,9 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         phase(FramePhase.acquire, timing.acquire);
         phase(FramePhase.record, timing.record);
         phase(FramePhase.present, timing.present);
+        // The pacing wait came before the frame: outside its time.
+        r.phases[FramePhase.pace].start = -timing.pace;
+        r.phases[FramePhase.pace].took = timing.pace;
         r.cpu = MonoTime.currTime - opened - r.start;
         r.zones = zones;
         return r;
@@ -3499,9 +3502,15 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
             // display time stamped as the wait ends (`PRF13`). Without
             // present wait, `FramePacing.display` asks for FIFO instead
             // (`loopPresentMode`).
+            // The wait is the frame's `pace` phase, ending where it starts.
             if (!paced && gpu.up && gpu.presentsWaitable)
+            {
+                const paceFrom = MonoTime.currTime;
+                auto paceZone = tracyZone!"pace";
                 cast(void) waitForNewest(gpu.presentWait, gpu.vk, 50.msecs,
                     (ulong id, MonoTime at) { onShown(id - 1, at, windowRefresh()); });
+                timing.pace = MonoTime.currTime - paceFrom;
+            }
             const started = MonoTime.currTime;
             framePosition = ingest.position; // the bytes this frame shows (`OPL25`)
             lastPass = started;
@@ -4138,6 +4147,9 @@ private struct FrameTiming
     /// That frame's device scopes, read when its slot came round again.
     FrameRecord late;
     Duration rebuild, build, wait, acquire, record, present;
+    /// The wait for the last present to be shown before the frame, where
+    /// that paces the loop (X11's present wait).
+    Duration pace;
     /// The rebuild's parts: the wait for frames in flight, the canvas's
     /// targets released, the swapchain, its views, the frames' sync.
     Duration settle, release, swapchain, views, sync;

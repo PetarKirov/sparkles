@@ -93,7 +93,7 @@ void writeChromeTrace(Writer, Frames)(ref Writer w, Frames frames,
         writeInteger(label, r.number);
         span(TraceTrack.cpu, label.text, r.start, r.cpu, r.number, "frame");
         static immutable string[phaseCount] phaseNames = [
-            "wait", "build", "acquire", "record", "submit", "present", "rebuild",
+            "wait", "build", "acquire", "record", "submit", "present", "rebuild", "pace",
         ];
         foreach (p; 0 .. phaseCount)
             if (r.phases[p].took > Duration.zero)
@@ -187,6 +187,9 @@ void writeJsonString(Writer)(ref Writer w, scope const(char)[] s)
     r.cpu = 5.msecs;
     r.phases[FramePhase.record].start = 1.msecs;
     r.phases[FramePhase.record].took = 2500.usecs;
+    // The pacing wait before it, ending where the frame starts.
+    r.phases[FramePhase.pace].start = -4.msecs;
+    r.phases[FramePhase.pace].took = 4.msecs;
     r.flags = FrameFlags.rebuilt;
     r.addGpuScope(GpuScope(name: 1, calibrated: true, start: 103.msecs, took: 1.msecs));
     r.addGpuScope(GpuScope(name: 0, calibrated: true, start: -1500.usecs + 1.usecs / 2,
@@ -200,7 +203,9 @@ void writeJsonString(Writer)(ref Writer w, scope const(char)[] s)
     const text = w[];
     const json = parseJSON(text);
     const events = json["traceEvents"].array;
-    assert(events.length == 4 + 1 + 1 + 2 + 1 + 1, text);
+    assert(events.length == 4 + 1 + 2 + 2 + 1 + 1, text);
+    assert(text.canFind(`{"name":"pace","cat":"phase","ph":"X","pid":1,"tid":1,"ts":96000.0,"dur":4000.0`),
+        "the pacing wait, before the frame");
     assert(text.canFind(`"cat":"gpu","ph":"X","pid":1,"tid":2,"ts":-1499.5,`), "a sign in front");
     assert(text.canFind(`{"name":"frame 12","cat":"frame","ph":"X","pid":1,"tid":1,"ts":100000.0,"dur":5000.0`));
     assert(text.canFind(`{"name":"record","cat":"phase","ph":"X","pid":1,"tid":1,"ts":101000.0,"dur":2500.0`));
