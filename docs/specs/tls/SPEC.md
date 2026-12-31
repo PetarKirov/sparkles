@@ -258,8 +258,8 @@ its reason. The stream adapter **must** ask the system on [threads that
 can be abandoned](../event-horizon/networking.md#ehn21-system-resolver), never
 on the loop's thread or on the pool that file operations share. There are at
 most 8 of them, apart from those of name lookups; a verdict that finds none free
-waits within its deadline. The job **must** own copies of the chain, the name
-and the time, and a reference to the trust. When the scope is cancelled or its
+waits within its deadline. The job **must** own all that it uses: copies of the chain, the name
+and the time. When the scope is cancelled or its
 deadline passes, the handshake **must** fail at once, and the late verdict is
 discarded.
 
@@ -316,19 +316,22 @@ For QUIC it is enabled as [section 6](#_6-the-mode-for-quic) says.
 
 ## 5. The stream adapter
 
-`TlsStream!S` wraps a byte stream of `sparkles:event-horizon` and has the same
-operations: gathering send, receive, lent receive, half-close, close. It is in
-a package of its own so that the engine does not depend on the loop.
+`TlsStream!(S, X)` wraps a byte stream `S` of `sparkles:event-horizon`, on fibers
+of an executor `X`, and has the same operations: gathering send, receive, lent
+receive, half-close, close. It is in a package of its own,
+`sparkles:tls-event-horizon`, so that the engine does not depend on the loop.
 
 <a id="tla1-same-operations"></a>
 **TLA1: Same contract.** `TlsStream` **must** satisfy the stream requirements
 [EHN5](../event-horizon/networking.md#ehn5-ownership),
 [EHN10](../event-horizon/networking.md#ehn10-gathering-send) to
 [EHN12](../event-horizon/networking.md#ehn12-stream-end) and
-[EHN15](../event-horizon/networking.md#ehn15-lent-slice), with two differences.
-The end of the stream is reported as either closed or truncated. And
+[EHN15](../event-horizon/networking.md#ehn15-lent-slice), with these differences.
+The end of the stream is reported as either closed, which is zero bytes, or
+truncated, which is the error `connectionReset` with `isTruncated` set.
 `shutdownSend` sends an alert, so that it can park and is a point of
-cancellation.
+cancellation. `accepted` counts the bytes that were encrypted. When a send is
+cancelled, what was encrypted and not yet sent **must** go first in the next one.
 
 <a id="tla2-one-reader-one-writer"></a>
 **TLA2: One reader, one writer.** One fiber may receive while another sends. A
@@ -348,7 +351,8 @@ and close the stream on failure.
 
 <a id="tla5-close"></a>
 **TLA5: Close.** Closing an unfailed stream **must** try to send
-`close_notify`, for at most 1 s, before the socket closes. Dropping the value
+`close_notify`, for at most 1 s, before the socket closes, also when the
+caller's scope is cancelled. Dropping the value
 without `close` closes the socket without it.
 
 ## 6. The mode for QUIC

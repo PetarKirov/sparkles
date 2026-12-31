@@ -17,7 +17,7 @@ import sparkles.tls.config : ConfigBody, TlsClientConfig, TlsServerConfig;
 import sparkles.tls.errors : TlsError, TlsErrorKind, TlsResult, tlsErr, tlsOk;
 import sparkles.tls.handle : Handle;
 import sparkles.tls.name : PeerName;
-import sparkles.tls.sessions : TlsSession;
+import sparkles.tls.sessions : TlsSession, TlsSessionKey;
 import sparkles.tls.system_verdict : TrustVerdict;
 import sparkles.tls.trust : Decider;
 
@@ -655,6 +655,13 @@ nothrow @nogc:
             return TlsSession.init;
         return TlsSession.owning(_body.sessions[--_body.sessionCount]);
     }
+
+    /// What a session of this connection is stored under.
+    package TlsSessionKey sessionKey(ushort service) const
+        => TlsSessionKey(_body.name, service, _body.config.get.id);
+
+    /// Whether `takeSession` would return one.
+    bool hasSession() const pure => _body.sessionCount != 0;
 
     /// Why the connection failed.
     TlsError error() const pure => _body.error;
