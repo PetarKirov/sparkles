@@ -34,6 +34,7 @@ import core.time : MonoTime, seconds;
 
 import std.conv : text;
 
+import sparkles.input : mousePointer, touchPointer;
 import sparkles.input.events : Key, KeyAction, KeyEvent, PointerEvent, WheelEvent;
 import sparkles.ui.components.chord_capture : CaptureConflict, CaptureHit, CapturePhase,
     CaptureResolution, ChordCapture, chordCaptureView, pathLabel;
@@ -53,9 +54,8 @@ import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, Widget
 import chrome : cachedChromeLayout, chromeFaceKey, prepareScrolledPage;
 import keymap : Binding, isReserved, KeysConfig, leaderChord, leaderMark, TermCommand,
     TermScope, terminalBindings;
-import page_kit : header, hitBlock, ScrollBody, scrollSeconds;
-import sparkles.ui.components.chrome : fracByte, scrollbar, ScrollbarSpec;
-import sparkles.ui.state : Axis;
+import page_kit : adoptContext, barSpec, header, hitBlock, presentBar, ScrollBody, scrollSeconds;
+import sparkles.ui.components.chrome : fracByte, scrollbar;
 import settings : TerminalConfig;
 import settings_store : TerminalApply, TerminalSettingsPane, TerminalSettingsStore;
 import surfaces : Placement, PointerSurface, Scrollable, Surface, SurfaceContext;
@@ -260,12 +260,13 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
     {
         double pos;
         ubyte expand, fade;
+        bool lit, held;
     }
 
     private MotionKey motionKey() const @safe
         => MotionKey(scrollBody.motion.pos,
             scrollBody.bar.expandPercent(scrollBody.wide),
-            scrollBody.bar.anim.fadePercent);
+            scrollBody.bar.anim.fadePercent, scrollBody.lit, scrollBody.held);
 
     private static struct Item
     {
@@ -344,10 +345,8 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
         const port = b.add(Widget(kind: WidgetKind.column, children: itemIds,
             width: SizeSpec.grow(), height: SizeSpec.grow(), clipX: true, clipY: true));
         // The overlay bar (`SCV13`) in the column at the body's right.
-        scrollBody.touch = touch;
-        scrollBody.wide = touch && ctx.wideBars;
-        const bar = scrollbar(b, ScrollbarSpec(axis: Axis.y,
-            expandPercent: scrollBody.bar.expandPercent(scrollBody.wide)), 0);
+        adoptContext(scrollBody, ctx);
+        const bar = scrollbar(b, barSpec(scrollBody), 0);
         b.nodes[bar].height = SizeSpec.grow();
         const body_ = b.add(Widget(kind: WidgetKind.row, children: [port, bar],
             width: SizeSpec.grow(), height: SizeSpec.grow()));
@@ -421,9 +420,8 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
             barViewport = scrollBody.viewport;
             barOffset = m.whole;
             barOffsetFrac = fracByte(m.frac);
-            barExpandPercent = memoMotion.expand;
-            barFadePercent = touch ? memoMotion.fade : 100;
         }
+        presentBar(memoTree.nodes[scrollBody.barNode], scrollBody);
         prepareScrolledPage(memoTree, measured, viewport, cols, rows);
     }
 
@@ -1255,7 +1253,7 @@ version (unittest)
         import sparkles.ui.geometry : Rect;
 
         SurfaceContext c = {area: Rect(0, 0, 450, 1600), cellW: 10, cellH: 20, targetRows: 3,
-            touch: true};
+            input: touchPointer};
         return c;
     }
 
@@ -1442,7 +1440,7 @@ version (unittest)
     auto f = new PageFixture(fs.dir);
     f.open();
     auto ctx = phone();
-    ctx.touch = false;
+    ctx.input = mousePointer;
     cast(void) f.page.build(ctx, 80, f.hits);
     f.page.activate(hitFor(f.page, "appearance.font", SectionPart.row));
     const tree = f.page.build(ctx, 80, f.hits);

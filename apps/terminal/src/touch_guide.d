@@ -23,7 +23,8 @@ import sparkles.ui.style : Slot;
 import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import chrome : band, label, row, uiLabel;
-import page_kit : hitBlock, PageClipboard, QueryField, ScrollBody, scrollSeconds, searchRow;
+import page_kit : adoptContext, barSpec, hitBlock, PageClipboard, presentBar, QueryField, ScrollBody,
+    scrollSeconds, searchRow;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.editor.keys : editorBinds, windowTarget;
 import keymap : Binding, Chord, KeyCommand, TermCommand, TermContext;
@@ -112,8 +113,7 @@ final class TouchGuide : Surface, Scrollable, Pasteable
         const room = areaRows > 0
             ? areaRows - 1 - per - (showRecent ? per : 0) - per - 1 : unknownRoom;
 
-        list.touch = sctx.touch;
-        list.wide = sctx.touch && sctx.wideBars;
+        adoptContext(list, sctx);
         uint port, bar;
         if (query.length)
             lines ~= viewport(b, searchResults(b, sctx, hits), room, per, port, bar);
@@ -147,8 +147,8 @@ final class TouchGuide : Surface, Scrollable, Pasteable
             barViewport = list.viewport;
             barOffset = list.motion.whole;
             barOffsetFrac = fracByte(list.motion.frac);
-            barFadePercent = list.touch ? list.bar.anim.fadePercent : 100;
         }
+        presentBar(tree.nodes[bar], list);
         return tree;
     }
 
@@ -175,8 +175,7 @@ final class TouchGuide : Surface, Scrollable, Pasteable
     private uint viewport(ref Builder b, uint[] items, int room, int per,
         out uint port, out uint bar) @safe
     {
-        import sparkles.ui.components.chrome : scrollbar, ScrollbarSpec;
-        import sparkles.ui.state : Axis;
+        import sparkles.ui.components.chrome : scrollbar;
 
         const rows = cast(int) items.length * per;
         const view = room == unknownRoom || rows <= room ? rows
@@ -185,8 +184,7 @@ final class TouchGuide : Surface, Scrollable, Pasteable
         list.viewport = view;
         port = b.add(Widget(kind: WidgetKind.column, children: items,
             width: SizeSpec.grow(), height: SizeSpec.fixed(view), clipX: true, clipY: true));
-        bar = scrollbar(b, ScrollbarSpec(axis: Axis.y,
-            expandPercent: list.bar.expandPercent(list.wide)), view);
+        bar = scrollbar(b, barSpec(list), view);
         list.barNode = bar;
         return b.add(Widget(kind: WidgetKind.row, children: [port, bar],
             width: SizeSpec.grow(), height: SizeSpec.fixed(view)));
