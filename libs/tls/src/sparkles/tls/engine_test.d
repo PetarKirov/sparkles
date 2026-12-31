@@ -440,6 +440,140 @@ private void exchange(ref Pair p, size_t fed, size_t drained, size_t length, siz
     assert(onTheWire(p) == usual);
 }
 
+/// TLE4: pieces are joined into as few records as they need, also when the answer
+/// to a key update leaves before them.
+@("engine.write.segments")
+@safe unittest
+{
+    import sparkles.tls.testing : requestKeyUpdate;
+
+    auto f = Fixture.make;
+    auto p = f.open;
+    assertDone(p.shake(), p);
+    ubyte[16] plain;
+    size_t n;
+
+    auto data = new ubyte[40_000];
+    foreach (i, ref b; data)
+        b = patterned(i);
+
+    // Sends `cuts` as one message and returns the sizes of its records.
+    size_t[] records(scope const size_t[] cuts...)
+    {
+        Bytes[] segments;
+        size_t at;
+        foreach (cut; cuts)
+        {
+            segments ~= data[at .. at + cut];
+            at += cut;
+        }
+        const total = at;
+        size_t[] sizes;
+        for (at = 0; at < total;)
+        {
+            assert(p.client.write(segments, n) == TlsStep.done && n > 0);
+            sizes ~= n;
+            at += n;
+            for (size_t left = n; left;)
+            {
+                const part = left < segments[0].length ? left : segments[0].length;
+                segments[0] = segments[0][part .. $];
+                left -= part;
+                if (segments[0].length == 0)
+                    segments = segments[1 .. $];
+            }
+            for (size_t got; got < sizes[$ - 1];)
+            {
+                p.carry();
+                auto into = new ubyte[tlsRecordContent];
+                assert(p.server.read(into, n) == TlsStep.done);
+                assert(into[0 .. n] == data[at - sizes[$ - 1] + got .. $][0 .. n]);
+                got += n;
+            }
+        }
+        return sizes;
+    }
+
+    enum full = tlsRecordContent;
+    assert(records(1) == [1]);
+    assert(records(3, 0, 5, 0) == [8]);
+    assert(records(0, 7) == [7]);
+    assert(records(100, 30_000) == [full, 30_100 - full]);
+    assert(records(full, 1) == [full, 1]);
+    assert(records(full - 1, 1, 1) == [full, 1]);
+    assert(p.client.write(cast(Bytes[]) null, n) == TlsStep.done && n == 0);
+    assert(p.client.write([cast(Bytes) null], n) == TlsStep.done && n == 0 && p.client.pendingOutput == 0);
+
+    foreach (length; [2, 300, full])
+    {
+        p.server.requestKeyUpdate();
+        assert(p.server.write(bytes("x"), n) == TlsStep.done);
+        p.carry();
+        assert(p.client.read(plain[], n) == TlsStep.done && n == 1);
+        assert(p.client.read(plain[], n) == TlsStep.wantInput);
+        assert(records(1, length - 1) == [length]);
+    }
+}
+
+/// TLE3, TLE5: a transport that works on the engine's own buffers. What is lent
+/// stays as it is while the engine goes on.
+@("engine.lend")
+@safe unittest
+{
+    static bool carryTo(ref TlsEngine from, ref TlsEngine to, size_t most)
+    {
+        const waiting = from.pendingOutput;
+        auto lent = from.beginSend();
+        assert(lent.length == waiting);
+        auto room = to.beginReceive();
+        auto n = lent.length < room.length ? lent.length : room.length;
+        n = n < most ? n : most;
+        room[0 .. n] = lent[0 .. n];
+        to.endReceive(n);
+        from.endSend(n);
+        assert(from.pendingOutput == waiting - n);
+        return n != 0;
+    }
+
+    auto f = Fixture.make;
+    foreach (most; [1, 7, 1000, size_t.max])
+    {
+        auto p = f.open;
+        do
+        {
+            cast(void) p.client.handshake();
+            cast(void) p.server.handshake();
+        }
+        while (carryTo(p.client, p.server, most) | carryTo(p.server, p.client, most));
+        assert(p.client.isEstablished && p.server.isEstablished);
+    }
+
+    auto p = f.open;
+    assertDone(p.shake(), p);
+    size_t n;
+    assert(p.client.write(bytes("first"), n) == TlsStep.done && n == 5);
+    auto lent = p.client.beginSend();
+    const before = lent.dup;
+    auto room = p.client.beginReceive(); // both at once, as a reader and a writer do
+    assert(room.length > tlsRecordContent);
+
+    // What comes meanwhile waits behind it, as long as there is room.
+    assert(p.client.write(bytes("second"), n) == TlsStep.done && n == 6);
+    auto large = new ubyte[tlsRecordContent];
+    assert(p.client.write(large, n) == TlsStep.wantOutput && n == 0);
+    assert(p.client.close() == TlsStep.done);
+    assert(lent == before, "it moved while it was lent");
+    p.client.endReceive(0);
+
+    ubyte[64] plain;
+    assert(p.server.feed(lent[0 .. 9]) == 9); // the transport took a part
+    p.client.endSend(9);
+    p.carry();
+    assert(p.server.read(plain[], n) == TlsStep.done && plain[0 .. n] == bytes("first"));
+    assert(p.server.read(plain[], n) == TlsStep.done && plain[0 .. n] == bytes("second"));
+    assert(p.server.read(plain[], n) == TlsStep.closed);
+}
+
 /// TLE9: a peer of TLS 1.2 cannot start a second handshake.
 @("engine.renegotiation.refused")
 @safe unittest
