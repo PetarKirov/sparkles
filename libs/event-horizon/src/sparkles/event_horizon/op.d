@@ -81,7 +81,7 @@ struct KernelTimespec
 /// The address POD lives effects-side with its helpers (`ipv4`, …) and is
 /// re-exported here for tier-A callers, which may fill `storage` with any
 /// raw `sockaddr`.
-public import sparkles.event_horizon.net : SockAddr;
+public import sparkles.event_horizon.address : SockAddr;
 
 // ── descriptors (SPEC §4.1) ─────────────────────────────────────────────────
 // A descriptor may contain (a) values copied into the SQE, (b) an owned Buf
@@ -129,6 +129,50 @@ struct OpSend
     enum kind = OpKind.send;
     int fd;
     Buf buf;
+}
+
+version (Posix)
+{
+    import core.sys.posix.sys.uio : iovec;
+
+    /// One piece of memory of a gathering send, in the system's own layout.
+    alias IoSegment = iovec;
+}
+else version (Windows)
+{
+    /// One piece of memory of a gathering send, in the system's own layout
+    /// (`WSABUF`).
+    struct IoSegment
+    {
+        uint length;       /// bytes at `base`
+        const(void)* base; /// the memory
+    }
+}
+
+/// The segment for `bytes`, which must outlive the operation: the type system
+/// does not follow the pointer into the segment.
+IoSegment ioSegment(scope const(ubyte)[] bytes) @trusted pure nothrow @nogc
+in (bytes.length <= int.max)
+{
+    version (Posix)
+        return IoSegment(cast(void*) cast(size_t) bytes.ptr, bytes.length);
+    else
+        return IoSegment(cast(uint) bytes.length, cast(void*) cast(size_t) bytes.ptr);
+}
+
+/**
+Socket send of several pieces of memory in order, as if they were one
+(`sendmsg`, `WSASend`). It may accept fewer bytes than were given. The segments
+and the memory they name follow the kernel-stable rule of SPEC §4.1: both stay
+valid until the terminal completion. Together they hold at most `int.max`
+bytes, so that the count fits the completion.
+*/
+struct OpSendSegments
+{
+    enum kind = OpKind.send;
+    int fd;
+    const(IoSegment)* segments;
+    uint count;
 }
 
 /// Datagram send to an address (lowered via `SENDMSG`; the address and the
@@ -519,7 +563,6 @@ enum CancelProvenance : ubyte
 version (Posix)
 {
     import core.sys.posix.sys.socket : msghdr;
-    import core.sys.posix.sys.uio : iovec;
 
     /// msghdr + iovec storage for the `SENDMSG`/`RECVMSG` lowerings.
     struct MsgOperands
