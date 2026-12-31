@@ -14,34 +14,30 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-eh="$repo/libs/event-horizon/src"
-base="$repo/libs/base/src"
-test_runner="$repo/libs/test-runner/src"
-test_runner_impl="$repo/libs/test-runner-impl/src"
-exp="$(find "$HOME/.dub/packages/expected" -name expected.d -path '*source*' | sort -V | tail -1)"
-exp_src="$(dirname "$exp")"
+ehm="$repo/libs/event-horizon/src/sparkles/event_horizon"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 
-ehm="$eh/sparkles/event_horizon"
+flags="-preview=in -preview=dip1000"
+for lib in event-horizon event-horizon-sys base reflection test-attributes test-harness; do
+  flags+=" -I'$repo/libs/$lib/src'"
+done
 run() { nix shell nixpkgs#ldc -c bash -c "$1"; }
 
+# `-i` compiles whatever kqueue.d imports, so the closure follows the code
+# instead of a hand-kept file list. The root is a stub importing kqueue.d,
+# which `-i=-…` leaves out: the test links its own `-unittest` build of it.
+# `skip.d` is named because only kqueue.d's tests import it.
 echo ">> building dependency closure (no -unittest) ..."
-run "ldc2 -lib -preview=in -preview=dip1000 \
-  -I'$eh' -I'$base' -I'$test_runner' -I'$test_runner_impl' -I'$exp_src' \
-  '$ehm/errors.d' '$ehm/op.d' '$ehm/buffer.d' '$ehm/net.d' \
-  '$ehm/capability.d' '$ehm/cause.d' \
-  '$ehm/backend/concept.d' '$ehm/backend/probe.d' \
-  '$base/sparkles/base/lifetime.d' \
-  '$test_runner_impl/sparkles/test_runner/skip.d' '$exp_src/expected.d' \
+echo "module deps; import sparkles.event_horizon.backend.kqueue;" > deps.d
+run "ldc2 -lib -i -i=-sparkles.event_horizon.backend.kqueue $flags \
+  deps.d '$repo/libs/test-harness/src/sparkles/test_runner/skip.d' \
   -of=deps.a"
 
 echo ">> linking the kqueue data-path test ..."
-run "ldc2 -unittest -main -g -preview=in -preview=dip1000 \
-  -I'$eh' -I'$base' -I'$test_runner' -I'$test_runner_impl' -I'$exp_src' \
-  '$ehm/backend/kqueue.d' deps.a -of=kqtest"
+run "ldc2 -unittest -main -g $flags '$ehm/backend/kqueue.d' deps.a -of=kqtest"
 
 echo ">> running natively ..."
 ./kqtest

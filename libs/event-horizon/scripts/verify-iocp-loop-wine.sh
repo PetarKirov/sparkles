@@ -14,8 +14,6 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-exp="$(find "$HOME/.dub/packages/expected" -name expected.d -path '*source*' | sort -V | tail -1)"
-exp_src="$(dirname "$exp")"
 
 work="$(mktemp -d)"
 export WINEPREFIX="$work/wine"
@@ -30,8 +28,8 @@ win32-ldc2 -preview=in -preview=dip1000 -g -i \
   -I"$repo/libs/event-horizon-sys/src" \
   -I"$repo/libs/base/src" \
   -I"$repo/libs/reflection/src" \
-  -I"$repo/libs/test-runner/src" \
-  -I"$exp_src" \
+  -I"$repo/libs/test-attributes/src" \
+  -I"$repo/libs/test-harness/src" \
   "$repo/libs/event-horizon/scripts/echo-iocp-win.d" \
   -of=echowin.exe
 
