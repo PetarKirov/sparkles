@@ -311,7 +311,6 @@ struct ParagraphLayout
         return 0;
     }
 
-    /// The cluster `k` places from the left on row `r`.
     ref const(LayoutCluster) visualCluster(size_t r, size_t k) const return scope
         => clusters[order[rows[r].first + k]];
 
@@ -907,7 +906,8 @@ struct LayoutContextOf(Layouts)
         return rows;
     }
 
-    /// Rows of logical line `line` (0 past the text), laid out without disturbing the cache.
+    /// Rows of logical line `line` (0 past the text): a cached layout's, a short
+    /// line's without a layout, and otherwise the line's layout, cached in a slot.
     size_t rowCount(in Text text, size_t line)
     {
         if (line >= text.lineCount) return 0;
@@ -925,7 +925,9 @@ struct LayoutContextOf(Layouts)
         // Printable ASCII is one cell a byte: a line of it that fits is one row.
         if (length <= options.wrapCells && printableAscii(text, start, start + length)) return 1;
         }
-        return layouts.of(text, line, options).rows.length;
+        // Kept: the line counted is the one about to be drawn or measured
+        // (a long line costs its layout once, not once per question).
+        return paragraph(text, line).rows.length;
     }
 }
 
@@ -942,6 +944,30 @@ struct CellLayouts
 
 /// An edit context on the cell grid.
 alias LayoutContext = LayoutContextOf!CellLayouts;
+
+/// A long line counted for its rows is laid out once: the count keeps the
+/// layout that drawing and caret queries then read.
+@("editor.layout.rowCountKeepsTheLayout")
+@safe pure nothrow @nogc unittest
+{
+    static struct Counting
+    {
+        enum oneCellAByte = true;
+        size_t calls;
+        ParagraphLayout of(in Text text, size_t line, in LayoutOptions options)
+        {
+            ++calls;
+            return ParagraphLayout.of(text, line, options);
+        }
+    }
+    LayoutContextOf!Counting context;
+    context.options.wrapCells = 10;
+    const text = Text("short\nalpha beta gamma delta epsilon zeta\nend");
+    assert(context.rowCount(text, 1) > 1);
+    assert(context.paragraph(text, 1).rows.length == context.rowCount(text, 1));
+    assert(context.layouts.calls == 1, "the count's layout was thrown away and built again");
+    assert(context.rowCount(text, 0) == 1 && context.layouts.calls == 1, "a short line needs no layout");
+}
 
 static assert(isEditContext!LayoutContext);
 
