@@ -19,10 +19,7 @@
 module httpbench_raw_horizon;
 
 import core.lifetime : move;
-import core.sys.posix.netinet.in_ : IPPROTO_TCP;
-import core.sys.posix.netinet.tcp : TCP_NODELAY;
 import core.sys.posix.sys.resource : getrusage, rusage, RUSAGE_SELF;
-import core.sys.posix.sys.socket : setsockopt;
 import core.time : MonoTime;
 import std.algorithm.searching : find, findSplitAfter, findSplitBefore;
 import std.algorithm.sorting : sort;
@@ -58,10 +55,8 @@ void main(string[] args)
     group.run((ref RootScope sc, ref Env env) {
         foreach (_; 0 .. concurrency)
             sc.spawn(() {
-                auto connection = env.net.connect(ipv4("127.0.0.1", port)).value;
-                scope (exit) connection.close();
-                const int one = 1;
-                setsockopt(connection.fd, IPPROTO_TCP, TCP_NODELAY, &one, one.sizeof);
+                auto connected = env.net.connect(ipv4("127.0.0.1", port));
+                auto connection = move(connected.value);
                 HeapBuffer!ubyte outgoing, incoming;
                 outgoing ~= cast(const(ubyte)[]) request;
                 incoming.length = 64 * 1024;

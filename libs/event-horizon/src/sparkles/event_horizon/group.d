@@ -24,7 +24,7 @@ import sparkles.event_horizon.cause : Cause, Interrupt, InterruptKind, Outcome,
     outcomeErr, outcomeOk;
 import sparkles.event_horizon.errors : ioError, IoError, IoErrorStage, IoResult, OpKind, ioErr, ioOk;
 import sparkles.event_horizon.live : Env, liveEnv;
-import sparkles.event_horizon.sched : FiberPark, Sched, SchedOptions;
+import sparkles.event_horizon.sched : FiberPark, Sched, SchedOptions, currentScheduler;
 import sparkles.event_horizon.scope_ : Scope, ScopeOptions, withScope;
 import sparkles.event_horizon.loop : LoopConfig;
 
@@ -451,8 +451,6 @@ unittest
 {
     import core.lifetime : move;
 
-    import sparkles.base.buffer : SharedBuffer;
-    import sparkles.event_horizon.io : accept, recv, send;
     import sparkles.event_horizon.net : ipv4;
 
     LoopGroup group;
@@ -462,43 +460,31 @@ unittest
 
     bool verified;
     auto outcome = group.run((ref root, ref env) {
-        // Bind on an ephemeral port, recover it, then connect a client and
-        // echo one message — all through the live net capability + scopes.
-        auto listener = env.net.listen(ipv4("127.0.0.1", 0)).value;
+        import sparkles.event_horizon.scope_ : withScope;
 
-        // Recover the kernel-assigned port from the listener fd.
-        ushort port = boundPort(listener.fd);
+        // Bind on an ephemeral port, then connect a client and echo one
+        // message — all through the live net capability + scopes. The listener
+        // outlives the scope whose child accepts from it.
+        auto listener = move(env.net.listen(ipv4("127.0.0.1", 0)).value);
+        const at = listener.localAddress.value;
 
-        root.spawn(() {
-            auto conn = listener.accept;
-            if (conn.hasError)
-                return;
-            auto peer = conn.value;
-            scope (exit) peer.close();
-            SharedBuffer!(ubyte, 64) buf;
-            buf.length = 64;
-            auto got = peer.recv(move(buf));
-            buf = move(got.buf);
-            if (!got.res.hasError && got.res.value > 0)
-            {
-                buf.length = got.res.value;
-                cast(void) peer.send(move(buf));
-            }
-        });
+        auto served = withScope!((ref sc) {
+            sc.spawn(() {
+                auto peer = listener.accept;
+                assert(peer.hasValue);
+                ubyte[64] memory;
+                auto got = peer.value.recvInto(memory);
+                assert(got.hasValue);
+                assert(!peer.value.sendAll(memory[0 .. got.value]).hasError);
+            });
 
-        auto client = env.net.connect(ipv4("127.0.0.1", port)).value;
-        scope (exit) client.close();
-        SharedBuffer!(ubyte, 64) msg;
-        msg ~= payload[];
-        cast(void) client.send(move(msg));
-
-        SharedBuffer!(ubyte, 64) back;
-        back.length = 64;
-        auto echoed = client.recv(move(back));
-        if (!echoed.res.hasError)
-            verified = echoed.buf[][0 .. echoed.res.value] == payload[];
-
-        listener.close();
+            auto client = move(env.net.connect(at).value);
+            assert(!client.sendAll(payload).hasError);
+            ubyte[64] back;
+            auto echoed = client.recvInto(back);
+            verified = echoed.hasValue && back[0 .. echoed.value] == payload;
+        })(currentScheduler());
+        assert(!served.hasError);
     });
     assert(!outcome.hasError);
     assert(verified);
@@ -614,19 +600,6 @@ version (unittest)
         if (started.hasError)
             skipTest(skipReason(started.error));
     }
-}
-
-version (unittest)
-private ushort boundPort(int fd) @trusted nothrow @nogc
-{
-    import core.sys.posix.arpa.inet : ntohs;
-    import core.sys.posix.netinet.in_ : sockaddr_in;
-    import core.sys.posix.sys.socket : getsockname, sockaddr, socklen_t;
-
-    sockaddr_in a;
-    socklen_t len = a.sizeof;
-    getsockname(fd, cast(sockaddr*) &a, &len);
-    return ntohs(a.sin_port);
 }
 
 @("group.threadPerCore.shareNothingWorkers")

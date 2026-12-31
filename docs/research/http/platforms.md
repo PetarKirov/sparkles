@@ -57,7 +57,7 @@ The package's own tests, at the same commit:
 
 The macOS skips are the Linux futex path (6), `SOCK_SEQPACKET` (4), pseudo-terminals (2) and cgroups (1). None concerns sockets.
 
-Those suites pass because they do not ask the questions an HTTP client asks. `loop-verbs.d` does:
+Those suites pass because they do not ask the questions an HTTP client asks. `loop-verbs.d` does. The table is the state before [event-horizon's networking](../../specs/event-horizon/networking.md) was implemented; the program follows the current interface, and on Linux it now reports no gap.
 
 | Check                                                         | Linux     | macOS                                   | Wine                                     |
 | ------------------------------------------------------------- | --------- | --------------------------------------- | ---------------------------------------- |

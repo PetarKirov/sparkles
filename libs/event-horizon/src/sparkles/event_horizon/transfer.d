@@ -17,7 +17,7 @@ import sparkles.event_horizon.errors : IoResult, IoErrorStage, OpKind, ioErr, io
 import sparkles.event_horizon.io : Stream, read, recv;
 import sparkles.event_horizon.sys.descriptor : BorrowedFd, OwnedFd, isFdBorrowable;
 import sparkles.event_horizon.sched : currentScheduler;
-import sparkles.event_horizon.op : OpRead, OpWrite, OpRecv, OpSend;
+import sparkles.event_horizon.op : OpRead, OpRecv, OpWrite;
 
 /// A handle the file verbs take: anything lending a descriptor, except a
 /// `Stream`, which has its own overloads.
@@ -32,40 +32,30 @@ struct TransferResult(B)
     IoResult!void res;
 }
 
-/// Sends all valid bytes (`buf[]`). A zero-progress send is EIO.
+/// Writes all valid bytes (`buf[]`). `ulong.max` uses the current file
+/// position. A write without progress is EIO.
 ///
 /// The buffer conveniences below require exclusive access for the duration of
 /// the call, just like the moved-buffer primitives.
-TransferResult!B sendAll(B)(ref Stream stream, B buf) if (isOwnedIoBuf!B)
-    => complete!OpSend(stream.fd, move(buf));
-
-/// Writes all valid bytes. `ulong.max` uses the current file position.
 TransferResult!B writeAll(H, B)(auto ref H file, B buf, ulong offset = ulong.max)
 if (isFileLike!H && isOwnedIoBuf!B)
-    => complete!OpWrite(file.borrowFd().fd, move(buf), offset);
+    => complete!OpWrite(RunningFiber(), file.borrowFd().fd, move(buf), offset);
 
 /// Fills the valid-length window (`buf[]`), not spare capacity. Set the buffer
 /// length to the requested frame size first. Premature EOF is EIO; the completed
 /// prefix remains available through `transferred` on failure.
 TransferResult!B readExactly(B)(ref Stream stream, B buf) if (isOwnedIoBuf!B)
-    => complete!OpRecv(stream.fd, move(buf));
+    => complete!OpRecv(stream, stream.fd, move(buf));
 
 /// ditto, for a file.
 TransferResult!B readExactly(H, B)(auto ref H file, B buf, ulong offset = ulong.max)
 if (isFileLike!H && isOwnedIoBuf!B)
-    => complete!OpRead(file.borrowFd().fd, move(buf), offset);
+    => complete!OpRead(RunningFiber(), file.borrowFd().fd, move(buf), offset);
 
-/// Single-transfer in-place adapter. Temporarily moves the owner into `recv`
-/// and restores it after terminal completion, on success or ordinary failure.
-/// The caller must not access the buffer concurrently from another fiber.
-IoResult!uint recvInto(B)(ref Stream stream, ref B buf) if (isOwnedIoBuf!B)
-{
-    auto result = recv(stream, move(buf));
-    buf = move(result.buf);
-    return result.res;
-}
-
-/// ditto, for file reads (same spare-capacity semantics as `read`).
+/// Single-transfer in-place adapter of `read`, with its spare-capacity
+/// semantics. Temporarily moves the owner into the verb and restores it after
+/// terminal completion, on success or ordinary failure. The caller must not
+/// access the buffer concurrently from another fiber.
 IoResult!uint readInto(H, B)(auto ref H file, ref B buf, ulong offset = ulong.max)
 if (isFileLike!H && isOwnedIoBuf!B)
 {
@@ -74,7 +64,14 @@ if (isFileLike!H && isOwnedIoBuf!B)
     return result.res;
 }
 
-private TransferResult!B complete(Op, B)(typeof(Op.init.fd) fd, B buf, ulong offset = ulong.max)
+/// What awaits an operation on a file: the scheduler of the running fiber,
+/// which only an operation needs.
+private struct RunningFiber
+{
+    auto await(Op)(Op op) => currentScheduler().await(move(op));
+}
+
+private TransferResult!B complete(Op, A, B)(auto ref A on, typeof(Op.init.fd) fd, B buf, ulong offset = ulong.max)
 {
     auto bytes = buf[];
     size_t total;
@@ -89,10 +86,10 @@ private TransferResult!B complete(Op, B)(typeof(Op.init.fd) fd, B buf, ulong off
         auto view = (() @trusted => Buf.fromForeign(bytes[total .. total + count], null))();
         view.length = cast(uint) count;
         static if (is(Op == OpRead) || is(Op == OpWrite))
-            auto done = currentScheduler().await(Op(fd, move(view),
+            auto done = on.await(Op(fd, move(view),
                 offset == ulong.max ? offset : offset + total));
         else
-            auto done = currentScheduler().await(Op(fd, move(view)));
+            auto done = on.await(Op(fd, move(view)));
         if (done.res < 0)
             return TransferResult!B(move(buf), total, ioErr!void(-done.res, Op.kind));
         if (done.res == 0)

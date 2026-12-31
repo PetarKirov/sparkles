@@ -1,269 +1,176 @@
 /**
-Networking vocabulary and the net capability concepts (SPEC §10.3).
+The network capability's vocabulary (SPEC §10.3, networking.md §3): the
+options and results of a stream, the concepts that code generic over the
+network requires, and `Receiver`, which lends received bytes.
 
-$(B Effects-side module): the address types and helpers, the `isNet`/
-`isByteStream` concepts, and the deterministic `SimNet` test double live
-here with no ring imports; the live ring-backed implementation joins the
-loop-side `live` module in M9. (Loop-side modules import this one — the
-firewall is one-directional.)
+$(B Effects-side module): no ring imports. The live network is
+`RingNet`, its deterministic double `SimNet`.
 */
 module sparkles.event_horizon.net;
 
-import core.lifetime : move;
-import core.stdc.errno : ECONNREFUSED, ECONNRESET, ENOTCONN, EPIPE;
-
-import sparkles.event_horizon.capability : isCapability, isWaker;
-import sparkles.event_horizon.errors : IoErrorStage, IoResult, OpKind, ioErr, ioOk;
+import core.time : Duration;
 
 public import sparkles.event_horizon.address;
 
-// ── the concepts (exact-expression traits, `isClock`-style) ─────────────────
+import sparkles.event_horizon.capability : isCapability;
+import sparkles.event_horizon.errors : IoResult, ioErr, ioOk;
 
-/// The byte-stream concept the direct-style verbs and `SimNet.Stream`
-/// share: owned-buffer `recv`/`send` shapes plus `close`.
-enum bool isByteStream(S) = __traits(compiles, (ref S s) {
-    s.close();
-});
+/// Options of a connected stream (EHN8). One that the platform cannot honour
+/// makes the creation fail with `unsupported`.
+struct StreamOptions
+{
+    /// Sends at once instead of waiting to fill a segment (`TCP_NODELAY`). On
+    /// by default: a request-response protocol writes a message and waits,
+    /// which is the case Nagle's algorithm delays.
+    bool noDelay = true;
 
-/// The net capability concept: member handle types plus `listen`/`connect`.
-enum bool isNet(C) = isCapability!C && C.capName == "net"
-    && is(C.Stream) && is(C.Listener)
-    && __traits(compiles, (ref C c) {
-        IoResult!(C.Listener) l = c.listen(SockAddr.init);
-        IoResult!(C.Stream) s = c.connect(SockAddr.init);
+    /// Idle time before the first probe of a silent peer, rounded up to whole
+    /// seconds; zero is off. After it a probe is sent every 15 s, and the
+    /// connection fails when four stay unanswered.
+    Duration keepAlive;
+}
+
+/// Options of a listener (EHN8).
+struct ListenOptions
+{
+    /// Connections that may wait for an `accept`.
+    uint backlog = 1024;
+
+    /// Binds while connections of an earlier listener linger. POSIX only:
+    /// Windows allows that by default, and gives the option another meaning.
+    bool reuseAddress = true;
+
+    /// An IPv6 listener never accepts IPv4.
+    bool v6Only = true;
+
+    /// Several listeners share the port (`SO_REUSEPORT`).
+    bool sharePort = false;
+
+    /// Applied to every accepted stream.
+    StreamOptions accepted;
+}
+
+/// How far a gathering send came (EHN10).
+struct SendResult
+{
+    /// Bytes the system accepted, exact after a failure or a cancellation too.
+    size_t accepted;
+
+    /// Success only when every byte was accepted.
+    IoResult!void status = ioOk();
+
+    /// Whether the send ended early.
+    bool hasError() const @safe pure nothrow @nogc => status.hasError;
+}
+
+/// The most segments one `sendAll` takes.
+enum size_t maxSendSegments = 16;
+
+// ── the concepts (EHN42; exact-expression traits, `isClock`-style) ──────────
+
+/// An ordered, reliable stream of bytes in both directions, owned by its handle.
+enum bool isByteStream(S) = !__traits(isCopyable, S)
+    && __traits(compiles, (ref S s, scope ubyte[] memory, scope const(ubyte)[][] segments) {
+        IoResult!uint n = s.recvInto(memory); // zero exactly at the peer's end
+        SendResult r = s.sendAll(segments);
+        IoResult!void d = s.shutdownSend();
+        IoResult!SockAddr l = s.localAddress();
+        IoResult!SockAddr p = s.peerAddress();
+        s.close();
     });
 
-// ── SimNet: the deterministic in-memory test double (SPEC §10.3) ────────────
+/// Something that yields connected streams.
+enum bool isListener(L) = !__traits(isCopyable, L)
+    && __traits(compiles, (ref L l) {
+        static assert(isByteStream!(typeof(l.accept().value)));
+        IoResult!SockAddr at = l.localAddress();
+        l.close();
+    });
+
+/// The network capability: connects and listens.
+enum bool isNet(C) = isCapability!C && C.capName == "net"
+    && isByteStream!(C.Stream) && isListener!(C.Listener)
+    && __traits(compiles, (ref C c) {
+        IoResult!(C.Stream) s = c.connect(SockAddr.init, StreamOptions.init);
+        IoResult!(C.Listener) l = c.listen(SockAddr.init, ListenOptions.init);
+    });
+
+// ── lent receiving (EHN15) ──────────────────────────────────────────────────
 
 /**
-A deterministic in-memory network: `listen`/`connect` pair by `SockAddr`,
-streams are loss-free duplex byte pipes, and `partition` severs a link for
-fault-injection. Fibers park through the loop-free `isWaker` seam; there is
-no real I/O anywhere. (A test double: GC-backed storage is fine here.)
+Receives from a stream and lends the bytes, instead of filling memory that the
+caller provides. The stream must outlive the receiver and stay where it is.
+
+The slice that `next` returns is valid until the next call of `next`, `release`
+or `into`, or until the receiver ends. In a debug build its memory is then
+overwritten, so that a use after its end shows.
 */
-struct SimNet(W)
-if (isWaker!W)
+struct Receiver(S)
+if (isByteStream!S)
 {
-    enum string capName = "net";
+    import sparkles.base.buffer : HeapBuffer;
 
-    /// Constructs over the executor's park/wake view.
-    this(W waker) @safe nothrow @nogc
+    @disable this(this);
+
+    /// The byte a debug build leaves in memory whose loan has ended.
+    enum ubyte poison = 0xDB;
+
+    /// Receives from `stream` into memory of its own, `capacity` bytes.
+    this(return ref S stream, size_t capacity) @trusted
+    in (capacity > 0)
     {
-        _waker = waker;
+        _stream = &stream;
+        _memory.length = capacity;
     }
 
-    /// One direction of a duplex pipe.
-    private static struct Pipe
+    ~this()
     {
-        ubyte[] data;      // buffered bytes in flight
-        W.Handle waiter;   // a parked reader, if any
-        bool hasWaiter;
-        bool closed;       // writer side closed (EOF after drain)
-        bool severed;      // partitioned: reads/writes fail
+        release();
     }
 
-    private static struct Conn
+    /// Parks until bytes arrive and lends them; empty at the peer's end.
+    IoResult!(const(ubyte)[]) next() return
     {
-        Pipe[2] pipes;     // [0]: client→server, [1]: server→client
-        SockAddr client;
-        SockAddr server;
+        release();
+        auto got = _stream.recvInto(_memory[]);
+        if (got.hasError)
+            return ioErr!(const(ubyte)[])(got.error);
+        _lent = got.value;
+        if (_lent > 0)
+            note(1);
+        const(ubyte)[] slice = _memory[][0 .. _lent];
+        return ioOk(slice);
     }
 
-    private static struct ListenerState
+    /// Ends the loan of the last slice early.
+    void release()
     {
-        SockAddr at;
-        Conn*[] backlog;   // connections awaiting accept
-        W.Handle waiter;   // a parked acceptor
-        bool hasWaiter;
-        bool open = true;
+        if (_lent == 0)
+            return;
+        debug _memory[][0 .. _lent] = poison;
+        _lent = 0;
+        note(-1);
     }
 
-    /// A connected stream endpoint.
-    static struct Stream
+    /// Receives into the caller's memory instead.
+    IoResult!uint into(scope ubyte[] memory)
     {
-        private SimNet* net;
-        private Conn* conn;
-        private ubyte sendIdx; // which pipe this endpoint writes to
-
-        /// Receives up to `buf.length` bytes into `buf`; parks until data,
-        /// EOF (`0`), or a fault.
-        IoResult!uint recv(scope ubyte[] buf)
-            => net.pipeRecv(&conn.pipes[1 - sendIdx], buf);
-
-        /// Sends all of `bytes`; a severed link fails with `ECONNRESET`.
-        IoResult!uint send(scope const(ubyte)[] bytes)
-            => net.pipeSend(&conn.pipes[sendIdx], bytes);
-
-        /// Closes this endpoint's write side (the peer reads EOF after the
-        /// buffered bytes drain).
-        void close() @safe nothrow
-        {
-            if (conn is null)
-                return;
-            net.pipeClose(&conn.pipes[sendIdx]);
-            conn = null;
-        }
+        release();
+        return _stream.recvInto(memory);
     }
 
-    /// A listening endpoint; `accept` parks until a connection arrives.
-    static struct Listener
-    {
-        private SimNet* net;
-        private size_t idx;
-
-        /// Accepts one connection (the server-side stream).
-        IoResult!Stream accept()
-            => net.acceptOn(idx);
-
-        /// Stops listening; parked acceptors fail with `ECONNRESET`.
-        void close() @safe nothrow
-        {
-            net.closeListener(idx);
-        }
-    }
-
-    static assert(isByteStream!Stream);
-
-    /// Starts listening at `at`.
-    IoResult!Listener listen(SockAddr at) @trusted nothrow
-    {
-        _listeners ~= ListenerState(at);
-        return ioOk(Listener((() @trusted => &this)(), _listeners.length - 1));
-    }
-
-    /// Connects to a listener at `to`; `ECONNREFUSED` when nobody listens.
-    IoResult!Stream connect(SockAddr to) @trusted nothrow
-    {
-        foreach (i, ref l; _listeners)
-        {
-            if (!l.open || l.at != to)
-                continue;
-            auto conn = new Conn;
-            conn.server = to;
-            l.backlog ~= conn;
-            if (l.hasWaiter)
-            {
-                l.hasWaiter = false;
-                _waker.wake(l.waiter);
-            }
-            return ioOk(Stream(&this, conn, 0));
-        }
-        return ioErr!Stream(ECONNREFUSED, OpKind.connect, IoErrorStage.completion,
-            "no listener at that address");
-    }
-
-    /// Severs (or heals) both directions between every established
-    /// connection of `a` and `b` — the fault-injection knob.
-    void partition(SockAddr a, SockAddr b, bool severed) @safe nothrow
-    {
-        foreach (ref l; _listeners)
-        {
-            if (l.at != a && l.at != b)
-                continue;
-            foreach (conn; l.backlog)
-                severConn(conn, severed);
-        }
-        foreach (conn; _accepted)
-            if (conn.server == a || conn.server == b)
-                severConn(conn, severed);
-    }
+    /// Bytes this receiver holds while `next` waits.
+    size_t idleBytes() const => _memory.length;
 
 private:
-    void severConn(Conn* conn, bool severed) @safe nothrow
+    /// A simulated stream counts loans, so that a test can find a leaked one.
+    void note(int change)
     {
-        foreach (ref p; conn.pipes)
-        {
-            p.severed = severed;
-            if (severed && p.hasWaiter)
-            {
-                p.hasWaiter = false;
-                _waker.wake(p.waiter);
-            }
-        }
+        static if (__traits(compiles, _stream.noteLoan(change)))
+            _stream.noteLoan(change);
     }
 
-    IoResult!Stream acceptOn(size_t idx) @trusted nothrow
-    {
-        for (;;)
-        {
-            auto l = &_listeners[idx];
-            if (!l.open)
-                return ioErr!Stream(ECONNRESET, OpKind.accept,
-                    IoErrorStage.completion, "listener closed");
-            if (l.backlog.length > 0)
-            {
-                auto conn = l.backlog[0];
-                l.backlog = l.backlog[1 .. $];
-                _accepted ~= conn;
-                return ioOk(Stream(&this, conn, 1));
-            }
-            l.waiter = _waker.prepare();
-            l.hasWaiter = true;
-            _waker.park(l.waiter);
-        }
-    }
-
-    void closeListener(size_t idx) @safe nothrow
-    {
-        auto l = &_listeners[idx];
-        l.open = false;
-        if (l.hasWaiter)
-        {
-            l.hasWaiter = false;
-            _waker.wake(l.waiter);
-        }
-    }
-
-    IoResult!uint pipeRecv(Pipe* p, scope ubyte[] buf) @trusted nothrow
-    {
-        for (;;)
-        {
-            if (p.severed)
-                return ioErr!uint(ECONNRESET, OpKind.recv,
-                    IoErrorStage.completion, "link severed");
-            if (p.data.length > 0)
-            {
-                const n = p.data.length < buf.length ? p.data.length : buf.length;
-                buf[0 .. n] = p.data[0 .. n];
-                p.data = p.data[n .. $];
-                return ioOk(cast(uint) n);
-            }
-            if (p.closed)
-                return ioOk(0u); // EOF
-            p.waiter = _waker.prepare();
-            p.hasWaiter = true;
-            _waker.park(p.waiter);
-        }
-    }
-
-    IoResult!uint pipeSend(Pipe* p, scope const(ubyte)[] bytes) @trusted nothrow
-    {
-        if (p.severed)
-            return ioErr!uint(ECONNRESET, OpKind.send, IoErrorStage.completion,
-                "link severed");
-        if (p.closed)
-            return ioErr!uint(EPIPE, OpKind.send, IoErrorStage.completion,
-                "peer closed");
-        p.data ~= bytes;
-        if (p.hasWaiter)
-        {
-            p.hasWaiter = false;
-            _waker.wake(p.waiter);
-        }
-        return ioOk(cast(uint) bytes.length);
-    }
-
-    void pipeClose(Pipe* p) @safe nothrow
-    {
-        p.closed = true;
-        if (p.hasWaiter)
-        {
-            p.hasWaiter = false;
-            _waker.wake(p.waiter);
-        }
-    }
-
-    W _waker;
-    ListenerState[] _listeners;
-    Conn*[] _accepted;
+    S* _stream;
+    HeapBuffer!ubyte _memory;
+    size_t _lent;
 }

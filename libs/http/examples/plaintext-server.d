@@ -49,9 +49,10 @@ int main()
 
     bool verified;
     ushort gotStatus;
+    Listener listener; // outlives the root scope, whose daemon accepts from it
     group.run((ref RootScope sc, ref Env env) {
-        auto listener = env.net.listen(ipv4("127.0.0.1", 0)).value;
-        const port = boundPort(listener.fd);
+        listener = move(env.net.listen(ipv4("127.0.0.1", 0)).value);
+        const at = listener.localAddress.value;
 
         // The server: one daemon running the accept loop; each connection is
         // served by its own fiber. `serve` returns when the scope cancels.
@@ -65,8 +66,7 @@ int main()
         });
 
         // The client: a raw HTTP/1.1 GET, then read + verify the response.
-        auto conn = env.net.connect(ipv4("127.0.0.1", port)).value;
-        scope (exit) conn.close();
+        auto conn = move(env.net.connect(at).value);
 
         SharedBuffer!(ubyte, 128) reqBuf;
         reqBuf ~= cast(const(ubyte)[])
@@ -93,7 +93,6 @@ int main()
         gotStatus = statusOf(text);
         verified = gotStatus == 200 && endsWith(text, body_);
 
-        listener.close();
         sc.cancel(Interrupt(InterruptKind.shutdown));
     });
 
@@ -102,18 +101,6 @@ int main()
     else
         writeln("FAILED: unexpected response");
     return verified ? 0 : 1;
-}
-
-ushort boundPort(int fd) @trusted
-{
-    import core.sys.posix.arpa.inet : ntohs;
-    import core.sys.posix.netinet.in_ : sockaddr_in;
-    import core.sys.posix.sys.socket : getsockname, sockaddr, socklen_t;
-
-    sockaddr_in a;
-    socklen_t len = a.sizeof;
-    getsockname(fd, cast(sockaddr*) &a, &len);
-    return ntohs(a.sin_port);
 }
 
 ushort statusOf(const(char)[] resp) @safe

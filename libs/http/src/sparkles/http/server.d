@@ -14,8 +14,8 @@ version (linux)  :  // rides the linux event-horizon Sched
 import core.lifetime : move;
 
 import sparkles.base.buffer : SharedBuffer;
-import sparkles.event_horizon.errors : IoResult, ioErr, ioOk, OpKind, IoErrorStage;
-import sparkles.event_horizon.io : Listener, Stream, accept, recv, send;
+import sparkles.event_horizon.errors : IoResult, ioErr;
+import sparkles.event_horizon.io : Listener, Stream, recv;
 import sparkles.event_horizon.scope_ : Scope;
 
 import sparkles.http.message;
@@ -57,24 +57,21 @@ IoResult!void serve(X, E)(ref Scope!(X, E) scope_, ref Listener listener, Handle
 {
     for (;;)
     {
-        auto conn = accept(listener);
+        auto conn = listener.accept();
         if (conn.hasError)
             return ioErr!void(conn.error); // interrupted (shutdown) or fatal
-        auto stream = conn.value;
 
-        // One fiber per connection; the scope reaps them on shutdown. The
-        // member-style capture keeps `stream`/`handler` on the child frame.
-        scope_.spawn(() {
+        // One fiber per connection, which owns the stream; the scope reaps
+        // them on shutdown.
+        scope_.spawnWith(move(conn.value), (ref Stream stream) {
             serveConnection(stream, handler);
         });
     }
 }
 
 /// Serves one connection to completion (keep-alive loop).
-void serveConnection(Stream stream, Handler handler) @safe
+void serveConnection(ref Stream stream, Handler handler) @safe
 {
-    scope (exit) stream.close();
-
     // A per-connection receive buffer; grows to hold one request head.
     SharedBuffer!(ubyte, 4096) rx;
     size_t filled;
@@ -141,30 +138,8 @@ IoResult!void writeResponse(ref Stream stream, in Response resp) @safe
     head ~= resp.keepAlive ? "\r\nConnection: keep-alive\r\n\r\n"
         : "\r\nConnection: close\r\n\r\n";
 
-    // Head then body, each as an owned send.
-    if (sendAll(stream, cast(const(ubyte)[]) head[]).hasError)
-        return ioErr!void(5, OpKind.send, IoErrorStage.completion, "head write failed");
-    if (resp.body_.length > 0
-        && sendAll(stream, cast(const(ubyte)[]) resp.body_).hasError)
-        return ioErr!void(5, OpKind.send, IoErrorStage.completion, "body write failed");
-    return ioOk();
-}
-
-/// Sends all of `bytes` (a small copy into an owned buffer per chunk).
-private IoResult!void sendAll(ref Stream stream, scope const(ubyte)[] bytes) @safe
-{
-    size_t sent;
-    while (sent < bytes.length)
-    {
-        SharedBuffer!(ubyte, 512) chunk;
-        const n = bytes.length - sent < 512 ? bytes.length - sent : 512;
-        chunk ~= bytes[sent .. sent + n];
-        auto w = send(stream, move(chunk));
-        if (w.res.hasError)
-            return ioErr!void(w.res.error);
-        sent += w.res.value;
-    }
-    return ioOk();
+    auto sent = stream.sendAll(cast(const(ubyte)[]) head[], cast(const(ubyte)[]) resp.body_);
+    return sent.status;
 }
 
 @("http.server.writeResponseFormatsHead")

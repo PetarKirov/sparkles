@@ -14,16 +14,13 @@
  *
  * `serve` sends head and body as two segments and sets no socket option, so
  * Nagle's algorithm holds the body until the peer acknowledges the head. With
- * `nodelay`, the listener carries `TCP_NODELAY`, which Linux copies to every
- * accepted socket: the control that isolates that effect.
+ * `nodelay`, every accepted socket has `TCP_NODELAY`: the control that isolates that effect.
  *
  * usage: sparkles <http-port> [nodelay]
  */
 module httpbench_sparkles;
 
-import core.sys.posix.netinet.in_ : IPPROTO_TCP;
-import core.sys.posix.netinet.tcp : TCP_NODELAY;
-import core.sys.posix.sys.socket : setsockopt;
+import core.lifetime : move;
 import std.conv : to;
 import std.stdio : writeln;
 import std.typecons : No;
@@ -45,9 +42,10 @@ void main(string[] args)
     megabyte[] = 'x';
 
     group.run((ref RootScope sc, ref Env env) {
-        auto listener = env.net.listen(ipv4("127.0.0.1", args[1].to!ushort)).value;
-        const int noDelay = args.length > 2 && args[2] == "nodelay";
-        setsockopt(listener.fd, IPPROTO_TCP, TCP_NODELAY, &noDelay, noDelay.sizeof);
+        ListenOptions options;
+        options.accepted.noDelay = args.length > 2 && args[2] == "nodelay";
+        auto listening = env.net.listen(ipv4("127.0.0.1", args[1].to!ushort), options);
+        auto listener = move(listening.value);
         Handler handler = (ref const Request request) {
             switch (request.target)
             {

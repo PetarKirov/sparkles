@@ -95,13 +95,14 @@ enum bool isWaker(W) = is(W.Handle) && __traits(compiles, (ref W w) {
 
 /**
 A waker whose executor also keeps virtual time: a prepared handle can be woken
-at an instant. Every capability built on one waker reads the same clock, so a
+at an instant, and asked whether its fiber has an interruption waiting for it. Every capability built on one waker reads the same clock, so a
 simulated network's latency, a sleeper and a deadline are ordered against each
 other.
 */
 enum bool isTimedWaker(W) = isWaker!W && __traits(compiles, (ref W w) {
     W.Handle h = w.prepare();
     MonoTime t = w.now();
+    bool c = w.interrupted(h); // its scope is cancelled
     w.wakeAt(h, t);       // at most one pending instant per handle
     w.withdraw(h);        // forgets it; a no-op when there is none
     w.advance(Duration.zero);

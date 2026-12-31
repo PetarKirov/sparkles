@@ -211,6 +211,15 @@ because there it lets another program take the port, and the default behaviour
 already allows the rebind. `keepAlive` is rounded up to whole seconds. After it
 a probe is sent every 15 s, and the connection fails when four stay unanswered.
 
+`accepted` **must** hold on every accepted stream, whether or not the system
+passes a listener's options on. `listen` **must** fail for a value the system
+refuses. A connection that its peer ended before its options were set **must
+not** make `accept` fail: `accept` skips it or returns it.
+
+_Rationale:_ macOS passes on every option but the idle time before the first
+probe, and refuses each option of a connection that was reset. If that refusal
+came out of `accept`, a client could end the accept loop of a server.
+
 _Rationale:_ `noDelay` is on by default because request-response protocols
 write a message and wait, which is the case Nagle's algorithm delays.
 
@@ -573,13 +582,13 @@ network.
 | EHN2, EHN3   | table of RFC 5952's examples; the bytes compared with the platform's own `inet_pton` and structure; round trip                                                                                                                                                                                                     |
 | EHN4         | table with the first, last and neighbouring address of each registry entry, and each embedded IPv4 form                                                                                                                                                                                                            |
 | EHN5, EHN45  | model: open-handle count is zero after moves, early close, cancellation and `race`; ten streams accepted in one loop are each used by their own child after the loop has ended; a refused spawn closes its stream; compile-fail: copying a stream                                                                  |
-| EHN6         | loopback: a child process lists its descriptors; a large send on an accepted socket to a peer that does not read leaves the loop responsive                                                                                                                                                                        |
 | EHN46        | table: empty, one byte too long, NUL inside, an abstract name on each system, a line feed in the text; the bytes compared with the platform's own structure                                                                                                                                                        |
 | EHN47        | the shared scenarios over a path on `SimNet` and on a real socket; a file that is no socket, a dead one, and one that another listener put in the place of the first; eight clients for a queue of one, and a cancelled ninth                                                                                      |
-| EHN7 to 9    | loopback over `127.0.0.1` and `::1`; each option read back from the system; two listeners on one port                                                                                                                                                                                                              |
+| EHN6         | loopback: the flag that keeps a descriptor out of child processes is read back from every socket; a large send on an accepted socket to a peer that does not read leaves the loop responsive                                                                                                                       |
+| EHN7 to 9    | loopback over `127.0.0.1` and `::1`; each option read back from the system; a client that resets before `accept`; two listeners on one port                                                                                                                                                                        |
 | EHN10        | model with segment sizes 1, 2 and 7 and a pipe that fills; loopback with 16 slices and 8 MiB to a slow reader; failure in the middle reports the accepted count                                                                                                                                                    |
 | EHN11, EHN12 | loopback and model: half-close then receive; reset by an abortive close; the three endings give three results                                                                                                                                                                                                      |
-| EHN13        | loopback: two sends after the peer closed, in a child process that must exit normally                                                                                                                                                                                                                              |
+| EHN13        | loopback: sends after the peer closed, while a handler counts the signal: none is raised                                                                                                                                                                                                                           |
 | EHN14        | table of native codes per platform; loopback for a closed port and a port in use                                                                                                                                                                                                                                   |
 | EHN15        | compile-fail for escaping slices; debug build reads the overwritten pattern after the lifetime ended                                                                                                                                                                                                               |
 | EHN16, EHN17 | loopback with 1,000 idle receivers and 8 buffers: none is held; 9 receivers with all buffers lent make progress when one returns                                                                                                                                                                                   |
@@ -610,15 +619,26 @@ Further rows for the racer, with the delays of the research table:
 
 ### Evidence ledger
 
-No requirement of this page is implemented as specified. The IPv4 stream verbs
-that exist are specified in the [main specification](./SPEC.md).
+The checks of implemented requirements ran on Linux with io_uring, and on macOS
+with `kqueue`. On Windows they ran under Wine only, which says nothing about the
+exact count that [EHN10](#ehn10-gathering-send) demands of a cancelled send
+there.
 
-| Requirement                   | Status      | Evidence                                                                                                                                                                    |
-| ----------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| EHN1 to EHN18, EHN45 to EHN47 | not started | gaps listed in the [platform table](../../research/http/platforms.md#capability-table); lent slices tried in the [zero-copy research](../../research/http/zero-copy.md)     |
-| EHN19 to EHN31                | not started | a connector prototype measured in the [name-resolution research](../../research/http/name-resolution.md)                                                                    |
-| EHN32 to EHN37                | not started | control messages, segmentation and zero-copy measured in [UDP](../../research/http/udp-io.md) and [zero-copy](../../research/http/zero-copy.md); no card for EHN37 was used |
-| EHN38 to EHN44                | not started | —                                                                                                                                                                           |
+| Requirement    | Status      | Evidence                                                                                                                                                                                                                                  |
+| -------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| EHN1 to EHN4   | implemented | `parseIpAddress`, `writeSockAddr`, `isGloballyReachable`; tests `address.parseIpAddress.examples`, `address.layout.agreesWithThePlatform`, `address.isGloballyReachable.registryEdges`                                                    |
+| EHN5, EHN45    | implemented | `SocketOwner`, `spawnWith`; tests `net.sim.scenarios`, `net.loopback.handedOver`, `scope.spawnWith.ownsItsValue`                                                                                                                          |
+| EHN6 to EHN9   | implemented | `openStream`, `openListener`; tests `net.loopback.notInherited`, `net.loopback.optionsReadBack`, `net.loopback.resetBeforeAccept`, `net.loopback.sharedPort`, `net.loopback.v6Only`, `net.loopback.noFamily`                              |
+| EHN10 to EHN13 | implemented | `sendAll`, `shutdownSend`, `recvInto`; tests `net.loopback.gatheredSend`, `net.loopback.cancelledSendIsExact`, `net.loopback.endings`, `net.loopback.halfClose`, `net.loopback.aSendToAGonePeerRaisesNoSignal`                            |
+| EHN14          | implemented | tests `sys.errorKinds.errno.network`, `sys.errorKinds.win32`, `net.loopback.refusedAndInUse`                                                                                                                                              |
+| EHN15          | implemented | `Receiver`; tests `net.loopback.lending`, `net.receiver.loanEnds`                                                                                                                                                                         |
+| EHN16 to EHN18 | not started | every receiver uses memory of its connection; lent slices tried in the [zero-copy research](../../research/http/zero-copy.md)                                                                                                             |
+| EHN19 to EHN31 | not started | a connector prototype measured in the [name-resolution research](../../research/http/name-resolution.md)                                                                                                                                  |
+| EHN32 to EHN37 | not started | control messages, segmentation and zero-copy measured in [UDP](../../research/http/udp-io.md) and [zero-copy](../../research/http/zero-copy.md); no card for EHN37 was used                                                               |
+| EHN38 to EHN42 | implemented | `SimNet`, `SimLink`, `SimBehaviour`, `SimAttempt`; tests `net.sim.times.link`, `net.sim.times.scriptedAnswers`, `net.sim.bytesBeforeReset`, `net.sim.resetWhileSending`, `net.sim.scenarios.links`; the simulated resolver is not started |
+| EHN43          | not started | —                                                                                                                                                                                                                                         |
+| EHN44          | implemented | `ParkResult`; tests `testing.interrupt.loserEndsWithTheWinner`, `testing.deadline.virtualTime`, `net.sim.raceAgainstSilence`                                                                                                              |
+| EHN46, EHN47   | not started | —  |
 
 ## 11. Decisions
 

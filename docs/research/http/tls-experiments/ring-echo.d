@@ -44,8 +44,10 @@ import core.time : MonoTime, msecs;
 import openssl_shim;
 import sparkles.base.buffer : HeapBuffer;
 import sparkles.event_horizon.io;
+import sparkles.event_horizon.live : RingNet;
 import sparkles.event_horizon.op : SockAddr;
 import sparkles.event_horizon.sched : Sched;
+import sparkles.event_horizon.scope_ : withScope;
 import tls_engine;
 
 enum uint connections = 8;
@@ -161,7 +163,7 @@ struct TlsStream
 
     bool open(SSL_CTX* ctx, Stream s, bool client, const(char)* host)
     {
-        socket = s;
+        socket = move(s);
         inBuf.length = recvRoom;
         outBuf.length = sendRoom;
         if (!engine.open(ctx, client, Carrier.window, host))
@@ -273,7 +275,7 @@ __gshared Tally tally;
 void serve(SSL_CTX* ctx, Stream conn)
 {
     TlsStream tls;
-    assert(tls.open(ctx, conn, false, null));
+    assert(tls.open(ctx, move(conn), false, null));
     assert(tls.handshake() == Step.done);
     HeapBuffer!ubyte plain;
     plain.length = 16 * 1024;
@@ -289,14 +291,12 @@ void serve(SSL_CTX* ctx, Stream conn)
     tls.close();
 }
 
-void request(SSL_CTX* ctx, in SockAddr to, uint id)
+void request(SSL_CTX* ctx, ref RingNet net, in SockAddr to, uint id)
 {
-    Stream s = {fd: socket(AF_INET, SOCK_STREAM, 0)};
-    assert(s.fd >= 0);
-    const connected = s.connect(to);
+    auto connected = net.connect(to);
     assert(!connected.hasError);
     TlsStream tls;
-    assert(tls.open(ctx, s, true, "sni.test"));
+    assert(tls.open(ctx, move(connected.value), true, "sni.test"));
 
     if (++tally.inFlight > tally.mostInFlight)
         tally.mostInFlight = tally.inFlight;
@@ -368,26 +368,31 @@ int main()
         watch.trap = armTrap();
 
     long elapsed;
+    auto net = RingNet(&sched);
     auto r = sched.run(() {
+        // One fiber accepts and gives each connection to a child of its own.
         cast(void) sched.spawn(() {
-            foreach (_; 0 .. connections + 1)
-            {
-                auto conn = listener.accept;
-                assert(conn.hasValue);
-                auto c = conn.value;
-                cast(void) sched.spawn(() { serve(sctx, c); });
-            }
+            auto served = withScope!((ref sc) {
+                foreach (_; 0 .. connections + 1)
+                {
+                    auto conn = listener.accept;
+                    assert(conn.hasValue);
+                    cast(void) sc.spawnWith(move(conn.value),
+                        (ref Stream mine) { serve(sctx, move(mine)); });
+                }
+            })(sched);
+            assert(!served.hasError);
         });
 
         // One connection first: OpenSSL loads providers and seeds its random
         // generator on first use, which belongs to start-up, not to a request.
-        request(cctx, addr, connections);
+        request(cctx, net, addr, connections);
         tally = Tally.init;
         watch.calls = 0;
         watch.enabled = true;
         const start = MonoTime.currTime;
         foreach (id; 0 .. connections)
-            cast(void) sched.spawn(() { request(cctx, addr, id); });
+            cast(void) sched.spawn(() { request(cctx, net, addr, id); });
         while (tally.echoed < connections)
             cast(void) sleep(sched, 1.msecs);
         elapsed = (MonoTime.currTime - start).total!"msecs";

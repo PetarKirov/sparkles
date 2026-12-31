@@ -50,7 +50,7 @@ No slice starts before this gate.
 - [x] Reviewers other than the author found no blocker that is still open, and their findings
       are dispositioned: two reviews and a re-check of the corrections, on 2026-12-31.
 - [x] The owner accepted the specification, the proposed decisions included, on 2026-12-31.
-- [ ] The publication checks pass.
+- [x] The publication checks pass, on 2026-12-31.
 
 ## Slices
 
@@ -172,5 +172,5 @@ terminal's Rex client running on it instead of on code of its own.
 
 | Slice  | State       | Pull requests            |
 | ------ | ----------- | ------------------------ |
-| S1     | not started | 852 (prerequisite), done |
+| S1     | in progress | 852 (prerequisite), done |
 | S2–S12 | not started | —                        |

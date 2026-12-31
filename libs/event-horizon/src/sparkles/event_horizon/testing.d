@@ -71,6 +71,10 @@ struct TestSched
             sched.wakeHandle(h);
         }
 
+        /// Whether the task of `h` has an interruption waiting for it.
+        bool interrupted(Handle h) scope @safe nothrow @nogc
+            => interruptRequested(*h);
+
         // ── virtual time (`isTimedWaker`) ─────────────────────────────
 
         /// The executor's virtual time.
@@ -352,7 +356,7 @@ size_t advanceAndSettle(W)(ref TestSched sched, scope ref TestClock!W clock)
 // ── the M6 gate: a workflow entirely under virtual time, no real I/O ────────
 
 @("testing.gate.retryUnderTestClockAndSimNet")
-@safe
+@system
 unittest
 {
     import core.time : MonoTime, msecs, seconds;
@@ -361,9 +365,10 @@ unittest
     import sparkles.event_horizon.cause : Outcome;
     import sparkles.event_horizon.clock : TestClock, isClock;
     import sparkles.event_horizon.errors : IoError, IoResult, ioErr, ioOk;
-    import sparkles.event_horizon.net : SimNet, ipv4, isNet;
+    import sparkles.event_horizon.net : ipv4, isNet;
     import sparkles.event_horizon.schedule : exponential, recurs, retry;
     import sparkles.event_horizon.scope_ : withScope;
+    import sparkles.event_horizon.sim_net : SimNet;
 
     const wallStart = MonoTime.currTime;
 
@@ -389,7 +394,7 @@ unittest
                 auto conn = l.value.accept();
                 assert(conn.hasValue);
                 served = true;
-                cast(void) conn.value.send(cast(const(ubyte)[]) "hi");
+                cast(void) conn.value.sendAll(cast(const(ubyte)[]) "hi");
                 conn.value.close();
             });
 
@@ -404,7 +409,7 @@ unittest
                     if (conn.hasError)
                         return ioErr!uint(conn.error);
                     ubyte[8] buf;
-                    auto got = conn.value.recv(buf[]);
+                    auto got = conn.value.recvInto(buf[]);
                     assert(got.hasValue && got.value == 2);
                     gotGreeting = buf[0 .. 2] == cast(const(ubyte)[]) "hi";
                     conn.value.close();

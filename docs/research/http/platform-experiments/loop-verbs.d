@@ -45,7 +45,7 @@ import sparkles.event_horizon.backend.concept : canSubmitOp;
 import sparkles.event_horizon.backend.select : DefaultBackend;
 import sparkles.event_horizon.blocking_pool : BlockingPool;
 import sparkles.event_horizon.errors : IoResult;
-import sparkles.event_horizon.io : accept, connect, Listener, recv, send, sleep, Stream;
+import sparkles.event_horizon.io : Listener, recv, send, sleep, Stream;
 import sparkles.event_horizon.live : RingNet;
 import sparkles.event_horizon.net : ipv4, SockAddr;
 import sparkles.event_horizon.op : OpAccept, OpConnect, OpPollAdd, OpRecv, OpRecvFrom, OpSend, OpSendTo, OpTimeout;
@@ -57,7 +57,6 @@ version (Windows)
     import core.sys.windows.winsock2;
     import core.sys.windows.winsock2 : rawConnect = connect, rawListen = listen;
 
-    enum shutWrite = SD_SEND;
     enum af6 = 23;
     alias Socket = SOCKET;
 }
@@ -69,7 +68,6 @@ else
     import core.sys.posix.sys.socket;
     import core.sys.posix.sys.socket : rawConnect = connect, rawListen = listen;
 
-    enum shutWrite = SHUT_WR;
     enum af6 = AF_INET6;
     alias Socket = int;
 }
@@ -149,19 +147,19 @@ bool connectPair(ref Sched s, ref RingNet net, ref Pair p)
     auto l = net.listen(ipv4("127.0.0.1", 0));
     if (l.hasError)
         return false;
-    p.listener = l.value;
+    p.listener = move(l.value);
     const at = localAddress(p.listener.fd);
     bool accepted;
     cast(void) s.spawn(() {
         auto c = p.listener.accept;
         if (c.hasValue)
-            p.server = c.value;
+            p.server = move(c.value);
         accepted = true;
     });
     auto c = net.connect(ipv4("127.0.0.1", portOf(at)));
     if (c.hasError)
         return false;
-    p.client = c.value;
+    p.client = move(c.value);
     while (!accepted)
         cast(void) sleep(s, 1.msecs);
     return p.server.fd >= 0;
@@ -187,7 +185,7 @@ void echoV4(ref Sched s, ref RingNet net)
     row(!sent.res.hasError && !got.res.hasError && got.res.value == 4, "send and recv");
 
     // RFC 9112 needs the other direction to stay open after a half-close.
-    const rc = shutdown(cast(Socket) p.client.fd, shutWrite);
+    auto half = p.client.shutdownSend();
     SharedBuffer!(ubyte, 64) eof;
     eof.length = 64;
     auto end = p.server.recv(move(eof));
@@ -197,9 +195,9 @@ void echoV4(ref Sched s, ref RingNet net)
     SharedBuffer!(ubyte, 64) lateIn;
     lateIn.length = 64;
     auto lateGot = p.client.recv(move(lateIn));
-    row(rc == 0 && !end.res.hasError && end.res.value == 0 && !answered.res.hasError
+    row(!half.hasError && !end.res.hasError && end.res.value == 0 && !answered.res.hasError
             && !lateGot.res.hasError && lateGot.res.value == 4,
-        "half-close by raw shutdown, then an answer", "(event-horizon has no verb)");
+        "half-close, then an answer");
 }
 
 void deadlines(ref Sched s, ref RingNet net)
@@ -257,7 +255,7 @@ void refused(ref Sched s, ref RingNet net)
     auto l = net.listen(ipv4("127.0.0.1", 0));
     if (l.hasError)
         return row(false, "connect to a closed port", describe(l));
-    auto listener = l.value;
+    auto listener = move(l.value);
     const port = portOf(localAddress(listener.fd));
     listener.close();
     auto c = net.connect(ipv4("127.0.0.1", port));
@@ -269,7 +267,7 @@ void addressInUse(ref RingNet net)
     auto first = net.listen(ipv4("127.0.0.1", 0));
     if (first.hasError)
         return row(false, "listen on a port in use", describe(first));
-    auto l = first.value;
+    auto l = move(first.value);
     scope (exit) l.close();
     auto second = net.listen(ipv4("127.0.0.1", portOf(localAddress(l.fd))));
     import core.stdc.errno : EADDRINUSE;
@@ -293,35 +291,20 @@ void ipv6(ref Sched s, ref RingNet net)
 
     auto c = net.connect(at);
     row(!c.hasError, "RingNet.connect to ::1", describe(c));
-    if (!c.hasError)
-        c.value.close();
 
     auto l = net.listen(loopback6(0));
     row(!l.hasError, "RingNet.listen on ::1", describe(l));
-    if (!l.hasError)
-        l.value.close();
 
-    // The verbs below the capability, on sockets of the right family.
+    // Give accept something to take even where connect has failed.
     auto mine = Stream(cast(int) socket(af6, SOCK_STREAM, 0));
-    scope (exit) mine.close();
-    auto connected = mine.connect(at);
-    row(!connected.hasError, "the connect verb on an IPv6 socket", describe(connected));
-
-    if (connected.hasError)
-    {
-        // Give accept something to take.
-        mine.close();
-        mine = Stream(cast(int) socket(af6, SOCK_STREAM, 0));
+    if (c.hasError)
         cast(void) rawConnect(cast(Socket) mine.fd, cast(const sockaddr*) at.storage.ptr, at.len);
-    }
     auto o = withDeadline!((ref sc) {
         auto a = listener.accept;
-        row(!a.hasError, "the accept verb on an IPv6 listener", describe(a));
-        if (!a.hasError)
-            a.value.close();
+        row(!a.hasError, "accept on an IPv6 listener", describe(a));
     })(s, 2.seconds);
     if (o.hasError)
-        row(false, "the accept verb on an IPv6 listener", "never completed");
+        row(false, "accept on an IPv6 listener", "never completed");
 }
 
 void datagrams()

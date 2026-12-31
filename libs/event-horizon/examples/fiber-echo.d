@@ -27,7 +27,8 @@
  * coloring. Each side is a fiber running blocking-looking code; every
  * `accept`/`connect`/`send`/`recv` parks the fiber on a submission and
  * resumes on its terminal completion, and buffers move in and come back
- * (`BufResult`).
+ * (`BufResult`). A stream closes when its owner ends, so the child that serves
+ * a connection is given the stream itself (`spawnWith`).
  *
  * Compare `echo()` here with the six callbacks of `callback-echo.d`: same
  * kernel traffic, same completion loop underneath — the fiber tier is a
@@ -46,16 +47,15 @@
 module event_horizon_fiber_echo;
 
 import core.lifetime : move;
-import core.sys.posix.arpa.inet : htonl, ntohs;
-import core.sys.posix.netinet.in_ : INADDR_LOOPBACK, sockaddr_in;
-import core.sys.posix.sys.socket;
 
 import sparkles.base.logger : LogLevel, info, initLogger, warning;
 import sparkles.base.buffer : SharedBuffer;
 import sparkles.event_horizon.backend.select : DefaultBackend;
 import sparkles.event_horizon.io;
-import sparkles.event_horizon.op : SockAddr;
+import sparkles.event_horizon.net : ipv4;
 import sparkles.event_horizon.sched : Sched;
+import sparkles.event_horizon.scope_ : withScope;
+import sparkles.event_horizon.socket : RingNet;
 
 /// Backend this build resolved to (for ok/SKIP messages).
 version (EventHorizonLibkqueue)
@@ -66,9 +66,8 @@ else
 static immutable ubyte[] payload = cast(immutable ubyte[]) "event horizon \xF0\x9F\x8C\x8C";
 
 /// One connection's whole life, in direct style.
-void echo(Stream conn)
+void echo(ref Stream conn)
 {
-    scope (exit) conn.close();
     SharedBuffer!(ubyte, 4096) buf;
     buf.length = 4096;
     for (;;)
@@ -99,63 +98,46 @@ int main()
     }
     scope (exit) sched.destroy();
 
-    // libc: a loopback listener on a kernel-assigned port.
-    const listenFd = socket(AF_INET, SOCK_STREAM, 0);
-    assert(listenFd >= 0);
-    sockaddr_in a;
-    a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(listenFd, cast(sockaddr*) &a, a.sizeof) != 0 || listen(listenFd, 4) != 0)
-    {
-        warning(i"SKIP: bind/listen failed");
-        return 0;
-    }
-    socklen_t len = a.sizeof;
-    getsockname(listenFd, cast(sockaddr*) &a, &len);
-    SockAddr addr;
-    addr.storage[0 .. a.sizeof] = (cast(ubyte*) &a)[0 .. a.sizeof];
-    addr.len = a.sizeof;
-
-    auto listener = Listener(listenFd);
-
+    ushort port;
     bool verified;
     auto r = sched.run(() {
-        // Server: accept one connection, serve it in a child fiber.
-        cast(void) sched.spawn(() {
-            auto conn = listener.accept;
-            if (conn.hasValue)
-                echo(conn.value);
-        });
+        auto net = RingNet(&sched);
+        // Port 0: the system chooses one, and the listener knows it.
+        auto listening = net.listen(ipv4("127.0.0.1", 0));
+        assert(listening.hasValue, "no loopback listener");
+        auto listener = move(listening.value);
+        const at = listener.localAddress.value;
+        port = at.port;
 
-        // Client (the root fiber): one round-trip.
-        Stream client;
-        client.fd = socket(AF_INET, SOCK_STREAM, 0);
-        assert(client.fd >= 0);
-        scope (exit) client.close();
-        // The connect must happen *outside* the assert: `-release` (which
-        // `dub --build=release` passes, and which the nix example builds use)
-        // strips the whole assert expression, side effects and all. With the
-        // connect elided the client never reaches the listener, so the server
-        // fiber's `accept` waits forever and `sched.run` never returns — a
-        // deterministic hang rather than a failed assertion.
-        const connected = client.connect(addr);
-        assert(!connected.hasError);
+        const outcome = withScope!((ref sc) {
+            // Server: accept one connection, serve it in a child fiber.
+            sc.spawn(() {
+                auto conn = listener.accept();
+                if (conn.hasValue)
+                    sc.spawnWith(move(conn.value), (ref Stream mine) { echo(mine); });
+            });
 
-        SharedBuffer!(ubyte, 4096) msg;
-        msg ~= payload[];
-        auto sent = client.send(move(msg));
-        assert(!sent.res.hasError && sent.res.value == payload.length);
+            // Client (the scope's body): one round-trip.
+            auto connected = net.connect(at);
+            assert(connected.hasValue);
+            auto client = move(connected.value);
 
-        SharedBuffer!(ubyte, 4096) back;
-        back.length = 4096;
-        auto got = client.recv(move(back));
-        assert(!got.res.hasError && got.res.value == payload.length);
-        verified = got.buf[][0 .. got.res.value] == payload[];
+            SharedBuffer!(ubyte, 4096) msg;
+            msg ~= payload[];
+            auto sent = client.send(move(msg));
+            assert(!sent.res.hasError && sent.res.value == payload.length);
+
+            SharedBuffer!(ubyte, 4096) back;
+            back.length = 4096;
+            auto got = client.recv(move(back));
+            assert(!got.res.hasError && got.res.value == payload.length);
+            verified = got.buf[][0 .. got.res.value] == payload[];
+        })(sched);
+        assert(!outcome.hasError);
     });
     assert(!r.hasError);
-    listener.close();
 
     assert(verified, "payload mismatch after the round-trip");
-    info(i"ok: $(payload.length)-byte payload echoed through fibers over $(backend) (port $(ntohs(a.sin_port)))");
+    info(i"ok: $(payload.length)-byte payload echoed through fibers over $(backend) (port $(port))");
     return 0;
 }

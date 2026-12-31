@@ -231,7 +231,7 @@ int main()
         return 0;
     }
     auto client = Stream(clientFd), server = Stream(accept(listenFd, null, null));
-    Stream(listenFd).close();
+    cast(void) Stream(listenFd); // closes it
     scope (exit)
     {
         client.close();
