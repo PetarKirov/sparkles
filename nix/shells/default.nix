@@ -134,6 +134,12 @@
         pkgs.pkg-config
         config.packages.libghostty-vt
 
+        # The two TLS libraries of sparkles:tls, side by side:
+        # `libs "openssl"` and `libs "aws-lc-shared"` in libs/tls/dub.sdl.
+        pkgs.openssl
+        pkgs.openssl.dev
+        config.packages.aws-lc-shared
+
       ]
       # The Nix C API `sparkles:nix` binds (nix/shells/nix-c-api.nix) is not
       # a package here: its libraries reach a link only through the `-L`

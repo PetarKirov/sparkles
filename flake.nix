@@ -315,6 +315,7 @@
         ./nix/packages/manifest-graph.nix
         ./nix/packages/build-info.nix
         ./nix/packages/native-libs.nix
+        ./nix/packages/aws-lc-shared.nix
         ./nix/packages/libghostty-vt.nix
         ./nix/packages/static-apps.nix
         ./nix/packages/shader-compile.nix
