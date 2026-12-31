@@ -1471,23 +1471,42 @@ struct WorkspaceHost
     // thumb colours, lit under the pointer and pressed while held (`SCV14`).
     private void paintPaneBar(C)(ref C c, in PaneBox b, TerminalView* tv) @system
     {
-        import sparkles.ui.canvas : RuleEdge, Scrollbar;
-        import sparkles.ui.components.chrome : fracByte;
-        import sparkles.ui.style : InteractionState, resolveSlot, StateSet;
+        import sparkles.ui.canvas : Scrollbar;
 
         const sb = tv.scrollback();
         if (sb.total <= sb.len)
             return;
-        auto bar = paneBar(b.id);
-        const pos = tv.scrollPos();
+        const drawn = paneScrollbar(*paneBar(b.id), theme, sb.total, sb.len, tv.scrollPos());
+        static if (__traits(compiles, c.scrollbarPx(barBand(b), drawn)))
+            c.scrollbarPx(barBand(b), drawn);
+        else
+        {
+            const band = barBand(b);
+            Scrollbar cellBar = drawn;
+            cellBar.rect = Rect(band.x / cellW, band.y / cellH, 1,
+                band.height / cellH);
+            c.scrollbar(cellBar);
+        }
+    }
+
+    /// The scrollback bar `bar` paints over `total` rows, `len` shown from
+    /// row `pos` (fraction included): the theme's thumb, lit under the
+    /// pointer with its track, pressed while held (`SCV13`, `SCV14`).
+    static auto paneScrollbar(in ScrollBody bar, in ChromeTheme theme, long total, long len,
+        double pos) @safe pure nothrow @nogc
+    {
+        import sparkles.ui.canvas : RuleEdge, Scrollbar;
+        import sparkles.ui.components.chrome : fracByte;
+        import sparkles.ui.style : InteractionState, resolveSlot, StateSet;
+
         const whole = cast(long) pos;
         const states = bar.held ? StateSet.of(InteractionState.pressed)
             : bar.lit ? StateSet.of(InteractionState.hover) : StateSet.init;
         const thumb = resolveSlot(theme.palette, Slot.thumb, theme.fg, theme.bg, states);
         const track = resolveSlot(theme.palette, Slot.track, theme.fg, theme.bg);
-        const drawn = Scrollbar(
-            content: cast(int) sb.total,
-            viewport: cast(int) sb.len,
+        return Scrollbar(
+            content: cast(int) total,
+            viewport: cast(int) len,
             offset: cast(int) whole,
             offsetFrac: fracByte(cast(float)(pos - whole)),
             fg: thumb.fg,
@@ -1499,16 +1518,6 @@ struct WorkspaceHost
             expandPercent: bar.bar.expandPercent(bar.wide),
             fadePercent: bar.touch ? bar.bar.anim.fadePercent : 100,
         );
-        static if (__traits(compiles, c.scrollbarPx(barBand(b), drawn)))
-            c.scrollbarPx(barBand(b), drawn);
-        else
-        {
-            const band = barBand(b);
-            Scrollbar cellBar = drawn;
-            cellBar.rect = Rect(band.x / cellW, band.y / cellH, 1,
-                band.height / cellH);
-            c.scrollbar(cellBar);
-        }
     }
 
     private static bool contains(in Rect r, int x, int y) @safe pure nothrow @nogc
@@ -2734,4 +2743,36 @@ version (unittest)
     h.notePointer(PointerEvent(action: PointerAction.move, pos: Point(x, y)));
     frames(h, 10);
     assert(!page.scrollBody.lit && page.scrollBody.touch);
+}
+
+/// `SCV14`: a pane's scrollback bar adopts the host — hovering under a mouse,
+/// never on a touch screen — and paints the theme's thumb, lit with its track
+/// under the pointer and pressed while held.
+@("workspace_host.paneScrollbar.litUnderThePointerPressedWhileHeld")
+@system unittest
+{
+    import sparkles.ui.style : InteractionState, resolveSlot, Slot, StateSet;
+
+    auto h = new WorkspaceHost;
+    h.theme = ChromeTheme.of(RgbColor(0xcd, 0xd6, 0xf4), RgbColor(0x1e, 0x1e, 0x2e));
+    auto pb = h.paneBar(7);
+    const rest = WorkspaceHost.paneScrollbar(*pb, h.theme, 100, 10, 5.5);
+    assert(!rest.trackLit && rest.offset == 5 && rest.offsetFrac == 128);
+    pb.hover(true);
+    const lit = WorkspaceHost.paneScrollbar(*pb, h.theme, 100, 10, 5.5);
+    assert(lit.trackLit && lit.fg == resolveSlot(h.theme.palette, Slot.thumb, h.theme.fg,
+        h.theme.bg, StateSet.of(InteractionState.hover)).fg);
+    assert(lit.fg != rest.fg, "the hover colour is the theme's, not the rest one");
+    pb.bar.grabbed = true;
+    const held = WorkspaceHost.paneScrollbar(*pb, h.theme, 100, 10, 5.5);
+    assert(held.fg == resolveSlot(h.theme.palette, Slot.thumb, h.theme.fg, h.theme.bg,
+        StateSet.of(InteractionState.pressed)).fg);
+    pb.bar.release();
+    pb.hover(false);
+
+    h.touch = true;
+    pb = h.paneBar(7);
+    assert(pb.touch && !pb.motion.instant, "a phone: bars fade, the window still glides");
+    pb.hover(true);
+    assert(!pb.lit && !WorkspaceHost.paneScrollbar(*pb, h.theme, 100, 10, 5).trackLit);
 }
