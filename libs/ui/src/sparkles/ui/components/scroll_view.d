@@ -274,6 +274,12 @@ struct ScrollArea
     Rect rect;
     ScrollAreaAxis v;
     ScrollAreaAxis h;
+    /**
+    The bars overlay the content (`SCV13`): each track lies over the
+    content's edge instead of in a gutter carved from it, so the content
+    keeps the whole rectangle and a bar costs it no column.
+    */
+    bool overlay;
 }
 
 /**
@@ -333,6 +339,8 @@ The vertical gutter is carved from the right for the full height. The
 horizontal gutter is then carved from the bottom of the remainder, so the
 bottom-right corner belongs to the vertical bar. Gutters remain reserved when
 an axis is dormant; liveness controls interaction and painting, not reflow.
+An overlaid area (`ScrollArea.overlay`, `SCV13`) places the same tracks over
+the content's edges and carves nothing: `content` is the whole rectangle.
 */
 struct ScrollLayout
 {
@@ -405,7 +413,8 @@ ScrollLayout scrollLayout(in ScrollArea area) pure nothrow @nogc
     const hExtents = ScrollExtents(area.h.content, area.h.viewport,
         hTrack.width, area.h.minExtent);
     return ScrollLayout(
-        content: Rect(area.rect.x, area.rect.y, contentW, contentH),
+        content: area.overlay ? area.rect
+            : Rect(area.rect.x, area.rect.y, contentW, contentH),
         vTrack: vTrack,
         hTrack: hTrack,
         vLive: area.v.content > area.v.viewport && vTrack.width > 0

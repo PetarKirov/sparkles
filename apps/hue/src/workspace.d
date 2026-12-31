@@ -43,7 +43,7 @@ import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui_app.run : run, RunOutcome;
 import sparkles.input.gesture : PointF;
 import sparkles.input.surface : admitOntoSurface, PointerCapture;
-import sparkles.input : EndOfInput, Event, isEndOfInput, isNoEvent, Key, KeyAction,
+import sparkles.input : EndOfInput, Event, InputCapabilities, isEndOfInput, isNoEvent, Key, KeyAction,
     KeyEvent, linesPerNotch, match, mousePointer, NoEvent, PasteEvent, PointerAction,
     PointerButton, PointerEvent, ResizeEvent, WheelEvent, Gesture, GestureEvent;
 import sparkles.ui.components.dock : Axis, DockContainer, PaneId, Route, RouteKind;
@@ -880,6 +880,24 @@ struct WorkspaceTui
                     hole.y).x,
                 PickerDocPane.barRectCells(lay.hTrack, originX_, hole.x,
                     hole.y).y);
+        }
+    }
+
+    /**
+    Where the panes' bars go (`SCV13`, `D65`): over the content's edge on a
+    target that paints between cells, so the document, the explorer and the
+    inspector keep their whole width; in their reserved column on a terminal.
+    The container decides from the target; a change re-arranges the panes.
+    */
+    private void placeBars(in TargetCapabilities target, in InputCapabilities input) @system
+    {
+        // A finger takes an overlaid bar in a wider band than a mouse: four
+        // cells, about the 44 dp `TOK11` asks of a touch target.
+        dock.overlayGrab = input.hover ? 1 : 4;
+        if (dock.adopt(target, input) && width > 0)
+        {
+            arrange(width, height);
+            dirty = true;
         }
     }
 
@@ -2924,6 +2942,8 @@ struct WorkspaceTui
                         case KeyboardAsk.hide: h.textInput(false); break;
                     }
         }
+        static if (__traits(compiles, h.target, h.capabilities))
+            placeBars(h.target, h.capabilities);
         const sz = h.size;
         if (sz.width != width || sz.height != height)
         {
@@ -5448,6 +5468,73 @@ unittest
     assert(held.bars[0].fg != restFg, "held, the thumb keeps its lit colour");
     w.handle(Event(PointerEvent(button: PointerButton.left,
         action: PointerAction.release, pos: Point(40, 6))));
+}
+
+@("workspace.docBar.overlaysTheDocumentInTheWindow")
+@system
+unittest
+{
+    import std.conv : text;
+
+    // `SCV13`, `D65`: in the window the document's bar floats over the
+    // pane's edge — the document keeps the whole width, a press in the bar's
+    // band takes the thumb, one beside it starts a selection — and on a
+    // terminal it keeps its column.
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    const caps = InputCapabilities(hover: true);
+
+    WorkspaceTui cells;
+    auto tmp = longDocWorkspace(cells, "hue-workspace-overlay-cells-test");
+    cells.placeBars(TargetCapabilities.init, caps);
+    const gutter = cells.dock.scrollFrameOf(WorkspaceTui.docPane);
+    assert(!cells.dock.overlayBars && cells.viewer.paneWidth == gutter.area.width - 1,
+        "a terminal keeps the bar's column");
+
+    WorkspaceTui w;
+    auto tmp2 = longDocWorkspace(w, "hue-workspace-overlay-test");
+    w.viewer.adoptTarget(pixels, caps);
+    w.placeBars(pixels, caps);
+    const frame = w.dock.scrollFrameOf(WorkspaceTui.docPane);
+    assert(w.dock.overlayBars && frame.vLive);
+    assert(w.viewer.paneWidth == frame.area.width,
+        text("the document keeps its width: ", w.viewer.paneWidth, " of ", frame.area.width));
+    assert(frame.vTrack.x == frame.area.right - 1, "the bar lies over its last column");
+    BarOps bars;
+    w.paintDockScrollbars(bars);
+    assert(bars.bars.length == 1, "one bar, painted over the column");
+
+    // Beside the band, a press is the document's: a selection starts.
+    const beside = Point(frame.vTrack.x - 1, frame.vTrack.y + 4);
+    w.handle(Event(PointerEvent(button: PointerButton.left,
+        action: PointerAction.press, pos: beside)));
+    w.handle(Event(PointerEvent(button: PointerButton.left,
+        action: PointerAction.drag, pos: Point(beside.x - 6, beside.y + 1))));
+    assert(w.viewer.hasSelection && !w.dock.scrollOf(WorkspaceTui.docPane).v.dragging,
+        "a press beside the bar selects");
+    w.handle(Event(PointerEvent(button: PointerButton.left,
+        action: PointerAction.release, pos: Point(beside.x - 6, beside.y + 1))));
+
+    // In the band, on the thumb, it takes the bar.
+    const thumb = Point(frame.vTrack.x, frame.vTrack.y);
+    w.handle(Event(PointerEvent(button: PointerButton.left,
+        action: PointerAction.press, pos: thumb)));
+    assert(w.dock.scrollOf(WorkspaceTui.docPane).v.dragging, "the band grabs the thumb");
+    w.handle(Event(PointerEvent(button: PointerButton.left,
+        action: PointerAction.drag, pos: Point(thumb.x, thumb.y + 6))));
+    assert(w.viewer.vm.top > 0, "held, it moves the document");
+    w.handle(Event(PointerEvent(button: PointerButton.left,
+        action: PointerAction.release, pos: Point(thumb.x, thumb.y + 6))));
+
+    // The explorer's bar overlays its rows the same way.
+    w.treeVisible = true;
+    w.arrange(100, 12);
+    const tf = w.dock.scrollFrameOf(WorkspaceTui.treePane);
+    assert(tf.overlay && w.tree.width == tf.area.width,
+        text("the explorer keeps its width: ", w.tree.width, " of ", tf.area.width));
+    cells.treeVisible = true;
+    cells.arrange(100, 12);
+    assert(cells.tree.width == cells.dock.scrollFrameOf(WorkspaceTui.treePane).area.width - 1);
 }
 
 @("workspace.selection.edgeAutoscrollExtendsWithoutPointerMotion")
