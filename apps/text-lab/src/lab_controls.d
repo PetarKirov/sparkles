@@ -9,7 +9,8 @@ import std.path : baseName;
 import sparkles.base.term_color : RgbColor;
 import sparkles.base.term_style : UnderlineStyle;
 import sparkles.font : openFace, UserCoordinate;
-import sparkles.input : Event, FocusEvent, GestureEvent, Key, KeyAction, KeyEvent, PointerAction, PointerEvent, WheelEvent, match;
+import sparkles.input : cellPointer, Event, FocusEvent, GestureEvent, InputCapabilities, Key, KeyAction, KeyEvent,
+    PointerAction, PointerEvent, WheelEvent, match;
 import sparkles.ui.components.controls : chip, ControlSize;
 import sparkles.ui.components.picker : PickerState;
 import sparkles.ui.components.property_sections : decodeSectionHit, SectionItem, SectionPart, sectionHit,
@@ -17,6 +18,8 @@ import sparkles.ui.components.property_sections : decodeSectionHit, SectionItem,
 import sparkles.ui.components.settings_pane : SettingsPane, SettingsResult;
 import sparkles.ui.components.settings_sections : SettingsSections;
 import sparkles.ui.components.scroll_body : ScrollBody;
+import sparkles.ui.pointer_affordance : Affordance;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.display_list : buildDisplayList;
 import sparkles.ui.canvas : DrawOp;
 import sparkles.ui.geometry : Constraints, Insets, Point, Rect, Size, SizeSpec;
@@ -60,6 +63,13 @@ private double secondsNow() @safe nothrow @nogc
         RecordingHost recording;
         alias recording this;
         int cellWidth = 10, cellHeight = 20;
+        // A window's target: it paints between rows (`SCV14`).
+        TargetCapabilities target() const @safe pure nothrow @nogc
+        {
+            auto t = recording.target;
+            t.subCellScroll = true;
+            return t;
+        }
     }
     LabSettings model;
     auto controls = new LabControls(&model);
@@ -312,6 +322,7 @@ final class LabControls
     /// Polls the background jobs and applies at most the latest font request.
     void frame(H)(ref H h)
     {
+        adoptTarget(h);
         static if (__traits(hasMember, H, "capturePointer"))
             h.capturePointer(capturing);
         static if (__traits(hasMember, H, "frameSeconds"))
@@ -763,6 +774,43 @@ final class LabControls
             side && !picker.active ? 3 : size.height - height, width, height);
     }
 
+    /**
+    What the sheet's and the picker's scrolls do follows from the host's
+    target and input (`SCV14`), never from the lab: a window glides and
+    flings, a terminal steps whole rows.
+    */
+    private void adoptTarget(H)(ref H h)
+    {
+        InputCapabilities input = cellPointer;
+        static if (__traits(hasMember, H, "capabilities"))
+            input = h.capabilities;
+        TargetCapabilities target;
+        static if (__traits(hasMember, H, "target"))
+            target = h.target;
+        scrollBody.adopt(target, input);
+        pickerBody.adopt(target, input);
+    }
+
+    /**
+    The kind of element under `cell` on the sheet (`INP29`): the font chip,
+    a picker row or button, and every part of a generated row are controls
+    a click activates; the rest of the sheet is inert.
+    */
+    Affordance affordanceAt(Point cell) const @safe
+    {
+        if (!bounds.contains(cell) || !tree.nodes.length)
+            return Affordance.inert;
+        const hit = hoverTargets(tree, frames).hitAt(cell.x + 0.5f, cell.y + 0.5f);
+        if (!hit)
+            return Affordance.inert;
+        size_t index;
+        uint node, part;
+        if (hits.find(fontChipKey).contains(hit) || hits.find(pickerActionsKey).indexOf(hit, index)
+            || hits.find(pickerRowsKey).indexOf(hit, index) || decodeSection(hit, node, part))
+            return Affordance.activate;
+        return Affordance.inert;
+    }
+
     private void stopScroll(bool reset = false) @safe pure nothrow @nogc
     {
         touching = panning = false;
@@ -917,7 +965,7 @@ final class LabControls
     bool handle(H)(ref H h, in Event event, ref bool shown, bool pixelCoordinates = false)
     {
         overlayDirty = true;
-        scrollBody.motion.instant = !pixelCoordinates;
+        adoptTarget(h);
         const previousLevel = sections.levels.length ? sections.levels[$ - 1] : null;
         auto before = snapshot();
         const wasDragging = sections.drag.active;
@@ -1032,7 +1080,6 @@ final class LabControls
                 SettingsResult result;
                 bool touch;
                 static if (__traits(hasMember, H, "capabilities")) touch = !h.capabilities.hover;
-                scrollBody.touch = touch;
                 if (picker.active && !touch && (p.action == PointerAction.move || p.action == PointerAction.drag))
                 {
                     const hit = hoverTargets(tree, frames).hitAt(
@@ -1265,6 +1312,13 @@ final class LabControls
         alias recording this;
         bool[] keyboard;
         int cellWidth = 10, cellHeight = 20;
+        // A window's target: it paints between rows (`SCV14`).
+        TargetCapabilities target() const @safe pure nothrow @nogc
+        {
+            auto t = recording.target;
+            t.subCellScroll = true;
+            return t;
+        }
         void textInput(bool on) { keyboard ~= on; }
     }
     LabSettings model;
@@ -1563,7 +1617,19 @@ final class LabControls
     controls.openPicker();
     controls.finder.search(controls.picker);
     assert(controls.picker.rowCount > 40, "the corpus is ranked");
-    RecordingHost host;
+    // A window: it paints between rows, so the list can coast (`SCV14`).
+    struct Window
+    {
+        RecordingHost recording;
+        alias recording this;
+        TargetCapabilities target() const @safe pure nothrow @nogc
+        {
+            auto t = recording.target;
+            t.subCellScroll = true;
+            return t;
+        }
+    }
+    Window host;
     bool shown = true;
     auto pad(float cells, bool begins = false, bool ends = false, bool momentum = false)
         => Event(WheelEvent(precise: true, fdy: cells, begins: begins, ends: ends,
@@ -1591,4 +1657,62 @@ final class LabControls
     const held = controls.picker.firstRow;
     controls.frame(host);
     assert(controls.picker.firstRow == held, "the coast stopped at the key");
+}
+
+/// SCV14: the sheet's scroll follows its target. In a window a wheel notch
+/// glides — a frame in, the sheet is a fraction past a row — and lifted
+/// trackpad fingers fling; in a terminal the notch steps at once and the
+/// lift leaves the sheet where it is.
+@("text_lab.controls.SCV14.theSheetGlidesInAWindowAndStepsInATerminal")
+@system unittest
+{
+    import sparkles.ui.canvas : RecordingCanvas;
+    import sparkles.ui_app.record : RecordingHost;
+
+    struct Window
+    {
+        RecordingHost recording;
+        alias recording this;
+        int cellWidth = 10, cellHeight = 20;
+        TargetCapabilities target() const @safe pure nothrow @nogc
+        {
+            auto t = recording.target;
+            t.subCellScroll = true;
+            return t;
+        }
+    }
+    Event[] swipe()
+    {
+        Event[] s = [Event(WheelEvent(precise: true, fdy: 0.5f, begins: true))];
+        foreach (_; 0 .. 5)
+            s ~= Event(WheelEvent(precise: true, fdy: 0.5f));
+        return s ~ Event(WheelEvent(precise: true, ends: true));
+    }
+    RecordingCanvas canvas;
+    bool shown = true;
+
+    LabSettings windowModel;
+    auto window = new LabControls(&windowModel);
+    Window w;
+    window.draw(&canvas, Size(49, 50), shown, Palette.init);
+    assert(window.scrollMax > 3, "the sheet scrolls");
+    cast(void) window.handle(w, Event(WheelEvent(dy: 1)), shown, true);
+    window.frame(w);
+    assert(window.scrollBody.motion.frac > 0, "a notch glides");
+    foreach (e; swipe())
+        cast(void) window.handle(w, e, shown, true);
+    const lifted = window.scrollBody.motion.pos;
+    assert(window.scrollBody.motion.active, "the lift flings");
+    window.frame(w);
+    assert(window.scrollBody.motion.pos > lifted);
+
+    LabSettings terminalModel;
+    auto terminal = new LabControls(&terminalModel);
+    RecordingHost t;
+    terminal.draw(&canvas, Size(49, 50), shown, Palette.init);
+    cast(void) terminal.handle(t, Event(WheelEvent(dy: 1)), shown);
+    assert(terminal.scrollBody.motion.pos == 1 && terminal.scrollBody.motion.frac == 0, "a terminal steps");
+    foreach (e; swipe())
+        cast(void) terminal.handle(t, e, shown);
+    assert(!terminal.scrollBody.motion.active);
 }

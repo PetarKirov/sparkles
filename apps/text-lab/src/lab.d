@@ -34,6 +34,7 @@ import std.algorithm.sorting : sort;
 
 import sparkles.base.term_color : RgbColor;
 import sparkles.base.term_control : PointerShape;
+import sparkles.ui.pointer_affordance : Affordance, PointerShapes;
 import sparkles.base.term_style : TextAttr, UnderlineStyle;
 import sparkles.base.text.grapheme : fitCells, visibleWidth;
 import sparkles.input : Event, Gesture, GestureEvent, isEndOfInput, Key, KeyAction, KeyEvent, match, PointerAction, PointerEvent, WheelEvent;
@@ -183,6 +184,7 @@ struct Lab
     private bool userSized; // `+` or `-` was pressed: the size is theirs
     private bool settled; // the panels held the specimen once: the size stays
     private PointerShape shape_ = PointerShape.default_;
+    private PointerShapes shapes_; // a held press keeps its shape (`INP29`)
     // What the last frame laid out, for a tap or click: the Settings
     // button, the sheet, and the sheet's buttons.
     private Rect settingsButton_;
@@ -673,6 +675,30 @@ struct Lab
     */
     void handle(H)(ref H h, in Event e)
     {
+        // The pointer's one shape per frame (`INP29`): what the element
+        // under it wants, or what a held press began on, written once per
+        // change whoever routes the event.
+        PointerEvent pe;
+        const isPointer = e.match!((in PointerEvent p) { pe = p; return true; }, (in _) => false);
+        Affordance over;
+        if (isPointer)
+        {
+            over = pe.action == PointerAction.leave ? Affordance.inert : affordanceAt(cellOf(h, pe.pos));
+            if (pe.action == PointerAction.press)
+                shapes_.pressed(over);
+        }
+        scope (exit)
+            if (isPointer)
+            {
+                if (pe.action == PointerAction.release || pe.action == PointerAction.leave)
+                    shapes_.released();
+                const shape = shapes_.wanted(over);
+                if (shape != shape_)
+                {
+                    shape_ = shape;
+                    h.pointerShape(shape);
+                }
+            }
 
         if (isEndOfInput(e)) return h.quit();
         if (controls !is null)
@@ -711,14 +737,6 @@ struct Lab
             (in PointerEvent p) {
                 if (p.action == PointerAction.leave) inspectionActive = false;
                 const cell = cellOf(h, p.pos);
-                // A hand over what a click does something to, the arrow elsewhere
-                // (a mouse or stylus pointer; on Android 7+ too).
-                const shape = overButton(cell) ? PointerShape.pointer : PointerShape.default_;
-                if (shape != shape_)
-                {
-                    shape_ = shape;
-                    h.pointerShape(shape);
-                }
                 if (p.action == PointerAction.press)
                 {
                     if (fontButton_.contains(cell) && controls !is null)
@@ -868,13 +886,16 @@ struct Lab
         }
     }
 
-    // Whether `cell` is on a control: Settings, or a button of the open sheet.
-    private bool overButton(Point cell) const
+    // What is under `cell` (`INP29`): Settings and the font button are
+    // controls a click activates, and so is every control of the open sheet,
+    // which says which of its cells are; the rest is inert.
+    private Affordance affordanceAt(Point cell) const
     {
         if (settingsButton_.contains(cell) || fontButton_.contains(cell))
-            return true;
-        if (sheetOpen && sheet_.contains(cell)) return true;
-        return false;
+            return Affordance.activate;
+        if (sheetOpen && sheet_.contains(cell))
+            return controls !is null ? controls.affordanceAt(cell) : Affordance.inert;
+        return Affordance.inert;
     }
 
     private void toggleSheet(H)(ref H h)
@@ -1680,4 +1701,39 @@ version (unittest) private struct SettingsHost
     assert(Lab.cellOf(h, Point(740, 605)) == Point(66, 29));
     assert(Lab.cellOf(h, Point(725, 580)) == Point(65, 29));
     assert(Lab.cellOf(h, Point(0, 0)) == Point(0, 0));
+}
+
+/// INP29: a control of the open sheet is a hand under the pointer, and a
+/// slider held and dragged off the sheet keeps it until let go; the panels
+/// beside it are the arrow.
+@("text_lab.INP29.aSheetControlIsAHandHeldOrNot")
+@system unittest
+{
+    import sparkles.input : PointerButton;
+    import sparkles.ui.components.property_sections : SectionPart;
+
+    Lab lab;
+    SettingsHost h;
+    h.rec.size = Size(100, 78);
+    lab.sheetOpen = true;
+    auto tree = lab.view(h);
+    lab.paint(h, tree, null);
+    Rect track;
+    foreach (i, widget; lab.controls.tree.nodes)
+    {
+        uint node, part;
+        if (!track.width && lab.controls.decodeSection(widget.hitId, node, part) && part == SectionPart.slider)
+            track = lab.controls.frames[i].rect;
+    }
+    assert(track.width, "the sheet has a slider");
+    auto pointer(PointerAction action, Point p)
+        => Event(PointerEvent(action: action, button: PointerButton.left, pos: p));
+    const on = Point(track.x + 1, track.y), off = Point(2, 40);
+    lab.handle(h, pointer(PointerAction.move, on));
+    assert(h.rec.shapes.length && h.rec.shapes[$ - 1] == PointerShape.pointer, "a control of the sheet");
+    lab.handle(h, pointer(PointerAction.press, on));
+    lab.handle(h, pointer(PointerAction.drag, off));
+    assert(h.rec.shapes[$ - 1] == PointerShape.pointer, "held off the sheet, the press keeps its shape");
+    lab.handle(h, pointer(PointerAction.release, off));
+    assert(h.rec.shapes[$ - 1] == PointerShape.default_, "let go over the panels: the arrow");
 }
