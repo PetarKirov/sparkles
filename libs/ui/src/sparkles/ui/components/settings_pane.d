@@ -58,6 +58,9 @@ import sparkles.input.events : Event, Key, KeyEvent, Point, PointerEvent,
 import std.sumtype : match;
 
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
+import sparkles.ui.components.property_sections : decodeSectionHit, InlineEditor,
+    inlineEditorFor, SectionPart;
+import sparkles.ui.pointer_affordance : Affordance;
 import sparkles.ui.components.editor : EditorViewOptions, editorLineSpans;
 import sparkles.ui.editor.field : EditorField, FieldSetup;
 import sparkles.ui.components.property_view : propertyView, propertyViewSlots,
@@ -521,6 +524,27 @@ struct SettingsPane(T, alias resolveKey = defaultSettingsCommand)
     /// or grabbing the bar, default elsewhere.
     PointerShape pointerShape() const @safe pure nothrow @nogc
         => tv.scroll.shape();
+
+    /**
+    What the pointer acts on over hit `id` of a section view's block
+    `sections` (`sectionHit`, `INP29`): a text field — a text leaf's value or
+    a number's, which open the line editor — is text to type in; every other
+    part of a row (the row, a toggle, a stepper, a chip, an option, a reset)
+    is a control. An id outside the block is not the pane's to name: `inert`.
+    */
+    Affordance sectionAffordance(in HitBlock sections, size_t id) const
+    {
+        uint node, part;
+        if (!decodeSectionHit(sections, id, node, part))
+            return Affordance.inert;
+        if (part == SectionPart.open && node < tree.data.nodes.length)
+        {
+            const editor = inlineEditorFor(tree.data.nodes[node].value);
+            if (editor == InlineEditor.text || editor == InlineEditor.number)
+                return Affordance.text;
+        }
+        return Affordance.activate;
+    }
 
     // ── keys ────────────────────────────────────────────────────────────────
 
@@ -1384,6 +1408,39 @@ version (UiSettingsFixtures)
 
     cast(void) p.handleKey(kch('u', Mods(shift: true)));
     assert(cfg.dark == false && p.dirty);
+}
+
+version (UiSettingsFixtures)
+@("ui.settings_pane.sectionAffordance.aFieldIsTextAControlIsAControl")
+@system unittest
+{
+    import sparkles.ui.components.property_sections : sectionHit, sectionHitCount;
+
+    // `INP29`, `INP31`: over a text leaf's field the pointer is an I-beam,
+    // over a toggle, a stepper or the row a hand, and off the block nothing.
+    auto cfg = new Fixture;
+    SettingsPane!Fixture p;
+    p.open(cfg, Fixture.init);
+    p.tv.open = typeof(p.tv.open).allOpen;
+    p.refresh();
+    const block = HitBlock(100, sectionHitCount(p.tree.data.nodes.length));
+    uint nodeOf(string path)
+    {
+        foreach (i, ref const nd; p.tree.data.nodes)
+            if (nd.value.path == path)
+                return cast(uint) i;
+        assert(false, path);
+    }
+
+    assert(p.sectionAffordance(block, sectionHit(block, nodeOf("name"), SectionPart.open))
+        == Affordance.text, "a text field");
+    assert(p.sectionAffordance(block, sectionHit(block, nodeOf("name"), SectionPart.row))
+        == Affordance.activate, "its row focuses it");
+    assert(p.sectionAffordance(block, sectionHit(block, nodeOf("dark"), SectionPart.toggle))
+        == Affordance.activate, "a toggle");
+    assert(p.sectionAffordance(block, sectionHit(block, nodeOf("nested.depth"), SectionPart.inc))
+        == Affordance.activate, "a stepper");
+    assert(p.sectionAffordance(block, 7) == Affordance.inert, "not the block's");
 }
 
 version (UiSettingsFixtures)
