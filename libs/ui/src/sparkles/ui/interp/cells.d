@@ -212,9 +212,9 @@ struct CellGrid
             c = Cell(glyph: ' ', fg: pageFg, bg: pageBg);
     }
 
-    /// The active clip stack (empty = unclipped). The display list pushes
-    /// *effective* rects (ancestors already intersected), so only the top
-    /// matters for the write guard.
+    /// The active clip stack (empty = unclipped). Each entry is already the
+    /// intersection with the one beneath it (`pushClip` makes it so), so only
+    /// the top matters for the write guard.
     private Rect[] clips;
 
     private bool inBounds(int x, int y) const scope pure nothrow @nogc
@@ -226,9 +226,11 @@ struct CellGrid
 
     /// The optional clipping pair: cell writes outside the pushed rect are
     /// dropped, so a scrolled viewport cannot bleed into the chrome around it.
+    /// A rect pushed inside another clips to both: a nested clip never widens
+    /// the one it sits in, whoever pushes it.
     void pushClip(in Rect r)
     {
-        clips ~= r;
+        clips ~= clips.length ? clips[$ - 1].intersection(r) : r;
     }
 
     /// ditto
@@ -1041,6 +1043,23 @@ unittest
     grid.writeAnsi(ansi);
     assert(!ansi.data.canFind("界") && ansi.data.canFind("x"));
     assert(visibleWidth(ansi.data) == 3);
+}
+
+/// A clip pushed inside another writes only where both allow, and popping
+/// it restores the outer one.
+@("ui.cells.nestedClipsIntersect")
+@safe unittest
+{
+    auto grid = CellGrid(20, 2, RgbColor(0xcc, 0xcc, 0xcc), RgbColor(0, 0, 0));
+    grid.pushClip(Rect(0, 0, 10, 2));
+    grid.pushClip(Rect(5, 0, 10, 2));
+    grid.textRun(Point(0, 0), "01234567890123456789", Visual.init);
+    assert(grid.at(4, 0).glyph == ' ' && grid.at(5, 0).glyph == '5');
+    assert(grid.at(9, 0).glyph == '9' && grid.at(10, 0).glyph == ' ');
+    grid.popClip();
+    grid.textRun(Point(0, 1), "01234567890123456789", Visual.init);
+    assert(grid.at(0, 1).glyph == '0' && grid.at(9, 1).glyph == '9');
+    assert(grid.at(10, 1).glyph == ' ');
 }
 
 @("ui.cells.zeroWidthPrefixSurvivesSeparateRuns")
