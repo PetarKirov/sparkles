@@ -26,6 +26,7 @@ import sparkles.ui.geometry : Constraints, Point, Rect;
 import core.time : MonoTime;
 
 import sparkles.ui.layout : Frame, layout;
+import sparkles.ui.pointer_affordance : Affordance;
 import sparkles.ui.widget : WidgetTree;
 
 import keymap : Command, commandFor, KeyContext, Scope_;
@@ -729,6 +730,7 @@ struct PickerHost
                 }
             },
             (in PointerEvent p) {
+                pointerOver = affordanceAt(p.pos, tree, frames, hole);
                 // An active preview grab keeps every motion (`STM11`),
                 // wherever the pointer strays; the release ends it.
                 const press = p.action == PointerAction.press
@@ -797,7 +799,45 @@ struct PickerHost
         return result;
     }
 
+    /**
+    What the pointer was last over on the overlay (`INP29`): a ranked row is
+    a control a click activates, the prompt and the preview are text (the
+    host asks the preview's own pane which), a bar a scrollbar, and the rest
+    of the panel nothing.
+    */
+    Affordance pointerOver;
+
+    /// Whether the pointer was last over the preview, whose pane says what is
+    /// under it.
+    bool pointerOverPreview;
+
 private:
+    // ditto, at overlay cell `at`.
+    Affordance affordanceAt(Point at, in WidgetTree tree, scope const(Frame)[] frames,
+        Rect hole) @system
+    {
+        import sparkles.ui.state : hoverTargets;
+
+        pointerOverPreview = hole.contains(at);
+        if (pointerOverPreview)
+            return Affordance.text;
+        Affordance over;
+        foreach (t; hoverTargets(tree, frames))
+        {
+            if (!t.rect.contains(at) || t.hitId == 0)
+                continue;
+            if (hits.rows.contains(t.hitId))
+                over = Affordance.activate;
+            else if (t.hitId == hits.vBar.id)
+                over = Affordance.scrollY;
+            else if (t.hitId == hits.hBar.id)
+                over = Affordance.scrollX;
+            else if (t.hitId == hits.prompt.id)
+                over = Affordance.text;
+        }
+        return over;
+    }
+
     // The owner contains the actual slices/pool roots; the large pointer-free
     // render arena has its own unscanned allocation and never joins a worker.
     void initializeWorkspaces() @safe pure nothrow @nogc
@@ -1595,6 +1635,47 @@ unittest
     host.handleKey(KeyEvent(key: Key.down));
     assert(!host.listBody.motion.active, "a key takes the list from a coast");
     assert(host.state.selection == sel + 1);
+}
+
+@("picker_host.PickerHost.namesWhatThePointerIsOver")
+@system unittest
+{
+    import sparkles.ui.state : hoverTargets;
+
+    // `INP29`: over a ranked row the pointer is a control's hand, over the
+    // prompt an I-beam, over the preview the preview's own content, and over
+    // the rest of the panel nothing.
+    auto fixture = pickerFixture("hue-picker-shapes");
+    auto owner = makeUnique!PickerHost();
+    auto host = &owner.get();
+    HitRegistry registry;
+    registry.beginFrame();
+    host.claimHits(registry);
+    scope (exit) host.shutdown();
+    host.open(fixture.dir);
+    drain(*host);
+    const geometry = PickerGeometry(panelCols: 30, panelRows: 12);
+    auto tree = host.buildView(geometry);
+    auto frames = layout(tree, Constraints(maxW: 2 * geometry.panelCols));
+    Rect row, prompt;
+    foreach (t; hoverTargets(tree, frames))
+        if (host.hits.rows.contains(t.hitId))
+            row = t.rect;
+        else if (t.hitId == host.hits.prompt.id)
+            prompt = t.rect;
+    assert(row.width > 0 && prompt.width > 0, "both carry their identity");
+    Affordance over(Point at)
+    {
+        cast(void) host.handleOverlay(Event(PointerEvent(action: PointerAction.move, pos: at)),
+            geometry);
+        return host.pointerOver;
+    }
+    assert(over(Point(row.x + 1, row.y)) == Affordance.activate);
+    assert(over(Point(prompt.x + 1, prompt.y)) == Affordance.text);
+    assert(over(Point(0, 0)) == Affordance.inert);
+    const hole = pickerPreviewRect(tree, frames);
+    cast(void) over(Point(hole.x + 1, hole.y + 1));
+    assert(host.pointerOverPreview, "the preview's pane says what is under it");
 }
 
 @("picker_host.PickerHost.servesThePromptClipboard")

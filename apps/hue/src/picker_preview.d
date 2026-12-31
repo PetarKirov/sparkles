@@ -31,6 +31,7 @@ import sparkles.input.events : Event, KeyEvent, match, PointerAction,
 import sparkles.ui.components.scroll_view : ScrollArea, ScrollAreaAxis,
     ScrollLayout, scrollLayout;
 import sparkles.ui.geometry : Rect;
+import sparkles.ui.pointer_affordance : Affordance;
 import sparkles.ui.state : CaptureState;
 import sparkles.ui_tui : Grid;
 
@@ -348,11 +349,19 @@ struct PickerDocPane
         pane.inspectorToggleRequested = false;
     }
 
+    /// What the pointer is over in the preview (`INP29`): its bars, else
+    /// whatever the document pane says — its text, a link, a control.
+    Affordance pointerAffordance() const @safe pure nothrow @nogc
+        => overBar != Affordance.inert ? overBar : pane.pointerAffordance();
+
+    private Affordance overBar;
+
     private bool stepBars(in PointerEvent p) @system
     {
         const lay = bars();
         const overV = lay.vPointer(p).over;
         const overH = lay.hPointer(p).over;
+        overBar = overV ? Affordance.scrollY : overH ? Affordance.scrollX : Affordance.inert;
         const wasGrab = pane.vm.scroll.grabbing;
         barCap = pane.vm.scroll.stepV(barCap, 1, p, pane.vm.top, lay);
         barCap = pane.vm.scroll.stepH(barCap, 2, p,
