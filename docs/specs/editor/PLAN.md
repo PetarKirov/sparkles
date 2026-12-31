@@ -247,8 +247,9 @@ evidence for a promised capability.
   and the Unicode corpus, real-font hits, touch and IME remain open.
 - Evidence and reviews: [testing §6](./testing.md#6-evidence-ledger).
 - Next executable action (2026-12-31): drawing the document in its chosen
-  face (a widget subtree with its own cell metrics), windowed span
-  production for 1 MiB lines (incremental row counts are delivered), then the
+  face (a widget subtree with its own cell metrics), an edit on a 1 MiB line
+  that does not lay the whole line out again (incremental row counts, the
+  kept layout and windowed spans are delivered, testing §6), then the
   device gates: Android live IME, keyboard insets, providers and lifecycle on
   the tablet, candidates with a candidate-producing input method, and touch
   selection. Presentation, the undo inspector, indentation and comments,

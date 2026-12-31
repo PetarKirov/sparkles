@@ -115,16 +115,27 @@ version (unittest) private string repeat(string s, size_t n) pure nothrow
 /**
 The trailing spaces and tabs of `line` as `[start, end)`; empty (`start ==
 end`) when there are none. A line of only whitespace is all trailing.
+Given its bytes `[from, to]` (the rows drawn), the part of the run among them:
+read from `to` up to the first byte that is not blank, and back through
+the window, not through the whole run.
 */
-size_t[2] trailingWhitespace(in Text text, size_t line) pure nothrow @nogc
+size_t[2] trailingWhitespace(in Text text, size_t line, size_t from = 0, size_t to = size_t.max)
+    pure nothrow @nogc
 {
     const start = text.lineStart(line);
-    size_t end = text.lineEnd(line);
-    if (end > start && text.byteAt(end - 1) == '\r') --end; // a CRLF's CR is the break
-    size_t from = end;
-    while (from > start && (text.byteAt(from - 1) == ' ' || text.byteAt(from - 1) == '\t')) --from;
-    return [from, end];
+    const end = text.lineEnd(line);
+    const low = from > start ? from : start;
+    const high = to < end ? to : end;
+    // The run reaches the window only if every byte after it is blank.
+    foreach (i; high .. end)
+        if (!blank(text.byteAt(i)))
+            return [end, end];
+    size_t first = high;
+    while (first > low && blank(text.byteAt(first - 1))) --first;
+    return [first, high];
 }
+
+private bool blank(char c) @safe pure nothrow @nogc => c == ' ' || c == '\t';
 
 /// Only the run before the break; CRLF's carriage return is not whitespace here.
 @("editor.presentation.trailingWhitespace")
@@ -136,6 +147,26 @@ size_t[2] trailingWhitespace(in Text text, size_t line) pure nothrow @nogc
     assert(clean[0] == clean[1]);
     assert(trailingWhitespace(text, 2) == [12, 14]);
     assert(trailingWhitespace(text, 3) == [17, 18]);
+}
+
+/// A window gets the part of the run among its bytes, and nothing where a
+/// byte after it is not blank.
+@("editor.presentation.trailingWhitespace.window")
+@safe pure nothrow unittest
+{
+    const text = Text("ab   cd      \r\nx");
+    assert(trailingWhitespace(text, 0) == [7, 13]);
+    assert(trailingWhitespace(text, 0, 0, 4) == [13, 13], "cd follows the window");
+    assert(trailingWhitespace(text, 0, 0, 9) == [7, 9]);
+    assert(trailingWhitespace(text, 0, 9, 11) == [9, 11]);
+    assert(trailingWhitespace(text, 0, 9, 99) == [9, 13]);
+    assert(trailingWhitespace(text, 0, 4, 13) == [7, 13]);
+    // A CR that ends no line is text: the space before it is not trailing.
+    foreach (lone; [Text("a \r"), Text("a \r\r\n")])
+    {
+        const none = trailingWhitespace(lone, 0);
+        assert(none[0] == none[1]);
+    }
 }
 
 /**
@@ -240,15 +271,17 @@ void bracketMarks(W)(ref W sink, in EditorState state)
 /**
 Put the mark of `line`'s trailing whitespace into `sink`, in
 `Slot.diffRemoved`, unless the primary caret stands at its end: whitespace
-being typed is not yet a mistake.
+being typed is not yet a mistake. Given the bytes `[from, to]` drawn, only
+their part of it (`trailingWhitespace`).
 */
-void trailingWhitespaceMarks(W)(ref W sink, in EditorState state, size_t line)
+void trailingWhitespaceMarks(W)(ref W sink, in EditorState state, size_t line,
+    size_t from = 0, size_t to = size_t.max)
 {
     import std.range.primitives : put;
-    const blank = trailingWhitespace(state.text, line);
+    const blank = trailingWhitespace(state.text, line, from, to);
     if (blank[0] >= blank[1]) return;
     const caret = state.selection.primary.head;
-    if (state.text.lineOf(caret) == line && caret == blank[1]) return;
+    if (state.text.lineOf(caret) == line && caret == state.text.lineEnd(line)) return;
     put(sink, TextMark(blank[0], blank[1], Slot.diffRemoved));
 }
 

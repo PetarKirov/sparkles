@@ -311,6 +311,21 @@ struct ParagraphLayout
         return 0;
     }
 
+    /**
+    The source bytes `[from, to]` of up to `limit` rows from row `first`: a
+    row covers a contiguous logical range, whatever its visual order. The
+    whole paragraph when it has no such rows.
+    */
+    size_t[2] rowBytes(size_t first, size_t limit) const scope
+    {
+        const count = rows.length;
+        if (first >= count || limit == 0)
+            return [start, end];
+        const last = limit < count - first ? first + limit - 1 : count - 1;
+        return [rows[first].start, last + 1 == count ? end : rows[last].end];
+    }
+
+    /// The cluster `k` places from the left on row `r`.
     ref const(LayoutCluster) visualCluster(size_t r, size_t k) const return scope
         => clusters[order[rows[r].first + k]];
 
