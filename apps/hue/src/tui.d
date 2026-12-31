@@ -1785,29 +1785,48 @@ struct PreviewTui
     /// Where the document stands in the set its host walks with `[`/`]`
     /// (`GNV2`), as `i/n files`; empty, the header shows only the line.
     string setPosition;
+    /// The open entry's one-line summary in that set (`GNV2`, `GAL8`): a
+    /// twoslash payload's node tally, else the language and line count. The
+    /// header shows it beside the name; empty, only the name.
+    string setSummary;
 
     private void paintHeader(T)(ref T g) @system
     {
         import std.conv : text;
 
-        auto b = Builder();
-        const name = b.add(Widget(kind: WidgetKind.text, text: title,
-            slot: focused ? Slot.chromeAccent : Slot.gutter,
-            textStyle: TextStyle(bold: focused)));
+        import std.range : walkLength;
+
         // The window's centre segment (`UIA13`): the theme, then the format
         // preview's chip (`FMV7`), a DSV grid's `DSK5` readout, or the mode.
         const fchip = formatPreviewChip(vm);
         const preview = showPreview && model.present;
-        const mid = b.add(Widget(kind: WidgetKind.text, text: text(
-            names[themeIdx], " · ",
+        const midText = text(names[themeIdx], " · ",
             fchip.length ? fchip
             : preview && docNote.length ? docNote
             : preview ? "preview"
-            : vm.plainSyntax ? "plain" : "raw"), slot: Slot.gutter));
-        const pos = b.add(Widget(kind: WidgetKind.text,
-            text: setPosition.length ? text(setPosition, " · ", top + 1, "/", lineCount)
-                : text(top + 1, "/", lineCount), slot: Slot.gutter));
-        paintBar(g, 0, [name], [mid], [pos], b, focused);
+            : vm.plainSyntax ? "plain" : "raw");
+        const posText = setPosition.length
+            ? text(setPosition, " · ", top + 1, "/", lineCount)
+            : text(top + 1, "/", lineCount);
+        // The summary is the first thing a narrow pane gives up: shown only
+        // where the whole bar still fits — its padding, the five gaps
+        // between six children, and every segment unclipped.
+        const fits = setSummary.length && 2 + 5 + title.walkLength
+            + setSummary.walkLength + midText.walkLength + posText.walkLength
+            <= width;
+
+        auto b = Builder();
+        uint[] leading = [b.add(Widget(kind: WidgetKind.text, text: title,
+            slot: focused ? Slot.chromeAccent : Slot.gutter,
+            textStyle: TextStyle(bold: focused)))];
+        if (fits)
+            leading ~= b.add(Widget(kind: WidgetKind.text, text: setSummary,
+                slot: Slot.gutter));
+        const mid = b.add(Widget(kind: WidgetKind.text, text: midText,
+            slot: Slot.gutter));
+        const pos = b.add(Widget(kind: WidgetKind.text, text: posText,
+            slot: Slot.gutter));
+        paintBar(g, 0, leading, [mid], [pos], b, focused);
     }
 
     /// Whether the host draws the input line ($(LREF paintInputLineAt))

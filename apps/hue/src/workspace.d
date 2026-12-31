@@ -65,7 +65,8 @@ import sparkles.doc_view.ansi_model : BackgroundMode;
 import review_store : ReviewSession;
 import sparkles.doc_view.diff_edit : DiffEdit;
 import sparkles.doc_view.diff_view : DiffLayout;
-import sparkles.doc_view.document : Document;
+import sparkles.doc_view.document : ContentKind, Document;
+import sparkles.docs.source_set : plainTally, twoslashTally;
 import dsv_browser : DsvBrowser, PaletteRow, paletteRows, rowMaskFor;
 import sparkles.doc_view.dsv_view : adaptDsv, DsvCopy, DsvModel, dsvStatusNote, DsvWindow,
     flagsOf, modelFor;
@@ -1127,6 +1128,7 @@ struct WorkspaceTui
             doc.diffSides, doc.diffSession, doc.diffEmphasis,
             doc.coverage, doc.hasCoverage);
         viewer.docNote = doc.dsvNote;
+        docSummary = entrySummary(path, doc);
         viewer.vm.docPath = path; // .editorconfig discovery (format preview)
         // `CFV1`: a file git calls conflicted opens in the conflict view.
         {
@@ -1385,6 +1387,8 @@ struct WorkspaceTui
             ++n;
         }
         const want = found && n > 1 ? at + 1 : 0;
+        // The summary goes with the place: a lone file is no set to sum up.
+        viewer.setSummary = want ? docSummary : null;
         if (want == setPosAt && n == setPosOf)
             return;
         setPosAt = want;
@@ -1393,6 +1397,8 @@ struct WorkspaceTui
     }
 
     private size_t setPosAt, setPosOf;
+    // The open document's `entrySummary`, taken when it opens (or reloads).
+    private string docSummary;
 
     private string[] visibleFiles() @system
     {
@@ -3889,6 +3895,50 @@ version (unittest)
 }
 
 /**
+The one-line summary of a document set's entry, for the document's header
+(`GNV2`) — the gallery's `GAL8`: a twoslash payload's node tally
+(`hover×2 query`), else the language and line count of the file at `path`
+(`d · 12 lines`; a DSV file counts its own bytes, not the decoded grid). A
+diff has none: its header and files carry their own counts.
+*/
+string entrySummary(string path, in WorkspaceDoc doc) @safe pure
+{
+    final switch (doc.kind)
+    {
+        case ContentKind.twoslash:
+            return twoslashTally(doc.twoslash.nodes);
+        case ContentKind.dsv:
+            return plainTally(path, doc.dsvText.length ? doc.dsvText : doc.source);
+        case ContentKind.code:
+        case ContentKind.markdown:
+            return plainTally(path, doc.source);
+        case ContentKind.diff:
+            return null;
+    }
+}
+
+///
+@("workspace.entrySummary")
+@safe pure
+unittest
+{
+    import sparkles.twoslash : Node, NodeType;
+
+    assert(entrySummary("src/app.d", WorkspaceDoc(source: "int a;\nint b;\n"))
+        == "d · 2 lines");
+    assert(entrySummary("notes.md", WorkspaceDoc(kind: ContentKind.markdown,
+        source: "# hi")) == "markdown · 1 line");
+
+    WorkspaceDoc tw = WorkspaceDoc(kind: ContentKind.twoslash, source: "x");
+    tw.twoslash.nodes = [Node(type: NodeType.hover), Node(type: NodeType.query),
+        Node(type: NodeType.hover)];
+    assert(entrySummary("a.twoslash.json", tw) == "hover×2 query");
+
+    assert(entrySummary("x.patch", WorkspaceDoc(kind: ContentKind.diff,
+        source: "--- a\n+++ b\n")) is null);
+}
+
+/**
 What to tell the user after a copy went out to `target`, or `null` when
 "copied" already says it: a window carries the copy itself, and a terminal
 that named itself as one keeping OSC 52 writes (D42) will keep it. Anywhere
@@ -4876,8 +4926,31 @@ unittest
     assert(w.tree.current.canFind("beta.d"));
     w.paint(g);
     assert(row(0)[w.viewer.originX .. $].canFind("beta.d"), row(0));
-    // GNV2: the header says where the file stands among the tree's files.
+    // GNV2: the header says where the file stands among the tree's files,
+    // and sums the file up beside its name (`GAL8`).
     assert(row(0)[w.viewer.originX .. $].canFind("2/2 files"), row(0));
+    assert(!row(0).canFind("1 line"), "a narrow pane keeps the name, drops the summary");
+    w.arrange(120, 12);
+    g.resize(120, 12);
+    w.paint(g);
+    assert(row(0)[w.viewer.originX .. $].canFind("beta.d d · 1 line"), row(0));
+    {
+        // The window paints the same header, as text runs on its canvas.
+        import cell_target : CanvasTarget;
+        import sparkles.ui.canvas : OpKind, RecordingCanvas;
+
+        RecordingCanvas rec;
+        auto target = CanvasTarget!(RecordingCanvas*)(&rec, 120, 12,
+            RgbColor(200, 200, 200), RgbColor(10, 10, 10));
+        w.paint(target);
+        string top;
+        foreach (ref op; rec.ops)
+            if (op.kind == OpKind.textRun && op.rect.y == 0)
+                top ~= op.text ~ "|";
+        assert(top.canFind("d · 1 line") && top.canFind("2/2 files"), top);
+    }
+    w.arrange(80, 12);
+    g.resize(80, 12);
 
     // GNV1: the mouse's thumb buttons walk the same files, wrapping.
     assert(w.handle(Event(PointerEvent(action: PointerAction.press,
