@@ -135,3 +135,55 @@ unittest
         if (probe.isSupported(op))
             assert(op < ops.nr_request_opcodes);
 }
+
+@("uring.registerBuffers.registersEveryBuffer")
+@system nothrow @nogc
+unittest
+{
+    import core.sys.posix.unistd : close, pipe, write;
+
+    Uring io;
+    openRing(io);
+
+    ubyte[8][3] stores;
+    ubyte[][3] buffers = [stores[0][], stores[1][], stores[2][]];
+    assert(io.registerBuffers(buffers[]) == 0);
+
+    int[2] fds;
+    assert(pipe(fds) == 0);
+    scope (exit) { close(fds[0]); close(fds[1]); }
+
+    // Index 1 and up existed only in the caller's array: a read into them
+    // failed with `-EFAULT`.
+    foreach (ushort i; 0 .. 3)
+    {
+        const ubyte sent = cast(ubyte) (i + 1);
+        assert(write(fds[1], &sent, 1) == 1);
+
+        SubmissionEntry e;
+        e.prepReadFixed(fds[0], 0, stores[i][], i);
+        io.put(e);
+        assert(io.submitAndWait(1) == 1);
+        assert(io.front.res == 1);
+        io.popFront();
+        assert(stores[i][0] == sent);
+    }
+    assert(io.unregisterBuffers() == 0);
+}
+
+@("uring.registerBuffers.aRefusalLeavesTheRingUsable")
+@system
+unittest
+{
+    import core.stdc.errno : EINVAL;
+
+    Uring io;
+    openRing(io);
+
+    // More than the kernel's IORING_MAX_REG_BUFFERS (1 << 14).
+    auto store = new ubyte[](8);
+    auto tooMany = new ubyte[][]((1 << 14) + 1);
+    tooMany[] = store;
+    assert(io.registerBuffers(tooMany) == -EINVAL);
+    assert(io.registerBuffers(tooMany[0 .. 2]) == 0);
+}
