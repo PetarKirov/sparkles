@@ -50,7 +50,7 @@ import sparkles.ui.property_tree : LeafKind, PropertyNode;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle, TypeStep;
 import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
 
-import chrome : cachedChromeLayout;
+import chrome : cachedChromeLayout, chromeFaceKey, prepareScrolledPage;
 import keymap : Binding, isReserved, KeysConfig, leaderChord, leaderMark, TermCommand,
     TermScope, terminalBindings;
 import page_kit : header, hitBlock, ScrollBody, scrollSeconds;
@@ -242,6 +242,8 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
     // every row: an idle page hands back the last one. Input marks it stale;
     // the rest of what it shows is the key.
     private WidgetTree memoTree;
+    private Frame[] measured;
+    private uint viewport;
     private BuildKey memoKey;
     private bool stale = true;
 
@@ -249,15 +251,21 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
     {
         SurfaceContext ctx;
         int cols;
-        double pos;
-        ubyte expand, fade;
-        bool grabbed;
+        int[6] faces;
+        HitBlock[5] blocks;
     }
 
-    private BuildKey buildKey(in SurfaceContext ctx, int cols) const @safe
-        => BuildKey(ctx, cols, scrollBody.motion.pos,
+    private MotionKey memoMotion;
+    private static struct MotionKey
+    {
+        double pos;
+        ubyte expand, fade;
+    }
+
+    private MotionKey motionKey() const @safe
+        => MotionKey(scrollBody.motion.pos,
             scrollBody.bar.expandPercent(scrollBody.wide),
-            scrollBody.bar.anim.fadePercent, scrollBody.bar.grabbed);
+            scrollBody.bar.anim.fadePercent);
 
     private static struct Item
     {
@@ -312,8 +320,17 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
             toast = Toast.init;
             stale = true;
         }
-        if (!stale && memoTree.nodes.length && buildKey(ctx, cols) == memoKey)
+        // The focused terminal's cursor is irrelevant to a full-page surface.
+        SurfaceContext pageCtx = ctx;
+        pageCtx.subject = typeof(pageCtx.subject).init;
+        const key = BuildKey(pageCtx, cols, chromeFaceKey(),
+            [controls, captureHits, bindingHits, bindingEditHits, sectionHits]);
+        if (!stale && memoTree.nodes.length && key == memoKey)
+        {
+            if (motionKey() != memoMotion)
+                updateScroll(cols, rows);
             return memoTree;
+        }
         items = buildItems();
         if (focus >= items.length)
             focus = items.length ? items.length - 1 : 0;
@@ -360,7 +377,8 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
         // over: an unchanged page reuses the last layout, and the scroll
         // offsets below go into a copy, keeping the cached tree as built.
         auto frames = cachedChromeLayout(tree, cols, rows);
-        tree.nodes = tree.nodes.dup;
+        measured = frames;
+        viewport = port;
         const view = frames[port].rect;
         int contentBottom = view.y;
         foreach (id; itemIds)
@@ -382,20 +400,31 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
                 m.scrollTo(bottom - view.height, scrollBody.limit);
             focusMoved = false;
         }
-        tree.nodes[port].childOffset = Point(0, cast(int) m.whole);
-        tree.nodes[port].childOffsetFracY = m.frac;
-        with (tree.nodes[bar])
+        memoTree = tree;
+        memoKey = key;
+        stale = false;
+        updateScroll(cols, rows);
+        return memoTree;
+    }
+
+    private void updateScroll(int cols, int rows) @safe
+    {
+        // Keep previously placed trees intact, including their hit geometry.
+        memoTree.nodes = memoTree.nodes.dup;
+        auto m = &scrollBody.motion;
+        memoTree.nodes[viewport].childOffset = Point(0, cast(int) m.whole);
+        memoTree.nodes[viewport].childOffsetFracY = m.frac;
+        memoMotion = motionKey();
+        with (memoTree.nodes[scrollBody.barNode])
         {
             barContent = scrollBody.content;
-            barViewport = view.height;
+            barViewport = scrollBody.viewport;
             barOffset = m.whole;
             barOffsetFrac = fracByte(m.frac);
-            barFadePercent = touch ? scrollBody.bar.anim.fadePercent : 100;
+            barExpandPercent = memoMotion.expand;
+            barFadePercent = touch ? memoMotion.fade : 100;
         }
-        memoTree = tree;
-        memoKey = buildKey(ctx, cols);
-        stale = false;
-        return tree;
+        prepareScrolledPage(memoTree, measured, viewport, cols, rows);
     }
 
     // Asks for this frame's blocks: every build asks, a memoised one too, so
@@ -513,7 +542,6 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
 
     bool key(in KeyEvent k) @system
     {
-        stale = true;
         if (sections.drag.active && (k.key == Key.escape || k.key == Key.back))
         {
             cancelPointer();
@@ -521,6 +549,7 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
         }
         if (k.action == KeyAction.release)
             return capture.open || pane.textEditing || pane.tv.searching;
+        stale = true;
 
         // The capture owns every key, chords and Esc included (`TSP8`).
         if (capture.listening)
@@ -658,7 +687,6 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
 
     void scroll(in WheelEvent w) @system
     {
-        stale = true;
         scrollBody.scroll(w, scrollSeconds());
     }
 
@@ -1395,6 +1423,8 @@ version (unittest)
     auto a = f.page.build(phone(), 45, f.hits);
     auto b = f.page.build(phone(), 45, f.hits);
     assert(a.nodes is b.nodes, "nothing changed: the same tree");
+    cast(void) f.page.key(KeyEvent(key: Key.down, action: KeyAction.release));
+    assert(f.page.build(phone(), 45, f.hits).nodes is b.nodes, "a release changes no rows");
     assert(f.page.build(phone(), 44, f.hits).nodes !is b.nodes, "another width rebuilds");
     b = f.page.build(phone(), 44, f.hits);
     cast(void) f.page.key(KeyEvent(key: Key.down, action: KeyAction.press));
@@ -1443,4 +1473,38 @@ version (unittest)
     f.page.cancelPointer();
     assert(f.store.resolved.appearance.font.size == before);
     assert(!f.page.sections.drag.active);
+}
+
+@("settings_page.scroll.reusesMeasurementsAndMatchesFullLayout")
+@system unittest
+{
+    import chrome : chromeLayout;
+    import sparkles.ui.state : hoverTargets;
+    import surfaces : placeOne;
+
+    auto fs = TmpFS.create();
+    auto f = new PageFixture(fs.dir);
+    f.open();
+    auto ctx = phone();
+    const first = placeOne(f.page, ctx, f.hits);
+    const measured = f.page.measured;
+    const port = f.page.viewport;
+    const row = first.tree.nodes[port].children[0];
+    const y = first.frames[row].rect.y;
+    foreach (delta; [3.25f, 4.75f, -2.5f])
+    {
+        f.hits.beginFrame();
+        ctx.subject.origin.y++; // the cursor behind the page moved
+        f.page.scroll(WheelEvent(fdy: delta, precise: true));
+        const layer = placeOne(f.page, ctx, f.hits);
+        assert(f.page.measured is measured);
+        assert(layer.frames[row].rect.y < y);
+        const fresh = chromeLayout(layer.tree, Constraints(maxW: 45, maxH: 80));
+        assert(layer.frames == fresh);
+        assert(layer.hits == hoverTargets(layer.tree, fresh));
+    }
+    assert(first.frames[row].rect.y == y && first.tree.nodes[port].childOffset.y == 0);
+    ctx.area.size.width -= ctx.cellW;
+    cast(void) placeOne(f.page, ctx, f.hits);
+    assert(f.page.measured !is measured);
 }
