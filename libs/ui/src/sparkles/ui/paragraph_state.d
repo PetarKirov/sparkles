@@ -100,17 +100,24 @@ nearest line's edge. On a line's row, beside it or in a gap of it, the edge
 of the line nearer the pointer; between lines or past the last, the end of
 the line above; above the first, the start of the line below. -1 only where
 nothing shown has a source.
+
+A selection domain (`SEL9`: one pane of a split diff) is the source range
+`[domainLo, domainHi]`: only what is shown from it is found, so a press beside
+the other pane's text, or a drag that strays into it, still anchors in this one.
 */
-long sourceNearestAt(in WidgetTree tree, in Frame[] frames, Paragraphs host, float x, float y)
+long sourceNearestAt(in WidgetTree tree, in Frame[] frames, Paragraphs host, float x, float y,
+    size_t domainLo = 0, size_t domainHi = size_t.max)
 {
     const direct = sourceBoundaryAt(tree, frames, host, x, y);
-    if (direct >= 0)
+    if (direct >= 0 && direct >= domainLo && direct <= domainHi)
         return direct;
     long onRow = -1, above = -1, below = -1;
     float nearest = float.infinity;
     float aboveBottom = -float.infinity, aboveRight = -float.infinity;
     float belowTop = float.infinity, belowLeft = float.infinity;
     eachSourceLine(tree, frames, host, (in SourceLine l) {
+        if (l.lo < domainLo || l.hi > domainHi)
+            return;
         if (y >= l.top && y < l.bottom)
         {
             const away = x < l.left ? l.left - x : x > l.right ? x - l.right : 0;
@@ -636,6 +643,24 @@ version (unittest)
     const set = layout(prose, Constraints(4, 20), m);
     assert(sourceNearestAt(prose, set, host, 3.5f, 2) == 24, "past a set line's end");
     assert(sourceNearestAt(prose, set, host, 1, 9) == 45, "below everything");
+}
+
+/// Within a selection domain (`SEL9`) only its own lines are found: beside
+/// "one", in the domain of "two", the nearest is "two"'s start.
+@("ui.paragraphState.sourceNearestAt.domain")
+@safe unittest
+{
+    auto b = Builder();
+    const one = b.add(Widget(kind: WidgetKind.rich, spans: [TextSpan(text: "one", srcStart: 0, srcEnd: 3)]));
+    const two = b.add(Widget(kind: WidgetKind.rich, spans: [TextSpan(text: "two", srcStart: 10, srcEnd: 13)]));
+    auto tree = b.finish(b.container(WidgetKind.row, [one, two], gap: 2));
+    DelegateMeasure m;
+    const frames = layout(tree, Constraints(20, 4), m);
+    // "one" at x 0 .. 3, "two" at x 5 .. 8, on one row.
+    assert(sourceNearestAt(tree, frames, null, 1, 0) == 1, "on its text, unconfined");
+    assert(sourceNearestAt(tree, frames, null, 1, 0, 10, 13) == 10, "the other domain's text is not found");
+    assert(sourceNearestAt(tree, frames, null, 6, 0, 0, 3) == 3, "from either side");
+    assert(sourceNearestAt(tree, frames, null, 6, 0, 20, 30) == -1, "a domain nothing shows");
 }
 
 /// A caret scrolled or hidden out of sight is nowhere, and a paragraph cut at
