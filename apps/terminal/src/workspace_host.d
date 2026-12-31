@@ -1084,7 +1084,7 @@ struct WorkspaceHost
         if (e.name == "session_destroyed")
         {
             if (jsonString(e.payload, "session_id") == rexSessionId)
-                rexAttached = false;
+                detachRex();
             return;
         }
         string blockId;
@@ -1590,6 +1590,22 @@ struct WorkspaceHost
         }
     }
 
+    private bool rexCloseWindowAsks(string windowId) @system
+    {
+        final switch (rexCloseConfirm)
+        {
+            case RexCloseConfirm.always:
+                return true;
+            case RexCloseConfirm.never:
+                return false;
+            case RexCloseConfirm.ifProgram:
+                foreach (ref p; ws.panes)
+                    if (p.rexWindowId == windowId && rexCloseAsks(p))
+                        return true;
+                return false;
+        }
+    }
+
     private void closeRexBlock(PaneId id, const ref PaneSpec spec) @system
     {
         if (rex is null)
@@ -1614,7 +1630,7 @@ struct WorkspaceHost
         if (rex is null)
             return;
         const windowId = spec.rexWindowId;
-        if (!rexCloseAsks(spec))
+        if (!rexCloseWindowAsks(windowId))
         {
             rex.closeWindow(windowId);
             return;
@@ -2978,19 +2994,19 @@ struct WorkspaceHost
         final switch (node.kind)
         {
             case GlobalNodeKind.localRoot:
-                if (rexAttached)
+                if (rexAttached || hasLocalWorkspace)
                     detachRex();
                 repaint = true;
                 break;
             case GlobalNodeKind.localTab:
-                if (rexAttached)
+                if (rexAttached || hasLocalWorkspace)
                     detachRex();
                 cast(void) ws.selectTab(node.tabIndex);
                 dirty = true;
                 repaint = true;
                 break;
             case GlobalNodeKind.localPane:
-                if (rexAttached)
+                if (rexAttached || hasLocalWorkspace)
                     detachRex();
                 if (node.paneId)
                     cast(void) ws.focusPane(node.paneId);
@@ -4748,6 +4764,37 @@ version (unittest)
         view.windows = [w];
         return view;
     }
+
+    private RexSessionView sampleRemoteViewWithProgram(bool shellFirst)
+    {
+        RexSessionView view;
+        view.sessionId = "session:1";
+        view.label = "Baringa";
+        view.revision = 1;
+        view.activeWindowId = "window:1";
+        RexWindow w;
+        w.windowId = "window:1";
+        w.label = "shell";
+        RexLayer layer;
+        layer.kind = "tiled";
+        RexLayerBlock shell;
+        shell.blockId = "block:shell";
+        shell.label = "zsh";
+        shell.creatorName = "com.superlogical.terminal";
+        shell.flavor = "com.superlogical.terminal.shell";
+        shell.ui = ["terminal"];
+        RexLayerBlock program;
+        program.blockId = "block:program";
+        program.label = "nvim";
+        program.creatorName = "com.superlogical.terminal";
+        program.flavor = "com.superlogical.terminal.program";
+        program.ui = ["terminal"];
+        layer.blocks = shellFirst ? [shell, program] : [program, shell];
+        w.focusedBlockId = layer.blocks[0].blockId;
+        w.layers = [layer];
+        view.windows = [w];
+        return view;
+    }
 }
 
 @("workspace_host.detachRex.keepsLocalPanesAlive")
@@ -4808,6 +4855,33 @@ version (unittest)
         Thread.sleep(10.msecs);
     }
     assert(jobAlive, "the running job survives");
+
+    rex = new TestRex;
+    rex.takeControl = false;
+    h.rex = rex;
+    const second = sampleRemoteView();
+    h.applyRexView(second);
+    assert(h.ws.focused != localId);
+    import std.json : parseJSON;
+    RexEvent destroyed;
+    destroyed.name = "session_destroyed";
+    destroyed.payload = parseJSON(`{"session_id":"session:1"}`);
+    h.applyRexEvent(destroyed);
+    assert(h.ws.focused == localId && h.pool.byId(localId) is tv);
+    assert(tv.s.child == pid && !tv.s.childExited);
+    assert(tv.screenText().canFind("LOCAL-READY"));
+    bool picked;
+    foreach (ref root; h.globalTree())
+        if (root.kind == GlobalNodeKind.localRoot)
+            foreach (ref node; root.children)
+                if (node.kind == GlobalNodeKind.localPane && node.paneId == localId)
+                {
+                    h.pickGlobalNode(node);
+                    picked = true;
+                }
+    assert(picked);
+    assert(h.ws.focused == localId && h.pool.byId(localId) is tv);
+    assert(tv.s.child == pid && !tv.s.childExited);
 }
 
 @("workspace_host.detachRex.clearsPaneMappingsAndMintsOnReturn")
@@ -4882,4 +4956,34 @@ version (unittest)
     h.rexCloseConfirm = RexCloseConfirm.ifProgram;
     h.closePane(pane);
     assert(rex.blocks == 2 && h.surfaces.stack.length == 0);
+}
+
+@("workspace_host.rexClose.tabEvaluatesAllPanes")
+@system unittest
+{
+    foreach (bool shellFirst; [true, false])
+    {
+        auto h = new WorkspaceHost;
+        h.paneOptions = (in PaneSpec spec, bool shell) => TerminalViewOptions.init;
+        scope (exit) cast(void) h.pool.closeAll();
+
+        auto rex = new TestRex;
+        rex.takeControl = false;
+        h.rex = rex;
+        const view = sampleRemoteViewWithProgram(shellFirst);
+        h.applyRexView(view);
+        h.rexCloseConfirm = RexCloseConfirm.ifProgram;
+        const tabPanes = h.ws.panesOf(h.ws.current);
+        assert(tabPanes.length == 2);
+        const first = tabPanes[0];
+        assert(first && h.ws.spec(first) !is null);
+
+        h.closeRexWindow(first, *h.ws.spec(first));
+        assert(rex.windows == 0 && h.surfaces.stack.length == 1);
+        h.surfaces.cancel();
+        assert(rex.windows == 0 && h.surfaces.stack.length == 0);
+        h.closeRexWindow(first, *h.ws.spec(first));
+        h.surfaces.confirm();
+        assert(rex.windows == 1 && h.surfaces.stack.length == 0);
+    }
 }

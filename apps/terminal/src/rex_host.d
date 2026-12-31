@@ -7,7 +7,7 @@ module rex_host;
 
 import core.atomic : atomicLoad, atomicStore;
 import core.thread : Thread;
-import core.time : msecs, Duration;
+import core.time : MonoTime, msecs, Duration;
 import std.conv : to;
 import std.json : JSONType, JSONValue;
 
@@ -101,6 +101,12 @@ struct RexCommand
     bool zoom;
 }
 
+private struct RexDataRetry
+{
+    MonoTime next;
+    int delayMs;
+}
+
 /// A pane's input bytes, collected on the loop thread and drained by the
 /// control worker. The send hook is `nothrow @nogc`, so the storage is inline.
 class RexPaneBridge
@@ -119,6 +125,8 @@ class RexPaneBridge
     void send(scope const(ubyte)[] data) nothrow @nogc
     {
         auto g = lock.guard();
+        if (ctrl is null || atomicLoad(ctrl.online) == 0)
+            return;
         if (len + data.length <= bytes.length)
         {
             bytes[len .. len + data.length] = data[];
@@ -349,6 +357,7 @@ class RexController
     private RexPaneBridge[string] bridges;
     private Mutex dataLock;
     private bool dataRefresh;
+    private RexDataRetry[string] dataRetries;
     private RexControl control;
     private RexDataWorker[string] dataWorkers;
     private string sessionId;
@@ -569,7 +578,7 @@ class RexController
 
             while (atomicLoad(stopFlag) == 0)
             {
-                if (takeDataRefresh())
+                if (takeDataRefresh() || dueDataRetry())
                     syncDataWorkers(control);
                 processCommands();
                 processBridges();
@@ -990,6 +999,29 @@ class RexController
         syncDataWorkers(control);
     }
 
+    private bool dueDataRetry() @system
+    {
+        if (dataRetries.length == 0)
+            return false;
+        const now = MonoTime.currTime;
+        foreach (ref r; dataRetries)
+            if (r.next <= now)
+                return true;
+        return false;
+    }
+
+    private void scheduleDataRetry(string blockId) @system
+    {
+        const now = MonoTime.currTime;
+        int delay = retryDelayMs > 0 ? retryDelayMs : 100;
+        if (auto r = blockId in dataRetries)
+            delay = r.delayMs;
+        int next = delay < 30_000 ? delay * 2 : 30_000;
+        if (next > 30_000)
+            next = 30_000;
+        dataRetries[blockId] = RexDataRetry(now + delay.msecs, next);
+    }
+
     private void syncDataWorkers(RexControl ctl)
     {
         if (view.sessionId.length == 0)
@@ -1006,6 +1038,9 @@ class RexController
                     continue;
                 dataWorkers.remove(block.blockId);
             }
+            if (auto retry = block.blockId in dataRetries)
+                if (retry.next > MonoTime.currTime)
+                    continue;
             JSONValue payload = JSONValue.emptyObject;
             payload["session_id"] = JSONValue(sessionId);
             payload["block_id"] = JSONValue(block.blockId);
@@ -1015,13 +1050,18 @@ class RexController
             if (r.hasError)
             {
                 trace(i"rex: data.connect $(block.blockId) failed: $(r.error.toString)");
+                scheduleDataRetry(block.blockId);
                 continue;
             }
             const ticket = jsonStringLocal(r.value.payload, "ticket");
             if (ticket.length == 0)
+            {
+                scheduleDataRetry(block.blockId);
                 continue;
+            }
             auto w = new RexDataWorker(this, block.blockId, endpoint, ticket);
             dataWorkers[block.blockId] = w;
+            dataRetries.remove(block.blockId);
             w.start();
         }
         string[] remove;
@@ -1030,6 +1070,12 @@ class RexController
                 remove ~= id;
         foreach (id; remove)
             stopDataWorker(id);
+        string[] dropRetries;
+        foreach (id, r; dataRetries)
+            if (id !in needed)
+                dropRetries ~= id;
+        foreach (id; dropRetries)
+            dataRetries.remove(id);
     }
 
     private void stopDataWorker(string id)
@@ -1046,6 +1092,7 @@ class RexController
         foreach (id, w; dataWorkers)
             w.requestStop();
         dataWorkers = null;
+        dataRetries = null;
     }
 }
 
@@ -1081,6 +1128,8 @@ private ulong jsonULongLocal(JSONValue v, string key)
     import std.algorithm.searching : canFind;
     import sparkles.rex.endpoint : RexEndpoint;
     import sparkles.rex.mock_server : MockRexServer;
+    import sparkles.input.events : Key, KeyEvent;
+    import sparkles.terminal_view.component : TerminalView;
 
     auto server = new MockRexServer(false);
     scope (exit) server.stop();
@@ -1107,6 +1156,15 @@ private ulong jsonULongLocal(JSONValue v, string key)
     }
     assert(connected && bootstrap && server.controlConnectionCount() == 1);
 
+    auto bridge = ctrl.bridge("block:1");
+    TerminalView tv;
+    tv.opts.remote = true;
+    tv.opts.remoteSend = (scope const(ubyte)[] bytes) nothrow @nogc {
+        bridge.send(bytes);
+    };
+    assert(tv.openRemote(10, 3, 8, 16));
+    scope (exit) tv.close();
+
     server.dropControl();
     bool disconnected;
     for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
@@ -1121,7 +1179,11 @@ private ulong jsonULongLocal(JSONValue v, string key)
     assert(disconnected);
 
     // Entered while offline: neither must reach the reconnected shell.
-    ctrl.sendInput("block:1", cast(const(ubyte)[]) "stale-bytes");
+    KeyEvent stale;
+    stale.key = Key.char_;
+    stale.ch = 'q';
+    stale.text = "q";
+    assert(tv.sendKey(stale));
     ctrl.paste("block:1", "stale-paste");
 
     bool reconnected;
@@ -1136,14 +1198,18 @@ private ulong jsonULongLocal(JSONValue v, string key)
     }
     assert(reconnected && server.controlConnectionCount() >= 2);
 
-    ctrl.sendInput("block:1", cast(const(ubyte)[]) "fresh-bytes");
+    KeyEvent fresh;
+    fresh.key = Key.char_;
+    fresh.ch = 'z';
+    fresh.text = "z";
+    assert(tv.sendKey(fresh));
     ctrl.paste("block:1", "fresh-paste");
     bool freshBytes, freshPaste;
     for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
     {
         foreach (r; server.requestRecords())
         {
-            if (r.canFind("fresh-bytes"))
+            if (r.canFind("\"data\":\"z\""))
                 freshBytes = true;
             if (r.canFind("fresh-paste"))
                 freshPaste = true;
@@ -1154,7 +1220,7 @@ private ulong jsonULongLocal(JSONValue v, string key)
     }
     assert(freshBytes && freshPaste);
     foreach (r; server.requestRecords())
-        assert(!r.canFind("stale-bytes") && !r.canFind("stale-paste"), r);
+        assert(!r.canFind("\"data\":\"q\"") && !r.canFind("stale-paste"), r);
 }
 
 @("rex_host.data.resumesAfterDataDisconnect")
@@ -1234,6 +1300,8 @@ private ulong jsonULongLocal(JSONValue v, string key)
     }
     assert(snapshots >= 1);
 
+    server.dataConnectFailures = 1;
+
     server.dropDataConnections();
     for (const deadline = MonoTime.currTime + 4.seconds; MonoTime.currTime < deadline;)
     {
@@ -1246,5 +1314,7 @@ private ulong jsonULongLocal(JSONValue v, string key)
     }
     assert(snapshots >= 2, "a fresh snapshot replaced the failed stream");
     assert(server.rejectCount() >= 1 && server.dataConnectionCount() >= 3);
+    assert(server.dataConnectCount() >= 3, "the failed replacement ticket retried");
     assert(server.controlConnectionCount() == 1, "control stayed healthy");
+    assert(ctrl.currentView() !is null && ctrl.currentView().revision == 1);
 }

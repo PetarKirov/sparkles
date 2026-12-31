@@ -28,6 +28,8 @@ final class MockRexServer
     bool withBlock;
     /// Whether a data RESUME is accepted; false rejects it so a fresh ticket is used.
     bool resumeAccepted = true;
+    /// How many upcoming `data.connect` requests return an API error.
+    int dataConnectFailures;
 
     private TcpSocket listener;
     private Thread acceptThread;
@@ -37,7 +39,7 @@ final class MockRexServer
     private Socket controlSocket;
     private Socket[] dataSockets;
     private string[] records;
-    private int controlCount, dataCount, resumes, rejects;
+    private int controlCount, dataCount, resumes, rejects, dataConnects;
 
     this(bool withBlock = false) @system
     {
@@ -138,6 +140,12 @@ final class MockRexServer
     {
         auto g = lock.guard();
         return rejects;
+    }
+
+    int dataConnectCount() @system
+    {
+        auto g = lock.guard();
+        return dataConnects;
     }
 
     bool waitForControl(int count, int timeoutMs = 2000) @system
@@ -265,15 +273,35 @@ final class MockRexServer
         const id = jsonString(root, "id");
         const method = jsonString(root, "method");
         auto payload = jsonField(root, "payload");
+        bool failConnect = false;
         {
             auto g = lock.guard();
             records ~= method ~ " " ~ payload.toString();
+            if (method == "data.connect")
+            {
+                dataConnects++;
+                if (dataConnectFailures > 0)
+                {
+                    dataConnectFailures--;
+                    failConnect = true;
+                }
+            }
         }
         JSONValue reply = JSONValue.emptyObject;
         reply["type"] = JSONValue("response");
         reply["id"] = JSONValue(id);
         reply["seq"] = JSONValue(0);
-        reply["payload"] = methodReply(method, payload);
+        if (failConnect)
+        {
+            JSONValue error = JSONValue.emptyObject;
+            error["code"] = JSONValue("conflict");
+            error["message"] = JSONValue("try again");
+            error["status"] = JSONValue(409);
+            reply["error"] = error;
+        }
+        else
+            reply["payload"] = methodReply(method, payload);
+        sendText(conn, reply.toString());
         sendText(conn, reply.toString());
     }
 

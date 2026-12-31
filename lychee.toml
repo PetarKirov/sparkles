@@ -258,6 +258,14 @@ headers = { "User-Agent" = "curl/8.7.1" }
 [hosts."code.haverbeke.berlin"]
 headers = { "User-Agent" = "curl/8.7.1" }
 
+# openssl.org can return HTTP 401 to lychee's synthetic Firefox User-Agent
+# while answering curl with HTTP 200.
+[hosts."www.openssl.org"]
+headers = { "User-Agent" = "curl/8.7.1" }
+
+[hosts."openssl.org"]
+headers = { "User-Agent" = "curl/8.7.1" }
+
 # ── Read-the-Docs-fronted documentation hosts ───────────────────────────────
 #
 # The same `max_concurrency = 16` burst problem as the block above, but spread

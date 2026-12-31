@@ -95,7 +95,8 @@
                 # loader travel the same way, with every consumer of the native arm.
                 wsiInputs = lib.optionals (builtins.elem "libs/wsi/src" srcDirs) nativeLibs.wsi;
                 vulkanInputs = lib.optionals (builtins.elem "libs/vulkan/src" srcDirs) nativeLibs.vulkan;
-                buildInputs = (args.buildInputs or [ ]) ++ shapingInputs ++ wsiInputs ++ vulkanInputs;
+                rexInputs = lib.optionals (builtins.elem "libs/rex/src" srcDirs) nativeLibs.rex;
+                buildInputs = (args.buildInputs or [ ]) ++ shapingInputs ++ wsiInputs ++ vulkanInputs ++ rexInputs;
                 dubBuildType = args.dubBuildType or "checked";
                 stamp = args.stampBuildInfo or false;
                 buildInfoComponents =
@@ -196,7 +197,7 @@
                     pkgs.llvm-binutils-sparkles
                     pkgs.lld-sparkles
                   ]
-                  ++ lib.optional (shapingInputs != [ ]) pkgs.pkg-config
+                  ++ lib.optional (shapingInputs != [ ] || rexInputs != [ ]) pkgs.pkg-config
                   # `dmd:lexer`'s pre-generate step (the fork's `config.d`) runs `git
                   # describe`: it falls back to the VERSION file when git fails, but
                   # throws when git is missing. Every consumer of `sparkles:d-source`
