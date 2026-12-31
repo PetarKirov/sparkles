@@ -23,6 +23,10 @@ import sparkles.doc_view.table_select : serializeTable, TableCopyFormat, TableRe
 import selection_drag : ownTextDomain, Regime, SelectionDrag, SelectionHit;
 import sparkles.ui.components.table : GridHit;
 import sparkles.doc_view.scroll_latch : LatchTarget, ScrollLatch;
+import sparkles.ui.components.scroll_body : scrollSeconds;
+import sparkles.ui.scroll_axis : ScrollAxis;
+import std.math : round;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.doc_view.dsv_view : DsvCopy, serializeGridCopy;
 import core.time : Duration, msecs;
 import input_line : InputState, LineStep, Mode;
@@ -72,7 +76,7 @@ import sparkles.ui.hit_ids : HitRegistry;
 import sparkles.ui.layout : Frame, layout;
 import sparkles.ui.paragraph : Paragraphs;
 import sparkles.ui.paragraph_state : CellSpan, clampParagraphs, keepParagraphs, selectionSpans, sourceBoundaryAt;
-import sparkles.ui.state : DisclosureState, DocRow, HoverTarget,
+import sparkles.ui.state : Axis, DisclosureState, DocRow, HoverTarget,
     ScrollbarState, scrollbarThumb,
     Timeline;
 import sparkles.ui.style : Slot,
@@ -844,7 +848,9 @@ struct PreviewTui
         // reaches the document (the COD6/TBL8 rule). `DSN4`: a grid that
         // owns the vertical axis owns every notch inside the pane — a cell's
         // border carries no source identity a table lookup could find.
-        latch.motion.instant = true; // a terminal steps whole cells
+        // `SCV14`: a terminal steps whole cells, a window glides — the
+        // target says which, never this pane.
+        latch.motion.instant = docAxis.motion.instant;
         if (latch.feed(vm, top + (w.pos.y - bodyTop), dx, dy, w.precise, w.begins,
                 gridOwnsVertical()))
             return true;
@@ -855,12 +861,93 @@ struct PreviewTui
         }
         if (dx != 0)
             vm.scrollHorizontal(dx);
-        else
+        else if (docAxis.motion.instant)
             vm.scrollVertical(dy, bodyRows());
+        else
+        {
+            syncAxis();
+            docAxis.wheel(w, scrollSeconds());
+            applyAxis();
+        }
         return true;
     }
 
     private ScrollLatch latch; // the wheel's scroller for this gesture
+
+    /**
+    The document's vertical scroll (`SCV14`): on a target that paints between
+    rows a notch or a key glides and lifted fingers fling, and the window
+    paints the fraction (`docFrac`); on a cell target it steps whole rows at
+    once, as `vm.scrollVertical` always has. The target's capabilities decide,
+    through $(LREF adoptTarget).
+    */
+    private ScrollAxis docAxis = ScrollAxis(Axis.y);
+    private long axisTop = -1; // `top` as the axis last left it
+
+    /// What the target can show and how it is pointed at (`SCV14`): the
+    /// workspace passes its host's.
+    void adoptTarget(in TargetCapabilities target, in InputCapabilities input) @safe pure nothrow @nogc
+    {
+        docAxis.adopt(target, input);
+        latch.motion.instant = docAxis.motion.instant;
+    }
+
+    /// The fraction of a row past `top` the document is painted at (`LAY7`).
+    float docFrac() const @safe pure nothrow @nogc
+        => axisTop == top ? docAxis.frac : 0;
+
+    // The axis takes up where something else (a key, a jump, a search, a
+    // resize) left `top`.
+    private void syncAxis() @safe pure nothrow @nogc
+    {
+        // A resize may have parked `top` past the last full viewport (`NAV5`):
+        // the axis starts from there rather than snapping it back.
+        const most = top > maxTop ? top : maxTop;
+        docAxis.resize(most + bodyRows(), bodyRows());
+        if (top != axisTop)
+            docAxis.motion.jumpTo(top, docAxis.limit);
+    }
+
+    private void applyAxis() @safe pure nothrow @nogc
+    {
+        top = docAxis.offset;
+        // The model's own clamp, which ends an overshoot once back inside.
+        cast(void) vm.scrollVertical(0, bodyRows());
+        axisTop = top;
+    }
+
+    /**
+    One frame of `dt` seconds of the scrolls that move on their own: the
+    document's glide or fling, and a code block's or a table's (`SCV12`).
+    Once still, the document comes to rest on a whole row, so a pointer
+    always lands on the row it shows. True while another frame is wanted.
+    */
+    bool tickScroll(float dt) @system
+    {
+        bool more = latch.step(vm, dt);
+        if (docAxis.motion.instant || axisTop != top && !docAxis.motion.active)
+            return more;
+        syncAxis();
+        more |= docAxis.tick(dt);
+        if (!docAxis.motion.active && docAxis.frac != 0)
+        {
+            docAxis.motion.scrollTo(round(docAxis.motion.pos), docAxis.limit);
+            more = true;
+        }
+        applyAxis();
+        return more;
+    }
+
+    // A press while the document glides: it stops on the nearest row first,
+    // so the press lands where it is painted.
+    private void settleScroll() @safe pure nothrow @nogc
+    {
+        if (docAxis.motion.instant || axisTop != top || !docAxis.motion.active && docAxis.frac == 0)
+            return;
+        syncAxis();
+        docAxis.jumpTo(round(docAxis.motion.pos));
+        applyAxis();
+    }
 
     /// `DSN4`: does this document's grid own the vertical axis? True only
     /// for a windowed DSV view, where the document IS the window.
@@ -1293,15 +1380,36 @@ struct PreviewTui
         // The chrome pass gets no more than the pane has: a clip past it
         // would paint into whatever lies beside the pane.
         const chromeCols = pinned < contentWidth ? pinned : contentWidth;
+        // `LAY7`/`SCV14`: between rows, a window paints the document a
+        // fraction up, inside the body's clip, and the row it reveals below.
+        static if (__traits(hasMember, T, "pushShift"))
+            const frac = rows > 0 ? docFrac : 0;
+        else
+            enum frac = 0.0f;
+        const painted = frac > 0 ? rows + 1 : rows;
+        static if (__traits(hasMember, T, "pushShift"))
+            if (frac > 0)
+            {
+                g.pushClip(Rect(originX + padX, bodyTop, contentWidth, rows));
+                g.pushShift(0, -frac);
+            }
         if (chromeCols > 0 && rows > 0)
             g.ops(pageBg, mdOps, originX + padX, cast(int)(bodyTop - top),
-                Rect(0, cast(int) top, chromeCols, rows));
+                Rect(0, cast(int) top, chromeCols, painted));
         // An empty clip means "unclipped" to a target, so a pane the pinned
         // chrome fills has no document pass at all, rather than one painted
         // over the chrome and past the pane.
         if (contentWidth > pinned && rows > 0)
             g.ops(pageBg, mdOps, originX + padX - hx, cast(int)(bodyTop - top),
-                Rect(pinned + hx, cast(int) top, contentWidth - pinned, rows));
+                Rect(pinned + hx, cast(int) top, contentWidth - pinned, painted));
+
+        paintDocTints(g, rows, painted, hx, pinned);
+        static if (__traits(hasMember, T, "pushShift"))
+            if (frac > 0)
+            {
+                g.popShift();
+                g.popClip();
+            }
 
         // The horizontal bar (IXB2): the last body row, when wide content
         // (a fence line, a table) clips — the same component/machine as
@@ -1317,12 +1425,19 @@ struct PreviewTui
             g.ops(pageBg, buildDisplayList(hbt, layout(hbt),
                 vm.palette, pageFg, pageBg), originX + padX, bodyTop + rows - 1);
         }
+    }
+
+    // The tints over the document — the inspector's extent, the search
+    // matches, the selection — through the identity channel, over the
+    // `painted` rows the document took.
+    private void paintDocTints(T)(ref T g, int rows, int painted, int hx, int pinned) @system
+    {
         // A box of the document's, tinted where it shows right of column `from`.
         void tintDoc(CellSpan r, Color fill, Slot slot, int from)
         {
             r.x += originX + padX - hx;
             r.y += bodyTop - top;
-            g.tintSpan(r, Rect(originX + padX + from, bodyTop, contentWidth - from, rows), fill, slot);
+            g.tintSpan(r, Rect(originX + padX + from, bodyTop, contentWidth - from, painted), fill, slot);
         }
 
         // The inspector's extent tint (TSI2): the selected CST node's rects,
@@ -2585,6 +2700,9 @@ struct PreviewTui
 
     private bool handlePointer(in PointerEvent e) @system
     {
+        // A press while the document glides lands on the row it shows.
+        if (e.action == PointerAction.press)
+            settleScroll();
         const rows = bodyRows();
 
         // The format-preview ruler (`RUL2`/`RUL6`): pane cell → document
@@ -4592,6 +4710,67 @@ version (unittest)
     assert(t.runCommand(Command.copySelection));
     const row = t.takeClipboard.idup;
     assert(row == "apple\t3", row);
+}
+
+@("tui.scroll.aWindowGlidesAndATerminalSteps")
+@system unittest
+{
+    import cell_target : CanvasTarget;
+    import sparkles.base.term_color : RgbColor;
+    import sparkles.input.capability : InputCapabilities;
+    import sparkles.syntax : HighlightEvent, LabelSet;
+    import sparkles.ui.canvas : OpKind, RecordingCanvas;
+    import sparkles.ui.tokens : TargetCapabilities;
+    import std.conv : text;
+
+    // `SCV14`: on a target that paints between rows a notch glides — mid-way
+    // the document is a fraction past `top` and painted shifted by it — and
+    // comes to rest on a whole row; on a terminal the same notch steps at once.
+    string src;
+    foreach (i; 0 .. 200)
+        src ~= text("line ", i, "\n");
+    PreviewTui make()
+    {
+        static immutable(Theme)[1] themes = [builtinDark];
+        static immutable string[1] names = ["dark"];
+        PreviewTui t;
+        t.title = "lines.txt";
+        t.source = src;
+        t.events = [HighlightEvent.sourceSpan(0, src.length)];
+        t.labels = LabelSet.standard();
+        t.names = names[];
+        t.themes = themes[];
+        t.width = 40;
+        t.height = 12;
+        t.relayout();
+        return t;
+    }
+    const notch = Event(WheelEvent(dy: 3, pos: Point(5, 5)));
+
+    auto window = make();
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    window.adoptTarget(pixels, InputCapabilities.init);
+    window.handle(notch);
+    assert(window.tickScroll(0.05f), "mid-glide it wants frames");
+    assert(window.docFrac > 0, "between rows");
+    RecordingCanvas rec;
+    auto target = CanvasTarget!(RecordingCanvas*)(&rec, 40, 12,
+        RgbColor(200, 200, 200), RgbColor(10, 10, 10));
+    window.paint(target);
+    bool shifted;
+    foreach (ref op; rec.ops)
+        shifted = shifted || op.kind == OpKind.pushShift;
+    assert(shifted, "painted a fraction up");
+    foreach (_; 0 .. 60)
+        cast(void) window.tickScroll(1.0f / 60);
+    assert(window.top == 3 && window.docFrac == 0, text(window.top, " ", window.docFrac));
+
+    auto terminal = make();
+    terminal.adoptTarget(TargetCapabilities.init, InputCapabilities.init);
+    terminal.handle(notch);
+    assert(terminal.top == 3 && terminal.docFrac == 0, "a terminal steps at once");
+    assert(!terminal.tickScroll(1.0f / 60));
 }
 
 @("tui.selection.aDragStartsAnywhereInTheView")

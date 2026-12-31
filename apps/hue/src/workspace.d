@@ -2646,6 +2646,18 @@ struct WorkspaceTui
         {
             if (viewer.tickHover(clockMs()))
                 dirty = true;
+            // The document's glide or fling and a block's (`SCV14`): a frame
+            // apart while they move.
+            const nowMs = clockMs();
+            const dtMs = scrollTickMs < 0 ? 0 : nowMs - scrollTickMs;
+            scrollTickMs = nowMs;
+            if (viewer.tickScroll(dtMs > 100 ? 0.1f : dtMs / 1000.0f))
+            {
+                dirty = true;
+                h.wakeIn(16.msecs);
+            }
+            else
+                scrollTickMs = -1;
             const hoverWake = viewer.hoverWakeAfter;
             if (hoverWake != long.max)
                 h.wakeIn((hoverWake > 0 ? hoverWake : 1).msecs);
@@ -2800,6 +2812,9 @@ struct WorkspaceTui
         enum window = !__traits(compiles, h.grid);
         static if (__traits(compiles, h.capabilities))
             viewer.inputCapabilities(h.capabilities, frameClock: window);
+        // `SCV14`: what the document's scroll does follows from the target.
+        static if (__traits(compiles, h.target, h.capabilities))
+            viewer.adoptTarget(h.target, h.capabilities);
         static if (window)
             viewer.tickHover(clockMs());
         if (e.match!((in ResizeEvent _) => true, _ => false))
@@ -2894,6 +2909,8 @@ struct WorkspaceTui
     // the host's until a real one moves (`PTR4`).
     private PointF seededPointer;
     private bool pointerSeeded, seedingPointer;
+    // When the scrolls last moved on their own (`tickScroll`); -1: at rest.
+    private long scrollTickMs = -1;
 
     // The pointer, in the window's pixels: the seeded one while it stands.
     private PointF pointerOf(H)(ref H h) => pointerSeeded ? seededPointer : h.pointerPixels;

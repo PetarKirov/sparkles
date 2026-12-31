@@ -29,8 +29,10 @@ import sparkles.ui.tokens : TargetCapabilities;
 /// One scroll axis (`SCV14`).
 struct ScrollAxis
 {
-    /// The position, in content units, fraction included (`SCV12`).
-    ScrollMotion motion;
+    /// The position, in content units, fraction included (`SCV12`). Until
+    /// `adopt` says otherwise it is a cell target's, as
+    /// `TargetCapabilities.init` is: whole units, at once.
+    ScrollMotion motion = ScrollMotion(instant: true);
     /// The bar's grab (`STM9`); its `offset` mirrors the position's whole
     /// units while the bar is not held.
     ScrollbarState bar;
