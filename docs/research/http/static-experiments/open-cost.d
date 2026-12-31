@@ -22,8 +22,11 @@
  * - `stat, then open`: the same, with the check most small servers add;
  * - `openat2(BENEATH)`: the kernel resolves the whole path beneath a held root;
  * - `… + NO_SYMLINKS`: the same, refusing every link;
- * - `… + CACHED`: the same, failing with `EAGAIN` where a component is not in
- *   the kernel's name cache, so that an event loop can call it without blocking;
+ * - `openat2(CACHED), else without`: the same, failing with `EAGAIN` where it might
+ *   have to block, so that an event loop can call it. The kernel may say so for
+ *   a cached path as well: every mount on the machine, in any namespace, disturbs
+ *   the calls that run meanwhile. The path is then opened without the flag, and
+ *   the last line counts how often;
  * - `openat per component`: the walk used where the kernel has no `openat2`;
  * - `realpath + prefix`: canonicalize, compare with the root, open;
  * - `sparkles vfs`: `Dir.walk` to the parent, then `openFile` and `stat`.
@@ -140,7 +143,11 @@ struct Bench
 
     void finish(int fd)
     {
-        assert(fd >= 0, "the open failed");
+        if (fd < 0)
+        {
+            printf("errno %d\n", errno);
+            assert(false, "the open failed");
+        }
         stat_t st = void;
         const r = fstat(fd, &st);
         assert(r == 0 && st.st_size == size, "the wrong file");
@@ -173,6 +180,22 @@ void statOpen(ref Bench b)
 void beneath(ulong extra)(ref Bench b)
 {
     b.finish(openat2(b.root, b.decode().ptr, RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS | extra));
+}
+
+/// Calls that `RESOLVE_CACHED` sent away.
+size_t notCached;
+
+void cachedFirst(ref Bench b)
+{
+    enum flags = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS;
+    const path = b.decode().ptr;
+    int fd = openat2(b.root, path, flags | RESOLVE_CACHED);
+    if (fd < 0 && errno == EAGAIN)
+    {
+        notCached++;
+        fd = openat2(b.root, path, flags);
+    }
+    b.finish(fd);
 }
 
 void perComponent(ref Bench b)
@@ -267,7 +290,7 @@ immutable variants = [
     Variant("stat, then open", &statOpen),
     Variant("openat2(BENEATH)", &beneath!0),
     Variant("openat2(BENEATH|NO_SYMLINKS)", &beneath!RESOLVE_NO_SYMLINKS),
-    Variant("openat2(BENEATH|CACHED)", &beneath!RESOLVE_CACHED),
+    Variant("openat2(CACHED), else without", &cachedFirst),
     Variant("openat per component", &perComponent),
     Variant("realpath + prefix + open", &canonical),
     Variant("sparkles vfs: walk + openFile", &capability),
@@ -287,6 +310,7 @@ void measure(string base)
         rmdirRecurse(top);
 
     static immutable depths = [1, 3, 8];
+    notCached = 0;
     long[depths.length][variants.length] medians;
     foreach (di, depth; depths)
     {
@@ -327,6 +351,7 @@ void measure(string base)
     foreach (vi, ref v; variants)
         printf("%-32.*s %8lld %8lld %8lld\n", cast(int) v.name.length, v.name.ptr,
             medians[vi][0], medians[vi][1], medians[vi][2]);
+    printf("not cached, says the kernel: %zu of %zu\n", notCached, rounds * perRound * depths.length);
 }
 
 int main(string[] args)
