@@ -36,7 +36,8 @@ private string[] trackedMarkdownFiles()
 /// (`docs/research/async-io/io-uring/`, `docs/research/async-io/gcd/`,
 /// `docs/research/units-of-measure/`,
 /// `docs/research/cpu-pmu/`, `docs/research/sanitizers/`, `docs/research/manim/`,
-/// `docs/research/anchored-overlays/`, `docs/research/property-tree/`, and the four
+/// `docs/research/anchored-overlays/`, `docs/research/property-tree/`,
+/// `docs/research/http/`, and the four
 /// per-subject `examples/`
 /// directories under `docs/research/platform-ui-guidelines/`).
 @safe pure nothrow
@@ -76,6 +77,15 @@ private string[] standaloneExampleGlobs()
         "docs/research/font-libraries/examples/*.d",
         "docs/research/fine-grained-locking/examples/*.d",
         "docs/research/shading-languages/examples/*.d",
+        "docs/research/http/baseline-probe.d",
+        // `glob` keeps `*` out of subdirectories: `support/` holds no programs.
+        ":(glob)docs/research/http/codec-experiments/*.d",
+        ":(glob)docs/research/http/tls-experiments/*.d",
+        ":(glob)docs/research/http/quic-experiments/*.d",
+        ":(glob)docs/research/http/h3-experiments/*.d",
+        ":(glob)docs/research/http/io-experiments/*.d",
+        ":(glob)docs/research/http/platform-experiments/*.d",
+        ":(glob)docs/research/http/static-experiments/*.d",
     ];
 }
 

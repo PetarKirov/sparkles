@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "undici": "8.14.1"
+  },
+  "name": "httpbench-node",
+  "private": true,
+  "type": "module"
+}
