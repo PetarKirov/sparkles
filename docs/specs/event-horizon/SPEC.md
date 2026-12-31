@@ -461,7 +461,9 @@ struct OpAcceptMultishot { enum kind = OpKind.acceptMultishot; int listenFd; }
 
 /// Datagram (UDP) ops. The peer address rides the slot's operand store on
 /// send; on receive it is written there by the kernel and copied into the
-/// completion. msghdr/iovec-based sendMsg/recvMsg are deferred
+/// completion. A datagram larger than the buffer completes with `-EMSGSIZE`,
+/// never as a shorter datagram; the buffer holds the part that fit and `peer`
+/// names the source. msghdr/iovec-based sendMsg/recvMsg are deferred
 /// (open-issues O19).
 struct OpSendTo   { enum kind = OpKind.sendTo;   int fd; Buf buf; SockAddr to; }
 struct OpRecvFrom { enum kind = OpKind.recvFrom; int fd; Buf buf; }
