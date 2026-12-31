@@ -100,7 +100,7 @@ SWS and dufs add `canonicalize` and a prefix comparison. SWS measured that as [a
 | `openat2`, then `pread` of 4 KiB                | 2,912  | 3,023   | 3,278   |
 | `pread` of 4 KiB from a descriptor already held | 503    | 498     | 501     |
 
-A cold name cache was not measured. The last two rows bound what a cache of open files can save: about 2.5 µs per request.
+`RESOLVE_CACHED`, which fails instead of blocking, costs the same as the call without it. It needs a fallback: the kernel also answers `EAGAIN` for a cached path while anything on the machine is being mounted, in any mount namespace. The experiment ran into that on a busy CI host. A cold name cache was not measured. The last two rows bound what a cache of open files can save: about 2.5 µs per request.
 
 ### What `libs/` has, and what it lacks
 
