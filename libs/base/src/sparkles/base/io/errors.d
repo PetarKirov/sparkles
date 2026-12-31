@@ -50,6 +50,13 @@ enum ErrorKind : ubyte
     connectionRefused,  /// nothing accepted the connection
     invalidArgument,    /// the operating system rejected an argument
     noProcess,          /// the named process or child does not exist
+    unreachable,        /// no route to the host or network
+    timedOut,           /// the peer or the path gave no answer in time
+    addressInUse,       /// the local address is taken
+    addressUnavailable, /// the local address is not one of this machine
+    addressRefused,     /// the caller's address filter allowed no address
+    unavailable,        /// a needed service failed, and repeating may succeed
+    resourceExhausted,  /// a limit of the library or a system resource is used up
 }
 
 /**

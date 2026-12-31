@@ -15,6 +15,12 @@ module sparkles.event_horizon.sys.error_kinds;
 
 import sparkles.base.io.errors : ErrorKind;
 
+// druntime's macOS table lacks this one; the value is from `<sys/errno.h>`.
+version (OSX)
+    private enum EHOSTDOWN = 64;
+else version (Posix)
+    private import core.stdc.errno : EHOSTDOWN;
+
 /**
 The kind of a host `errno` value.
 
@@ -27,6 +33,9 @@ ErrorKind errnoKind(int e) @safe pure nothrow @nogc
     import core.stdc.errno : EACCES, EAGAIN, EBUSY, ECHILD, EEXIST, EINVAL, EISDIR,
         ELOOP, ENAMETOOLONG, ENOENT, ENOTDIR, ENOTEMPTY, EPERM, EPIPE, ESRCH,
         ECANCELED, ECONNREFUSED, ECONNRESET, EWOULDBLOCK;
+    import core.stdc.errno : EADDRINUSE, EADDRNOTAVAIL, EAFNOSUPPORT, ECONNABORTED,
+        EHOSTUNREACH, EMFILE, ENETDOWN, ENETRESET, ENETUNREACH, ENFILE, ENOBUFS,
+        ENOMEM, ENOPROTOOPT, EOPNOTSUPP, EPROTONOSUPPORT, ETIMEDOUT;
 
     switch (e)
     {
@@ -45,10 +54,21 @@ ErrorKind errnoKind(int e) @safe pure nothrow @nogc
         {
             case EWOULDBLOCK: return ErrorKind.wouldBlock;
         }
-        case ECONNRESET, EPIPE: return ErrorKind.connectionReset;
+        case ECONNRESET, EPIPE, ECONNABORTED, ENETRESET: return ErrorKind.connectionReset;
         case ECONNREFUSED: return ErrorKind.connectionRefused;
         case EINVAL: return ErrorKind.invalidArgument;
         case ESRCH, ECHILD: return ErrorKind.noProcess;
+        case EHOSTUNREACH, ENETUNREACH, ENETDOWN: return ErrorKind.unreachable;
+        version (Posix)
+        {
+            case EHOSTDOWN: return ErrorKind.unreachable;
+        }
+        case ETIMEDOUT: return ErrorKind.timedOut;
+        case EADDRINUSE: return ErrorKind.addressInUse;
+        case EADDRNOTAVAIL: return ErrorKind.addressUnavailable;
+        case EMFILE, ENFILE, ENOBUFS, ENOMEM: return ErrorKind.resourceExhausted;
+        case EAFNOSUPPORT, EPROTONOSUPPORT, ENOPROTOOPT, EOPNOTSUPP:
+            return ErrorKind.unsupported;
         default: return ErrorKind.other;
     }
 }
@@ -71,6 +91,27 @@ ErrorKind errnoKind(int e) @safe pure nothrow @nogc
     assert(errnoKind(0) == ErrorKind.other);
 }
 
+@("sys.errorKinds.errno.network")
+@safe pure nothrow @nogc unittest
+{
+    import core.stdc.errno;
+
+    // The codes a connecting or listening socket reports (EHN14).
+    assert(errnoKind(EHOSTUNREACH) == ErrorKind.unreachable);
+    assert(errnoKind(ENETUNREACH) == ErrorKind.unreachable);
+    assert(errnoKind(ENETDOWN) == ErrorKind.unreachable);
+    version (Posix)
+        assert(errnoKind(.EHOSTDOWN) == ErrorKind.unreachable);
+    assert(errnoKind(ETIMEDOUT) == ErrorKind.timedOut);
+    assert(errnoKind(EADDRINUSE) == ErrorKind.addressInUse);
+    assert(errnoKind(EADDRNOTAVAIL) == ErrorKind.addressUnavailable);
+    assert(errnoKind(ECONNREFUSED) == ErrorKind.connectionRefused);
+    assert(errnoKind(ECONNABORTED) == ErrorKind.connectionReset);
+    assert(errnoKind(EMFILE) == ErrorKind.resourceExhausted);
+    assert(errnoKind(ENOBUFS) == ErrorKind.resourceExhausted);
+    assert(errnoKind(EAFNOSUPPORT) == ErrorKind.unsupported);
+}
+
 /**
 The kind of a Win32 error code (`GetLastError`) or a Winsock error code
 (`WSAGetLastError`). The two ranges do not overlap, so one table serves both.
@@ -91,7 +132,17 @@ ErrorKind win32Kind(uint code) @safe pure nothrow @nogc
         case 995, 1223: return ErrorKind.cancelled;     // OPERATION_ABORTED, CANCELLED
         case 10_035: return ErrorKind.wouldBlock;       // WSAEWOULDBLOCK
         case 10_053, 10_054: return ErrorKind.connectionReset; // WSAECONNABORTED, WSAECONNRESET
+        case 64, 1236, 10_052: return ErrorKind.connectionReset; // NETNAME_DELETED, CONNECTION_ABORTED, WSAENETRESET
         case 10_061, 1225: return ErrorKind.connectionRefused; // WSAECONNREFUSED, CONNECTION_REFUSED
+        case 1231, 1232, 10_050, 10_051, 10_064, 10_065: // NETWORK_ / HOST_UNREACHABLE,
+            return ErrorKind.unreachable; // WSAENETDOWN, -NETUNREACH, -HOSTDOWN, -HOSTUNREACH
+        case 121, 1460, 10_060: return ErrorKind.timedOut; // SEM_TIMEOUT, TIMEOUT, WSAETIMEDOUT
+        case 10_048: return ErrorKind.addressInUse;     // WSAEADDRINUSE
+        case 10_049: return ErrorKind.addressUnavailable; // WSAEADDRNOTAVAIL
+        case 4, 8, 14, 10_024, 10_055: // TOO_MANY_OPEN_FILES, NOT_ENOUGH_MEMORY,
+            return ErrorKind.resourceExhausted; // OUTOFMEMORY, WSAEMFILE, WSAENOBUFS
+        case 50, 10_042, 10_043, 10_045, 10_047: // NOT_SUPPORTED, WSAENOPROTOOPT,
+            return ErrorKind.unsupported; // WSAEPROTONOSUPPORT, WSAEOPNOTSUPP, WSAEAFNOSUPPORT
         default: return ErrorKind.other;
     }
 }
@@ -104,5 +155,10 @@ ErrorKind win32Kind(uint code) @safe pure nothrow @nogc
     assert(win32Kind(995) == ErrorKind.cancelled);
     assert(win32Kind(10_054) == ErrorKind.connectionReset);
     assert(win32Kind(10_061) == ErrorKind.connectionRefused);
+    assert(win32Kind(10_065) == ErrorKind.unreachable);
+    assert(win32Kind(10_060) == ErrorKind.timedOut);
+    assert(win32Kind(10_048) == ErrorKind.addressInUse);
+    assert(win32Kind(10_049) == ErrorKind.addressUnavailable);
+    assert(win32Kind(10_047) == ErrorKind.unsupported);
     assert(win32Kind(1) == ErrorKind.other); // INVALID_FUNCTION
 }

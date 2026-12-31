@@ -200,6 +200,7 @@ package(sparkles.event_horizon) int winErrno(uint code) @safe pure nothrow @nogc
     {
         case 5, 10_013:          return EACCES;      // ACCESS_DENIED, WSAEACCES
         case 6, 10_009:          return EBADF;       // INVALID_HANDLE, WSAEBADF
+        case 4, 10_024:          return EMFILE;      // TOO_MANY_OPEN_FILES, WSAEMFILE
         case 8, 14:              return ENOMEM;      // NOT_ENOUGH_MEMORY, OUTOFMEMORY
         case 87, 10_022:         return EINVAL;      // INVALID_PARAMETER, WSAEINVAL
         case 109, 232, 233, 10_058:
@@ -215,9 +216,13 @@ package(sparkles.event_horizon) int winErrno(uint code) @safe pure nothrow @nogc
         case 10_035:             return EWOULDBLOCK;
         case 10_038:             return ENOTSOCK;
         case 10_040:             return EMSGSIZE;
+        case 10_042:             return ENOPROTOOPT;
+        case 10_043:             return EPROTONOSUPPORT;
+        case 10_045:             return EOPNOTSUPP;
+        case 10_047:             return EAFNOSUPPORT;
         case 10_048:             return EADDRINUSE;
         case 10_049:             return EADDRNOTAVAIL;
-        case 10_050:             return ENETDOWN;
+        case 10_050, 10_064:     return ENETDOWN;    // WSAENETDOWN, WSAEHOSTDOWN
         case 10_052:             return ENETRESET;
         case 10_055:             return ENOBUFS;
         case 10_056:             return EISCONN;
