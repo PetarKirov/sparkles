@@ -1867,9 +1867,11 @@ struct WorkspaceTui
                 (in PointerEvent p) { took = !modal && barPointer(p); },
                 (in GestureEvent g) {
                     // Which gesture zooms, and by how much, is hue's: the
-                    // window's ±2 px steps.
-                    if (g.gesture == Gesture.pinch && g.scale != 1 && hostZooms)
-                        fontStepAsk += g.scale > 1 ? fontStepPx : -fontStepPx;
+                    // window's ±2 px steps, one per threshold the pinch
+                    // crosses: the native arm reports a pinch as many small
+                    // ratios, each of which must not step the font (`AND6`).
+                    if (g.gesture == Gesture.pinch && hostZooms)
+                        fontStepAsk += pinchZoom.steps(g.scale) * fontStepPx;
                     took = g.gesture == Gesture.pinch;
                 },
                 (in KeyEvent k) {
@@ -2573,6 +2575,8 @@ struct WorkspaceTui
     private bool touch;
     /// ditto
     private SoftKeyboard fieldKeyboard;
+    /// ditto: the pinch's scale since its last font step.
+    private PinchSteps pinchZoom;
     /// ditto: the press in flight over the bar (`STM10`).
     private PressState barPress;
     /// ditto
@@ -3768,6 +3772,57 @@ private enum liveTickDefault = 33.msecs;
 private Duration liveTick(ref WorkspaceTui w) @safe pure nothrow @nogc
     => w.cfg !is null ? w.cfg.resolved.timing.liveTickMs.msecs : liveTickDefault;
 
+/**
+A pinch's font steps (`AND6`): the ratios it arrives in, multiplied, step
+once each time their product crosses the recogniser's zoom thresholds
+(`GestureConfig.pinchOut`, `GestureConfig.pinchIn`), and the remainder
+carries. A whole-step pinch (the raylib arm) steps once per event; the
+native arm's run of small ratios steps as often as one hand's travel would.
+*/
+package struct PinchSteps
+{
+    private float carried = 1;
+
+    /// The steps `scale` completes: positive zooms in, negative out.
+    int steps(float scale) @safe pure nothrow @nogc
+    {
+        import sparkles.input.gesture : GestureConfig;
+
+        enum zoomIn = GestureConfig.init.pinchOut, zoomOut = GestureConfig.init.pinchIn;
+        if (!(scale > 0))
+            return 0;
+        carried *= scale;
+        int n;
+        for (; carried >= zoomIn; carried /= zoomIn)
+            ++n;
+        for (; carried <= zoomOut; carried /= zoomOut)
+            --n;
+        return n;
+    }
+}
+
+///
+@("workspace.PinchSteps.oneStepPerThreshold")
+@safe pure nothrow @nogc
+unittest
+{
+    PinchSteps p;
+    // The native arm's small ratios: none steps alone, together they do.
+    int total;
+    foreach (_; 0 .. 10)
+        total += p.steps(1.01f);
+    assert(total == 0, "10 % is short of a step");
+    foreach (_; 0 .. 5)
+        total += p.steps(1.01f);
+    assert(total == 1, "15 % is one");
+    // A whole-step ratio is one step, out as in.
+    PinchSteps q;
+    assert(q.steps(1.2f) == 1);
+    assert(q.steps(1 / 1.2f) == -1, "and back where it began");
+    assert(q.steps(0.85f) == -1);
+    assert(q.steps(1) == 0 && q.steps(0) == 0);
+}
+
 /// The wait deadline both loop arms compute identically: the lantern
 /// panel's remainder (`LTN4`), capped by the live oracle's tick while an
 /// oracle runs, capped at 150 ms while a git-status refresh is in flight.
@@ -4285,9 +4340,15 @@ unittest
     assert(h.keyboard == [true, false], "shown for the field, put away after");
 
     // A pinch steps the font.
-    w.handle(h, Event(GestureEvent(gesture: Gesture.pinch, scale: 1.4f)));
+    w.handle(h, Event(GestureEvent(gesture: Gesture.pinch, scale: 1.2f)));
     cast(void) w.view(h);
     assert(h.fontSizePx == 20 + WorkspaceTui.fontStepPx, "a pinch out zooms in");
+    // The native arm's pinch is a run of small ratios: a step per threshold
+    // their product crosses, not one per event.
+    foreach (_; 0 .. 15)
+        w.handle(h, Event(GestureEvent(gesture: Gesture.pinch, scale: 1.01f)));
+    cast(void) w.view(h);
+    assert(h.fontSizePx == 20 + 2 * WorkspaceTui.fontStepPx, "one step for 16 %");
 
     // Back closes the explorer (held, it steps once), then leaves.
     if (!w.treeVisible)
