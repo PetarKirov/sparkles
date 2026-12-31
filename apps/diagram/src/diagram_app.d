@@ -20,7 +20,8 @@ module diagram_app;
 import sparkles.base.buffer : SharedBuffer;
 import sparkles.base.unique : makeUnique, Unique;
 import sparkles.input : EndOfInput, Event, isEndOfInput, KeyAction, KeyEvent,
-    match, CompositionEvent, PasteEvent, Point, PointerAction, PointerEvent, WheelEvent;
+    match, CompositionEvent, PasteEvent, Point, PointerAction, PointerEvent, PointerShape, WheelEvent;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.text_buffer.text : Text;
 import sparkles.ui.components.lantern_view : BoxLayout, LabelArena, LanternStyle,
     Placement, viewLantern;
@@ -39,7 +40,7 @@ import camera : Camera;
 import grid_file : saveGridConfigFile;
 import keymap : Binding, bindingsAt, DiagramContext;
 import settings_pane : PaneGeometry, paneGeometryFor, PaneOutcome, SettingsPane;
-import systems.input : InputView, surfaceCell, systemInput;
+import systems.input : boardShape, InputView, surfaceCell, systemInput;
 import systems.render : FrameOps, systemRender;
 import world : editCompose, editPaste, World;
 
@@ -135,8 +136,54 @@ struct DiagramApp
 
     /// Empty tree: the board is a display-list application, not a widget tree.
     /// The host still paints the theme's page fill; we paint on top in
-    /// $(LREF paint).
-    WidgetTree view(H)(ref H h) => WidgetTree.init;
+    /// $(LREF paint). While the settings pane is up its tree glides and its
+    /// bar eases (`SCV14`), a frame at a time.
+    WidgetTree view(H)(ref H h)
+    {
+        static if (__traits(compiles, { float f = h.frameSeconds; }))
+            if (world.settingsOpen && h.frameSeconds > 0)
+            {
+                settingsPane.adopt(targetOf(h), h.capabilities);
+                if (settingsPane.tickScroll(h.frameSeconds))
+                    static if (__traits(compiles, h.requestFrame()))
+                        h.requestFrame();
+            }
+        return WidgetTree.init;
+    }
+
+    // What the host paints for (`SCV14`): a terminal's cells when it says nothing.
+    private static TargetCapabilities targetOf(H)(ref H h)
+    {
+        static if (__traits(compiles, { TargetCapabilities t = h.target; }))
+            return h.target;
+        else
+            return TargetCapabilities.init;
+    }
+
+    // Where the pointer last was, in the host's units, and whether it is in
+    // the window: what the frame's pointer shape is decided at (`INP29`).
+    private Point pointerAt;
+    private bool pointerIn;
+
+    // The one shape of the frame (`INP29`): the settings pane's when it is up,
+    // else the board's — written to the host each pointer event.
+    private void writeShape(H)(ref H h, in InputView view)
+    {
+        static if (__traits(compiles, h.pointerShape(PointerShape.default_)))
+        {
+            PointerShape shape = PointerShape.default_;
+            if (world.settingsOpen)
+            {
+                const g = paneGeometryFor(h.size);
+                const cell = surfaceCell(pointerAt, view);
+                if (pointerIn && g.contains(cell))
+                    shape = settingsPane.shapeAt(Point(cell.x - g.x, cell.y - g.y));
+            }
+            else
+                shape = boardShape(world, camera, pointerAt, pointerIn, view);
+            h.pointerShape(shape);
+        }
+    }
 
     /// Feeds one event to $(REF systemInput, systems,input). Quits when the
     /// system says so (`q`, the dismissal chain's tail, end-of-input).
@@ -164,6 +211,15 @@ struct DiagramApp
                 view.naturalCellH = h.canvas.cellH;
             }
         }
+
+        // `INP29`: every event may change what the pointer wants — a move,
+        // a press that starts a pan, Space held over the board.
+        e.match!((in PointerEvent p) {
+            pointerAt = p.pos;
+            pointerIn = p.action != PointerAction.leave;
+        }, (_) {});
+        scope (exit)
+            writeShape(h, view);
 
         // The pane is modal (`SET2`), so it receives the event instead of the
         // board. This is the ONE `if` the design allows: it decides who is

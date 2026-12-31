@@ -26,8 +26,9 @@ module systems.input;
 
 import sparkles.input : Event, Gesture, GestureEvent, InputCapabilities, isDismiss,
     Key, KeyAction, KeyEvent, match, Mods, PointerAction, PointerButton,
-    PointerEvent, WheelEvent;
+    PointerEvent, PointerShape, WheelEvent;
 import sparkles.ui.geometry : Point, Rect, Size;
+import sparkles.ui.pointer_affordance : Affordance, shapeOf;
 import sparkles.ui.state : CaptureState;
 import sparkles.ui_app.backend : Backend;
 
@@ -475,6 +476,72 @@ private void pressFree(ref World w, ref Camera cam, ref CaptureState cap,
     if (w.minimapVisible && hitMinimap(w, cam, cap, p, view))
         return;
     hitBoard(w, cam, cap, p, view);
+}
+
+/**
+What the pointer is over at surface position `pos` (`INP29`), topmost first
+as a press resolves it: a menu item or a tool chip activates; the minimap is
+dragged around; on the board an entity the select tool would move drags, and
+so does the whole board while Space is held (it pans). Anything else —
+blank board under the select or rect tool, the status row — is inert.
+*/
+Affordance affordanceAt(ref const World w, in Camera cam, Point pos, in InputView view)
+    @safe pure nothrow @nogc
+{
+    const cell = surfaceCell(pos, view);
+    if (w.menuOpen && menuPanel(w).contains(cell))
+    {
+        foreach (i; 0 .. menuItemCount)
+            if (menuItemRect(w, cast(MenuItem) i).contains(cell))
+                return Affordance.activate;
+        return Affordance.inert;
+    }
+    if (toolbarArea(view.viewport).contains(cell))
+    {
+        foreach (t; [Tool.select, Tool.rect, Tool.connect])
+            if (toolButton(t, view.viewport).contains(cell))
+                return Affordance.activate;
+        return Affordance.inert;
+    }
+    if (w.minimapVisible)
+    {
+        const panel = minimapPanel(view.viewport);
+        if (!panel.empty && panel.contains(cell))
+            return Affordance.drag;
+    }
+    const board = boardArea(view.viewport);
+    if (!board.contains(cell))
+        return Affordance.inert;
+    if (w.spaceDown)
+        return Affordance.drag;
+    if (w.tool == Tool.select && w.pick(pointerToWorld(cam, pos, view)) != noEntity)
+        return Affordance.drag;
+    return Affordance.inert;
+}
+
+/**
+The board's one wanted pointer shape this frame (`INP29`): a drag the board
+holds keeps its shape until release, wherever the pointer goes — a pan or a
+move is `grabbing`, a minimap scrub too, a marquee or a new rectangle the
+press's default — and otherwise the element at `pos` decides.
+*/
+PointerShape boardShape(ref const World w, in Camera cam, Point pos, bool pointerIn,
+    in InputView view) @safe pure nothrow @nogc
+{
+    final switch (w.capture)
+    {
+        case Capture.pan:
+        case Capture.move:
+        case Capture.minimapScrub:
+            return shapeOf(Affordance.drag, true);
+        case Capture.create:
+        case Capture.marquee:
+            return shapeOf(Affordance.inert, true);
+        case Capture.none:
+            break;
+    }
+    return pointerIn ? shapeOf(affordanceAt(w, cam, pos, view), false)
+        : PointerShape.default_;
 }
 
 /// `true` when the event was about the menu (open or closed by the click).
@@ -1521,4 +1588,42 @@ unittest
     cam.lookAt(Point(100, 50), Size(80, 24));
     const mid = cam.screenToWorld(Point(40, 12));
     assert(mid.x <= 100 && mid.x + cam.worldPerCell > 100 - cam.worldPerCell);
+}
+
+/// `INP31`: the board's pointer shapes, hovered and held — a tool chip
+/// activates; an entity the select tool moves and the board under Space are
+/// grabbed, and held they are `grabbing` wherever the drag strays; the
+/// frame after release is the element under the pointer's, after leave
+/// `default`.
+@("diagram.input.pointerShapes")
+@safe pure nothrow @nogc
+unittest
+{
+    auto wOwner = World.create();
+    ref World w() => wOwner.get();
+    Camera cam;
+    CaptureState cap;
+    const view = tuiView();
+    const e = w.spawn(Rect(4, 4, 3, 2));
+    w.selectOnly(e);
+    PointerShape at(int x, int y) => boardShape(w, cam, Point(x, y), true, view);
+
+    const chip = toolButton(Tool.rect, view.viewport);
+    assert(at(chip.x, chip.y) == PointerShape.pointer, "a tool chip activates");
+    assert(at(5, 1 + 5) == PointerShape.grab, "an entity under the select tool moves");
+    assert(at(30, 1 + 12) == PointerShape.default_, "blank board is inert");
+
+    drive(w, cam, cap, view, [pressAt(5, 1 + 5), dragAt(30, 1 + 12)]);
+    assert(at(30, 1 + 12) == PointerShape.grabbing, "held, the move keeps its hand");
+    drive(w, cam, cap, view, [releaseAt(30, 1 + 12)]);
+    assert(at(30, 1 + 12) == PointerShape.grab, "released, over the entity it moved");
+
+    drive(w, cam, cap, view, [pressAt(50, 1 + 15, PointerButton.middle)]);
+    assert(at(chip.x, chip.y) == PointerShape.grabbing, "a pan holds over the toolbar");
+    drive(w, cam, cap, view, [releaseAt(50, 1 + 15, PointerButton.middle)]);
+    assert(boardShape(w, cam, Point(50, 1 + 15), false, view) == PointerShape.default_,
+        "after leave, nothing");
+
+    w.spaceDown = true;
+    assert(at(50, 1 + 15) == PointerShape.grab, "with Space held the board pans");
 }
