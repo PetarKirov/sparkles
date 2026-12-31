@@ -62,40 +62,64 @@ void emitVisibleOps(ref ViewerModel vm, long docRows, scope void delegate(ref Dr
                         moved -= shifts[depth];
                 }
             },
-            (ref Scrollbar b) { vm.paintBar(b); }, (ref _) {});
-        const activeSv = vm.activeBar();
-        if (activeSv !is null
-            && (vm.activeFenceOwner != size_t.max
-                || vm.activeTableOwner != size_t.max))
-        {
-            // The hover/drag animation is applied to the copy, on the one
-            // arm that has somewhere to put it.
-            op.payload.match!(
-                (ref Scrollbar bar)
-                {
-                    const h = bar.edge == RuleEdge.centerY;
-                    const isFence = vm.activeFenceOwner != size_t.max;
-                    const want = isFence
-                        ? (h ? vm.hits.fenceHBar : vm.hits.fenceVBar)[vm.activeFenceOwner]
-                        : (h ? vm.hits.tableHBar : vm.hits.tableVBar)[vm.activeTableOwner];
-                    foreach (ref const t; vm.targets)
-                    {
-                        if (want == 0 || t.hitId != want || t.rect != bar.rect)
-                            continue;
-                        bar.expandPercent = barPercent(h
-                            ? activeSv.hAnim.percent
-                            : activeSv.vAnim.percent);
-                        bar.trackLit = h
-                            ? activeSv.h.hovered || activeSv.h.dragging
-                            : activeSv.v.hovered || activeSv.v.dragging;
-                        break;
-                    }
-                },
-                (ref _) {},
-            );
-        }
+            (ref Scrollbar b) { cast(void) presentBar(vm, b); }, (ref _) {});
         sink(op);
     }
+}
+
+/**
+A code block's or a table's bar as this frame shows it (`SCV13`, `SCV14`):
+where its block is scrolled to, the fraction past the whole cells included,
+and — when it is the bar the pointer is over or holds — how far its hover
+easing has run, its track lit and its thumb in the theme's hover colour,
+or its pressed one while held (`scrollbar.thumb.hover`, `InteractionState`).
+A bar the pointer has left is shown as built. True when the bar changed.
+*/
+bool presentBar(ref const ViewerModel vm, ref Scrollbar bar) @safe
+{
+    import sparkles.ui.style : InteractionState, resolveSlot, Slot, StateSet;
+
+    const was = bar;
+    vm.paintBar(bar);
+    const activeSv = vm.activeBar();
+    if (activeSv is null
+        || (vm.activeFenceOwner == size_t.max && vm.activeTableOwner == size_t.max))
+        return bar != was;
+    const h = bar.edge == RuleEdge.centerY;
+    const isFence = vm.activeFenceOwner != size_t.max;
+    const want = isFence
+        ? (h ? vm.hits.fenceHBar : vm.hits.fenceVBar)[vm.activeFenceOwner]
+        : (h ? vm.hits.tableHBar : vm.hits.tableVBar)[vm.activeTableOwner];
+    foreach (ref const t; vm.targets)
+    {
+        if (want == 0 || t.hitId != want || t.rect != bar.rect)
+            continue;
+        const s = h ? activeSv.h : activeSv.v;
+        bar.expandPercent = barPercent(h ? activeSv.hAnim.percent : activeSv.vAnim.percent);
+        bar.trackLit = s.hovered || s.dragging;
+        if (bar.trackLit)
+            bar.fg = resolveSlot(vm.palette, Slot.thumb, vm.pageFg, vm.pageBg,
+                StateSet.of(s.dragging ? InteractionState.pressed : InteractionState.hover)).fg;
+        break;
+    }
+    return bar != was;
+}
+
+/**
+Writes this frame's presentation into `vm`'s own operations, for a host that
+paints them as they are rather than through $(LREF emitVisibleOps) (hue's
+panes): each block's keyed shift takes where its block is scrolled now, so a
+code block or a table glides between cells without a rebuild (`LAY7`), and
+each block bar its $(LREF presentBar) state. Idempotent: both are computed
+from the model's state, never from what the operation held.
+*/
+void presentInPlace(ref ViewerModel vm) @safe
+{
+    foreach (ref op; vm.ops)
+        op.payload.match!(
+            (ref PushShift s) { if (s.key) vm.paintShift(s); },
+            (ref Scrollbar b) { cast(void) presentBar(vm, b); },
+            (ref _) {});
 }
 
 /// A scrollbar's expansion, as the whole percent a `Scrollbar` carries.
