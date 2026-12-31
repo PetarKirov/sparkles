@@ -453,6 +453,10 @@ private final class Execution
     Node[] path;
     size_t depth;
     bool divergent;
+    // Per location the explorer has seen, the schedule nodes whose operation
+    // touches it, in path order: the candidates for a race.
+    size_t[] accessLocs;
+    size_t[][] accessNodes;
     // PCT.
     bool pct;
     ulong rng;
@@ -688,6 +692,42 @@ private ulong modelRmw(T)(void* atomic, Order o, Rmw op, T v) @trusted
 
 private enum size_t clockLoc = 1;
 
+// Per test thread: the buckets executions since the last reset touched, and
+// whether the tables were ever reset. Clearing only those keeps a short
+// execution from paying for the whole of both tables.
+private size_t[] dirtyBuckets;
+private bool tablesReset;
+
+private size_t touchBucket(size_t b) @trusted
+{
+    foreach (d; dirtyBuckets)
+        if (d == b)
+            return b;
+    dirtyBuckets ~= b;
+    return b;
+}
+
+/// Resets the model's parking tables for a new execution.
+private void resetModelTables() @trusted
+{
+    import sparkles.base.sync.parking_lot : resetBucket, resetTable;
+
+    if (!tablesReset)
+    {
+        resetTable!ModelPlatform();
+        resetTable!PortableModelPlatform();
+        tablesReset = true;
+    }
+    else
+        foreach (b; dirtyBuckets)
+        {
+            resetBucket!ModelPlatform(b);
+            resetBucket!PortableModelPlatform(b);
+        }
+    dirtyBuckets.length = 0;
+    dirtyBuckets.assumeSafeAppend();
+}
+
 /**
 A key's bucket under the model. Heap addresses differ between executions, so
 hashing them would change which keys collide from one schedule to the next;
@@ -699,13 +739,13 @@ private size_t modelBucketOf(size_t key) @trusted
     import sparkles.base.sync.parking_lot : bucketIndex, parkingBuckets;
 
     if (key < syntheticKeys)
-        return bucketIndex(key);
+        return touchBucket(bucketIndex(key));
     if (auto p = key in exec.buckets)
         return *p;
     // Spread from the top, away from the synthetic keys' buckets.
     const b = parkingBuckets - 1 - exec.buckets.length;
     exec.buckets[key] = b;
-    return b;
+    return touchBucket(b);
 }
 
 /**
@@ -1140,6 +1180,24 @@ private void takeEnvironmentEvent(SimThread t) @trusted
 // ---------------------------------------------------------------------------
 // The scenario interface.
 
+// Per test thread: simulated thread `i` of every execution runs on fiber `i`.
+// Allocating a fiber maps, guards and unmaps its stack, which cost more than
+// the rest of a short execution. Only a fiber whose body returned is reused:
+// one an execution left suspended (a failure, a deadlock, a thread the
+// schedule never ran) still has live frames on its stack, which
+// AddressSanitizer keeps poisoned, so a new body on that stack writes into
+// their redzones. Such a fiber is abandoned to the GC, with its frames.
+private Fiber[maxThreads] fiberPool;
+
+private Fiber pooledFiber(uint i, void delegate() body) @trusted
+{
+    if (fiberPool[i] is null || fiberPool[i].state != Fiber.State.TERM)
+        fiberPool[i] = new Fiber(body, 64 * 1024);
+    else
+        fiberPool[i].reset(body);
+    return fiberPool[i];
+}
+
 /// What a scenario sets up for each execution.
 struct Scenario
 {
@@ -1153,13 +1211,13 @@ struct Scenario
         t.id = cast(uint) e.threads.length;
         t.usesTestParker = testParker;
         t.pending = Op(OpKind.start, 0);
-        t.fiber = new Fiber({
+        t.fiber = pooledFiber(t.id, {
             if (t.usesTestParker)
             {
                 t.tsNative.current = Parker!ModelPlatform(&testParkerVtbl, cast(void*) &t.testParker);
             }
             body();
-        }, 64 * 1024);
+        });
         e.threads ~= t;
     }
 
@@ -1216,8 +1274,6 @@ is reached. The first failure is reported with its schedule.
 */
 ModelReport explore(ModelOptions o, void delegate(ref Scenario) setup) @trusted
 {
-    import sparkles.base.sync.parking_lot : resetTable;
-
     ModelReport report;
     Node[] path;
     ulong pctSeed = o.seed;
@@ -1232,8 +1288,7 @@ ModelReport explore(ModelOptions o, void delegate(ref Scenario) setup) @trusted
         exec.pct = o.strategy == Strategy.pct;
         if (exec.pct)
             exec.rng = pctSeed | 1;
-        resetTable!ModelPlatform();
-        resetTable!PortableModelPlatform();
+        resetModelTables();
 
         auto s = Scenario(exec);
         setup(s);
@@ -1373,7 +1428,10 @@ private SimThread pickThread() @trusted
     // key) and, for a timeout, advances the clock.
     node.op = t.status == ThreadStatus.blocked ? Op(OpKind.rmw, t.blockKey, clockLoc) : t.pending;
     if (!exec.pct)
+    {
         dporBacktrack(exec.depth, chosen, node.op, t);
+        noteAccess(exec.depth, node.op);
+    }
     t.dpor[chosen]++;
     node.dporClock = t.dpor;
     if (exec.pct)
@@ -1414,13 +1472,30 @@ private void dporBacktrack(size_t k, ubyte p, Op op, SimThread t) @trusted
 {
     if (op.loc == 0 || op.kind == OpKind.local || op.kind == OpKind.start)
         return;
-    foreach_reverse (j; 0 .. k)
+    // The last racing step is the latest of the last racing step on each of
+    // the operation's locations: only steps that touch one can conflict.
+    size_t racing = size_t.max;
+    const size_t[2] locs = [op.loc, op.loc2];
+    foreach (loc; locs)
     {
-        auto n = &exec.path[j];
-        if (n.kind != NodeKind.schedule || n.chosen == p || !n.op.conflicts(op))
+        if (loc == 0)
             continue;
-        if (n.dporClock[n.chosen] <= t.dpor[n.chosen])
-            continue; // ordered before this step already
+        foreach_reverse (j; accessesOf(loc))
+        {
+            if (racing != size_t.max && j <= racing)
+                break;
+            auto n = &exec.path[j];
+            if (n.chosen == p || !n.op.conflicts(op))
+                continue;
+            if (n.dporClock[n.chosen] <= t.dpor[n.chosen])
+                continue; // ordered before this step already
+            racing = j;
+            break;
+        }
+    }
+    if (racing != size_t.max)
+    {
+        auto n = &exec.path[racing];
         const preempting = n.prevThread != ubyte.max && !n.prevYielded
             && (n.enabled & (1 << n.prevThread));
         const add = (n.enabled & (1 << p)) ? cast(ubyte)(1 << p) : n.enabled;
@@ -1432,7 +1507,37 @@ private void dporBacktrack(size_t k, ubyte p, Op op, SimThread t) @trusted
                     continue;
                 n.backtrack |= cast(ubyte)(1 << q);
             }
-        break;
+    }
+}
+
+/// The schedule nodes so far whose operation touches `loc`, in path order.
+private const(size_t)[] accessesOf(size_t loc) @trusted
+{
+    foreach (i, l; exec.accessLocs)
+        if (l == loc)
+            return exec.accessNodes[i];
+    return null;
+}
+
+/// Records that schedule node `k` performs `op`, for `dporBacktrack`.
+private void noteAccess(size_t k, Op op) @trusted
+{
+    if (op.kind == OpKind.local)
+        return;
+    const size_t[2] locs = [op.loc, op.loc2];
+    foreach (li, loc; locs)
+    {
+        if (loc == 0 || (li == 1 && loc == op.loc))
+            continue;
+        size_t i;
+        while (i < exec.accessLocs.length && exec.accessLocs[i] != loc)
+            ++i;
+        if (i == exec.accessLocs.length)
+        {
+            exec.accessLocs ~= loc;
+            exec.accessNodes ~= null;
+        }
+        exec.accessNodes[i] ~= k;
     }
 }
 
@@ -1512,8 +1617,6 @@ private uint maxPriority(ubyte enabled) @trusted
 /// Re-runs a failing schedule with tracing on and returns the trace.
 private string replayTrace(ModelOptions o, void delegate(ref Scenario) setup, Node[] path, ulong seed) @trusted
 {
-    import sparkles.base.sync.parking_lot : resetTable;
-
     exec = new Execution;
     exec.options = o;
     exec.epoch = nextEpoch++;
@@ -1524,8 +1627,7 @@ private string replayTrace(ModelOptions o, void delegate(ref Scenario) setup, No
     exec.pct = o.strategy == Strategy.pct;
     if (exec.pct)
         exec.rng = seed | 1;
-    resetTable!ModelPlatform();
-    resetTable!PortableModelPlatform();
+    resetModelTables();
     auto s = Scenario(exec);
     setup(s);
     if (exec.pct)
