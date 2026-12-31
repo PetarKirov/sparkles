@@ -3789,19 +3789,13 @@ version (unittest)
 {
     // A window's target: it paints between rows. The recorder's own is a
     // terminal's, which cannot (`SCV14`).
-    private struct PixelHost
+    private auto pixelHost() @safe pure nothrow
     {
         import sparkles.ui_app.record : RecordingHost;
 
-        RecordingHost rec;
-        alias rec this;
-
-        TargetCapabilities target() const @safe pure nothrow @nogc
-        {
-            auto t = rec.target;
-            t.subCellScroll = true;
-            return t;
-        }
+        RecordingHost h;
+        h.declarePixels();
+        return h;
     }
 
     // One frame of `app` on `host`: built, laid out, and kept for routing.
@@ -3847,7 +3841,7 @@ version (unittest)
     EditorApp window;
     window.document.field.setText(numberedLines(200));
     window.document.field.run(EditCommand.setRange(0, 0));
-    PixelHost px;
+    auto px = pixelHost();
     px.size = Size(80, 24);
     editorFrame(window, px);
     window.handle(px, notch);
