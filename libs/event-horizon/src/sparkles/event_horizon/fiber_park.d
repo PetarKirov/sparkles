@@ -105,6 +105,8 @@ package struct FiberParkState
     /// The sleep's wait is written: only its terminal completion resumes
     /// the fiber, and a winning resumption wakes the park word instead (EFP9).
     shared bool waitWritten;
+    /// A wait on a contended bucket's word is in the kernel (EFP11).
+    bool bucketWait;
     /// The queued or written sleep's deadline, interruptibility and
     /// generation.
     Deadline ringDeadline;
@@ -212,7 +214,13 @@ private SleepResult fpSleep(void* ctx, WaitRecord!P* rec, Deadline d, bool inter
     // will deliver: either way exactly one enqueue resumes this fiber.
     s.noteLotSleep(true);
     t.park.asleep = true;
-    s.park();
+    // Whoever wakes a fiber by `Sched.wake` cannot know that it sleeps on a
+    // primitive just now. Such a wake resolves nothing, so it ends nothing; a
+    // written wait ends only with its completion (EFP5, EFP9).
+    do
+        s.park();
+    while (stateOf(atomicLoad!(MemoryOrder.acq)(t.park.word)) == ParkState.sleeping
+        || atomicLoad(t.park.waitWritten));
     t.park.asleep = false;
     s.noteLotSleep(false);
     // A winner on this thread resumes a sleep the submission point has not
@@ -585,14 +593,19 @@ static if (ringOps)
     {
         auto s = t.owner;
         s.noteRingWait(true);
+        t.park.bucketWait = true;
         cast(void) s.loop.submitHeld(OpFutexWait(&word, expected), &onBucketWait, cast(void*) t);
-        s.park();
+        // Another wake than the completion's leaves the wait in the kernel.
+        do
+            s.park();
+        while (t.park.bucketWait);
     }
 
     private void onBucketWait(void* ctx, ref Completion) nothrow @nogc
     {
         auto t = taskOf(ctx);
         t.owner.noteRingWait(false);
+        t.park.bucketWait = false;
         t.owner.resumeParked(t);
     }
 }
