@@ -11,7 +11,11 @@ for every schedule, depth-first over its choices, as CHESS and loom do:
 - **Schedules.** At each scheduling point the explorer chooses the next
     thread. Dynamic partial-order reduction adds a backtrack point only where
     two threads' operations conflict without being ordered, and a preemption
-    bound limits the search.
+    bound limits the search. A search that completes has run every schedule
+    the bound allows, up to the order of independent operations: where the
+    reordering a race asks for would exceed the bound, a conservative
+    backtrack point at the start of the racing step's block stands in for it
+    (BPOR).
 - **Weak memory.** Each atomic location keeps a bounded history of stores
     with vector clocks. A relaxed or acquire load branches over every store
     the D and C++20 memory models let it read; a read–modify–write reads the
@@ -1475,10 +1479,24 @@ private ubyte defaultChoice(ubyte enabled, ubyte prev, bool prevYielded) @safe p
 }
 
 /**
-Classic DPOR (Flanagan and Godefroid 2005): the step `k` by thread `p`
-conflicts with the last earlier step of another thread that it is not
-ordered after; that step gets `p` as an alternative, or every thread enabled
-there if `p` was not.
+Classic DPOR (Flanagan and Godefroid 2005), bounded as Coons, Musuvathi and
+McKinley's BPOR (2013) bounds it, and as loom does: the step `k` by thread
+`p` conflicts with the last earlier step `j` of another thread that it is
+not ordered after; that step gets `p` as an alternative, or every thread
+enabled there if `p` was not, and so does the last context switch at or
+before `j`.
+
+The second, conservative point is what keeps the search complete for the
+bound. The reordering DPOR asks for at `j` is one representative of the
+schedules that put `p`'s step first; under a preemption bound it may cost a
+preemption the bound has no room for, or lead to a schedule that runs out of
+room later, while another representative of the same schedules fits: one
+that runs `p` from the start of the block `j` belongs to. Taking the
+alternative at the block's first step, where a thread was switched to,
+costs no preemption beyond the one already spent there, so it is always
+within the bound. Without it the search dropped the alternative at `j` when
+it did not fit, added nothing in its place, and reported itself complete
+while missing schedules the bound allows (`sync.model.DPOR.*`).
 */
 private void dporBacktrack(size_t k, ubyte p, Op op, SimThread t) @trusted
 {
@@ -1505,21 +1523,38 @@ private void dporBacktrack(size_t k, ubyte p, Op op, SimThread t) @trusted
             break;
         }
     }
-    if (racing != size_t.max)
+    if (racing == size_t.max)
+        return;
+    addAlternative(exec.path[racing], p);
+    // The conservative point: the last schedule node at or before the racing
+    // step that switched threads, or the first schedule node.
+    foreach_reverse (i; 0 .. racing + 1)
     {
-        auto n = &exec.path[racing];
-        const preempting = n.prevThread != ubyte.max && !n.prevYielded
-            && (n.enabled & (1 << n.prevThread));
-        const add = (n.enabled & (1 << p)) ? cast(ubyte)(1 << p) : n.enabled;
-        foreach (q; 0 .. maxThreads)
-            if (add & (1 << q))
-            {
-                const isPreemption = preempting && q != n.prevThread;
-                if (isPreemption && n.preemptions >= exec.options.preemptionBound)
-                    continue;
-                n.backtrack |= cast(ubyte)(1 << q);
-            }
+        auto c = &exec.path[i];
+        if (c.kind != NodeKind.schedule)
+            continue;
+        if (c.prevThread == ubyte.max || c.prevThread != c.chosen)
+        {
+            addAlternative(*c, p);
+            return;
+        }
     }
+}
+
+/// Adds `p` to `n`'s backtrack set, or every thread enabled there if `p` was not, within the bound.
+private void addAlternative(ref Node n, ubyte p) @trusted
+{
+    const preempting = n.prevThread != ubyte.max && !n.prevYielded
+        && (n.enabled & (1 << n.prevThread));
+    const add = (n.enabled & (1 << p)) ? cast(ubyte)(1 << p) : n.enabled;
+    foreach (q; 0 .. maxThreads)
+        if (add & (1 << q))
+        {
+            const isPreemption = preempting && q != n.prevThread;
+            if (isPreemption && n.preemptions >= exec.options.preemptionBound)
+                continue;
+            n.backtrack |= cast(ubyte)(1 << q);
+        }
 }
 
 /// The schedule nodes so far whose operation touches `loc`, in path order.
