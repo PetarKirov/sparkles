@@ -96,12 +96,13 @@ export SPARKLES_TEST_RUNNER="$runner_root/libs/test-runner-impl/build/sparkles-t
 
 # A test that runs past this fails and its worker is killed (TRP29), so a
 # hung test ends the leg with its name instead of at the job's time limit.
+# The `@slow` tests are left to the Linux slow legs, as `ci test` leaves them.
 test_timeout=600
 
 for pkg in "${packages[@]}"; do
   for threads in 1 0; do
-    ci_group "dub test :$pkg -- -t $threads --test-timeout=$test_timeout"
-    if ! dub test ":$pkg" --compiler="$compiler" -- -t "$threads" --test-timeout="$test_timeout" </dev/null; then
+    ci_group "dub test :$pkg -- -t $threads --test-timeout=$test_timeout --skip-slow"
+    if ! dub test ":$pkg" --compiler="$compiler" -- -t "$threads" --test-timeout="$test_timeout" --skip-slow </dev/null; then
       ci_endgroup
       ci_die "sparkles:$pkg failed under $compiler with -t $threads"
     fi

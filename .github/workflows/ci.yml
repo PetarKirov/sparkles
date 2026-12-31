@@ -768,7 +768,7 @@ jobs:
       # The portable thread parker binds its OS's condition variable, so each
       # OS builds it (DS24).
       - name: base.sync with the portable parker
-        run: dub test :base --compiler=${{ matrix.DC }} -c unittest-portable -- -i 'sync\.'
+        run: dub test :base --compiler=${{ matrix.DC }} -c unittest-portable -- -i 'sync\.' --skip-slow
 
       - *litmus
 
@@ -820,7 +820,7 @@ jobs:
 
       - name: base.sync with the portable parker
         shell: bash
-        run: dub test :base --compiler=${{ matrix.DC }} -c unittest-portable -- -i 'sync\.'
+        run: dub test :base --compiler=${{ matrix.DC }} -c unittest-portable -- -i 'sync\.' --skip-slow
 
       # The WSI conformance suite through the Win32 driver on a real User32
       # and IOCP; counts are pinned, so a driver that skipped everything fails.
