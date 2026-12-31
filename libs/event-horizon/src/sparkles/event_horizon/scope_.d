@@ -11,7 +11,7 @@ a mock executor makes every semantic here unit-testable with no ring.
 module sparkles.event_horizon.scope_;
 
 import core.lifetime : move;
-import core.stdc.errno : ECANCELED, ENOBUFS;
+import core.stdc.errno : ECANCELED, ENOBUFS, ENOMEM;
 import core.time : Duration;
 
 import sparkles.base.expected : Expected;
@@ -65,6 +65,34 @@ if (isFiberExecutor!X)
     bool spawn(void delegate() body_)
     {
         return spawnImpl(body_, SpawnOptions(daemon: false));
+    }
+
+    /**
+    Spawns a child that owns `value`: it is moved to the child before the child
+    can run, `fn` gets it by reference, and it is destroyed when the child ends
+    or when the spawn is refused. This is how a loop hands each connection it
+    accepts to a fiber of its own, where a delegate that captured the loop's
+    variable would find it gone.
+
+    It takes nothing from the garbage collector itself. A delegate `fn` that
+    captures needs a closure, as with `spawn`; a function does not. Returns
+    whether a fiber slot was accepted; a rejection records the scope's ordinary
+    failure.
+    */
+    bool spawnWith(V, F)(V value, F fn)
+    if (is(typeof((ref V v, ref F f) { f(v); })))
+    {
+        auto parcel = Parcel!(V, F).make(value, fn);
+        if (parcel is null)
+        {
+            fail(Cause!E.fromFailure(ioError(ENOMEM, OpKind.none,
+                IoErrorStage.submit, "no memory for a child's value")));
+            return false;
+        }
+        if (spawnImpl(&parcel.run, SpawnOptions(daemon: false)))
+            return true;
+        parcel.dispose();
+        return false;
     }
 
     /// Spawns a daemon child: it does not keep the scope alive and is
@@ -259,6 +287,59 @@ package:
     ScopeOptions _opts;
     void delegate() nothrow[8] _exitHooks;
     ubyte _exitHookCount;
+}
+
+/// What `Scope.spawnWith` hands to a child, on the C heap.
+private struct Parcel(V, F)
+{
+    import core.memory : GC, pureFree, pureMalloc;
+    import std.traits : hasIndirections;
+
+    /// The collector does not look at the C heap by itself.
+    private enum bool scanned = hasIndirections!V || hasIndirections!F;
+
+    private V _value;
+    private F _fn;
+
+    @disable this(this);
+
+    static Parcel* make(ref V value, ref F fn) @trusted
+    {
+        import core.lifetime : moveEmplace;
+
+        auto parcel = cast(Parcel*) pureMalloc(Parcel.sizeof);
+        if (parcel is null)
+            return null;
+        moveEmplace(value, parcel._value);
+        moveEmplace(fn, parcel._fn);
+        static if (scanned)
+            GC.addRange(parcel, Parcel.sizeof, typeid(Parcel));
+        return parcel;
+    }
+
+    /// The child's body.
+    void run()
+    {
+        // Not `scope (exit)`: an `Error` may skip it.
+        try
+            _fn(_value);
+        catch (Throwable t)
+        {
+            dispose();
+            throw t;
+        }
+        dispose();
+    }
+
+    void dispose()
+    {
+        destroy!false(_value);
+        () @trusted {
+            static if (scanned)
+                GC.removeRange(&this);
+            pureFree(&this);
+        }();
+    }
 }
 
 /**
@@ -579,6 +660,46 @@ unittest
     assert(!r.hasError);
     assert(firstAccepted && !secondAccepted,
         "callers can distinguish admission from ENOBUFS rejection");
+}
+
+/// The value lives as long as the child, or not at all when the spawn is
+/// refused (networking.md EHN45).
+@("scope.spawnWith.ownsItsValue")
+@system unittest
+{
+    import sparkles.event_horizon.sched : SchedOptions;
+
+    static struct Counted
+    {
+        uint* alive;
+        @disable this(this);
+        ~this() @safe nothrow @nogc
+        {
+            if (alive !is null)
+                --*alive;
+        }
+    }
+
+    Sched s;
+    SchedOptions options;
+    options.maxFibers = 2; // the root and one child
+    schedOrSkip(s, options);
+    uint alive;
+    uint ran;
+    auto r = s.run(() {
+        auto outcome = withScope!((ref sc) {
+            foreach (i; 0 .. 2)
+            {
+                ++alive;
+                const taken = sc.spawnWith(Counted(&alive), (ref Counted c) { ++ran; });
+                assert(taken == (i == 0));
+                assert(alive == 1, "the refused value is gone, the child's is not");
+            }
+        })(s);
+        assert(outcome.hasError);
+    });
+    assert(!r.hasError);
+    assert(alive == 0 && ran == 1);
 }
 
 @("scope.siblingFailure.cancelsIoPark")
