@@ -71,6 +71,7 @@ private struct EngineBody
     size_t keyLogLength;
 
     bool isClient, established, transportEnded, closing, isOver;
+    bool receiving, sending; // the transport works on a part of `input`, of `output`
     bool hasVerdict;
     TrustVerdict verdict;
     TlsErrorKind refusal; // why this side refused the peer, if it did
@@ -83,6 +84,9 @@ private struct EngineBody
 nothrow @nogc:
 
     size_t waitingOutput() const @safe pure => outputEnd - outputStart;
+
+    /// The room for more output. What is being sent stays where it is.
+    size_t outputLeft() const @safe pure => outputRoom - (sending ? outputEnd : waitingOutput);
 
     /// The one place that calls the TLS library to make progress (TLE2). Its
     /// queue of errors belongs to the thread, so that clearing it, the call and
@@ -239,23 +243,55 @@ nothrow @nogc:
         return step;
     }
 
-    TlsStep write(scope const(ubyte)[] plain, out size_t n)
+    TlsStep write(scope const(ubyte)[][] segments, out size_t n)
     {
         if (isOver)
             return TlsStep.failed;
         if (closing)
             return TlsStep.closed;
-        if (plain.length == 0)
+        while (segments.length && segments[0].length == 0)
+            segments = segments[1 .. $];
+        if (segments.length == 0)
             return TlsStep.done;
-        const taken = plain.length < tlsRecordContent ? plain.length : tlsRecordContent;
+        size_t taken;
+        foreach (segment; segments)
+        {
+            const left = tlsRecordContent - taken;
+            taken += segment.length < left ? segment.length : left;
+        }
         // The library is called only when the whole record fits: then it never
         // keeps plaintext that it asks to be given again (TLE4).
-        if (outputRoom - waitingOutput < taken + recordGrowth + reserved)
+        if (outputLeft < taken + recordGrowth + reserved)
             return TlsStep.wantOutput;
+        const(ubyte)* from = segments[0].ptr;
+        ubyte[] joined;
+        if (segments[0].length < taken)
+        {
+            // They are joined in the room that the record will take. The library
+            // copies them before it hands over the record, and only what
+            // `reserved` is for can leave before that.
+            compactOutput();
+            joined = output[outputEnd + reserved .. outputEnd + reserved + taken];
+            size_t done;
+            foreach (segment; segments)
+            {
+                const left = taken - done;
+                const part = segment.length < left ? segment.length : left;
+                memcpy(joined.ptr + done, segment.ptr, part);
+                done += part;
+            }
+            from = joined.ptr;
+        }
         size_t put;
-        auto from = plain.ptr;
         const step = run(() => SSL_write_ex(ssl, from, taken, &put));
         assert(step == TlsStep.done || step == TlsStep.failed, "a record did not fit its room");
+        if (joined.length)
+        {
+            // The record covers all of it but the end.
+            const covered = outputEnd > joined.ptr - output ? outputEnd - (joined.ptr - output) : 0;
+            if (covered < taken)
+                OPENSSL_cleanse(joined.ptr + covered, taken - covered);
+        }
         n = put;
         return step;
     }
@@ -271,7 +307,7 @@ nothrow @nogc:
             closing = true; // there is nobody to tell yet
             return TlsStep.done;
         }
-        if (outputRoom - waitingOutput < alertRoom)
+        if (outputLeft < alertRoom)
             return TlsStep.wantOutput;
         const step = run(() => SSL_shutdown(ssl) >= 0 ? 1 : -1); // 0: sent, and none received
         closing = step == TlsStep.done;
@@ -280,16 +316,26 @@ nothrow @nogc:
 
     // ── the transport, as the TLS library sees it ───────────────────────────
 
-    size_t feed(scope const(ubyte)[] cipher)
+    /// The free part of the input, all in one piece.
+    ubyte[] inputLeft() return scope
     {
-        if (inputStart == inputEnd)
-            inputStart = inputEnd = 0;
-        if (inputRoom - inputEnd < cipher.length && inputStart != 0)
+        assert(!receiving, "the input is lent to the transport");
+        if (inputStart != 0)
         {
             memmove(input, input + inputStart, inputEnd - inputStart);
             inputEnd -= inputStart;
             inputStart = 0;
         }
+        return input[inputEnd .. inputRoom];
+    }
+
+    size_t feed(scope const(ubyte)[] cipher)
+    {
+        assert(!receiving, "the input is lent to the transport");
+        if (inputStart == inputEnd)
+            inputStart = inputEnd = 0;
+        if (inputRoom - inputEnd < cipher.length)
+            cast(void) inputLeft();
         const room = inputRoom - inputEnd;
         const n = cipher.length < room ? cipher.length : room;
         memcpy(input + inputEnd, cipher.ptr, n);
@@ -299,12 +345,29 @@ nothrow @nogc:
 
     size_t drain(scope ubyte[] cipher)
     {
+        assert(!sending, "the output is lent to the transport");
         const n = cipher.length < waitingOutput ? cipher.length : waitingOutput;
         memcpy(cipher.ptr, output + outputStart, n);
+        sent(n);
+        return n;
+    }
+
+    void sent(size_t n) @safe pure
+    {
+        assert(n <= waitingOutput, "more was sent than there was");
         outputStart += n;
         if (outputStart == outputEnd)
             outputStart = outputEnd = 0;
-        return n;
+    }
+
+    /// Moves the output to the start of its room, unless it is being sent.
+    void compactOutput()
+    {
+        if (sending || outputStart == 0)
+            return;
+        memmove(output, output + outputStart, waitingOutput);
+        outputEnd -= outputStart;
+        outputStart = 0;
     }
 
     /// Ciphertext for the library; 0 when there is none now.
@@ -320,12 +383,8 @@ nothrow @nogc:
     /// Ciphertext from the library; 0 when there is no room now.
     int give(scope const(ubyte)[] from)
     {
-        if (outputRoom - outputEnd < from.length && outputStart != 0)
-        {
-            memmove(output, output + outputStart, waitingOutput);
-            outputEnd -= outputStart;
-            outputStart = 0;
-        }
+        if (outputRoom - outputEnd < from.length)
+            compactOutput();
         const room = outputRoom - outputEnd;
         const n = from.length < room ? from.length : room;
         memcpy(output + outputEnd, from.ptr, n);
@@ -487,8 +546,51 @@ nothrow @nogc:
     /// How many bytes `drain` would return into enough room.
     size_t pendingOutput() const pure => _body.waitingOutput;
 
+    /**
+    Lends the room for received bytes to a transport that fills it, instead of
+    `feed`. It stays in place until `endReceive`; meanwhile the engine can still
+    write and close, but not read. Empty when the engine has not yet worked on
+    what it has.
+    */
+    ubyte[] beginReceive() return scope @trusted
+    {
+        auto room = _body.inputLeft;
+        _body.receiving = true;
+        return room;
+    }
+
+    /// Ends the loan and says how many bytes were received.
+    void endReceive(size_t n) pure
+    in (_body.receiving && n <= inputRoom - _body.inputEnd)
+    {
+        _body.receiving = false;
+        _body.inputEnd += n;
+    }
+
+    /**
+    Lends the bytes to send to a transport, instead of `drain`. They stay in
+    place until `endSend`. Meanwhile every operation can be called, and what it
+    has to send comes after them.
+    */
+    const(ubyte)[] beginSend() return scope @trusted
+    in (!_body.sending, "the output is lent already")
+    {
+        _body.sending = true;
+        return _body.output[_body.outputStart .. _body.outputEnd];
+    }
+
+    /// Ends the loan and says how many bytes were sent. The rest is lent next.
+    void endSend(size_t n) pure
+    in (_body.sending)
+    {
+        _body.sending = false;
+        _body.sent(n);
+    }
+
     /// Starts or continues the handshake.
-    TlsStep handshake() => (() @trusted => _body.handshake())();
+    TlsStep handshake()
+    in (!_body.receiving, "the transport still receives")
+        => (() @trusted => _body.handshake())();
 
     /**
     Decrypts into `plain`; `n` says how much. Data that arrived before the end is
@@ -496,6 +598,7 @@ nothrow @nogc:
     */
     TlsStep read(scope ubyte[] plain, out size_t n)
     in (_body.established || _body.isOver, "read before the handshake was done")
+    in (!_body.receiving, "read while the transport receives")
         => (() @trusted => _body.read(plain, n))();
 
     /**
@@ -505,7 +608,12 @@ nothrow @nogc:
     */
     TlsStep write(scope const(ubyte)[] plain, out size_t n)
     in (_body.established || _body.isOver, "write before the handshake was done")
-        => (() @trusted => _body.write(plain, n))();
+        => (() @trusted => _body.write((&plain)[0 .. 1], n))();
+
+    /// The same for several pieces, as if they were one: they share the record.
+    TlsStep write(scope const(ubyte)[][] segments, out size_t n)
+    in (_body.established || _body.isOver, "write before the handshake was done")
+        => (() @trusted => _body.write(segments, n))();
 
     /// Tells the peer that no more data comes, after everything written. Reading
     /// goes on.

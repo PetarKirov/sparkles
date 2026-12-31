@@ -50,13 +50,13 @@ are the TLS library's, and are recorded, not fixed here.
 
 ## 2. Evidence ledger
 
-The checks ran on Linux with OpenSSL 3.5.9 and AWS-LC 5.12.0, each with LDC,
-with DMD and under AddressSanitizer. Where the operating system decides about
-trust, the engine asks and waits as specified, but no system is connected yet.
+The checks ran with OpenSSL 3.5.9 and AWS-LC 5.12.0 on Linux and macOS. On Linux
+they ran with LDC, and those with OpenSSL also with DMD and under
+AddressSanitizer.
 
 | Requirement      | Status      | Evidence                                                                                                                                                                                                                                                                                                                                            |
 | ---------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TLE1 to TLE5     | implemented | `TlsEngine`; tests `engine.io.none`, `engine.step.ignoresForeignErrors`, `engine.split.everySizeUpTo64`, `engine.split.tls12`, `engine.write.abandonedWriteLeavesNothing`                                                                                                                                                                           |
+| TLE1 to TLE5     | implemented | `TlsEngine`; tests `engine.io.none`, `engine.step.ignoresForeignErrors`, `engine.split.everySizeUpTo64`, `engine.split.tls12`, `engine.write.abandonedWriteLeavesNothing`, `engine.write.segments`, `engine.lend`                                                                                                                                   |
 | TLE6, TLE7, TLE9 | implemented | tests `engine.read.threeEndings`, `engine.close.once`, `engine.keyUpdate.answeredWithTheNextWrite`, `engine.renegotiation.refused`, `engine.client.noAuthenticationLater`                                                                                                                                                                           |
 | TLE8             | implemented | `TlsError`; tests `engine.error.kinds`, `engine.error.keepsItsText`; no test reaches `outOfMemory`                                                                                                                                                                                                                                                  |
 | TLE10, TLE11     | implemented | `installTlsMemoryCounter`, `tlsMemory`; tests `engine.memory.idleConnections`, `engine.memory.tooLate`, `engine.ownership.droppedInEveryOrder`                                                                                                                                                                                                      |

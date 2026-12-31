@@ -93,9 +93,14 @@ struct TlsEngine // heap-pinned and move-only behind an owning handle
     void feedEnd();                              // the transport ended
     size_t drain(scope ubyte[] cipher);          // bytes to send, copied out
     size_t pendingOutput() const;                // how many there are
+    ubyte[] beginReceive() return;               // or: room that a transport fills
+    void endReceive(size_t n);
+    const(ubyte)[] beginSend() return;           // or: bytes that a transport takes
+    void endSend(size_t n);
     TlsStep handshake();
     TlsStep read(scope ubyte[] plain, out size_t n);
     TlsStep write(scope const(ubyte)[] plain, out size_t n);
+    TlsStep write(scope const(ubyte)[][] segments, out size_t n); // as if they were one
     TlsStep close();
     size_t chainLength() const;                  // while wantVerdict: certificates sent
     size_t copyCertificate(size_t i, scope ubyte[] der) const; // 0 is the leaf; its size
@@ -137,6 +142,10 @@ same bytes. When a cancelled sender does not do that, OpenSSL reports the next
 sender's bytes as sent and sends the old ones, and never sends the closing
 alert. An engine that calls the library only when a whole record fits its output
 avoids the state.
+
+What `beginReceive` and `beginSend` lend **must** stay in place, and what
+`beginSend` lends unchanged, until the matching call ends the loan. Meanwhile a
+write or a close **may** run, and its output follows what is lent.
 
 <a id="tle5-bounded-output"></a>
 **TLE5: Bounded buffers.** In each direction the engine **must** hold at most
