@@ -864,7 +864,6 @@ struct PreviewTui
         // border carries no source identity a table lookup could find.
         // `SCV14`: a terminal steps whole cells, a window glides — the
         // target says which, never this pane.
-        latch.motion.instant = docAxis.motion.instant;
         if (latch.feed(vm, top + (w.pos.y - bodyTop), w, dx, dy,
                 gridOwnsVertical()))
             return true;
@@ -886,7 +885,9 @@ struct PreviewTui
         return true;
     }
 
-    private ScrollLatch latch; // the wheel's scroller for this gesture
+    // The wheel's scroller for this gesture; a cell target's until the host
+    // adopts its own (`adoptTarget`), as the document's axis is.
+    private ScrollLatch latch = ScrollLatch(axis: ScrollAxis(Axis.y));
 
     // The part of a cell a precise scroll has moved past the whole cells a
     // whole-cell scroller took: the next event carries it on.
@@ -918,7 +919,7 @@ struct PreviewTui
     void adoptTarget(in TargetCapabilities target, in InputCapabilities input) @safe pure nothrow @nogc
     {
         docAxis.adopt(target, input);
-        latch.motion.instant = docAxis.motion.instant;
+        latch.adopt(target, input);
         barInput = input;
     }
 

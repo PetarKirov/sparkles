@@ -12,17 +12,23 @@ edge in the gesture's direction is passed over then, and nothing hands over
 mid-gesture. A wheel turned after a pause starts a new gesture, so notch by
 notch a block still scrolls to its edge and the next notch the document.
 
-The latch owns a nested target's motion (`ScrollMotion`): a drag follows,
-a notch eases, and `step` advances it every frame. The document's own
-scroll, and a windowed grid's (hue's `DSN4`), stay the caller's: `feed`
-reports `false` for them.
+The latch owns a nested target's scroll as the one `SCV14` axis
+(`ScrollAxis`): a drag follows, a notch eases, lifted fingers fling, and
+`step` advances it every frame; the target it $(LREF ScrollLatch.adopt)s
+decides whether it glides or steps whole cells. The document's own scroll,
+and a windowed grid's (hue's `DSN4`), stay the caller's: `feed` reports
+`false` for them.
 */
 module sparkles.doc_view.scroll_latch;
 
 import core.time : MonoTime, msecs;
 
+import sparkles.input.capability : InputCapabilities;
 import sparkles.input.events : WheelEvent;
-import sparkles.ui.scroll_motion : ScrollMomentum, ScrollMotion;
+import sparkles.ui.scroll_axis : ScrollAxis;
+import sparkles.ui.scroll_motion : ScrollMotion;
+import sparkles.ui.state : Axis;
+import sparkles.ui.tokens : TargetCapabilities;
 
 import sparkles.doc_view.viewer_model : ViewerModel;
 version (unittest) import sparkles.ui.hit_ids : HitRegistry;
@@ -46,15 +52,39 @@ struct ScrollLatch
     size_t id;
     /// The axis a nested target scrolls on.
     bool horizontal;
-    /// A nested target's position on that axis. `instant` — a target that
-    /// does not animate (a terminal, hue) — jumps in whole cells.
-    ScrollMotion motion;
+    /**
+    A nested target's scroll on that axis (`SCV14`): its position, fraction
+    included, and the momentum a lifted trackpad flings with. Until
+    $(LREF adopt) says otherwise it glides, as a pixel target does.
+    */
+    ScrollAxis axis = gliding();
     /// A pause this long between events starts a new gesture, for a
     /// producer that cannot say where one begins.
     enum gap = 150.msecs;
 
     private MonoTime lastAt;
-    private ScrollMomentum momentum;
+
+    /// The nested target's position: the axis's motion.
+    ref inout(ScrollMotion) motion() inout return @safe pure nothrow @nogc
+        => axis.motion;
+
+    /**
+    What the target can show (`SCV14`): one that paints between cells glides
+    a block by the fraction, a cell target or one asking for reduced motion
+    steps it whole cells at once. The consumer never sets `instant` itself.
+    */
+    void adopt(in TargetCapabilities target, in InputCapabilities input) @safe pure nothrow @nogc
+    {
+        axis.adopt(target, input);
+    }
+
+    // A pixel target's axis: the latch's default before any `adopt`.
+    private static ScrollAxis gliding() @safe pure nothrow @nogc
+    {
+        ScrollAxis a = ScrollAxis(Axis.y);
+        a.motion = ScrollMotion.init;
+        return a;
+    }
 
     /**
     A scroll of (`dx`, `dy`) cells over visual row `row`. On a gesture's
@@ -96,7 +126,8 @@ struct ScrollLatch
         if (d != 0 || w.precise && w.ends)
         {
             const seconds = now.ticks / cast(double) MonoTime.ticksPerSecond;
-            if (momentum.wheel(motion, max(vm), w, d, seconds))
+            fit(vm);
+            if (axis.wheel(w, d, seconds))
                 apply(vm);
         }
         return true;
@@ -105,9 +136,10 @@ struct ScrollLatch
     /// One frame of a nested target's motion; true while it needs the next.
     bool step(ref ViewerModel vm, float dt) @system
     {
-        if ((target != LatchTarget.fence && target != LatchTarget.table) || !motion.active)
+        if ((target != LatchTarget.fence && target != LatchTarget.table) || !axis.motion.active)
             return false;
-        const more = motion.step(dt, max(vm));
+        fit(vm);
+        const more = axis.tick(dt);
         apply(vm);
         return more;
     }
@@ -116,7 +148,14 @@ struct ScrollLatch
     void release() @safe pure nothrow @nogc
     {
         target = LatchTarget.none;
-        motion.stop();
+        axis.motion.stop();
+    }
+
+    // The axis's extents: the nested target's whole travel.
+    private void fit(ref ViewerModel vm) @system
+    {
+        const most = max(vm);
+        axis.resize(most > 0 ? cast(long) most : 0, 0);
     }
 
     private void pick(ref ViewerModel vm, long row, float dx, float dy,
@@ -125,7 +164,7 @@ struct ScrollLatch
         const ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
         horizontal = ax > ay;
         const d = horizontal ? dx : dy;
-        motion.stop();
+        axis.motion.stop();
         const fb = vm.fenceBoxAtRow(row);
         if (fb != size_t.max && movable(vm.fenceScrollPos(fb, horizontal),
                 vm.fenceScrollMax(fb, horizontal), d))
@@ -149,7 +188,8 @@ struct ScrollLatch
     {
         target = t;
         id = at;
-        motion.jumpTo(pos, limit);
+        axis.resize(limit > 0 ? cast(long) limit : 0, 0);
+        axis.motion.jumpTo(pos, limit);
     }
 
     // Whether a scroller at `pos` of `limit` can move towards `d`'s sign.
@@ -163,7 +203,7 @@ struct ScrollLatch
 
     private void apply(ref ViewerModel vm) @system
     {
-        const p = motion.instant ? cast(double) motion.whole : motion.pos;
+        const p = axis.motion.instant ? cast(double) axis.offset : axis.motion.pos;
         // The latched axis moves; the other stays exactly where it is.
         if (target == LatchTarget.fence)
             cast(void) vm.setFenceScroll(id,
@@ -424,4 +464,42 @@ version (unittest)
             (ref Scrollbar b) { whole = b.offset; }, (ref _) {});
     });
     assert(dx == -3.5f && whole == 3);
+}
+
+@("scroll_latch.aBlockScrollsAsItsTargetDoes")
+@system unittest
+{
+    import sparkles.ui.canvas : DrawOp, match, Scrollbar;
+    import sparkles.doc_view.view_ops : emitVisibleOps;
+
+    // `SCV14`: the block's axis takes the target. On one that paints between
+    // cells a notch glides, and midway the block and its thumb sit a
+    // fraction past a whole cell; on a cell target the same notch steps at
+    // once, whole cells, no fraction.
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    auto vm = wideTable();
+    const row = tableRow(vm);
+    ScrollLatch l;
+    l.adopt(pixels, InputCapabilities.init);
+    assert(l.feed(vm, row, WheelEvent(dx: 3), 3, 0));
+    assert(l.step(vm, 0.05f), "mid-glide it wants frames");
+    const pos = vm.tableScrollPos(0, true);
+    assert(pos > 0 && pos < 3 && pos != cast(long) pos, "between cells");
+    ubyte frac;
+    emitVisibleOps(vm, 50, (ref DrawOp op) {
+        op.payload.match!((ref Scrollbar b) { frac = b.offsetFrac; }, (ref _) {});
+    });
+    assert(frac > 0, "the thumb slides by the fraction");
+
+    auto cells = wideTable();
+    ScrollLatch c;
+    c.adopt(TargetCapabilities.init, InputCapabilities.init);
+    assert(c.feed(cells, row, WheelEvent(dx: 3), 3, 0));
+    assert(cells.tableScrollPos(0, true) == 3 && !c.step(cells, 0.05f),
+        "a cell target steps at once");
+    emitVisibleOps(cells, 50, (ref DrawOp op) {
+        op.payload.match!((ref Scrollbar b) { frac = b.offsetFrac; }, (ref _) {});
+    });
+    assert(frac == 0, "and its thumb shows no fraction");
 }

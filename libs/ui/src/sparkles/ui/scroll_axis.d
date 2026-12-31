@@ -93,6 +93,19 @@ struct ScrollAxis
             shown();
     }
 
+    /**
+    ditto, by `d` units the caller resolved from `w` — a shifted vertical
+    scroll that moves a sideways axis, a gesture latched to one axis. True
+    when it moved the position or started a motion.
+    */
+    bool wheel(in WheelEvent w, double d, double seconds)
+    {
+        const moved = momentum.wheel(motion, limit, w, d, seconds);
+        if (moved)
+            shown();
+        return moved;
+    }
+
     /// A key moved the view `units`: eased, or at once on an instant target.
     void by(double units)
     {
