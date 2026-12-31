@@ -278,6 +278,11 @@ package:
             for (auto f = node.firstFiber; f !is null; f = f.nextSibling)
                 if (f.daemon)
                     interruptFiber(f, Interrupt(InterruptKind.daemon));
+            // Only daemons are left, so the scopes beneath are theirs: one that
+            // waits in there is a member of that scope and not of this one.
+            for (auto c = node.firstChild; c !is null; c = c.nextSibling)
+                if (!c.isProtected)
+                    cancelTree(c, Interrupt(InterruptKind.daemon));
             while (_childCount > 0)
             {
                 _joinerWaiting = true;
@@ -1288,6 +1293,29 @@ unittest
     assert(!r.hasError);
     assert(sleptCleanly, "protect lets the in-flight op finish");
     assert(sawPendingInterrupt, "the latched interrupt lands after the shield");
+}
+
+/// A daemon is reaped wherever it waits, also inside a scope of its own.
+@("scope.daemons.reapedInsideTheirOwnScope")
+@safe
+unittest
+{
+    import core.time : minutes, MonoTime, msecs, seconds;
+    import sparkles.event_horizon.io : sleep;
+
+    Sched s;
+    schedOrSkip(s);
+    const before = MonoTime.currTime;
+    auto r = s.run(() {
+        cast(void) withScope!((ref sc) {
+            sc.spawnDaemon(() {
+                cast(void) withDeadline!((ref inner) { cast(void) sleep(s, 3.seconds); })(s, 1.minutes);
+            });
+            assert(!sleep(s, 2.msecs).hasError); // until it waits
+        })(s);
+    });
+    assert(!r.hasError);
+    assert(MonoTime.currTime - before < 1.seconds);
 }
 
 @("scope.daemons.reapedAtExit")
