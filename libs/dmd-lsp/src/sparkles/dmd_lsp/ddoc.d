@@ -62,6 +62,13 @@ private enum char idSep = '\x02';
 private enum char pathOpen = '\x05';
 private enum char pathClose = '\x06';
 
+/// Brackets every macro that stands for inline code emits. The engine marks a
+/// name it recognizes inside a code span too, so code nests
+/// (`$(DDOC_BACKQUOTED $(DDOC_PSYMBOL map)!(fun))`); backticks written straight
+/// away would pair up wrongly. `codeSpans` writes one pair, for the outermost.
+private enum char codeOpen = '\x17';
+private enum char codeClose = '\x18';
+
 /// List framing the `UL`/`OL`/`OL_START` macros emit, so `renumberLists` can
 /// tell an ordered item from an unordered one: `LI` is shared between both and
 /// a macro cannot see its parent. Each marker sits on a line of its own;
@@ -287,7 +294,7 @@ DdocRendered renderDdocText(string comment, Dsymbol sym, Scope* sc = null) @syst
 
             // `splitter` drops the trailing empty field the final separator
             // leaves; the `indexOf < 0` guard below skips it either way.
-            foreach (row; stripSentinels(rows[].idup).splitter(rowSep))
+            foreach (row; codeSpans(stripSentinels(rows[].idup)).splitter(rowSep))
             {
                 const at = row.indexOf(idSep);
                 if (at < 0)
@@ -481,7 +488,7 @@ private void defineMacros(ref MacroTable t) @safe pure nothrow
     foreach (code; ["DDOC_BACKQUOTED", "D_INLINECODE", "DDOC_PARAM",
         "DDOC_PSYMBOL", "DDOC_PSUPER_SYMBOL", "DDOC_KEYWORD",
         "DDOC_AUTO_PSYMBOL", "DDOC_AUTO_KEYWORD", "DDOC_AUTO_PARAM", "D"])
-        t.define(code, "`$0`");
+        t.define(code, codeOpen ~ "$0" ~ codeClose);
 
     // --- code blocks: fence content passes through raw (token-highlight
     // macros inside must not inject markup into a fence).
@@ -516,7 +523,7 @@ private void defineMacros(ref MacroTable t) @safe pure nothrow
     // A `[Symbol]` reference resolves to a *dlang.org* URL (`object.html#.Object`),
     // which is a dead link anywhere else — and a tooltip is anywhere else. The
     // name is what the reader wanted; render it as code and drop the target.
-    t.define("SYMBOL_LINK", "`$+`");
+    t.define("SYMBOL_LINK", codeOpen ~ "$+" ~ codeClose);
 
     // --- lists / tables: emit markdown line-wise
     //
@@ -569,12 +576,12 @@ private void defineMacros(ref MacroTable t) @safe pure nothrow
         t.define(color, "$0");
 
     // --- dlang.org shim vocabulary (never let real-world docs go blank)
-    t.define("LREF", "`$0`");
+    t.define("LREF", codeOpen ~ "$0" ~ codeClose);
     // A module path, one package per argument: marked for `joinModulePaths`,
     // since a macro body cannot join `std, algorithm` into `std.algorithm`.
     t.define("MREF", pathOpen ~ "$0" ~ pathClose);
-    t.define("REF", "`$1`");
-    t.define("REF1", "`$1`");
+    t.define("REF", codeOpen ~ "$1" ~ codeClose);
+    t.define("REF1", codeOpen ~ "$1" ~ codeClose);
     t.define("MREF_ALTTEXT", "$1");
     t.define("LREF_ALTTEXT", "$1");
     t.define("REF_ALTTEXT", "$1");
@@ -592,11 +599,11 @@ private void defineMacros(ref MacroTable t) @safe pure nothrow
     t.define("HTTPS", "[$+](https://$1)");
     t.define("WEB", "[$+](https://$1)");
     t.define("BIGOH", "O($0)");
-    t.define("PHOBOSSRC", "`$0`");
-    t.define("DRUNTIMESRC", "`$0`");
+    t.define("PHOBOSSRC", codeOpen ~ "$0" ~ codeClose);
+    t.define("DRUNTIMESRC", codeOpen ~ "$0" ~ codeClose);
     t.define("GLOSSARY", "$0");
-    t.define("XREF", "`$2`");
-    t.define("CXREF", "`$2`");
+    t.define("XREF", codeOpen ~ "$2" ~ codeClose);
+    t.define("CXREF", codeOpen ~ "$2" ~ codeClose);
     t.define("DDSUBLINK", "$3");
     t.define("RELATIVE_LINK2", "$+");
     t.define("LNAME2", "$+");
@@ -619,7 +626,7 @@ private string cleanupMarkdown(string s) @safe pure
     import std.array : array, join;
     import std.string : stripLeft, stripRight;
 
-    s = joinModulePaths(stripSentinels(s));
+    s = codeSpans(joinModulePaths(stripSentinels(s)));
     // Only the line ending is normalized here: trailing whitespace is content
     // inside a fence, and the pass below is the one that knows where fences
     // are (`DDC31`).
@@ -916,10 +923,10 @@ private string stripAlignMarks(string line) @safe pure
 /// Removes the macro expander's 0xFF escape sentinels — each 0xFF and the
 /// byte after it — exactly as `gendocfile`'s output pass does.
 /**
-Rewrites each `MREF`-marked span into a dotted module path in code ticks:
+Rewrites each `MREF`-marked span into a dotted module path marked as code:
 `$(MREF std, algorithm, iteration)` reaches here as the argument list
 `std, algorithm, iteration` between `pathOpen`/`pathClose` and leaves as
-`` `std.algorithm.iteration` ``. Unterminated markers are dropped rather than
+`std.algorithm.iteration` between `codeOpen`/`codeClose`. Unterminated markers are dropped rather than
 shown — a half-expanded macro is never useful text.
 */
 private string joinModulePaths(string s) @safe pure
@@ -949,12 +956,53 @@ private string joinModulePaths(string s) @safe pure
             break; // unterminated: drop the marker and everything after it
 
         auto parts = s[i + 1 .. end].splitter(',').map!strip;
-        o ~= '`';
+        o ~= codeOpen;
         o ~= parts.joiner(".");
-        o ~= '`';
+        o ~= codeClose;
         i = end + 1;
     }
     return o[];
+}
+
+/// Writes the backticks of inline code: one pair for each outermost
+/// `codeOpen`/`codeClose` span, none for the spans inside it. A close without
+/// an open is dropped, and a span left open ends with the text.
+private string codeSpans(string s) @safe pure nothrow
+{
+    import std.array : appender;
+
+    auto o = appender!string;
+    size_t depth;
+    foreach (char c; s)
+    {
+        if (c == codeOpen)
+        {
+            if (depth++ == 0)
+                o ~= '`';
+        }
+        else if (c == codeClose)
+        {
+            if (depth > 0 && --depth == 0)
+                o ~= '`';
+        }
+        else
+            o ~= c;
+    }
+    if (depth > 0)
+        o ~= '`';
+    return o[];
+}
+
+@("dmd_lsp.ddoc.codeSpans.nestedCodeIsOneSpan")
+@safe pure unittest
+{
+    enum o = "" ~ codeOpen, c = "" ~ codeClose;
+    assert(codeSpans("call " ~ o ~ o ~ "map" ~ c ~ "!(fun)(range)" ~ c ~ ".")
+        == "call `map!(fun)(range)`.");
+    assert(codeSpans(o ~ "a > " ~ o ~ "end" ~ c ~ c ~ " or " ~ o ~ "b" ~ c)
+        == "`a > end` or `b`");
+    assert(codeSpans("a" ~ c ~ " " ~ o ~ "b") == "a `b`");
+    assert(codeSpans("plain `text`") == "plain `text`");
 }
 
 @("dmd_lsp.ddoc.cleanupMarkdown.unindentsProseKeepsCode")
@@ -974,9 +1022,9 @@ private string joinModulePaths(string s) @safe pure
 @("dmd_lsp.ddoc.joinModulePaths")
 @safe pure unittest
 {
-    assert(joinModulePaths("see " ~ pathOpen ~ "std, algorithm" ~ pathClose ~ ".")
+    assert(codeSpans(joinModulePaths("see " ~ pathOpen ~ "std, algorithm" ~ pathClose ~ "."))
         == "see `std.algorithm`.");
-    assert(joinModulePaths(pathOpen ~ "std, algorithm, iteration" ~ pathClose)
+    assert(codeSpans(joinModulePaths(pathOpen ~ "std, algorithm, iteration" ~ pathClose))
         == "`std.algorithm.iteration`");
     assert(joinModulePaths("plain text") == "plain text");
     assert(joinModulePaths("half " ~ pathOpen ~ "std, algorithm") == "half ");
@@ -1483,6 +1531,18 @@ private string toDebugString(in string[][] tags) @safe pure
     return tags.to!string;
 }
 
+@("ddoc.render.namesInsideInlineCodeStayOneSpan")
+@system unittest
+{
+    // The engine marks a recognized name inside a code span as code too.
+    const tip = tipIn("/**\n"
+        ~ "The call `twice!(fun)(range)` runs while `begin > end && end > 0`.\n"
+        ~ "*/\n"
+        ~ "void twice(int begin, int end) {}\n", 5, 6);
+    assert(tip.doc == "The call `twice!(fun)(range)` runs while `begin > end && end > 0`.",
+        tip.doc);
+}
+
 @("ddoc.render.parameterHoverDocs")
 @system unittest
 {
@@ -1501,11 +1561,10 @@ private string toDebugString(in string[][] tags) @safe pure
         ~ "int scale(int factor, int value) => factor * value;\n", (m) {
         const tip = m.tipAt(8, 40); // `factor` in the body expression
         assert(tip.kind == "parameter", tip.kind);
-        // ``value``: the engine auto-emphasizes the parameter name inside the
-        // author's own backticks — a double-backtick code span, which is
-        // valid CommonMark and renders identically to `value`.
-        assert(tip.doc == "the multiplier applied to ``value``", tip.doc);
+        // The engine marks the parameter's name inside the author's own
+        // backticks as well; that stays one code span.
+        assert(tip.doc == "the multiplier applied to `value`", tip.doc);
         assert(tip.tags == [["param",
-            "factor the multiplier applied to ``value``"]], tip.tags.toDebugString);
+            "factor the multiplier applied to `value`"]], tip.tags.toDebugString);
     });
 }
