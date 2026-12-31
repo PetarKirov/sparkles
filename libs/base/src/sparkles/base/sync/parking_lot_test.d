@@ -316,18 +316,20 @@ private void timeoutRace(ref Scenario s)
     exploreAll(ModelOptions(preemptionBound: 1), (ref Scenario s) {
         const k = keys();
         auto tickets = new ModelAtomic!uint;
+        // Per thread: its ticket, and the token it was woken with (0: timed out).
+        auto ticket = new uint[2];
+        auto token = new size_t[2];
         s.each(2, (uint i) {
             s.thread({
-                uint mine;
                 const r = park!M(k[0], ParkOptions(proto, deadline: i == 0 ? Deadline(3) : Deadline.never),
                     (ref const LockedKey!M lk) {
-                        mine = M.fetchAdd(*tickets, 1u);
+                        ticket[i] = M.fetchAdd(*tickets, 1u);
                         return true;
                     });
                 if (r.outcome == ParkOutcome.timedOut)
                     return; // timed out before the requeue
                 assert(r.outcome == ParkOutcome.unparked);
-                assert(r.token == 100 + mine, "a requeued record lost its order");
+                token[i] = r.token;
             }, testParker: i == 0);
         });
         s.thread({
@@ -339,13 +341,30 @@ private void timeoutRace(ref Scenario s)
                     assert(r.unparked == 0 && !r.haveMore);
                     return UnparkDecision(0);
                 });
-            // Whoever is still queued was moved; wake them from the new key in order.
+            // Whoever is still queued was moved; wake them from the new key in
+            // order, the n-th wake carrying token 100 + n.
             uint woken;
             while (woken < q.requeued)
             {
                 const u = unparkOne!M(k[2], otherProto, (ref const LockedKey!M lk, UnparkResult r)
-                    => UnparkDecision(100 + (q.requeued == 2 ? woken : 1)));
+                    => UnparkDecision(100 + woken));
                 woken += u.unparked;
+            }
+        });
+        s.finally_({
+            // The requeued records are woken in their queue order, which is
+            // their ticket order: a lower ticket gets the lower token. Which
+            // thread drew which ticket, and whether the one that times out
+            // drew the first, is the schedule's choice.
+            foreach (i; 0 .. 2)
+            {
+                if (token[i] == 0)
+                    continue;
+                uint rank;
+                foreach (j; 0 .. 2)
+                    if (j != i && token[j] != 0 && ticket[j] < ticket[i])
+                        ++rank;
+                assert(token[i] == 100 + rank, "a requeued record lost its order");
             }
         });
     });
