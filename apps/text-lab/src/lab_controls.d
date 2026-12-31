@@ -11,13 +11,14 @@ import sparkles.base.term_style : UnderlineStyle;
 import sparkles.font : openFace, UserCoordinate;
 import sparkles.input : cellPointer, Event, FocusEvent, GestureEvent, InputCapabilities, Key, KeyAction, KeyEvent,
     PointerAction, PointerEvent, WheelEvent, match;
+import sparkles.ui.components.chrome : fracByte;
 import sparkles.ui.components.controls : chip, ControlSize;
 import sparkles.ui.components.picker : PickerState;
 import sparkles.ui.components.property_sections : decodeSectionHit, SectionItem, SectionPart, sectionHit,
     sectionHitCount, SectionsOptions;
 import sparkles.ui.components.settings_pane : SettingsPane, SettingsResult;
 import sparkles.ui.components.settings_sections : SettingsSections;
-import sparkles.ui.components.scroll_body : ScrollBody;
+import sparkles.ui.components.scroll_body : barPointer, overlayBar, ScrollBody;
 import sparkles.ui.pointer_affordance : Affordance;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.display_list : buildDisplayList;
@@ -38,11 +39,14 @@ import unicode_samples : Showcase, showcaseFonts, unicodeSamples;
 
 /// The keys the sheet's hit ids are issued under (`INP27`): the generated
 /// rows (`sectionHit` parts of each node), the font chip, the picker's
-/// listed rows (by row number) and its two buttons.
+/// listed rows (by row number), its two buttons, and the sheet's and the
+/// picker's overlay bars (`SCV13`).
 private enum HitKey sectionsKey = HitKey("text-lab.sections"),
     fontChipKey = HitKey("text-lab.font-chip"),
     pickerRowsKey = HitKey("text-lab.picker.rows"),
-    pickerActionsKey = HitKey("text-lab.picker.actions");
+    pickerActionsKey = HitKey("text-lab.picker.actions"),
+    sheetBarKey = HitKey("text-lab.sheet.bar"),
+    pickerBarKey = HitKey("text-lab.picker.bar");
 /// The picker buttons' indices in `pickerActionsKey`'s block.
 private enum size_t pickerApply = 0, pickerCancel = 1;
 
@@ -125,7 +129,8 @@ private double secondsNow() @safe nothrow @nogc
         uint node, part;
         if (widget.hitId == chipHits.id) chipRect = controls.frames[i].rect;
         else if (controls.decodeSection(widget.hitId, node, part)) ++sectionWidgets;
-        else assert(!widget.hitId, "every id the sheet stamps is one of its blocks'");
+        else assert(!widget.hitId || controls.hits.find(sheetBarKey).contains(widget.hitId),
+            "every id the sheet stamps is one of its blocks'");
     }
     assert(chipRect.height && sectionWidgets);
     const at = Point(chipRect.x + 1, chipRect.y + 1);
@@ -230,12 +235,14 @@ final class LabControls
         {
             hits.block(pickerRowsKey, picker.rowCount ? picker.rowCount : 1);
             hits.block(pickerActionsKey, 2);
+            hits.block(pickerBarKey);
         }
         else
         {
             hits.block(fontChipKey);
             const nodes = pane.tree.data.nodes.length;
             hits.block(sectionsKey, sectionHitCount(nodes));
+            hits.block(sheetBarKey);
         }
     }
 
@@ -321,10 +328,16 @@ final class LabControls
             h.capturePointer(capturing);
         static if (__traits(hasMember, H, "frameSeconds"))
         {
-            if (scrollBody.animate(h.frameSeconds)) h.requestFrame();
-            if (picker.active && pickerBody.motion.active)
+            // The bars widen, narrow and fade between moves too (`SCV13`).
+            if (!picker.active && scrollBody.animate(h.frameSeconds))
             {
-                if (pickerBody.animate(h.frameSeconds)) h.requestFrame();
+                h.requestFrame();
+                overlayDirty = true;
+            }
+            if (picker.active && pickerBody.animate(h.frameSeconds))
+            {
+                h.requestFrame();
+                overlayDirty = true;
                 pickerScrolled();
             }
         }
@@ -799,6 +812,8 @@ final class LabControls
             return Affordance.inert;
         size_t index;
         uint node, part;
+        if (hits.find(sheetBarKey).contains(hit) || hits.find(pickerBarKey).contains(hit))
+            return Affordance.scrollY;
         if (hits.find(fontChipKey).contains(hit) || hits.find(pickerActionsKey).indexOf(hit, index)
             || hits.find(pickerRowsKey).indexOf(hit, index) || decodeSection(hit, node, part))
             return Affordance.activate;
@@ -838,6 +853,7 @@ final class LabControls
             return;
         }
         const width = bounds.width, height = bounds.height;
+        scrollBody.barNode = pickerBody.barNode = uint.max;
         Builder b;
         uint[] rows;
         const target = pickerRowCells;
@@ -852,6 +868,7 @@ final class LabControls
             {
                 picker.viewRows = cast(size_t)(height > 9 ? (height - 9) / target : 1);
                 const pickerRows = hits.block(pickerRowsKey, picker.rowCount ? picker.rowCount : 1);
+                uint[] listed;
                 size_t number;
                 foreach (ranked; picker.visible)
                 {
@@ -868,13 +885,23 @@ final class LabControls
                         at = range.end;
                     }
                     if (at < label.length) spans ~= TextSpan(text: label[at .. $], slot: Slot.textPrimary);
-                    rows ~= b.add(Widget(kind: WidgetKind.rich, spans: spans,
+                    listed ~= b.add(Widget(kind: WidgetKind.rich, spans: spans,
                         height: SizeSpec.fixed(target), hitId: pickerRows[picker.firstRow + number],
                         slot: picker.firstRow + number == picker.selection ? Slot.selection : Slot.surface,
                         paintBackground: true, clipX: true));
                     ++number;
                 }
                 if (picker.rowCount == 0) rows ~= b.add(Widget(kind: WidgetKind.text, text: "No matching fonts"));
+                else
+                {
+                    // The listed rows carry the picker's overlay bar (`SCV13`).
+                    const listHeight = cast(int)(picker.viewRows * target);
+                    const list = b.add(Widget(kind: WidgetKind.column, children: listed,
+                        width: SizeSpec.grow(), height: SizeSpec.fixed(listHeight), clipY: true));
+                    pickerBody.content = picker.rowCount;
+                    pickerBody.viewport = picker.viewRows;
+                    rows ~= overlayBar(b, pickerBody, list, listHeight, hits.find(pickerBarKey).id);
+                }
             }
             const actions = hits.block(pickerActionsKey, 2);
             const apply = chip(b, "Use font", actions[pickerApply], false, ControlSize(rows: 3));
@@ -905,7 +932,11 @@ final class LabControls
             width: SizeSpec.fixed(width - 2), height: SizeSpec.fixed(height - 2), clipY: true,
             childOffset: Point(0, picker.active ? 0 : scroll),
             childOffsetFracY: picker.active ? 0 : scrollBody.motion.frac));
-        const panel = b.add(Widget(kind: WidgetKind.panel, children: [body],
+        // The sheet's overlay bar floats over the rows' right edge, so the
+        // rows keep their width (`SCV13`); the picker's rides its list.
+        const sheet = picker.active ? body
+            : overlayBar(b, scrollBody, body, height - 2, hits.find(sheetBarKey).id);
+        const panel = b.add(Widget(kind: WidgetKind.panel, children: [sheet],
             width: SizeSpec.fixed(width), height: SizeSpec.fixed(height), padding: Insets.all(1),
             slot: Slot.surface, paintBackground: true, clipX: true, clipY: true));
         tree = b.finish(panel);
@@ -937,6 +968,17 @@ final class LabControls
                 tree.nodes[body].childOffset = Point(0, scroll);
                 tree.nodes[body].childOffsetFracY = scrollBody.motion.frac;
                 frames = layout(tree, Constraints(width, height));
+            }
+            // The bar was built before the rows' height was known: stamp the
+            // measured extent and the settled offset on it.
+            if (scrollBody.barNode < tree.nodes.length)
+            {
+                auto bar = &tree.nodes[scrollBody.barNode];
+                bar.barContent = scrollBody.content;
+                bar.barViewport = scrollBody.viewport;
+                bar.barOffset = scrollBody.motion.whole;
+                bar.barOffsetFrac = fracByte(scrollBody.motion.frac);
+                bar.hitId = scrollBody.content > scrollBody.viewport ? hits.find(sheetBarKey).id : 0;
             }
         }
         foreach (ref frame; frames)
@@ -1069,6 +1111,23 @@ final class LabControls
                 if (cw < 1) cw = 1;
                 if (ch < 1) ch = 1;
                 const point = Point(p.pos.x / cw, p.pos.y / ch);
+                auto bar = picker.active ? &pickerBody : &scrollBody;
+                // The overlay bar takes its hover, grab and drag before the
+                // rows, while no finger pans the sheet (`SCV13`).
+                if (!touching && bar.barNode < frames.length)
+                {
+                    PointerEvent cell = p;
+                    cell.pos = point;
+                    const lit = bar.lit;
+                    const took = barPointer(*bar, cell, frames[bar.barNode].rect);
+                    if (lit != bar.lit || took) overlayDirty = true;
+                    if (took)
+                    {
+                        consumed = true;
+                        if (picker.active) pickerScrolled();
+                        return;
+                    }
+                }
                 consumed = bounds.contains(point) || sections.drag.active || touching;
                 if (!consumed) return;
                 SettingsResult result;
@@ -1688,4 +1747,70 @@ final class LabControls
     foreach (e; swipe())
         cast(void) terminal.handle(t, e, shown);
     assert(!terminal.scrollBody.motion.active);
+}
+
+/// SCV13/SCV14: the sheet and the font picker carry overlay bars on their
+/// `ScrollBody`s. The bar floats over the rows' right edge, so the rows keep
+/// their width; under the pointer it lights and names the resize shape, a
+/// press on its track grabs and moves the view, and a release lets go.
+@("text_lab.controls.SCV14.theSheetAndThePickerHaveOverlayBars")
+@system unittest
+{
+    import sparkles.input : PointerButton;
+    import sparkles.ui.canvas : RecordingCanvas;
+    import sparkles.ui_app.record : RecordingHost;
+
+    static Event at(PointerAction a, Point p)
+        => Event(PointerEvent(action: a, button: a == PointerAction.press ? PointerButton.left
+            : PointerButton.none, pos: p));
+    RecordingCanvas canvas;
+    RecordingHost host;
+    bool shown = true;
+    LabSettings model;
+    auto controls = new LabControls(&model);
+    controls.frame(host);
+    controls.draw(&canvas, Size(49, 50), shown, Palette.init);
+    assert(controls.scrollMax > 3, "the sheet scrolls");
+    auto node = controls.scrollBody.barNode;
+    assert(node < controls.tree.nodes.length, "the sheet has a bar");
+    auto track = controls.frames[node].rect;
+    assert(controls.tree.nodes[node].hitId == controls.hits.find(sheetBarKey).id);
+    assert(controls.tree.nodes[node].barContent == controls.scrollBody.content,
+        "the bar shows the measured rows");
+    assert(track.width == 1 && track.x + track.width == controls.bounds.x + controls.bounds.width - 1,
+        "the bar floats on the rows' right edge, inside the panel");
+    assert(controls.affordanceAt(Point(track.x, track.y + 1)) == Affordance.scrollY);
+
+    assert(controls.handle(host, at(PointerAction.move, Point(track.x, track.y + 1)), shown)
+        && controls.scrollBody.lit, "over the bar it lights");
+    assert(controls.handle(host, at(PointerAction.press, Point(track.x, track.bottom - 2)), shown)
+        && controls.scrollBody.held && controls.scrollBody.motion.pos > 0,
+        "a press low on the track grabs and moves the view");
+    assert(controls.handle(host, at(PointerAction.release, Point(0, 0)), shown)
+        && !controls.scrollBody.held, "a release anywhere lets go");
+
+    FontEntry[] entries;
+    foreach (i; 0 .. 100)
+    {
+        const name = text("Family", i);
+        entries ~= FontEntry(text("/fonts/", name, ".ttf"), name, 0, name);
+    }
+    controls.library = new FontLibrary;
+    controls.library.entries = entries;
+    controls.finder.corpus(entries);
+    controls.corpusReady = true;
+    controls.openPicker();
+    controls.finder.search(controls.picker);
+    controls.draw(&canvas, Size(49, 50), shown, Palette.init);
+    controls.draw(&canvas, Size(49, 50), shown, Palette.init);
+    node = controls.pickerBody.barNode;
+    assert(node < controls.tree.nodes.length, "the picker has a bar");
+    track = controls.frames[node].rect;
+    assert(controls.tree.nodes[node].hitId == controls.hits.find(pickerBarKey).id);
+    assert(controls.affordanceAt(Point(track.x, track.y)) == Affordance.scrollY);
+    assert(controls.handle(host, at(PointerAction.press, Point(track.x, track.bottom - 1)), shown)
+        && controls.pickerBody.held && controls.picker.firstRow > 0,
+        "a press at the track's foot pages the list down");
+    assert(controls.handle(host, at(PointerAction.release, Point(track.x, track.bottom - 1)), shown)
+        && !controls.pickerBody.held);
 }

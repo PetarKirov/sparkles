@@ -2,7 +2,10 @@
 module sparkles.ui.components.scroll_body;
 
 import sparkles.input : InputCapabilities, PointerAction, PointerEvent, PointerShape, WheelEvent;
+import sparkles.ui.components.chrome : scrollbar, ScrollbarSpec;
 import sparkles.ui.components.scroll_view : OverlayBar;
+import sparkles.ui.geometry : Rect, SizeSpec;
+import sparkles.ui.widget : Builder, Widget, WidgetKind;
 import sparkles.ui.pointer_affordance : Affordance, shapeOf;
 import sparkles.ui.scroll_axis : ScrollAxis;
 import sparkles.ui.scroll_motion : ScrollMotion;
@@ -270,6 +273,127 @@ struct ScrollBody
     assert(phone.fadePercent == 0, "and it fades once the content is still");
     phone.reveal();
     assert(phone.fadePercent == 100, "moved by hand, it shows again");
+}
+
+/**
+The overlay bar `body` asks for (`SCV13`): its extent and offset, as wide as
+the body says, lit, held and faded as it says, and a target of its own,
+`hitId`, while the content overflows. Plain data, so a view that takes its
+options by value (a palette) can carry it.
+*/
+ScrollbarSpec barSpec(in ScrollBody body, size_t hitId) @safe pure nothrow @nogc
+    => ScrollbarSpec(axis: Axis.y, content: body.content, viewport: body.viewport,
+        offset: body.motion.whole, offsetFrac: body.motion.frac,
+        expandPercent: body.expandPercent, trackLit: body.lit, held: body.held,
+        fadePercent: body.fadePercent, hitId: body.content > body.viewport ? hitId : 0);
+
+/**
+`content`, a viewport `track` cells tall, with the overlay bar `spec` floating
+over its right edge (`SCV13`, `D65`): a `stack`, so the content keeps its
+width and its wrap. The bar's node is `bar`.
+*/
+uint overlayBar(ref Builder b, in ScrollbarSpec spec, uint content, int track, out uint bar)
+    @safe
+{
+    bar = scrollbar(b, spec, track);
+    const lane = b.add(Widget(kind: WidgetKind.row,
+        children: [b.add(Widget(kind: WidgetKind.box, width: SizeSpec.grow())), bar],
+        width: SizeSpec.grow(), height: SizeSpec.fixed(track > 0 ? track : 0)));
+    return b.add(Widget(kind: WidgetKind.stack, children: [content, lane],
+        width: SizeSpec.grow(), height: b.nodes[content].height));
+}
+
+/// ditto — `body`'s bar (`barSpec`); its node becomes `body.barNode`.
+uint overlayBar(ref Builder b, ref ScrollBody body, uint content, int track, size_t hitId)
+    @safe
+{
+    uint bar;
+    const stack = overlayBar(b, barSpec(body, hitId), content, track, bar);
+    body.barNode = bar;
+    return stack;
+}
+
+/**
+One pointer event on `body`'s overlay bar, laid out at `track` (the bar
+node's rect, in the event's units) — `SCV13`'s grab, for a consumer whose bar
+is a widget: over the bar it hovers; a left press on it grabs, on the thumb
+in place and elsewhere moving the thumb's middle there; a drag while held
+moves the view at once, wherever the pointer strays; a release lets go. True
+when the bar took the event.
+*/
+bool barPointer(ref ScrollBody body, in PointerEvent p, in Rect track) @safe pure nothrow @nogc
+{
+    import sparkles.input : PointerButton;
+    import sparkles.ui.state : scrollbarThumb;
+
+    const overflows = body.content > body.viewport;
+    const over = overflows && p.action != PointerAction.leave && track.contains(p.pos);
+    body.hover(over);
+    const t = scrollbarThumb(body.content, body.viewport, body.motion.whole, track.height);
+    const thumb = Rect(track.x, track.y + t.start, track.width, t.extent);
+    if (body.held)
+    {
+        if (p.action == PointerAction.drag || p.action == PointerAction.move)
+            body.barTo(body.bar.dragTo(p.pos.y, track, thumb, body.content, body.viewport));
+        else if (p.action == PointerAction.release)
+            body.bar.release();
+        return true;
+    }
+    // A faded bar on a touch screen is not there to take (`SCV13`).
+    if (p.action != PointerAction.press || p.button != PointerButton.left || !over
+        || (body.touch && body.fadePercent == 0))
+        return false;
+    double pos = body.motion.pos;
+    if (!body.bar.press(p.pos.x, p.pos.y, track, thumb, track.width, body.content,
+            body.viewport, pos))
+        return false;
+    if (pos != body.motion.pos)
+        body.barTo(pos);
+    return true;
+}
+
+/// `SCV13`, `SCV14`: a body's overlay bar floats over its content — the
+/// content keeps its width — lights under the pointer, grabs, drags the view
+/// and lets go, and takes no hit while the content fits.
+@("ui.scroll_body.overlayBarFloatsGrabsAndLetsGo")
+@safe unittest
+{
+    import sparkles.input : Point, PointerButton;
+    import sparkles.ui.layout : layout;
+
+    ScrollBody body;
+    body.content = 100;
+    body.viewport = 10;
+    body.adopt(TargetCapabilities.init, InputCapabilities.init);
+    Builder b;
+    const text = b.add(Widget(kind: WidgetKind.text, text: "x", width: SizeSpec.fixed(10),
+        height: SizeSpec.fixed(10)));
+    const root = overlayBar(b, body, text, 10, 42);
+    auto tree = b.finish(root);
+    const frames = layout(tree);
+    assert(frames[text].rect.width == frames[root].rect.width, "the content keeps its width");
+    const track = frames[body.barNode].rect;
+    assert(track.width == 1 && track.x + 1 == frames[root].rect.width && tree.nodes[body.barNode].hitId == 42);
+
+    static PointerEvent at(PointerAction a, int x, int y)
+        => PointerEvent(a, a == PointerAction.press ? PointerButton.left : PointerButton.none,
+            Point(x, y));
+    assert(!barPointer(body, at(PointerAction.move, track.x, 5), track) && body.lit,
+        "over the bar it lights");
+    assert(barPointer(body, at(PointerAction.press, track.x, 8), track) && body.held,
+        "a press on the track grabs");
+    const jumped = body.motion.pos;
+    assert(jumped > 0, "and moves the thumb's middle there");
+    assert(barPointer(body, at(PointerAction.drag, 0, 2), track) && body.motion.pos < jumped,
+        "held, a drag off the bar moves the view");
+    assert(barPointer(body, at(PointerAction.release, 0, 2), track) && !body.held);
+    assert(!barPointer(body, at(PointerAction.move, 0, 2), track) && !body.lit);
+
+    body.content = 5;
+    Builder fits;
+    const small = fits.add(Widget(kind: WidgetKind.text, text: "x", height: SizeSpec.fixed(10)));
+    cast(void) overlayBar(fits, body, small, 10, 42);
+    assert(fits.nodes[body.barNode].hitId == 0, "content that fits takes no hit on the bar");
 }
 
 /// What one pointer event did to a $(LREF TouchPan).
