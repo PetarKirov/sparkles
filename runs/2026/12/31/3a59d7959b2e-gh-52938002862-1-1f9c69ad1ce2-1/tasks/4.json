@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-event-horizon-agent-tooling","series":"9be454c6c06a45d1448b8a1ed3181de7eee3c83baec4b60f1e6f6b88e17feb60","outcome":"passed","start":840796819900,"end":851948749000,"metrics":{"task.wall":11151929100}}]}

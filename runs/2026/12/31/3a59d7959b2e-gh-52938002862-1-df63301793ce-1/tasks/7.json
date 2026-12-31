@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:hue:sanitize:parallel","series":"fc80ca3cf7ce05d50622227bc30583714a7d810100074e63f13294c1751b6762","outcome":"passed","start":821103534400,"end":828800383300,"metrics":{"task.wall":7696848900}}]}

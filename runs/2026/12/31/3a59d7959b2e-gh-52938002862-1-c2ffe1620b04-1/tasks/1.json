@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/ui-gallery-raylib","series":"20b4aa2f9e10dea38b5b9d3af06009a2c7cc7824918ccfbfb20200ade4a8c194","outcome":"passed","start":715328914900,"end":895915756700,"metrics":{"task.wall":180586841800}}]}
