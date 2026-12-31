@@ -23,6 +23,7 @@ import sparkles.doc_view.table_select : serializeTable, TableCopyFormat, TableRe
 import selection_drag : ownTextDomain, Regime, SelectionDrag, SelectionHit;
 import sparkles.ui.components.table : GridHit;
 import sparkles.doc_view.scroll_latch : LatchTarget, ScrollLatch;
+import sparkles.doc_view.view_ops : presentInPlace;
 import sparkles.ui.components.scroll_body : scrollSeconds;
 import sparkles.ui.scroll_axis : ScrollAxis;
 import std.math : round;
@@ -908,7 +909,10 @@ struct PreviewTui
     {
         docAxis.adopt(target, input);
         latch.motion.instant = docAxis.motion.instant;
+        barInput = input;
     }
+
+    private InputCapabilities barInput; // how the block bars are pointed at
 
     /// The fraction of a row past `top` the document is painted at (`LAY7`).
     float docFrac() const @safe pure nothrow @nogc
@@ -943,6 +947,15 @@ struct PreviewTui
     bool tickScroll(float dt) @system
     {
         bool more = latch.step(vm, dt);
+        // The block bar under the pointer, or held, eases wide; the one it
+        // left eases back (`SCV13`, `SCV14`).
+        if (auto sv = vm.activeBar())
+        {
+            const v = sv.vAnim.percent, h = sv.hAnim.percent;
+            sv.easeV(barInput, dt);
+            sv.easeH(barInput, dt);
+            more |= sv.vAnim.percent != v || sv.hAnim.percent != h;
+        }
         if (docAxis.motion.instant || axisTop != top && !docAxis.motion.active)
             return more;
         syncAxis();
@@ -1384,6 +1397,10 @@ struct PreviewTui
     // out of the chrome rows. Selection tints the painted rows in place.
     private void paintMarkdown(T)(ref T g) @system
     {
+        // `SCV14`: a code block or a table as this frame shows it — scrolled
+        // between cells, its bar sliding by the fraction, widened, lit or
+        // held — without a rebuild.
+        presentInPlace(vm);
         // `bodyRows` is at least one, for the scroll arithmetic; a pane its
         // header fills paints no body at all.
         const rows = shownBodyRows;
@@ -1820,6 +1837,39 @@ struct PreviewTui
         if (txt.length)
             writeClipboard(txt);
         vm.markTableCopied(spanStart);
+    }
+
+    // The pointer moved to document point `p` (`inBody` false off the body):
+    // the block bar under it takes the hover, and the one it left drops it —
+    // unless a grab holds it, which keeps it lit until release (`SCV14`).
+    private void blockBarHover(Point p, bool inBody) @system
+    {
+        if (vm.barGrabbing)
+            return;
+        size_t owner;
+        bool isH, isFence, over;
+        if (inBody)
+            foreach_reverse (ref const t; mdTargets)
+                if (t.rect.contains(p) && vm.hits.barOf(t.hitId, owner, isH, isFence))
+                {
+                    over = true;
+                    break;
+                }
+        if (auto sv = vm.activeBar())
+        {
+            sv.v = sv.v.hoveredNow(false);
+            sv.h = sv.h.hoveredNow(false);
+        }
+        if (over)
+        {
+            auto sv = &vm.activateBar(isFence ? ViewerModel.fenceBarKey(owner)
+                : ViewerModel.tableBarKey(owner));
+            if (isH)
+                sv.h = sv.h.hoveredNow(true);
+            else
+                sv.v = sv.v.hoveredNow(true);
+        }
+        vm.syncFenceHot(); // the thumb's colour follows
     }
 
     // Press on a fence or table scrollbar (`COD6`/`TBL7`): the same
@@ -2745,6 +2795,10 @@ struct PreviewTui
             // the same reason the ruler's hover is: the workspace composes
             // pane shapes without a position.
             linkHover = showPreview && vm.linkAt(docPointOf(e.pos), pointerWithin) !is null;
+            // A code block's or a table's bar under the pointer lights and
+            // widens (`SCV14`), as every bar does.
+            blockBarHover(Point(cx + rulerHx, cast(int)(top + (e.pos.y - bodyTop))),
+                !overGutter);
             // Bare motion is hover here (`TRG11`): the popup follows it, and
             // stays while the pointer is on the popup itself.
             // Off the text rows (the header, the status line) no token is
@@ -3474,6 +3528,124 @@ unittest
     assert(t.handle(Event(WheelEvent(dx: 3, pos: Point(5, 2)))));
     assert(t.vm.tableScrollAt.get(0, TableScroll(0, 0, 0)).x == before + 3);
     assert(t.vm.hsb.offset == 0, "the document bar never engaged");
+}
+
+@("tui.pointer.aBlockBarGlidesLightsWidensAndHolds")
+@system
+unittest
+{
+    import sparkles.syntax : MdBlock, MdBlockKind, MdDoc,
+        MdInline, MdInlineKind, Span, LabelSet;
+    import sparkles.input.capability : InputCapabilities;
+    import sparkles.ui.canvas : Scrollbar;
+    import sparkles.base.term_control : PointerShape;
+    import sparkles.ui.style : InteractionState, resolveSlot, StateSet;
+    import sparkles.ui.tokens : TargetCapabilities;
+
+    // `SCV14`, a table's bar: in the window a sideways notch glides and the
+    // thumb slides by the fraction; under the pointer the bar widens and its
+    // thumb takes the theme's hover colour, held its pressed one through a
+    // drag off the bar; let go and left, it eases back to how it was built.
+    string src;
+    foreach (_; 0 .. 60)
+        src ~= "a";
+    foreach (_; 0 .. 60)
+        src ~= "b";
+    static MdBlock tcell(size_t s, size_t e)
+        => MdBlock(kind: MdBlockKind.tableCell, span: Span(s, e),
+            inlines: [MdInline(kind: MdInlineKind.text, span: Span(s, e))]);
+    auto trow = MdBlock(kind: MdBlockKind.tableRow, span: Span(0, 120),
+        children: [tcell(0, 60), tcell(60, 120)]);
+    auto doc = MdDoc(MdBlock(kind: MdBlockKind.document, children: [
+        MdBlock(kind: MdBlockKind.table, span: Span(0, 120),
+            children: [trow, trow]),
+    ]), src);
+
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    PreviewTui t;
+    HitRegistry hits;
+    hits.beginFrame();
+    t.claimHits(hits);
+    t.labels = LabelSet.standard();
+    t.names = names[];
+    t.themes = themes[];
+    t.width = 40;
+    t.height = 12;
+    t.relayout();
+    t.setDocument("wide.md", src, null, PreviewModel(present: true, doc: doc),
+        startPreview: true);
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    t.adoptTarget(pixels, InputCapabilities.init);
+
+    Rect bar;
+    foreach (ref const tgt; t.vm.targets)
+        if (tgt.hitId == t.vm.hits.tableHBar[0])
+            bar = tgt.rect;
+    assert(bar.width > 0, "the wide table has a bottom-border bar");
+    Grid g;
+    g.resize(40, 12);
+    Scrollbar shown()
+    {
+        t.paint(g);
+        foreach (ref op; t.vm.ops)
+        {
+            Scrollbar found;
+            bool hit;
+            op.payload.match!((ref Scrollbar b) {
+                if (b.rect == bar) { found = b; hit = true; }
+            }, (ref _) {});
+            if (hit)
+                return found;
+        }
+        assert(0, "the bar is painted");
+    }
+    const rest = shown();
+    const pal = t.vm.palette;
+    const hoverFg = resolveSlot(pal, Slot.thumb, t.vm.pageFg, t.vm.pageBg,
+        StateSet.of(InteractionState.hover)).fg;
+    assert(rest.fg != hoverFg && rest.expandPercent == 0 && !rest.trackLit);
+
+    // A notch glides: mid-ease the thumb is between cells.
+    assert(t.handle(Event(WheelEvent(dx: 3, pos: Point(5, 2)))));
+    assert(t.tickScroll(0.05f), "mid-glide it wants frames");
+    assert(shown().offsetFrac > 0, "the thumb slides by the fraction");
+    while (t.tickScroll(1.0f / 60)) {}
+    assert(shown().offsetFrac == 0 && t.vm.tableScrollPos(0, true) == 3);
+
+    // Hovered: it widens and lights.
+    const at = Point(bar.x + 2, bar.y + 1); // the pane cell: one header row, one pad column
+    t.handle(Event(PointerEvent(action: PointerAction.move, pos: at)));
+    foreach (_; 0 .. 30)
+        cast(void) t.tickScroll(1.0f / 60);
+    auto lit = shown();
+    assert(lit.expandPercent > 0 && lit.trackLit, "under the pointer it widens and lights");
+    assert(lit.fg == hoverFg, "its thumb takes the theme's hover colour");
+    assert(t.vm.barShape == PointerShape.ewResize, "and it wants the resize shape");
+
+    // Held and dragged off the bar, it keeps the pressed colour.
+    t.handle(Event(PointerEvent(button: PointerButton.left, action: PointerAction.press, pos: at)));
+    t.handle(Event(PointerEvent(button: PointerButton.left, action: PointerAction.drag,
+        pos: Point(at.x + 4, at.y + 3))));
+    const pressedFg = resolveSlot(pal, Slot.thumb, t.vm.pageFg, t.vm.pageBg,
+        StateSet.of(InteractionState.pressed)).fg;
+    auto held = shown();
+    assert(held.trackLit && held.fg == pressedFg, "held, the pressed colour");
+
+    // Let go and left: it eases back to as built.
+    t.handle(Event(PointerEvent(button: PointerButton.left, action: PointerAction.release,
+        pos: Point(at.x + 4, at.y + 3))));
+    t.handle(Event(PointerEvent(action: PointerAction.move, pos: Point(at.x + 4, at.y + 3))));
+    foreach (_; 0 .. 60)
+        cast(void) t.tickScroll(1.0f / 60);
+    auto after = shown();
+    assert(after.expandPercent == 0 && !after.trackLit && after.fg == rest.fg);
+
+    // On a terminal a hover still lights it.
+    t.adoptTarget(TargetCapabilities.init, InputCapabilities.init);
+    t.handle(Event(PointerEvent(action: PointerAction.move, pos: at)));
+    assert(shown().trackLit, "a terminal's bar lights under the pointer");
 }
 
 @("tui.pointer.nestedFenceScrollsToTheEnd")
