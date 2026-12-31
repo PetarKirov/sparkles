@@ -1290,7 +1290,7 @@ struct EditorApp
     private string statusPosition() @safe
     {
         const state = &document.field.state;
-        caretPosition.refresh(state.text, state.selection.primary.head);
+        caretPosition.refresh(state.text, state.selection.primary.head, document.field.context);
         const line = caretPosition.line, column = caretPosition.column;
         const ranges = state.selection.ranges.length;
         return text("Ln ", line, ", Col ", column,

@@ -1189,8 +1189,8 @@ A line laid out to count its rows keeps that layout (`EDR8`); it was laid
 out once for the count and again for the caret, 188 and 184 ms for the
 1 MiB line. A frame now styles, highlights and searches only the bytes of
 the rows it draws (`ParagraphLayout.rowBytes`).
-`editor.view.windowedSpansDrawTheSameRows` checks every row window of a
-wrapped line against the whole line's spans, with a caret at every byte on
+`editor.view.windowedSpansDrawTheSameRows` checks every row window (each
+first row, each number of rows) of a wrapped line against the whole line's spans, with a caret at every byte on
 either side of a soft wrap and selections across row edges; it fails
 without the caret position windowed spans need. Same workload, build and
 host, wall milliseconds:
@@ -1204,6 +1204,97 @@ host, wall milliseconds:
 The 1 MiB and 10 MiB sources are unchanged. Of the edit, 204 ms is the one
 layout the edit makes of the whole line (9,119 rows of 1,048,577 clusters
 at 116 cells); laying out only what an edit touched is the next step.
+
+### Edits lay out what they reach — 2026-12-31
+
+An edit inside a long left-to-right line now lays it out again in place
+(`EDR9`, `ParagraphLayout.edit`). The line-break analysis (UAX #14) has no
+state to resume from and looks back through runs of spaces, marks, digits
+and regional indicators, so the edit's clusters are analysed again in a
+window:
+
+- The window starts 64 clusters before the edit and before any run that
+  carries context. Its clusters must reproduce the old ones up to the edit,
+  after a warm-up of 16.
+- It ends where 32 clusters agree with the old ones, moved by the edit's
+  change in length, after a cluster that carries context in neither text,
+  with 32 more clusters of lookahead behind them. Otherwise the window
+  widens.
+- The greedy wrap holds the same clusters in a row however far back it
+  began, so rows wrap again from three rows before the first changed
+  cluster's row (a row's end is decided by the cluster that overflows it, at
+  most the first of the row after next). They stop at a row that starts
+  where an old one does.
+
+A line holding or read right to left, a line shorter than 4,096 bytes, an
+edit across a line break, and a window that does not reproduce the old
+clusters are laid out whole. `editor.layout.editedIsTheWholeLayout`
+compares 1,000 random edits with the whole layout at five wrap widths (none,
+1, 7, 40 and 116 cells). The edits run through marks, joined emoji, flags,
+numbers, 40-space runs, quotes, wide text, tabs, a lone CR, U+2028 and
+invalid bytes; one edit in eight is at the line's first byte, and nine in
+ten must have reused the old layout. Three red checks failed it before the
+corresponding fixes: rows rewrapped from one row back instead of three; a
+settle point after a space run whose opening bracket the edit removed; and,
+found in review, a settle point at the line's start, which read the
+cluster before the line's first. Reviews found five
+more ways an edit reaches past the window, each now a case of
+`editor.layout.editedContextReaches`, which failed until it was fixed:
+
+- An opening quote looks one character back across its spaces (LB15a), to
+  a no-break space or a line break as well as the start; editing that
+  character 40 spaces before the break changes it. Those count as carrying
+  context.
+- A Thai vowel sign is South East Asian, which the analysis resolves to a
+  combining mark (LB1), so it continues the character before it; deciding
+  what carries context from the unresolved class missed it. The classes
+  are resolved first.
+- Combining marks and controls are passed over (LB9), so a run of them
+  stretches what the analysis looks back through beyond the warm-up's 16
+  clusters. The window now starts three clusters that are not marks before
+  the edit, and the edit is laid out whole if the warm-up would pass it.
+- The window's first cluster is analysed as the paragraph's first, so an
+  opening quote there looked back to the start rather than to the letter
+  before it, and the break after its 100 spaces was lost. The window now
+  starts before a quote it would start on. Starting it at a cluster that
+  carries no context instead, as first tried, laid out whole an edit amid
+  `a a a …` or `a,a,a,…`, which a case of the test now edits.
+- A quote also looks back past the controls before it (LB9) to an East
+  Asian character before them (LB19a): a window starting on those controls
+  forbade a break after `»` that the whole layout allows. The window
+  starts before a mark or control it would start on, too.
+
+The status bar's column, read from the clusters, left out the CR when the
+caret stood between a CR and its LF, which the walk it replaced counted as a
+column; the bytes past the line's last cluster are now counted too. A one-off run of 48,000 random
+edits also passed. The edit still moves what follows it and shifts its
+offsets, once per edit and linear in the line; an edit that keeps the line's
+length shifts nothing. A review also found the context's four layouts
+replaced in the order they were first made, so a line edited in place could
+be the next one dropped; the one used least recently is replaced now
+(`editor.layout.context.startsFromTheEarlierLayout`). Marking trailing
+whitespace walked back through the line's whole run on every frame; it now
+reads past the rows drawn only to the first byte that is not blank
+(`editor.presentation.trailingWhitespace.window`), and ends where the line's
+text does: a CR that ends no line, as in `a \r\r\n`, is text, not trailing.
+
+The context's cache edits its layout of the line in place, so a long line
+keeps a sixteenth of capacity spare (rounded up to the buffer's
+power-of-two growth). Before that, growing by one cluster copied all
+1,048,577 clusters, 40 MB, and took 15 ms. The status bar's column is now
+searched for among the laid-out clusters (`CaretPosition.refresh` with the
+context) instead of counted from the line start, which on the 1 MiB line
+was 30 ms on every move or edit. Same workload, build and host, wall
+milliseconds:
+
+| 1 MiB one line | Before |  After |
+| -------------- | -----: | -----: |
+| First frame    | 248.63 | 204.70 |
+| Edit + frame   | 236.15 |   4.47 |
+| Find           |  44.63 |  11.54 |
+
+The 1 MiB and 10 MiB sources are unchanged (edit 1.2 and 1.3 ms). The long
+line's first frame is its one whole layout, 188 ms.
 
 ### Document font: choice, controls and persistence — 2026-11-16
 
