@@ -93,6 +93,83 @@ PointerShape resizeCursor(ResizeEdge edge) @safe pure nothrow @nogc
     }
 }
 
+/**
+The window's pointer shape (`INP30`): the application's composed shape
+(`NativeHost.pointerShape`, `INP29`) goes to the window system's `setCursor`
+— on Wayland, X11 and macOS the native cursor, on Android `View.setPointerIcon`
+for a mouse, a touchpad or a hovering stylus — except while the pointer is
+over the frame's resize border, which shows its own and hands the
+application's back when it leaves.
+*/
+package struct WindowCursor(Wsi)
+{
+    /// The window system, and the window whose cursor this is.
+    Wsi* wsi;
+    /// ditto
+    WindowId window;
+    private PointerShape app_ = PointerShape.default_;
+    private bool border_;
+
+    /// The application's shape for this frame.
+    void application(PointerShape s)
+    {
+        app_ = s;
+        if (!border_)
+            cast(void) wsi.setCursor(window, s);
+    }
+
+    /// The pointer is over the frame's resize border, at `edge`'s shape
+    /// (`over`), or has left it.
+    void border(bool over, PointerShape edge = PointerShape.default_)
+    {
+        if (over)
+        {
+            border_ = true;
+            cast(void) wsi.setCursor(window, edge);
+        }
+        else if (border_)
+        {
+            border_ = false;
+            cast(void) wsi.setCursor(window, app_);
+        }
+    }
+}
+
+/// The composed shape an application asks its host for reaches the window
+/// system's cursor — Android's pointer icon included, the same call — and
+/// the frame's border borrows the cursor and gives the application's back.
+@("ui_app.native_loop.windowCursor.theComposedShapeReachesSetCursor")
+@system unittest
+{
+    import sparkles.ui.pointer_affordance : Affordance, PointerShapes;
+
+    static struct Shapes
+    {
+        PointerShape[] set;
+        int setCursor(WindowId, PointerShape s) { set ~= s; return 0; }
+    }
+    Shapes wsi;
+    auto cursor = WindowCursor!Shapes(&wsi, WindowId(1, 1));
+    NativeSession session;
+    session.setCursor = &cursor.application;
+    NativeHost host;
+    host.session_ = &session;
+
+    // A field under a mouse: the I-beam; held on a control and dragged off
+    // it, the hand stays until the release.
+    PointerShapes shapes;
+    host.pointerShape(shapes.wanted(Affordance.text));
+    assert(wsi.set == [PointerShape.text]);
+    shapes.pressed(Affordance.activate);
+    host.pointerShape(shapes.wanted(Affordance.text));
+    assert(wsi.set[$ - 1] == PointerShape.pointer, "a held shape survives leaving");
+    cursor.border(true, PointerShape.nwseResize);
+    host.pointerShape(PointerShape.text);
+    assert(wsi.set[$ - 1] == PointerShape.nwseResize, "the border keeps its own");
+    cursor.border(false);
+    assert(wsi.set[$ - 1] == PointerShape.text, "and gives the application's back");
+}
+
 /// What the native arm opens.
 struct NativeRequest
 {
@@ -2686,13 +2763,8 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
 
     // The application's pointer shape, kept while the frame shows its own
     // over a resize border, and shown again when the pointer leaves it.
-    PointerShape appCursor = PointerShape.default_;
-    bool frameCursor;
-    session.setCursor = (PointerShape s) {
-        appCursor = s;
-        if (!frameCursor)
-            cast(void) wsi.setCursor(window, s);
-    };
+    auto cursor = WindowCursor!Wsi(&wsi, window);
+    session.setCursor = &cursor.application;
     // Asked every frame by an application that may draw its own pointer:
     // only a change reaches the window system.
     static if (__traits(hasMember, Wsi, "setCursorVisible"))
@@ -3037,16 +3109,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
             cast(int) p.physicalPosition.y, geometry);
         void cursorFor(in FrameHit h)
         {
-            if (h.part == FramePart.resize)
-            {
-                frameCursor = true;
-                cast(void) wsi.setCursor(window, resizeCursor(h.edge));
-            }
-            else if (frameCursor)
-            {
-                frameCursor = false;
-                cast(void) wsi.setCursor(window, appCursor);
-            }
+            cursor.border(h.part == FramePart.resize, resizeCursor(h.edge));
         }
         void act(FrameAction action)
         {
