@@ -20,6 +20,7 @@
 #include <xcb/xtest.h>
 #include <xcb/xinput.h>
 #include <xcb/xfixes.h>
+#include <xcb/randr.h>
 #include <xcb-imdkit/imclient.h>
 #include <xcb-imdkit/imdkit.h>
 #include <xkbcommon/xkbcommon-x11.h>

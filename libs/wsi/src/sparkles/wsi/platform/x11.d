@@ -18,7 +18,7 @@ version (linux):
 import core.stdc.stdlib : free;
 import core.stdc.string : strlen;
 import core.sys.posix.pthread : pthread_equal, pthread_self, pthread_t;
-import core.time : Duration, MonoTime;
+import core.time : Duration, MonoTime, nsecs;
 
 import sparkles.base.pool.pool : Pool, PoolError;
 import sparkles.base.text.utf8 : validateUtf8;
@@ -57,6 +57,9 @@ struct X11Wsi
         bool xicReady;
         PointerCaptureMode captureMode;
         bool relativePointer;
+        /// Its output's refresh period, in nanoseconds (`refreshPeriod`):
+        /// 0 unknown, -1 not yet asked.
+        long refreshNanos = -1;
     }
 
     private struct Bootstrap
@@ -103,6 +106,7 @@ struct X11Wsi
     private WindowId pendingIc_; // the window whose input context is in flight
     private ubyte xiOpcode_;
     private bool xiRawSelected_;
+    private ubyte randrEvent_; // RandR's first event code; 0 without RandR 1.3
     // Per XInput device id: 0 unknown, 1 relative x/y axes, 2 anything
     // else. Reset whenever the device hierarchy or a device's classes
     // change, so a reused id cannot inherit a stale answer.
@@ -164,6 +168,7 @@ struct X11Wsi
         enableDetectableAutorepeat(connection);
         wsi.openKeymap();
         wsi.openXInput();
+        wsi.openRandr();
         wsi.openClipboard();
         wsi.ownerThread_ = pthread_self();
         wsi.open_ = true;
@@ -570,6 +575,104 @@ struct X11Wsi
         free(reply);
         if (supported)
             xiOpcode_ = data.major_opcode;
+    }
+
+    // RandR 1.3, which says what the output a window is on refreshes at
+    // (`refreshPeriod`); its changes are watched, so a mode set or a
+    // monitor plugged in is not reported with the period it replaced.
+    private void openRandr() nothrow @nogc
+    {
+        auto data = xcb_get_extension_data(connection_, &xcb_randr_id);
+        if (data is null || data.present == 0)
+            return;
+        auto reply = xcb_randr_query_version_reply(connection_,
+            xcb_randr_query_version(connection_, 1, 3), null);
+        if (reply is null)
+            return;
+        const supported = reply.major_version > 1
+            || reply.major_version == 1 && reply.minor_version >= 3;
+        free(reply);
+        if (!supported)
+            return;
+        randrEvent_ = data.first_event;
+        xcb_randr_select_input(connection_, bootstrap_.root,
+            XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE | XCB_RANDR_NOTIFY_MASK_CRTC_CHANGE);
+    }
+
+    /**
+    How often the output window `id` is on refreshes: the period of the
+    RandR mode of the CRTC the window overlaps most. `Duration.zero` where
+    that is unknown: a server without RandR 1.3, a window on no CRTC, a
+    mode without timings (Xvfb's), or an invalid id. X11's presents carry
+    no refresh interval, as Wayland's presentation feedback does, so the
+    native arm reads it here (profiling `PRF14`).
+
+    The first call for a window makes round trips to the server; the
+    answer is kept until the window is configured (moved or resized) or
+    an output changes.
+    */
+    Duration refreshPeriod(WindowId id)
+    {
+        auto checked = checkedSlot(id, WsiOperation.command);
+        if (checked.hasError)
+            return Duration.zero;
+        ref slot = windows_.at(checked.value);
+        if (slot.refreshNanos < 0)
+            slot.refreshNanos = queryRefreshNanos(slot.window, slot.metrics.physicalSize);
+        return nsecs(slot.refreshNanos);
+    }
+
+    // The refresh period of the mode of the CRTC that window `window`, of
+    // `size`, overlaps most; 0 where none is known.
+    private long queryRefreshNanos(uint window, PhysicalSize size) nothrow @nogc
+    {
+        if (randrEvent_ == 0)
+            return 0;
+        auto where = xcb_translate_coordinates_reply(connection_,
+            xcb_translate_coordinates(connection_, window, bootstrap_.root, 0, 0), null);
+        if (where is null)
+            return 0;
+        const x = where.dst_x, y = where.dst_y;
+        free(where);
+        auto resources = xcb_randr_get_screen_resources_current_reply(connection_,
+            xcb_randr_get_screen_resources_current(connection_, bootstrap_.root), null);
+        if (resources is null)
+            return 0;
+        scope (exit) free(resources);
+        const crtcs = xcb_randr_get_screen_resources_current_crtcs(resources)
+            [0 .. xcb_randr_get_screen_resources_current_crtcs_length(resources)];
+        const modes = xcb_randr_get_screen_resources_current_modes(resources)
+            [0 .. xcb_randr_get_screen_resources_current_modes_length(resources)];
+        long period, most;
+        foreach (crtc; crtcs)
+        {
+            auto info = xcb_randr_get_crtc_info_reply(connection_,
+                xcb_randr_get_crtc_info(connection_, crtc, resources.config_timestamp), null);
+            if (info is null)
+                continue;
+            scope (exit) free(info);
+            if (info.mode == XCB_NONE)
+                continue;
+            const area = overlapArea(x, y, size.width, size.height,
+                info.x, info.y, info.width, info.height);
+            if (area <= most)
+                continue;
+            foreach (ref m; modes)
+                if (m.id == info.mode)
+                {
+                    period = modeRefreshNanos(m.dot_clock, m.htotal, m.vtotal, m.mode_flags);
+                    most = area;
+                    break;
+                }
+        }
+        return period;
+    }
+
+    // An output changed: every window's period is asked afresh.
+    private void forgetRefreshPeriods() nothrow @nogc
+    {
+        foreach (h; windows_.byLive)
+            windows_[h].refreshNanos = -1;
     }
 
     private WsiResult!void selectRawMotion(bool on)
@@ -1338,6 +1441,8 @@ struct X11Wsi
                 if (metrics != slot.metrics)
                     emit(idAt(index), SurfaceMetricsChangedEvent(metrics));
                 slot.metrics = metrics;
+                // Moved or resized, it may be on another output now.
+                slot.refreshNanos = -1;
                 emit(idAt(index),
                     MovedEvent(PhysicalPosition(event.x, event.y)));
                 break;
@@ -1472,6 +1577,13 @@ struct X11Wsi
                 emit(id, DestroyedEvent());
                 break;
             default:
+                if (randrEvent_ != 0
+                    && (responseType == randrEvent_ + XCB_RANDR_SCREEN_CHANGE_NOTIFY
+                        || responseType == randrEvent_ + XCB_RANDR_NOTIFY))
+                {
+                    forgetRefreshPeriods();
+                    return;
+                }
                 handleClipboard(generic);
                 break;
         }
@@ -2311,6 +2423,67 @@ private immutable xcb_xim_im_callback ximListener = {
     commit_string: &X11Wsi.onXimCommit,
     disconnected: &X11Wsi.onXimDisconnected,
 };
+
+/*
+How long one refresh of a RandR mode takes, in nanoseconds, rounded: its
+pixel clock over the pixels a refresh scans, the blanking included. A
+double-scanned mode scans each line twice; an interlaced one scans half
+its lines a refresh, a field. 0 for a mode without timings.
+*/
+private long modeRefreshNanos(uint dotClock, ushort htotal, ushort vtotal, uint flags)
+    @safe pure nothrow @nogc
+{
+    ulong lines = vtotal;
+    if (flags & XCB_RANDR_MODE_FLAG_DOUBLE_SCAN)
+        lines *= 2;
+    const pixels = ulong(htotal) * lines;
+    if (dotClock == 0 || pixels == 0)
+        return 0;
+    const fields = flags & XCB_RANDR_MODE_FLAG_INTERLACE ? 2 : 1;
+    return cast(long)((pixels * 1_000_000_000 + dotClock * fields / 2) / (ulong(dotClock) * fields));
+}
+
+// The area two rectangles share; 0 when they are apart.
+private long overlapArea(int ax, int ay, uint aw, uint ah, int bx, int by, uint bw, uint bh)
+    @safe pure nothrow @nogc
+{
+    const left = ax > bx ? long(ax) : long(bx);
+    const top = ay > by ? long(ay) : long(by);
+    const right = ax + long(aw) < bx + long(bw) ? ax + long(aw) : bx + long(bw);
+    const bottom = ay + long(ah) < by + long(bh) ? ay + long(ah) : by + long(bh);
+    return right > left && bottom > top ? (right - left) * (bottom - top) : 0;
+}
+
+@("wsi.x11.modeRefreshNanosCountsTheBlankingAndTheScan")
+@safe pure nothrow @nogc
+unittest
+{
+    // CEA 1080p60: 148.5 MHz over 2200 × 1125 pixels.
+    assert(modeRefreshNanos(148_500_000, 2200, 1125, 0) == 16_666_667);
+    // 1080i60: half the clock, two fields a frame, so the same field rate.
+    assert(modeRefreshNanos(74_250_000, 2200, 1125, XCB_RANDR_MODE_FLAG_INTERLACE) == 16_666_667);
+    // A double-scanned mode: twice the lines, half the rate.
+    assert(modeRefreshNanos(148_500_000, 2200, 1125, XCB_RANDR_MODE_FLAG_DOUBLE_SCAN) == 33_333_333);
+    // A 144 Hz mode, 1440p: 586.586 MHz over 2720 × 1497.
+    assert(modeRefreshNanos(586_586_000, 2720, 1497, 0) == 6_941_591);
+    // Xvfb's mode carries no timings: unknown, not a division by zero.
+    assert(modeRefreshNanos(0, 0, 0, 0) == 0);
+    assert(modeRefreshNanos(148_500_000, 0, 1125, 0) == 0);
+}
+
+@("wsi.x11.overlapAreaPicksTheSharedRectangle")
+@safe pure nothrow @nogc
+unittest
+{
+    // A window straddling two side-by-side 1920 × 1080 outputs.
+    assert(overlapArea(1800, 100, 400, 300, 0, 0, 1920, 1080) == 120 * 300);
+    assert(overlapArea(1800, 100, 400, 300, 1920, 0, 1920, 1080) == 280 * 300);
+    // Touching edges share nothing; a window off every output neither.
+    assert(overlapArea(1920, 0, 100, 100, 0, 0, 1920, 1080) == 0);
+    assert(overlapArea(-500, -500, 100, 100, 0, 0, 1920, 1080) == 0);
+    // Wholly inside.
+    assert(overlapArea(10, 10, 100, 50, 0, 0, 1920, 1080) == 5000);
+}
 
 private WsiResult!T x11Failure(T)(WsiOperation operation, long nativeCode,
     scope const(char)[] diagnostic,

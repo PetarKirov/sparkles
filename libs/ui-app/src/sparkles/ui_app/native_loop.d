@@ -3012,6 +3012,15 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         if (!p.discarded && p.shownKnown)
             onShown(p.tag, p.shown, p.refresh);
     }
+    // A present wait says when, not how often: the window system says what
+    // the window's output refreshes at, where it can (X11's RandR, `PRF14`).
+    Duration windowRefresh()
+    {
+        static if (__traits(hasMember, Wsi, "refreshPeriod"))
+            return wsi.refreshPeriod(window);
+        else
+            return Duration.zero;
+    }
     // `--debug switch-present-mode-at=N`: after frame N, the next present
     // mode the swapchain was created compatible with, from the next present
     // on and without a rebuild (`OPL23`); 30 frames on, how many swapchains
@@ -3063,7 +3072,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
                     });
                 if (waited)
                     pollCompleted(gpu.presentWait, gpu.vk, (ulong id, MonoTime at) {
-                        onShown(id - 1, at, Duration.zero);
+                        onShown(id - 1, at, windowRefresh());
                     });
                 return true;
             });
@@ -3492,7 +3501,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
             // (`loopPresentMode`).
             if (!paced && gpu.up && gpu.presentsWaitable)
                 cast(void) waitForNewest(gpu.presentWait, gpu.vk, 50.msecs,
-                    (ulong id, MonoTime at) { onShown(id - 1, at, Duration.zero); });
+                    (ulong id, MonoTime at) { onShown(id - 1, at, windowRefresh()); });
             const started = MonoTime.currTime;
             framePosition = ingest.position; // the bytes this frame shows (`OPL25`)
             lastPass = started;
