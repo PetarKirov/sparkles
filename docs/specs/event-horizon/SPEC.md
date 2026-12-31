@@ -139,66 +139,39 @@ void main()
     scope (exit) group.shutdown();
 
     bool echoed;
+    Listener listener; // outlives the root scope, whose child accepts from it
     group.run((ref RootScope sc, ref Env env) {
-        // Bind on an ephemeral loopback port; a daemon serves one client.
-        auto listener = env.net.listen(ipv4("127.0.0.1", 0)).value;
-        const port = listener.boundPort;
+        // Port 0: the system chooses one, and the listener knows it.
+        listener = move(env.net.listen(ipv4("127.0.0.1", 0)).value);
+        const at = listener.localAddress.value;
 
-        sc.spawnDaemon({
-            auto conn = listener.accept;          // parks; resumes on CQE
+        sc.spawn({
+            auto conn = listener.accept();        // parks; resumes on CQE
             if (conn.hasValue)
                 echo(conn.value);                 // serve the connection
         });
 
         // The client: connect, send, receive the echo, verify.
-        auto client = env.net.connect(ipv4("127.0.0.1", port)).value;
-        scope (exit) client.close();
-        UniqueBuffer!(ubyte, 64) msg;
-        msg ~= cast(const(ubyte)[]) "hello, event horizon";
-        client = client.sendAll(move(msg));
+        auto client = move(env.net.connect(at).value);
+        cast(void) client.sendAll(cast(const(ubyte)[]) "hello, event horizon");
 
-        UniqueBuffer!(ubyte, 64) back;
-        back.length = 64;
-        auto got = client.recv(move(back));       // parks until the echo
-        echoed = !got.res.hasError && got.res.value == 20;
-
-        listener.close();
-        sc.cancel(Interrupt(InterruptKind.shutdown)); // reap the daemon
-    });
+        ubyte[64] back;
+        const got = client.recvInto(back);        // parks until the echo
+        echoed = got.hasValue && got.value == 20;
+    });                                           // client and conn have closed
 
     writeln(echoed ? "ok: echoed 20 bytes" : "echo failed");
 }
 
-void echo(Stream conn)
+void echo(ref Stream conn)
 {
-    scope (exit) conn.close();                    // runs even on Interrupt
     UniqueBuffer!(ubyte, 4096) buf;
     buf.length = 4096;                            // grow-with-default (base helper)
     auto r = conn.recv(move(buf));                // buffer moves in …
     buf = move(r.buf);                            // … and comes back
     if (r.res.hasError || r.res.value == 0)
         return;                                   // error / interrupt / EOF
-    buf.length = r.res.value;
-    cast(void) conn.send(move(buf));              // echo it back
-}
-
-// Small helpers used above (part of the library surface):
-ushort boundPort(ref Listener l) @trusted
-{
-    import core.sys.posix.arpa.inet : ntohs;
-    import core.sys.posix.netinet.in_ : sockaddr_in;
-    import core.sys.posix.sys.socket : getsockname, sockaddr, socklen_t;
-
-    sockaddr_in a;
-    socklen_t len = a.sizeof;
-    getsockname(l.fd, cast(sockaddr*) &a, &len);
-    return ntohs(a.sin_port);
-}
-
-Stream sendAll(Buf)(Stream s, Buf buf)
-{
-    auto w = s.send(move(buf));
-    return s;
+    cast(void) conn.sendAll(buf[][0 .. r.res.value]); // echo it back
 }
 ```
 
@@ -219,40 +192,44 @@ modules never import ring, loop, or scheduler modules (nor the io*uring binding)
 future extraction into a standalone `sparkles:effects` package is mechanical.
 \_Loop-side* modules may import anything.
 
-| Module             | Stratum      | Contents                                                                                                                                                                |
-| ------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `errors`           | effects-side | re-exports `sparkles.base.io.errors` (`IoError`, `ErrorKind`, `OpKind`, `IoErrorStage`, `NoGcHook`, `IoResult`, `ioOk`/`ioErr`) and adds `fromRes` (§9.1) — leaf        |
-| `cause`            | effects-side | `Cause`, `Interrupt`, `Outcome`, `widen`; `FiberContext`, `CancelContext`, `CancelFn`, `cancelTree` (§8, §9.2)                                                          |
-| `capability`       | effects-side | `isCapability`, `Ctx`, `hasCaps`, `CtxOf`; the `isWaker` and `isFiberExecutor` seams (§10)                                                                              |
-| `scope_`           | effects-side | `Scope`, `withScope`, `withDeadline`, `protect`, `checkCancellation`, `JoinHandle` (§8)                                                                                 |
-| `schedule`         | effects-side | `Schedule` values + `retry`/`repeat`/`timeout`/`race` drivers (§10.4)                                                                                                   |
-| `clock`            | effects-side | `isClock` + `TestClock` (§10.3)                                                                                                                                         |
-| `net`              | effects-side | `SockAddr` + helpers (`ipv4`, …), `isNet`, `isByteStream` + `SimNet` (§10.3)                                                                                            |
-| `testing`          | effects-side | `TestSched` (deterministic executor) + `advanceAndSettle` (§10.3)                                                                                                       |
-| `buffer`           | loop-side    | `Buf`, `BufOrigin`, `BufGroupId`, `BufResult`, `BufferPool`, `BufRing`, `isOwnedIoBuf` (§6)                                                                             |
-| `op`               | loop-side    | op descriptors, `KernelTimespec`, `OpToken`, `OpClass`, `OpSlot`/`OpSlab`, `Completion`, `OpCallback` (§4); re-exports `SockAddr`                                       |
-| `handle`           | loop-side    | `LoopHandle` — opt-in type-erased loop access for loop-side plumbing and `-betterC` users (§5.5)                                                                        |
-| `backend.concept`  | loop-side    | `isCompletionBackend` + optional-capability traits, `RawCompletion`, `BackendConfig`, `Waker` (§3.1)                                                                    |
-| `backend.probe`    | loop-side    | `BackendCaps`, `LoopMode`, `ModePolicy`, `probeSystem` (§3.2–3.4)                                                                                                       |
-| `backend.uring`    | loop-side    | `UringBackend` over the io_uring binding (§3.5); `backend.kqueue` / `backend.iocp` follow in M10/M11                                                                    |
-| `loop`             | loop-side    | `EventLoop!Backend`, `LoopConfig`, `DefaultLoop` — tier A (§5)                                                                                                          |
-| `sched`            | loop-side    | `Sched`, `SchedOptions`, `FiberTask`, `currentTask`, `RootScope` — tier B scheduler (§7)                                                                                |
-| `io`               | loop-side    | direct-style verbs (`read`/`write`/`recv`/`send`/`accept`/`connect`/`sleep`) and the `Stream`/`Listener`/`DgramSocket` handles (§7.3)                                   |
-| `live`             | loop-side    | ring-backed capability implementations (`RingClock`, `RingNet`, `RingProc`), the process spawn machinery (§13), and the `Env` row                                       |
-| `proc`             | effects-side | process vocabulary (`StdioMode`, `StdioSpec`, `ProcessConfig`, `ExitStatus`), `isProc`, `SimProc` (§13)                                                                 |
-| `channel`          | effects-side | `Channel!T` — bounded intra-worker fiber channel (§14)                                                                                                                  |
-| `admission`        | effects-side | `Admission` — a counted budget of units with a reserved share, `tryAcquire` and parking `acquire` (§14.2)                                                               |
-| `vfs`              | loop-side    | `RingVfs`, the capability VFS backend over the loop, and the `fs` member of the row (§10.5)                                                                             |
-| `signals`, `watch` | loop-side    | concrete ring-driven modules (M7): `SignalFd`, `Watcher`; concept seams follow demand (§10.3)                                                                           |
-| `group`            | loop-side    | `LoopGroup`, `LoopGroupConfig`, `Topology` (§11)                                                                                                                        |
-| `raw_pool`         | loop-side    | persistent fixed-capacity closure-free CPU jobs (`RawCpuPool`, §11.1)                                                                                                   |
-| `job_queue`        | loop-side    | ticketed, bounded jobs over `RawCpuPool`, published in submission order (`JobQueue`, §11.2)                                                                             |
-| `blocking_pool`    | loop-side    | scheduler-integrated pool for blocking host calls (`BlockingPool`, §13.8): public lane + termination-critical lane, shared pool                                         |
-| `cgroup`           | loop-side    | Linux cgroup v2 containment for supervised runs (§13.7): tier probe (`none`/`owned`/`accounted`), lane-assigned create / migrate / kill / cleanup, `populated` evidence |
-| `sampling`         | loop-side    | the bounded, tiered, transactional tree sampler (§13.8): fail-closed root anchor, bounded CPU ledger, per-sample work budget; the Darwin stub                           |
-| `supervise`        | loop-side    | supervised runs (§13.5–§13.8): the shielded workers, the one-shot clocks, the sampler handshake, the tree-state machine and the terminal sequence                       |
-| `effect`           | effects-side | the `Effect!T` veneer (§12); lands in M12                                                                                                                               |
-| `package`          | —            | public re-exports                                                                                                                                                       |
+| Module             | Stratum      | Contents                                                                                                                                                                                                 |
+| ------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `errors`           | effects-side | re-exports `sparkles.base.io.errors` (`IoError`, `ErrorKind`, `OpKind`, `IoErrorStage`, `NoGcHook`, `IoResult`, `ioOk`/`ioErr`) and adds `fromRes` (§9.1) — leaf                                         |
+| `cause`            | effects-side | `Cause`, `Interrupt`, `Outcome`, `widen`; `FiberContext`, `CancelContext`, `CancelFn`, `cancelTree` (§8, §9.2)                                                                                           |
+| `capability`       | effects-side | `isCapability`, `Ctx`, `hasCaps`, `CtxOf`; the `isWaker`, `isTimedWaker` and `isFiberExecutor` seams (§10)                                                                                               |
+| `scope_`           | effects-side | `Scope`, `withScope`, `withDeadline`, `protect`, `checkCancellation`, `JoinHandle` (§8)                                                                                                                  |
+| `schedule`         | effects-side | `Schedule` values + `retry`/`repeat`/`timeout`/`race` drivers (§10.4)                                                                                                                                    |
+| `clock`            | effects-side | `isClock` + `TestClock` (§10.3)                                                                                                                                                                          |
+| `address`          | effects-side | `SockAddr`: parsing, text, layout and reachability of IP addresses ([networking](./networking.md#_2-addresses))                                                                                          |
+| `net`              | effects-side | the vocabulary of the network capability: `StreamOptions`, `ListenOptions`, `SendResult`, `isNet`, `isListener`, `isByteStream`, `Receiver` (§10.3, [networking](./networking.md)); re-exports `address` |
+| `sim_net`          | effects-side | `SimNet`, the simulated network in virtual time ([networking](./networking.md#_9-simulation))                                                                                                            |
+| `testing`          | effects-side | `TestSched` (deterministic executor) + `advanceAndSettle` (§10.3)                                                                                                                                        |
+| `buffer`           | loop-side    | `Buf`, `BufOrigin`, `BufGroupId`, `BufResult`, `BufferPool`, `BufRing`, `isOwnedIoBuf` (§6)                                                                                                              |
+| `op`               | loop-side    | op descriptors, `KernelTimespec`, `OpToken`, `OpClass`, `OpSlot`/`OpSlab`, `Completion`, `OpCallback` (§4); re-exports `SockAddr`                                                                        |
+| `handle`           | loop-side    | `LoopHandle` — opt-in type-erased loop access for loop-side plumbing and `-betterC` users (§5.5)                                                                                                         |
+| `backend.concept`  | loop-side    | `isCompletionBackend` + optional-capability traits, `RawCompletion`, `BackendConfig`, `Waker` (§3.1)                                                                                                     |
+| `backend.probe`    | loop-side    | `BackendCaps`, `LoopMode`, `ModePolicy`, `probeSystem` (§3.2–3.4)                                                                                                                                        |
+| `backend.uring`    | loop-side    | `UringBackend` over the io_uring binding (§3.5); `backend.kqueue` / `backend.iocp` follow in M10/M11                                                                                                     |
+| `loop`             | loop-side    | `EventLoop!Backend`, `LoopConfig`, `DefaultLoop` — tier A (§5)                                                                                                                                           |
+| `sched`            | loop-side    | `Sched`, `SchedOptions`, `FiberTask`, `currentTask`, `RootScope` — tier B scheduler (§7)                                                                                                                 |
+| `io`               | loop-side    | direct-style verbs (`read`/`write`/`recv`/`send`/`sleep`) (§7.3)                                                                                                                                         |
+| `socket`           | loop-side    | the owning sockets `Stream`, `Listener` and `DgramSocket`, and `RingNet`, which creates them ([networking](./networking.md#_3-streams-and-listeners))                                                    |
+| `socket_calls`     | loop-side    | the system calls on sockets that need no completion: creation, options, addresses, half-close, close                                                                                                     |
+| `live`             | loop-side    | ring-backed capability implementations (`RingClock`, `RingProc`), the process spawn machinery (§13), and the `Env` row                                                                                   |
+| `proc`             | effects-side | process vocabulary (`StdioMode`, `StdioSpec`, `ProcessConfig`, `ExitStatus`), `isProc`, `SimProc` (§13)                                                                                                  |
+| `channel`          | effects-side | `Channel!T` — bounded intra-worker fiber channel (§14)                                                                                                                                                   |
+| `admission`        | effects-side | `Admission` — a counted budget of units with a reserved share, `tryAcquire` and parking `acquire` (§14.2)                                                                                                |
+| `vfs`              | loop-side    | `RingVfs`, the capability VFS backend over the loop, and the `fs` member of the row (§10.5)                                                                                                              |
+| `signals`, `watch` | loop-side    | concrete ring-driven modules (M7): `SignalFd`, `Watcher`; concept seams follow demand (§10.3)                                                                                                            |
+| `group`            | loop-side    | `LoopGroup`, `LoopGroupConfig`, `Topology` (§11)                                                                                                                                                         |
+| `raw_pool`         | loop-side    | persistent fixed-capacity closure-free CPU jobs (`RawCpuPool`, §11.1)                                                                                                                                    |
+| `job_queue`        | loop-side    | ticketed, bounded jobs over `RawCpuPool`, published in submission order (`JobQueue`, §11.2)                                                                                                              |
+| `blocking_pool`    | loop-side    | scheduler-integrated pool for blocking host calls (`BlockingPool`, §13.8): public lane + termination-critical lane, shared pool                                                                          |
+| `cgroup`           | loop-side    | Linux cgroup v2 containment for supervised runs (§13.7): tier probe (`none`/`owned`/`accounted`), lane-assigned create / migrate / kill / cleanup, `populated` evidence                                  |
+| `sampling`         | loop-side    | the bounded, tiered, transactional tree sampler (§13.8): fail-closed root anchor, bounded CPU ledger, per-sample work budget; the Darwin stub                                                            |
+| `supervise`        | loop-side    | supervised runs (§13.5–§13.8): the shielded workers, the one-shot clocks, the sampler handshake, the tree-state machine and the terminal sequence                                                        |
+| `effect`           | effects-side | the `Effect!T` veneer (§12); lands in M12                                                                                                                                                                |
+| `package`          | —            | public re-exports                                                                                                                                                                                        |
 
 **Foundation:** `sparkles:base` supplies the `Buffer` family (staging buffers,
 test helpers) and `recycledErrorInstance`; `sparkles.base.expected`
@@ -465,6 +442,8 @@ struct OpAcceptMultishot { enum kind = OpKind.acceptMultishot; int listenFd; }
 /// never as a shorter datagram; the buffer holds the part that fit and `peer`
 /// names the source. msghdr/iovec-based sendMsg/recvMsg are deferred
 /// (open-issues O19).
+/// Sends several pieces of memory in order, as if they were one (SENDMSG).
+struct OpSendSegments { enum kind = OpKind.send; int fd; const(IoSegment)* segments; uint count; }
 struct OpSendTo   { enum kind = OpKind.sendTo;   int fd; Buf buf; SockAddr to; }
 struct OpRecvFrom { enum kind = OpKind.recvFrom; int fd; Buf buf; }
 
@@ -994,9 +973,8 @@ exactly once; a `BorrowedFd` is a copyable lend with no `close` at all, so no co
 can close a descriptor out from under another. A pipe end, a pty master and a
 capability VFS `File` whose backend has descriptors all lend one, so a file opened
 through a directory capability reads through the ring with no copy of its
-descriptor. `Stream`, `Listener` and `DgramSocket` are small copyable socket handles
-with an explicit `close()`; they own no memory and carry no ring state.
-[Networking](./networking.md#ehn5-ownership) replaces them by move-only owners.
+descriptor. `Stream`, `Listener` and `DgramSocket` are move-only owners of their
+descriptor: dropping one closes it ([networking](./networking.md#ehn5-ownership)).
 Sockets, listeners and files are **created only through capabilities** (`env.net`,
 `env.fs`, §10.3).
 
@@ -1019,8 +997,6 @@ if (isOwnedIoBuf!Buf);
 /// the returned Buf is a ring lease (origin == ringLease, §6.4).
 IoResult!Buf recv(ref Stream s, ref BufRing ring);
 
-IoResult!Stream accept(ref Listener l);
-IoResult!void connect(ref Stream s, in SockAddr addr);
 IoResult!void sleep(ref Sched s, Duration d);
 IoResult!void sleepUntil(ref Sched s, MonoTime deadline); // absolute; past = no-op
 IoResult!void yieldNow(ref Sched s);      // cooperative reschedule + checkpoint
@@ -1046,9 +1022,10 @@ struct Ticker
 
 Every verb is a cancellation checkpoint, parks at most once, and resumes only at its
 terminal completion (multishot consumption and its backpressure:
-[open-issues](./open-issues.md) O16). The operations that
-[networking.md](./networking.md#_3-streams-and-listeners) adds say themselves where
-they differ: a gathering send parks as often as it needs, and a half-close is no
+[open-issues](./open-issues.md) O16). Connecting, accepting, and sending and
+receiving in borrowed memory are operations of the sockets themselves, specified in
+[networking.md](./networking.md#_3-streams-and-listeners), which says where they
+differ: a gathering send parks as often as it needs, and a half-close is no
 checkpoint.
 
 ### 7.4 Waiting on `sparkles.base.sync` primitives
@@ -1093,6 +1070,7 @@ struct Scope(X, E = IoError)
     void spawn(scope Expected!(void, E, NoGcHook) delegate() body_); // error → Fail
     void spawnDaemon(scope void delegate() body_);
     void spawnPinned(scope void delegate() body_);      // opt out of stealing (§11)
+    bool spawnWith(V, F)(V value, F fn);                // moves value to the child (EHN45)
     void fork(T)(ref JoinHandle!(T, E) handle,
         scope Expected!(T, E, NoGcHook) delegate() body_);
     void cancel(Interrupt reason = Interrupt(InterruptKind.cancelled));
@@ -1466,16 +1444,14 @@ The `isProc` concept shape is specified in §13.4, and the file-system
 capability in §10.5. `isWatch`/`isSignals` follow the `isClock` pattern when
 a consumer needs to swap them; M7 shipped their concrete ring-driven
 implementations (`watch`/`signals`) without concept seams, which no current
-consumer misses. `isNet` requires `capName == "net"`, member types `Stream`/`Listener`,
-and `listen(SockAddr)`/`connect(SockAddr)` returning `IoResult`s of them;
-`isByteStream` requires the owned-buffer `recv`/`send` shapes of §7.3 plus
-`shutdown()` — both as exact-expression traits, `isClock`-style.
+consumer misses. What `isNet`, `isListener` and `isByteStream` require is tabled
+in [networking](./networking.md#ehn42-same-code); all are exact-expression traits,
+`isClock`-style.
 
 [Networking](./networking.md) specifies what lies between these concepts and a
 protocol: addresses for both IP families, streams that own their descriptor,
 name resolution, connecting to a name, datagrams, and the behaviour that
-`SimNet` can script. Where its draft requirements and this section differ, this
-section describes the interface until the page is accepted.
+`SimNet` can script. Its evidence ledger says what is implemented.
 
 `TestClock.advance` wakes due sleepers in deadline order; the deterministic
 test executor `TestSched` (module `testing`, effects-side — it builds on
@@ -1489,12 +1465,16 @@ loop-free `isWaker` seam:
 ```d
 /// Minimal one-shot park/wake concept; sched.d provides the live one, tests
 /// may provide a synchronous stub. Wake-before-park makes the park a no-op.
+/// `park` says whether it was woken or its scope was cancelled.
 enum bool isWaker(W) = is(W.Handle) && __traits(compiles, (ref W w) {
     W.Handle h = w.prepare();
-    w.park(h);
+    ParkResult r = w.park(h);
     w.wake(h);
 });
 ```
+
+`isTimedWaker` adds virtual time: `now`, a wake at an instant and its withdrawal, and
+`interrupted(h)`, which tells whether the scope of the fiber is cancelled already.
 
 `scope_.d` drives the scheduler through the wider `isFiberExecutor` seam
 (current context, spawn, park, wake, optional deadline timer) — a mock
@@ -2954,7 +2934,7 @@ Re-exported from `sparkles.event_horizon` (`package.d`):
 | Supervision (M19) | `EnvironmentChange`, `ProcessStream`, `ProcessLine`, `ProcessEventKind`, `ProcessEvent`, `ProcessEnd`, `ProcessResourceUsage`, `SampleSource`, `MetricSource`, `MetricQuality`, `ResidualPolicy`, `ReapOutcome`, `KillOutcome`, `KillResult`, `SupervisedProcessConfig`, `SupervisedProcessResult`, `supervise`, `BlockingPool` |
 | Channels          | `Channel`                                                                                                                                                                                                                                                                                                                       |
 | Scopes            | `Scope`, `isScope`, `withScope`, `withDeadline`, `protect`, `checkCancellation`, `JoinHandle`, `ScopeOptions`, `OnChildFailure`                                                                                                                                                                                                 |
-| Capabilities      | `isCapability`, `Ctx`, `ctx`, `CtxOf`, `hasCaps`, `isWaker`, `isFiberExecutor`, `isClock`, `TestClock`, `isNet`, `isByteStream`, `SimNet`, `TestSched`, `advanceAndSettle`, `ipv4`, `ipv6`, `unixSocket`, `isVfs`, `RingVfs`, `Env`                                                                                             |
+| Capabilities      | `isCapability`, `Ctx`, `ctx`, `CtxOf`, `hasCaps`, `isWaker`, `isTimedWaker`, `isFiberExecutor`, `isClock`, `TestClock`, `isNet`, `isListener`, `isByteStream`, `RingNet`, `SimNet`, `TestSched`, `advanceAndSettle`, `ipv4`, `ipv6`, `unixSocket`, `isVfs`, `RingVfs`, `Env`                                                    |
 | Schedules         | `recurs`, `spaced`, `exponential`, `jittered`, `upTo`, `retry`, `repeat`, `timeout`, `race`                                                                                                                                                                                                                                     |
 | Topology          | `LoopGroup`, `LoopGroupConfig`, `Topology`, `RawJob`, `RawCompletion`, `RawPoolResult`, `RawCpuPool`                                                                                                                                                                                                                            |
 | Veneer (M12)      | `succeed`, `effect`, `map`, `andThen`, `zipPar`, `withRetry`, `withTimeout`, `run`                                                                                                                                                                                                                                              |
@@ -3024,12 +3004,10 @@ repeated application code without changing the raw completion ownership model:
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `LoopGroup.runResult`                     | A body returns `IoResult!T`; the caller receives `Outcome!T`. Body failure enters the scope policy before children join. First recorded failure wins; a latched body interruption remains an interruption, including a swallowed ECANCELED. Escaped defects still unwind/join and propagate. |
 | `runApplication`                          | Owns a pinned single-topology group in its frame, checks startup and destroys before returning. Returns an outcome; never prints or terminates the process.                                                                                                                                  |
-| `sendAll`, `writeAll`, `readExactly`      | Operate on `buf[]`, not spare capacity. Return ownership and the completed prefix count on every path. Premature EOF/zero progress is EIO; positioned-range overflow fails before submission. Empty requests do not submit.                                                                  |
+| `writeAll`, `readExactly`                 | Operate on `buf[]`, not spare capacity. Return ownership and the completed prefix count on every path. Premature EOF/zero progress is EIO; positioned-range overflow fails before submission. Empty requests do not submit.                                                                  |
 | `readToEnd`, `readText`                   | Require an explicit byte bound. Read-to-end allocates owned storage; text additionally allocates a GC string, with no Unicode validation. Errors discard accumulated data; detecting an oversized input consumes one byte beyond the bound.                                                  |
-| `localAddress`, `port`                    | POSIX socket query and IPv4/IPv6 port extraction; usable without a scheduler. Invalid/truncated families fail explicitly.                                                                                                                                                                    |
 | `env.fs` / `RingVfs`                      | Present on every loop backend (§10.5). Opens are close-on-exec; created entries follow the capability VFS sharing rules, by default the platform's ordinary sharing less the umask.                                                                                                          |
 | `withFile`                                | Superseded by the capability VFS's owning `File`, which closes exactly once (§10.5).                                                                                                                                                                                                         |
-| `withSocket`                              | Linux lexical socket owner with checked, non-retried close; same borrowed-body discipline. No cleanup slot or asynchronous destructor.                                                                                                                                                       |
 | Typed `submit`, `submitAfter`, `submitAt` | Generate a function-pointer trampoline for `(ref State, ref Completion)`. Handler remains nothrow/@nogc. Context remains caller-owned and pinned through terminal completion or detach; cancel submission alone does not discharge its lifetime.                                             |
 | `scope.join(handle)`                      | Uses the scope's executor and rejects handles belonging to another scope. The handle remains caller-owned and pinned.                                                                                                                                                                        |
 | `handle.effects`                          | The `Effect!T` form of every operation of a capability VFS handle, generated from the direct form: `effects.op(args)`, or `effects.call!("op", ct...)(args)` for an operation with template arguments (§10.5).                                                                               |

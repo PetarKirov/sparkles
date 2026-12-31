@@ -39,7 +39,8 @@ import core.sys.windows.winbase : CreateIoCompletionPort,
 import core.sys.windows.windef : DWORD, FALSE, TRUE;
 import core.sys.windows.winnt : HANDLE;
 import core.sys.windows.basetsd : ULONG_PTR;
-import core.stdc.errno : ECANCELED, EINVAL, EIO, ENOENT, ENOMEM, EOPNOTSUPP, EOVERFLOW;
+import core.stdc.errno : ECANCELED, EINVAL, EIO, ENOENT, ENOMEM, ENOTCONN, EOPNOTSUPP,
+    EOVERFLOW;
 import core.time : MonoTime, Duration, msecs, nsecs, seconds;
 
 import sparkles.event_horizon.backend.concept : BackendConfig, RawCompletion, WakeTarget;
@@ -243,7 +244,12 @@ package(sparkles.event_horizon) int winErrno(uint code) @safe pure nothrow @nogc
 
 /// The `errno` for a completion packet's NTSTATUS.
 int ntErrno(uint status) @safe nothrow @nogc
-    => winErrno(RtlNtStatusToDosError(status));
+{
+    // The system's own translation is "an unexpected network error" (59), while
+    // Winsock reports `WSAENOTCONN`.
+    enum uint invalidConnection = 0xc000_0140;
+    return status == invalidConnection ? ENOTCONN : winErrno(RtlNtStatusToDosError(status));
+}
 
 /**
 The handles this backend has associated with its port, and what a file
@@ -1784,6 +1790,7 @@ private void connectedSockets(out SOCKET client, out SOCKET server) @system noth
     assert(winErrno(0xdead) == EIO);
     assert(ntErrno(0xc000_0120) == ECANCELED); // STATUS_CANCELLED
     assert(ntErrno(0xc000_014b) == EPIPE);     // STATUS_PIPE_BROKEN
+    assert(ntErrno(0xc000_0140) == ENOTCONN);  // STATUS_INVALID_CONNECTION
 }
 
 /// A socket another completion port owns is rejected with `EINVAL`, not

@@ -22,13 +22,14 @@ import sparkles.event_horizon.errors : ioError, IoError, IoErrorStage, IoResult,
 import sparkles.event_horizon.op : OpWaitHandle, OpWaitid;
 import sparkles.event_horizon.proc : ExitStatus, ProcessConfig, StdioMode, StdioSpec;
 import sparkles.event_horizon.sched : Sched;
+public import sparkles.event_horizon.socket : RingNet;
 import sparkles.event_horizon.sys.descriptor : BorrowedFd;
 import sparkles.event_horizon.vfs : RingVfs;
 
 version (Windows)
-    import sparkles.event_horizon.live_windows : ChildProcess, RingNet, spawnProcess;
+    import sparkles.event_horizon.live_windows : ChildProcess, spawnProcess;
 else
-    import sparkles.event_horizon.live : ChildProcess, RingNet, spawnProcess;
+    import sparkles.event_horizon.live : ChildProcess, spawnProcess;
 
 /// Whether this backend lowers a process wait: `WAITID` on POSIX, a wait
 /// completion packet (`OpWaitHandle`) on Windows.

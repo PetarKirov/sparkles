@@ -15,6 +15,7 @@ public import sparkles.event_horizon.scope_;
 public import sparkles.event_horizon.schedule;
 public import sparkles.event_horizon.clock;
 public import sparkles.event_horizon.net;
+public import sparkles.event_horizon.sim_net;
 public import sparkles.event_horizon.buffer;
 public import sparkles.event_horizon.blocking_pool;
 public import sparkles.event_horizon.effect;
@@ -42,10 +43,8 @@ version (Windows)
 // capabilities per backend.
 version (Posix)
 {
-    public import sparkles.event_horizon.endpoint;
     public import sparkles.event_horizon.live;
     public import sparkles.event_horizon.proc;
-    public import sparkles.event_horizon.supervise;
     public import sparkles.event_horizon.supervise;
 }
 
@@ -59,7 +58,6 @@ version (OSX)
 
 version (linux)
 {
-    public import sparkles.event_horizon.resources;
     public import sparkles.event_horizon.backend.probe;
     public import sparkles.event_horizon.loop;
     public import sparkles.event_horizon.sched;

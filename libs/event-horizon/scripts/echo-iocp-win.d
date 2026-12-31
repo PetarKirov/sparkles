@@ -10,30 +10,15 @@ import std.stdio : writefln, writeln;
 
 import sparkles.base.buffer : SharedBuffer;
 import core.time : msecs;
-import sparkles.event_horizon.io : Listener, Stream, accept, connect, recv, send, sleep;
-import sparkles.event_horizon.net : SockAddr;
+import sparkles.event_horizon.io : Listener, Stream, recv, send, sleep;
+import sparkles.event_horizon.net : ipv4;
 import sparkles.event_horizon.sched : Sched;
-
-alias SOCKET = size_t;
-enum SOCKET INVALID_SOCKET = ~cast(SOCKET) 0;
-enum int AF_INET = 2, SOCK_STREAM = 1;
-enum uint INADDR_LOOPBACK = 0x7f00_0001;
-struct sockaddr_in { short sin_family; ushort sin_port; uint sin_addr; ubyte[8] sin_zero; }
-extern (Windows) nothrow @nogc
-{
-    SOCKET socket(int, int, int);
-    int bind(SOCKET, const void*, int);
-    int listen(SOCKET, int);
-    int getsockname(SOCKET, void*, int*);
-    ushort htons(ushort);
-    uint htonl(uint);
-}
+import sparkles.event_horizon.socket : RingNet;
 
 static immutable payload = cast(immutable ubyte[]) "hello, iocp async";
 
-void echo(Stream conn)
+void echo(ref Stream conn)
 {
-    scope (exit) conn.close();
     SharedBuffer!(ubyte, 64) buf;
     buf.length = 64;
     auto r = conn.recv(move(buf));
@@ -81,28 +66,14 @@ int main()
         assert(!piped.hasError);
     }
 
-    const listenFd = socket(AF_INET, SOCK_STREAM, 0);
-    assert(listenFd != INVALID_SOCKET);
-    sockaddr_in a;
-    a.sin_family = AF_INET;
-    a.sin_addr = htonl(INADDR_LOOPBACK);
-    assert(bind(listenFd, &a, sockaddr_in.sizeof) == 0);
-    assert(listen(listenFd, 4) == 0);
-    sockaddr_in bound;
-    int blen = sockaddr_in.sizeof;
-    getsockname(listenFd, &bound, &blen);
-
-    SockAddr addr;
-    (cast(ubyte*) &addr.storage[0])[0 .. sockaddr_in.sizeof] =
-        (cast(ubyte*) &bound)[0 .. sockaddr_in.sizeof];
-    addr.len = sockaddr_in.sizeof;
-
-    auto listener = Listener(cast(int) listenFd);
+    auto net = RingNet(&sched);
+    auto listener = move(net.listen(ipv4("127.0.0.1", 0)).value);
+    const at = listener.localAddress.value;
     bool verified;
     auto r = sched.run(() {
         // Server fiber: accept a connection through the loop (AcceptEx).
         cast(void) sched.spawn(() {
-            auto conn = listener.accept;
+            auto conn = listener.accept();
             if (conn.hasValue)
                 echo(conn.value);
         });
@@ -110,10 +81,10 @@ int main()
         // Client fiber (root): connect through the loop (ConnectEx).
         // Exercise a timer through the loop (the IOCP OpTimeout path).
         cast(void) sleep(sched, 5.msecs);
-        auto client = Stream(cast(int) socket(AF_INET, SOCK_STREAM, 0));
-        scope (exit) client.close();
-        if (client.connect(addr).hasError)
+        auto connected = net.connect(at);
+        if (connected.hasError)
             return;
+        auto client = move(connected.value);
         SharedBuffer!(ubyte, 64) msg;
         msg ~= payload[];
         auto sent = client.send(move(msg));
@@ -145,7 +116,7 @@ int main()
         assert(timer.hasValue);
         assert(!sched.loop.cancelAndWait(timer.value).hasError);
         assert(timerState.calls == 1 && timerState.res == -ECANCELED);
-        auto pendingAccept = sched.loop.submit(OpAccept(cast(int) listenFd),
+        auto pendingAccept = sched.loop.submit(OpAccept(listener.fd),
             &onCancelled, &acceptState);
         assert(pendingAccept.hasValue);
         assert(!sched.loop.cancelAndWait(pendingAccept.value).hasError);

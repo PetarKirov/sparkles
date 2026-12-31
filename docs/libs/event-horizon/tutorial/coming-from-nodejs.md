@@ -214,8 +214,9 @@ The shape is the same — a listener, a connection per client — but each side 
 running sequential code. One thing is genuinely different: the **buffer moves**. The
 kernel owns it while the operation is in flight, so `recv(move(buf))` hands it over and
 the result hands it back. This expresses ownership, not a zero-copy guarantee.
-`sendAll` and `readExactly` handle partial transfers while returning the buffer
-owner. The EH example uses a five-byte frame; Node ends the request stream and
+`readExactly` handles partial transfers and returns the buffer owner. `sendAll`
+borrows the bytes instead: it returns when the system has accepted all of them. A
+stream closes when its owner goes out of scope. The EH example uses a five-byte frame; Node ends the request stream and
 reads the echo through EOF. TCP itself preserves neither write boundaries nor
 application messages.
 

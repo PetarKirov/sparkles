@@ -889,80 +889,11 @@ IoResult!void resizePty(ref ChildProcess child, ushort cols, ushort rows)
     return ioOk();
 }
 
-// ── the live net capability on Winsock (SPEC §10.3, §11) ────────────────────
-
-/// The live net capability: TCP sockets through Winsock, connections over
-/// the port (`ConnectEx`, `AcceptEx`). `Stream`/`Listener` are the tier-B
-/// `io` handles, as on POSIX. The backend has started Winsock.
-struct RingNet
-{
-    import sparkles.event_horizon.io : IoListener = Listener, IoStream = Stream;
-    import sparkles.event_horizon.net : SockAddr;
-
-    enum string capName = "net";
-
-    /// The connected-stream handle type (SPEC §10.3 `isNet`).
-    alias Stream = IoStream;
-
-    /// The listening-socket handle type.
-    alias Listener = IoListener;
-
-    private Sched* _sched;
-
-    /// Binds to the scheduler whose port backs the socket ops.
-    this(Sched* sched) @safe pure nothrow @nogc
-    {
-        _sched = sched;
-    }
-
-    /// Creates a TCP socket, binds it to `at`, and listens.
-    IoResult!Listener listen(SockAddr at, int backlog = 128) @trusted nothrow
-    {
-        const s = socket(2 /* AF_INET */, 1 /* SOCK_STREAM */, 0);
-        if (s == size_t.max)
-            return ioErr!Listener(winErrno(WSAGetLastError()), OpKind.none,
-                IoErrorStage.setup, "socket() failed");
-        if (bind(s, at.storage.ptr, at.len) != 0 || listen_(s, backlog) != 0)
-        {
-            const err = winErrno(WSAGetLastError());
-            closesocket(s);
-            return ioErr!Listener(err, OpKind.none, IoErrorStage.setup,
-                "bind/listen failed");
-        }
-        return ioOk(Listener(cast(int) s));
-    }
-
-    /// Creates a TCP socket and connects it to `to` (parks on the port).
-    IoResult!Stream connect(SockAddr to)
-    {
-        import sparkles.event_horizon.io : connect_ = connect;
-
-        const s = (() @trusted => socket(2 /* AF_INET */, 1 /* SOCK_STREAM */, 0))();
-        if (s == size_t.max)
-            return ioErr!Stream(winErrno((() @trusted => WSAGetLastError())()),
-                OpKind.none, IoErrorStage.setup, "socket() failed");
-        auto stream = Stream(cast(int) s);
-        auto r = connect_(stream, to);
-        if (r.hasError)
-        {
-            stream.close();
-            return ioErr!Stream(r.error);
-        }
-        return ioOk(stream);
-    }
-}
-
 private extern (Windows) nothrow @nogc
 {
-    size_t socket(int af, int type, int protocol);
-    int bind(size_t s, const(void)* addr, uint length);
-    pragma(mangle, "listen") int listen_(size_t s, int backlog);
-    int closesocket(size_t s);
-    int WSAGetLastError();
     HANDLE GetModuleHandleW(const(wchar)* name);
     void* GetProcAddress(HANDLE module_, const(char)* name);
 }
-pragma(lib, "ws2_32");
 
 // ── exit (SPEC §13.9) ───────────────────────────────────────────────────────
 
@@ -2124,7 +2055,7 @@ version (unittest)
 {
     import sparkles.event_horizon.capability : hasCaps;
     import sparkles.event_horizon.clock : isClock;
-    import sparkles.event_horizon.live_shared : Env, RingClock, RingProc, capture,
+    import sparkles.event_horizon.live_shared : Env, RingClock, RingNet, RingProc, capture,
         canWaitProcesses, liveEnv, testCaptureReadErrno;
     import sparkles.event_horizon.net : isNet;
     import sparkles.event_horizon.proc : isProc;
@@ -2317,8 +2248,7 @@ version (unittest)
 @("live.windows.liveEnvProcAndNet")
 @system unittest
 {
-    import sparkles.event_horizon.io : accept, recv, send;
-    import sparkles.event_horizon.net : SockAddr, ipv4;
+    import sparkles.event_horizon.net : ipv4;
 
     requireProcessWait();
     Sched s;
@@ -2328,32 +2258,20 @@ version (unittest)
         auto child = move(env.proc.spawn(childArgv("exit", "5")).value);
         assert(env.proc.wait(child).value == ExitStatus(false, 5));
 
-        auto listener = env.net.listen(ipv4("127.0.0.1", 0)).value;
-        scope (exit) listener.close();
-        SockAddr bound;
-        int length = bound.storage.length;
-        assert(getsockname(cast(size_t) listener.fd, bound.storage.ptr, &length) == 0);
-        bound.len = length;
+        auto listener = move(env.net.listen(ipv4("127.0.0.1", 0)).value);
+        const bound = listener.localAddress.value;
         bool served;
         import sparkles.event_horizon.scope_ : withScope;
 
         auto outcome = withScope!((ref sc) {
-            sc.spawn(() {
-                auto peer = accept(listener).value;
-                scope (exit) peer.close();
-                served = true;
-            });
+            sc.spawn(() { served = listener.accept().hasValue; });
             auto stream = env.net.connect(bound);
             assert(stream.hasValue, stream.hasError ? stream.error.context : "");
-            stream.value.close();
         })(s);
         assert(!outcome.hasError && served);
     });
     assert(!r.hasError);
 }
-
-version (unittest)
-private extern (Windows) int getsockname(size_t s, void* addr, int* length) nothrow @nogc;
 
 /// `spawnPty` from a parent whose own stdin, stdout and stderr are all
 /// redirected pipes (a scripted `pty-host` child): the ConPTY child reports

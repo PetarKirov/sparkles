@@ -17,23 +17,21 @@ IoResult!void echo(ref Listener listener) @system
 {
     auto accepted = listener.accept();
     if (accepted.hasError) return ioErr!void(accepted.error);
-    auto peer = accepted.value;
-    scope(exit) peer.close();
+    auto peer = move(accepted.value); // closes when this function returns
     UniqueBuffer!(ubyte, 5) frame;
     frame.length = 5;
     auto received = peer.readExactly(move(frame));
     if (received.res.hasError) return received.res;
-    return peer.sendAll(move(received.buf)).res;
+    return peer.sendAll(received.buf[]).status;
 }
 
 int main() @system
 {
     Listener listener; // Outlives the joined root and every server operation.
-    scope(exit) listener.close();
     auto result = runApplication((ref RootScope root, ref Env env) {
         auto opened = env.net.listen(ipv4("127.0.0.1", 0));
         if (opened.hasError) return ioErr!void(opened.error);
-        listener = opened.value;
+        listener = move(opened.value);
         auto address = listener.localAddress();
         if (address.hasError) return ioErr!void(address.error);
         if (!root.spawn({
@@ -43,13 +41,12 @@ int main() @system
 
         auto connected = env.net.connect(address.value);
         if (connected.hasError) return ioErr!void(connected.error);
-        auto client = connected.value;
-        scope(exit) client.close();
+        auto client = move(connected.value);
         UniqueBuffer!(ubyte, 5) frame;
         frame ~= cast(const(ubyte)[]) "hello";
-        auto sent = client.sendAll(move(frame));
-        if (sent.res.hasError) return sent.res;
-        auto reply = client.readExactly(move(sent.buf));
+        auto sent = client.sendAll(frame[]);
+        if (sent.hasError) return sent.status;
+        auto reply = client.readExactly(move(frame));
         if (reply.res.hasError) return reply.res;
         writeln("echoed: ", cast(const(char)[]) reply.buf[]);
         return ioOk();

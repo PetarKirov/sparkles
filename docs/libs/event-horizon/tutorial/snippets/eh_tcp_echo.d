@@ -19,26 +19,25 @@ void main()
         assert(false, "no completion backend");
     scope (exit) group.shutdown();
 
+    Listener listener; // outlives the root scope, whose child accepts from it
     auto run = group.run((ref RootScope sc, ref Env env) {
         auto listening = env.net.listen(ipv4("127.0.0.1", 0));
         assert(listening.hasValue);
-        auto listener = move(listening.value);
-        scope (exit) listener.close();
-        const port = boundPort(listener);
+        listener = move(listening.value);
+        const at = listener.localAddress.value; // with the port the system chose
 
         // The server is a joined child, handling one five-byte exchange.
         assert(sc.spawn({
-            auto conn = listener.accept; // parks until a client arrives
+            auto conn = listener.accept(); // parks until a client arrives
             assert(conn.hasValue);
             echo(conn.value);
         }));
 
         // The client, in the same loop.
-        auto connected = env.net.connect(ipv4("127.0.0.1", port));
+        auto connected = env.net.connect(at);
         assert(connected.hasValue);
-        auto client = move(connected.value);
-        scope (exit) client.close();
-        sendText(client, "hello");
+        auto client = move(connected.value); // closes when it goes out of scope
+        assert(!client.sendAll(cast(const(ubyte)[]) "hello").hasError);
 
         UniqueBuffer!(ubyte, 64) back;
         string response;
@@ -57,9 +56,8 @@ void main()
     assert(run.hasValue);
 }
 
-void echo(Stream conn)
+void echo(ref Stream conn)
 {
-    scope (exit) conn.close();
     UniqueBuffer!(ubyte, 4096) buf;
     size_t received;
     while (received < 5)
@@ -69,33 +67,6 @@ void echo(Stream conn)
         buf = move(r.buf);
         assert(r.res.hasValue && r.res.value > 0);
         received += r.res.value;
-        sendText(conn, cast(const(char)[]) buf[][0 .. r.res.value]);
+        assert(!conn.sendAll(buf[][0 .. r.res.value]).hasError);
     }
-}
-
-// Copies the unsent suffix into an owned buffer on each attempt. This is a
-// small correctness example, not a claim of zero-copy networking.
-void sendText(ref Stream conn, scope const(char)[] bytes)
-{
-    size_t offset;
-    while (offset < bytes.length)
-    {
-        UniqueBuffer!(ubyte, 64) buf;
-        buf ~= cast(const(ubyte)[]) bytes[offset .. $];
-        auto sent = conn.send(move(buf));
-        assert(sent.res.hasValue && sent.res.value > 0);
-        offset += sent.res.value;
-    }
-}
-
-ushort boundPort(ref Listener l) @trusted
-{
-    import core.sys.posix.arpa.inet : ntohs;
-    import core.sys.posix.netinet.in_ : sockaddr_in;
-    import core.sys.posix.sys.socket : getsockname, sockaddr, socklen_t;
-
-    sockaddr_in a;
-    socklen_t len = a.sizeof;
-    assert(getsockname(l.fd, cast(sockaddr*) &a, &len) == 0);
-    return ntohs(a.sin_port);
 }

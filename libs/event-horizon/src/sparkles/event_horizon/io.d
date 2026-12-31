@@ -5,9 +5,9 @@ and resumes only at the op's terminal completion.
 
 `read` and `write` take anything that lends a descriptor
 (`isFdBorrowable`): an `OwnedFd`, a `BorrowedFd`, or a capability VFS `File`
-whose backend has descriptors. `Stream`/`Listener`/`DgramSocket` are small
-copyable socket handles with an explicit `close()` — they own no memory and
-carry no ring state; the verbs resolve the scheduler from the current fiber.
+whose backend has descriptors. The verbs resolve the scheduler from the current
+fiber. The socket handles and their own operations are in `socket`; `recv`,
+`send` and `recvSelect` here are the forms that take an owned buffer.
 
 Buffer genericity (SPEC §6.5): the verbs accept any owned buffer type whose
 memory is stable while the value is not moved (`isOwnedIoBuf`) — including
@@ -18,9 +18,7 @@ internally the view is wrapped as a foreign `Buf` for the tier-A slot.
 */
 module sparkles.event_horizon.io;
 
-// The verbs are backend-agnostic (they route ops through the selected
-// backend); the only platform-specific piece is handle `close` (POSIX
-// `close` vs winsock `closesocket`, guarded below).
+// The verbs are backend-agnostic: they route ops through the selected backend.
 version (Posix) version = EhIoStack;
 version (Windows) version = EhIoStack;
 version (EhIoStack)  :
@@ -32,6 +30,7 @@ import sparkles.event_horizon.buffer : Buf, isOwnedIoBuf;
 import sparkles.event_horizon.errors;
 import sparkles.event_horizon.op;
 import sparkles.event_horizon.sched : AwaitOutcome, FiberTask, Sched;
+public import sparkles.event_horizon.socket : DgramSocket, Listener, Stream;
 import sparkles.event_horizon.sys.descriptor : BorrowedFd, OwnedFd, isFdBorrowable;
 
 /// The owned-transfer result shape (SPEC §6.2): the buffer always comes
@@ -42,70 +41,6 @@ struct BufResult(B)
     IoResult!uint res; /// bytes transferred, or the error
 }
 
-/// A connected byte-stream socket.
-struct Stream
-{
-    int fd = -1;
-
-    /// Lends the descriptor to the verbs.
-    BorrowedFd borrowFd() const @safe pure nothrow @nogc
-    {
-        version (Windows)
-            return BorrowedFd((() @trusted => cast(NativeHandle) cast(size_t) fd)());
-        else
-            return BorrowedFd(fd);
-    }
-
-    /// Explicit close (handles are copyable views; exactly one owner
-    /// should close). Winsock sockets close via `closesocket`.
-    void close() @trusted nothrow @nogc
-    {
-        if (fd < 0)
-            return;
-        version (Windows)
-        {
-            import core.sys.windows.winsock2 : closesocket;
-
-            closesocket(fd);
-        }
-        else
-        {
-            import core.sys.posix.unistd : close_ = close;
-
-            close_(fd);
-        }
-        fd = -1;
-    }
-}
-
-/// A listening socket; `accept` yields `Stream`s.
-struct Listener
-{
-    int fd = -1;
-
-    /// ditto
-    void close() @trusted nothrow @nogc
-    {
-        Stream s = {fd: fd};
-        s.close();
-        fd = -1;
-    }
-}
-
-/// An unconnected datagram socket.
-struct DgramSocket
-{
-    int fd = -1;
-
-    /// ditto
-    void close() @trusted nothrow @nogc
-    {
-        Stream s = {fd: fd};
-        s.close();
-        fd = -1;
-    }
-}
-
 // ── the verbs ───────────────────────────────────────────────────────────────
 
 /// Positioned read into the buffer's view (`offset == ulong.max` reads at
@@ -114,20 +49,20 @@ struct DgramSocket
 /// `BorrowedFd`, or a capability VFS `File` whose backend has one.
 BufResult!B read(H, B)(auto ref H h, B buf, ulong offset = ulong.max)
 if (isFdBorrowable!H && isOwnedIoBuf!B)
-    => rw!(OpRead, No.sized)(h.borrowFd().fd, move(buf), offset);
+    => rw!(OpRead, No.sized)(*currentSched(), h.borrowFd().fd, move(buf), offset);
 
 /// Positioned write of the buffer's view; `h` as for $(LREF read).
 BufResult!B write(H, B)(auto ref H h, B buf, ulong offset = ulong.max)
 if (isFdBorrowable!H && isOwnedIoBuf!B)
-    => rw!(OpWrite, Yes.sized)(h.borrowFd().fd, move(buf), offset);
+    => rw!(OpWrite, Yes.sized)(*currentSched(), h.borrowFd().fd, move(buf), offset);
 
 /// Receives into the buffer's view.
 BufResult!B recv(B)(ref Stream s, B buf) if (isOwnedIoBuf!B)
-    => rw!(OpRecv, No.sized)(s.fd, move(buf));
+    => rw!(OpRecv, No.sized)(s, s.fd, move(buf));
 
 /// Sends the buffer's view.
 BufResult!B send(B)(ref Stream s, B buf) if (isOwnedIoBuf!B)
-    => rw!(OpSend, Yes.sized)(s.fd, move(buf));
+    => rw!(OpSend, Yes.sized)(s, s.fd, move(buf));
 
 private import sparkles.event_horizon.backend.concept : canSubmitOp;
 private import sparkles.event_horizon.backend.select : DefaultBackend;
@@ -145,42 +80,12 @@ private import sparkles.event_horizon.op : OpRecvSelect;
 static if (canSubmitOp!(DefaultBackend, OpRecvSelect))
 IoResult!Buf recvSelect(Ring)(ref Stream s, ref Ring ring, uint maxLen)
 {
-    auto o = currentSched().await(OpRecvSelect(s.fd, ring.group, maxLen));
+    auto o = s.await(OpRecvSelect(s.fd, ring.group, maxLen));
     if (o.res < 0)
         return ioErr!Buf(-o.res, OpKind.recvSelect);
     if (o.res == 0)
         return ioOk(Buf.init); // EOF: no buffer leased
     return ioOk(ring.lease(o.bufferId, cast(uint) o.res));
-}
-
-// accept/connect/sleep exist only when the selected backend can lower their
-// ops (SPEC §3.1 — absence degrades, never breaks). io_uring and kqueue do;
-// the current IOCP data path does not (AcceptEx/ConnectEx/timer remain), so on
-// Windows these verbs are simply absent and callers set connections up
-// synchronously. `DefaultBackend` is the fiber tier's backend (`Sched` rides
-// `DefaultLoop`).
-static if (canSubmitOp!(DefaultBackend, OpAccept))
-{
-    /// Parks until a connection arrives; the result is the connected stream.
-    IoResult!Stream accept(ref Listener l)
-    {
-        auto o = currentSched().await(OpAccept(l.fd));
-        if (o.res < 0)
-            return ioErr!Stream(-o.res, OpKind.accept);
-        return ioOk(Stream(o.res));
-    }
-}
-
-static if (canSubmitOp!(DefaultBackend, OpConnect))
-{
-    /// Parks until the connect completes.
-    IoResult!void connect(ref Stream s, in SockAddr addr)
-    {
-        auto o = currentSched().await(OpConnect(s.fd, addr));
-        if (o.res < 0)
-            return ioErr!void(-o.res, OpKind.connect);
-        return ioOk();
-    }
 }
 
 static if (canSubmitOp!(DefaultBackend, OpTimeout))
@@ -326,15 +231,15 @@ it by move (pool/registered lowering preserved); for any other owned buffer
 the view is wrapped as a deleter-less foreign `Buf` — sound because this
 frame is parked until the terminal completion (SPEC §6.5). `sized` selects
 between the valid-bytes view (send/write) and the capacity view (recv/read).
+`on` is what awaits: the scheduler, or the socket, which counts the operations
+that run on it.
 */
-private BufResult!B rw(Op, Flag!"sized" sized, B, Args...)(
-    typeof(Op.init.fd) fd, B buf, Args args)
+private BufResult!B rw(Op, Flag!"sized" sized, A, B, Args...)(
+    ref A on, typeof(Op.init.fd) fd, B buf, Args args)
 {
-    auto sched = currentSched();
-
     static if (is(B == Buf))
     {
-        auto o = sched.await(Op(fd, move(buf), args));
+        auto o = on.await(Op(fd, move(buf), args));
         BufResult!B r = {buf: move(o.buf), res: fromRes(o.res, Op.kind)};
         return r;
     }
@@ -353,7 +258,7 @@ private BufResult!B rw(Op, Flag!"sized" sized, B, Args...)(
         else
             foreign.length = cast(uint) view.length;
 
-        auto o = sched.await(Op(fd, move(foreign), args));
+        auto o = on.await(Op(fd, move(foreign), args));
         // o.buf is the foreign handle coming back; dropping it is a no-op
         // release. The caller's buffer never left this frame.
         BufResult!B r = {buf: move(buf), res: fromRes(o.res, Op.kind)};
@@ -656,52 +561,18 @@ private void readinessProbe()()
     assert(ready, "waitReadable resumed only after the write");
 }
 
-@("io.loopback.directStyleEcho")
+@("io.loopback.ownedBufferEcho")
 @safe
 unittest
 {
-    import sparkles.test_runner.skip : skipTest;
-    import sparkles.base.buffer : Buffer, SharedBuffer;
+    import sparkles.base.buffer : SharedBuffer;
     import sparkles.event_horizon.buffer : BufferPool;
+    import sparkles.event_horizon.net : ipv4;
+    import sparkles.event_horizon.scope_ : withScope;
+    import sparkles.event_horizon.socket : RingNet;
 
     Sched s;
     schedOrSkip(s);
-
-    // libc loopback listener on a kernel-assigned port.
-    int listenFd;
-    SockAddr addr;
-    if (!(() @trusted {
-        version (Windows)
-            import core.sys.windows.winsock2 : AF_INET, SOCK_STREAM, INADDR_LOOPBACK,
-                sockaddr_in, sockaddr, socklen_t, socket, bind, listen, getsockname, htonl;
-        else
-        {
-            import core.sys.posix.arpa.inet : htonl;
-            import core.sys.posix.netinet.in_ : INADDR_LOOPBACK, sockaddr_in;
-            import core.sys.posix.sys.socket : AF_INET, SOCK_STREAM, sockaddr,
-                socklen_t, socket, bind, listen, getsockname;
-        }
-
-        listenFd = cast(int) socket(AF_INET, SOCK_STREAM, 0);
-        if (listenFd < 0)
-            return false;
-        sockaddr_in a;
-        a.sin_family = AF_INET;
-        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (bind(listenFd, cast(sockaddr*) &a, a.sizeof) != 0
-            || listen(listenFd, 1) != 0)
-            return false;
-        socklen_t len = a.sizeof;
-        if (getsockname(listenFd, cast(sockaddr*) &a, &len) != 0)
-            return false;
-        addr.storage[0 .. a.sizeof] = (cast(ubyte*) &a)[0 .. a.sizeof];
-        addr.len = a.sizeof;
-        return true;
-    })())
-        skipTest("loopback listener setup failed");
-
-    auto listener = Listener(listenFd);
-    scope (exit) listener.close();
 
     static immutable payload = cast(immutable ubyte[]) "fiber echo";
 
@@ -710,45 +581,37 @@ unittest
 
     bool verified;
     auto r = s.run(() @trusted {
-        // Server fiber: accept one connection, echo one message.
-        cast(void) s.spawn(() {
-            auto conn = listener.accept;
-            assert(conn.hasValue);
-            auto peer = conn.value;
-            scope (exit) peer.close();
+        auto net = RingNet(&s);
+        auto listener = move(net.listen(ipv4("127.0.0.1", 0)).value);
+        const at = listener.localAddress.value;
 
-            auto b = pool.acquire();
-            auto got = peer.recv(move(b.value));
-            assert(!got.res.hasError && got.res.value == payload.length);
-            auto sent = peer.send(move(got.buf)); // pinned pool Buf path
+        auto outcome = withScope!((ref sc) {
+            // Server fiber: accept one connection, echo one message.
+            sc.spawn(() {
+                auto peer = listener.accept;
+                assert(peer.hasValue);
+                auto b = pool.acquire();
+                auto got = peer.value.recv(move(b.value));
+                assert(!got.res.hasError && got.res.value == payload.length);
+                auto sent = peer.value.send(move(got.buf)); // pinned pool Buf path
+                assert(!sent.res.hasError && sent.res.value == payload.length);
+            });
+
+            // Client fiber (the body): connect, send, verify the echo.
+            auto client = move(net.connect(at).value);
+
+            SharedBuffer!(ubyte, 64) msg;
+            msg ~= payload[];
+            auto sent = client.send(move(msg));
             assert(!sent.res.hasError && sent.res.value == payload.length);
-        });
 
-        // Client fiber (the root): connect, send, verify the echo.
-        Stream client;
-        (() @trusted {
-            version (Windows)
-                import core.sys.windows.winsock2 : AF_INET, SOCK_STREAM, socket;
-            else
-                import core.sys.posix.sys.socket : AF_INET, SOCK_STREAM, socket;
-
-            client.fd = cast(int) socket(AF_INET, SOCK_STREAM, 0);
-        })();
-        assert(client.fd >= 0);
-        scope (exit) client.close();
-
-        assert(!client.connect(addr).hasError);
-
-        SharedBuffer!(ubyte, 64) msg;
-        msg ~= payload[];
-        auto sent = client.send(move(msg));
-        assert(!sent.res.hasError && sent.res.value == payload.length);
-
-        SharedBuffer!(ubyte, 64) back;
-        back.length = 64;
-        auto got = client.recv(move(back));
-        assert(!got.res.hasError && got.res.value == payload.length);
-        verified = got.buf[][0 .. got.res.value] == payload[];
+            SharedBuffer!(ubyte, 64) back;
+            back.length = 64;
+            auto got = client.recv(move(back));
+            assert(!got.res.hasError && got.res.value == payload.length);
+            verified = got.buf[][0 .. got.res.value] == payload[];
+        })(s);
+        assert(!outcome.hasError);
     });
     assert(!r.hasError);
     assert(verified);
@@ -883,12 +746,8 @@ unittest
         return socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
     })() != 0)
         skipTest("socketpair failed (descriptor limit)");
-    scope (exit) () @trusted {
-        import core.sys.posix.unistd : close;
-
-        close(sv[0]);
-        close(sv[1]);
-    }();
+    auto stream = Stream(sv[0]);
+    auto peer = OwnedFd(sv[1]);
 
     // A 4-slot provided buffer ring of 128-byte buffers, registered.
     BufRing!() ring;
@@ -902,8 +761,6 @@ unittest
     bool ok;
     ushort firstBid = ushort.max;
     auto r = s.run(() @trusted {
-        auto stream = Stream(sv[0]);
-
         // Write from the peer, then recv into a kernel-selected buffer.
         (() @trusted {
             import core.sys.posix.unistd : write;
