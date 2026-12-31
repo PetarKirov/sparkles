@@ -429,7 +429,9 @@ event itself still carries (`EV_EOF` with a non-zero `fflags`, since libkqueue
 clears `SO_ERROR` when it reads it). Two results are not the op's: `EINTR`
 repeats the call, and `EAGAIN` means something else used up the readiness, so
 the op stays armed and waits for the next event. A send **must not** raise
-`SIGPIPE`; a closed peer is `-EPIPE`.
+`SIGPIPE`; a closed peer is `-EPIPE`. An accepted socket **must** be
+non-blocking and close-on-exec, because its calls run on the loop's thread. A
+send larger than the socket's buffer is therefore a short send.
 
 IOCP (M11) is natively completion-based: each op slot's kernel-stable operand
 store embeds the op's `OVERLAPPED`; at `GetQueuedCompletionStatusEx` time the
