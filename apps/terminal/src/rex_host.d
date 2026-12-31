@@ -9,16 +9,18 @@ import core.atomic : atomicLoad, atomicStore;
 import core.thread : Thread;
 import core.time : MonoTime, msecs, Duration;
 import std.conv : to;
-import std.json : JSONType, JSONValue;
+import std.typecons : Nullable;
 
 import sparkles.base.logger : trace, warning;
 import sparkles.base.sync.mutex : Mutex;
-import sparkles.rex : RexApcParser, RexApcPart, RexApcPartKind, RexBootstrapResult,
-    RexControl, RexDataStream, RexEndpoint, RexErrorKind, RexEvent, RexSessionInfo,
-    RexSessionView, SnapshotBuffer, parseBootstrap, parseChildExitApc, parseResizeApc,
-    parseSessionList, parseThemeApc, parseView, rexApcType, rexTerminalSubprotocol,
-    rexThreadCleanup;
-import sparkles.rex.json : jsonField;
+import sparkles.rex : RexApcKind, RexApcParser, RexApcPart, RexApcPartKind,
+    RexBlockClosedPayload, RexBootstrapRequest, RexBootstrapResult, RexControl,
+    RexDataConnectReply, RexDataConnectRequest, RexDataStream, RexEndpoint, RexErrorKind,
+    RexEvent, RexSessionAttachRequest, RexSessionDestroyedPayload, RexSessionInfo,
+    RexSessionView, RexSessionViewChangedPayload, SnapshotBuffer, parseAttach,
+    parseBootstrap, rexTerminalSubprotocol, rexThreadCleanup;
+import sparkles.rex.json : decodeWire;
+import sparkles.wired : WireName, WireOptional, WireSkip;
 
 /// What a data worker sends the frame loop.
 enum RexChunkKind : ubyte
@@ -71,7 +73,6 @@ struct RexUpdate
 enum RexCmdKind : ubyte
 {
     input,
-    paste,
     resize,
     own,
     disown,
@@ -94,7 +95,6 @@ struct RexCommand
     string blockId;
     string windowId;
     string sessionId;
-    string text;
     ubyte[] bytes;
     ushort cols, rows;
     int cellW, cellH;
@@ -107,8 +107,135 @@ private struct RexDataRetry
     int delayMs;
 }
 
-/// A pane's input bytes, collected on the loop thread and drained by the
-/// control worker. The send hook is `nothrow @nogc`, so the storage is inline.
+private struct RexBlockSpec
+{
+    string flavor = "com.superlogical.terminal.shell";
+}
+
+private struct RexLayoutSpec
+{
+    RexBlockSpec block;
+}
+
+private struct RexWindowSpec
+{
+    RexLayoutSpec layout;
+}
+
+private struct RexPastePayload
+{
+    string text;
+}
+
+private struct RexPasteEvent
+{
+    string type = "paste";
+    RexPastePayload payload;
+}
+
+private struct RexBlockEventRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    RexPasteEvent event;
+}
+
+private struct RexTerminalResizeArgs
+{
+    @WireName("columns") ushort columns;
+    @WireName("rows") ushort rows;
+    @WireName("cell_width_px") @WireOptional(WireSkip.whenEmpty) Nullable!int cellWidthPx;
+    @WireName("cell_height_px") @WireOptional(WireSkip.whenEmpty) Nullable!int cellHeightPx;
+}
+
+private struct RexTerminalResizeRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    RexTerminalResizeArgs args;
+}
+
+private struct RexTerminalWriteArgs
+{
+    string data;
+}
+
+private struct RexTerminalWriteRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    RexTerminalWriteArgs args;
+}
+
+private struct RexBlockIdsRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_ids") string[] blockIds;
+    @WireOptional(WireSkip.whenDefault) string mode;
+}
+
+private struct RexBlockRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+}
+
+private struct RexZoomRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    bool zoom;
+}
+
+private struct RexNewTabRequest
+{
+    @WireName("session_id") string sessionId;
+    RexLayoutSpec layout;
+    bool focus = true;
+}
+
+private struct RexNewSplitRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("anchor_id") @WireOptional(WireSkip.whenDefault) string anchorId;
+    string direction;
+    string side = "after";
+    RexLayoutSpec layout;
+    bool focus = true;
+}
+
+private struct RexWindowRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("window_id") string windowId;
+}
+
+private struct RexNewSessionRequest
+{
+    @WireName("initial_windows") RexWindowSpec[] initialWindows;
+}
+
+private struct RexSessionCreateReply
+{
+    @WireName("session_id") @WireOptional(WireSkip.whenDefault) string sessionId;
+}
+
+/// One ordered piece of remote pane input.
+struct RexBridgeInput
+{
+    bool paste;
+    ubyte[] bytes;
+    string text;
+}
+
+private struct RexBridgePaste
+{
+    size_t at;
+    string text;
+}
+
+/// A pane's input bytes and pastes, collected on the loop thread and drained by
+/// the control worker. The send hook is `nothrow @nogc`, so byte storage is inline.
 class RexPaneBridge
 {
     RexController ctrl;
@@ -117,6 +244,8 @@ class RexPaneBridge
     ubyte[4096] bytes;
     size_t len;
     bool overflow;
+    private RexBridgePaste[32] pastes;
+    private size_t pasteCount;
     ushort resizeCols, resizeRows;
     int resizeCellW, resizeCellH;
     bool resizePending;
@@ -136,24 +265,56 @@ class RexPaneBridge
             overflow = true;
     }
 
-    /// Drains the collected bytes (on the control worker).
-    ubyte[] take()
+    /// Records a paste at the current input position, preserving key order.
+    void paste(scope const(char)[] text) @system
     {
         auto g = lock.guard();
-        if (len == 0)
+        if (ctrl is null || atomicLoad(ctrl.online) == 0)
+            return;
+        if (pasteCount == pastes.length)
+        {
+            overflow = true;
+            return;
+        }
+        pastes[pasteCount++] = RexBridgePaste(len, text.idup);
+    }
+
+    /// Drains the collected input and pastes in arrival order (on the control worker).
+    RexBridgeInput[] take() @system
+    {
+        auto g = lock.guard();
+        if (len == 0 && pasteCount == 0)
             return null;
-        auto out_ = bytes[0 .. len].dup;
+        RexBridgeInput[] out_;
+        out_.reserve(pasteCount * 2 + 1);
+        size_t from;
+        foreach (i; 0 .. pasteCount)
+        {
+            const at = pastes[i].at;
+            if (at > from)
+                out_ ~= RexBridgeInput(false, bytes[from .. at].dup, null);
+            out_ ~= RexBridgeInput(true, null, pastes[i].text);
+            from = at;
+        }
+        if (from < len)
+            out_ ~= RexBridgeInput(false, bytes[from .. len].dup, null);
         len = 0;
+        pasteCount = 0;
         overflow = false;
+        foreach (ref p; pastes)
+            p = RexBridgePaste.init;
         return out_;
     }
 
-    /// Drops input queued before a disconnect (`TRX4`).
+    /// Drops input and pastes queued before a disconnect (`TRX4`).
     void discard() @system
     {
         auto g = lock.guard();
         len = 0;
+        pasteCount = 0;
         overflow = false;
+        foreach (ref p; pastes)
+            p = RexBridgePaste.init;
     }
 
     /// Called from `TerminalView.remoteResize` on the loop thread.
@@ -191,6 +352,7 @@ class RexDataWorker
     private string ticket;
     private shared int stopFlag;
     private shared int finishedFlag;
+    private shared int establishedFlag;
     private Thread thread;
 
     this(RexController ctrl, string blockId, RexEndpoint endpoint, string ticket)
@@ -217,6 +379,11 @@ class RexDataWorker
     {
         return atomicLoad(finishedFlag) != 0;
     }
+
+    bool established() @system
+    {
+        return atomicLoad(establishedFlag) != 0;
+    }
     private void run()
     {
         RexDataStream ds;
@@ -236,6 +403,8 @@ class RexDataWorker
             return;
         }
         ds = opened.value;
+        atomicStore(establishedFlag, 1);
+        ctrl.requestDataRefresh();
         auto snap = new SnapshotBuffer;
         auto apc = new RexApcParser(ds.nonce);
         bool gotSnapshot;
@@ -293,38 +462,45 @@ class RexDataWorker
                         bytes: part.output.dup));
                 return;
             }
-            const type = rexApcType(part.metadata);
-            if (type == "resize")
+            final switch (part.metadata.kind)
             {
-                auto rz = parseResizeApc(part.metadata);
-                RexUpdate u;
-                u.kind = RexUpdateKind.resize;
-                u.blockId = blockId;
-                u.cols = rz.cols;
-                u.rows = rz.rows;
-                u.cellW = rz.cellWidthPx;
-                u.cellH = rz.cellHeightPx;
-                ctrl.push(u);
-            }
-            else if (type == "theme")
-            {
-                auto th = parseThemeApc(part.metadata);
-                RexUpdate u;
-                u.kind = RexUpdateKind.theme;
-                u.blockId = blockId;
-                u.foreground = th.foreground;
-                u.background = th.background;
-                u.cursor = th.cursor;
-                u.palette = th.palette;
-                ctrl.push(u);
-            }
-            else if (type == "child_exited")
-            {
-                RexUpdate u;
-                u.kind = RexUpdateKind.exit;
-                u.blockId = blockId;
-                u.exitCode = parseChildExitApc(part.metadata);
-                ctrl.push(u);
+                case RexApcKind.unknown:
+                    break;
+                case RexApcKind.resize:
+                {
+                    auto rz = part.metadata.resize;
+                    RexUpdate u;
+                    u.kind = RexUpdateKind.resize;
+                    u.blockId = blockId;
+                    u.cols = rz.cols;
+                    u.rows = rz.rows;
+                    u.cellW = rz.cellWidthPx;
+                    u.cellH = rz.cellHeightPx;
+                    ctrl.push(u);
+                    break;
+                }
+                case RexApcKind.theme:
+                {
+                    auto th = part.metadata.theme;
+                    RexUpdate u;
+                    u.kind = RexUpdateKind.theme;
+                    u.blockId = blockId;
+                    u.foreground = th.foreground;
+                    u.background = th.background;
+                    u.cursor = th.cursor;
+                    u.palette = th.palette;
+                    ctrl.push(u);
+                    break;
+                }
+                case RexApcKind.childExited:
+                {
+                    RexUpdate u;
+                    u.kind = RexUpdateKind.exit;
+                    u.blockId = blockId;
+                    u.exitCode = part.metadata.exitCode;
+                    ctrl.push(u);
+                    break;
+                }
             }
         });
         if (r.hasError)
@@ -442,13 +618,12 @@ class RexController
         b.send(bytes);
     }
 
-    /// Queues a paste event for a remote pane while connected.
+    /// Records a paste for a remote pane in the bridge's ordered input queue.
     void paste(string blockId, scope const(char)[] text) @system
     {
-        auto g = cmdLock.guard();
         if (atomicLoad(online) == 0)
             return;
-        commands ~= RexCommand(RexCmdKind.paste, blockId, text: text.idup);
+        bridge(blockId).paste(text);
     }
 
     /// Queues a resize request for a remote pane.
@@ -548,7 +723,7 @@ class RexController
             auto g = cmdLock.guard();
             RexCommand[] kept;
             foreach (cmd; commands)
-                if (cmd.kind != RexCmdKind.input && cmd.kind != RexCmdKind.paste)
+                if (cmd.kind != RexCmdKind.input)
                     kept ~= cmd;
             commands = kept;
         }
@@ -634,11 +809,10 @@ class RexController
             return null;
         }
         reconnectToken = ctl.value.reconnectToken;
-        JSONValue payload = JSONValue.emptyObject;
-        payload["event_scope"] = JSONValue("all");
-        if (preferredSession.length)
-            payload["preferred_session_id"] = JSONValue(preferredSession);
-        auto reply = ctl.value.request("session.bootstrap", payload);
+        RexBootstrapRequest args;
+        args.eventScope = "all";
+        args.preferredSessionId = preferredSession.length ? preferredSession : null;
+        auto reply = ctl.value.request("session.bootstrap", args);
         if (reply.hasError)
         {
             push(RexUpdate(RexUpdateKind.failed, null, reply.error.toString));
@@ -675,13 +849,13 @@ class RexController
         {
             sessionId = boot.value.sessions[0].sessionId;
             auto attach = ctl.value.request("session.attach",
-                JSONValue(["session_id": sessionId]));
+                RexSessionAttachRequest(sessionId));
             if (attach.hasValue)
             {
-                auto attached = parseAttachView(attach.value.payload);
-                if (attached.sessionId.length)
+                auto attached = parseAttach(attach.value.payload);
+                if (attached.hasValue && attached.value.view.sessionId.length)
                 {
-                    view = attached;
+                    view = attached.value.view;
                     viewRevision = view.revision;
                     u.view = view;
                 }
@@ -692,12 +866,6 @@ class RexController
         push(u);
         syncDataWorkers(ctl.value);
         return ctl.value;
-    }
-
-    private RexSessionView parseAttachView(JSONValue payload)
-    {
-        auto v = jsonField(payload, "view");
-        return v.type == JSONType.object ? parseView(v) : RexSessionView.init;
     }
 
     private void processBridges()
@@ -715,18 +883,26 @@ class RexController
             if (b.takeResize(cols, rows, cellW, cellH))
                 queue(RexCommand(RexCmdKind.resize, b.blockId, cols: cols, rows: rows,
                     cellW: cellW, cellH: cellH));
-            auto bytes = b.take();
-            if (bytes.length == 0)
-                continue;
-            JSONValue args = JSONValue.emptyObject;
-            args["data"] = JSONValue(cast(string) bytes);
-            JSONValue payload = JSONValue.emptyObject;
-            payload["session_id"] = JSONValue(sessionId);
-            payload["block_id"] = JSONValue(b.blockId);
-            payload["args"] = args;
-            auto r = control.request("com.superlogical.terminal.write", payload);
-            if (r.hasError)
-                warning(i"rex: write to $(b.blockId) failed: $(r.error.toString)");
+            auto inputs = b.take();
+            foreach (item; inputs)
+            {
+                if (item.paste)
+                {
+                    RexBlockEventRequest req;
+                    req.sessionId = sessionId;
+                    req.blockId = b.blockId;
+                    req.event.payload.text = item.text;
+                    request("block.event", req);
+                    continue;
+                }
+                RexTerminalWriteRequest req;
+                req.sessionId = sessionId;
+                req.blockId = b.blockId;
+                req.args.data = cast(string) item.bytes;
+                auto r = control.request("com.superlogical.terminal.write", req);
+                if (r.hasError)
+                    warning(i"rex: write to $(b.blockId) failed: $(r.error.toString)");
+            }
         }
     }
 
@@ -746,148 +922,111 @@ class RexController
             {
                 case RexCmdKind.input:
                     break;
-                case RexCmdKind.paste:
-                {
-                    JSONValue event = JSONValue.emptyObject;
-                    event["type"] = JSONValue("paste");
-                    JSONValue ep = JSONValue.emptyObject;
-                    ep["text"] = JSONValue(cmd.text);
-                    event["payload"] = ep;
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    payload["block_id"] = JSONValue(cmd.blockId);
-                    payload["event"] = event;
-                    request("block.event", payload);
-                    break;
-                }
                 case RexCmdKind.resize:
                 {
-                    JSONValue args = JSONValue.emptyObject;
-                    args["columns"] = JSONValue(cast(ulong) cmd.cols);
-                    args["rows"] = JSONValue(cast(ulong) cmd.rows);
+                    RexTerminalResizeRequest req;
+                    req.sessionId = sessionId;
+                    req.blockId = cmd.blockId;
+                    req.args.columns = cmd.cols;
+                    req.args.rows = cmd.rows;
                     if (cmd.cellW > 0 && cmd.cellH > 0)
                     {
-                        args["cell_width_px"] = JSONValue(cast(ulong) cmd.cellW);
-                        args["cell_height_px"] = JSONValue(cast(ulong) cmd.cellH);
+                        req.args.cellWidthPx = Nullable!int(cmd.cellW);
+                        req.args.cellHeightPx = Nullable!int(cmd.cellH);
                     }
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    payload["block_id"] = JSONValue(cmd.blockId);
-                    payload["args"] = args;
-                    request("com.superlogical.terminal.resize", payload);
+                    request("com.superlogical.terminal.resize", req);
                     break;
                 }
                 case RexCmdKind.own:
                 {
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    payload["block_ids"] = JSONValue([JSONValue(cmd.blockId)]);
-                    payload["mode"] = JSONValue("take");
-                    request("session.own_block", payload);
+                    RexBlockIdsRequest req;
+                    req.sessionId = sessionId;
+                    req.blockIds = [cmd.blockId];
+                    req.mode = "take";
+                    request("session.own_block", req);
                     refreshView();
                     break;
                 }
                 case RexCmdKind.disown:
                 {
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    payload["block_ids"] = JSONValue([JSONValue(cmd.blockId)]);
-                    request("session.disown_block", payload);
+                    RexBlockIdsRequest req;
+                    req.sessionId = sessionId;
+                    req.blockIds = [cmd.blockId];
+                    request("session.disown_block", req);
                     refreshView();
                     break;
                 }
                 case RexCmdKind.focus:
                 {
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    payload["block_id"] = JSONValue(cmd.blockId);
-                    request("session.focus_block", payload);
+                    RexBlockRequest req;
+                    req.sessionId = sessionId;
+                    req.blockId = cmd.blockId;
+                    request("session.focus_block", req);
                     break;
                 }
                 case RexCmdKind.zoom:
                 {
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    payload["block_id"] = JSONValue(cmd.blockId);
-                    payload["zoom"] = JSONValue(cmd.zoom);
-                    request("session.zoom_block", payload);
+                    RexZoomRequest req;
+                    req.sessionId = sessionId;
+                    req.blockId = cmd.blockId;
+                    req.zoom = cmd.zoom;
+                    request("session.zoom_block", req);
                     break;
                 }
                 case RexCmdKind.newTab:
                 {
-                    JSONValue block = JSONValue.emptyObject;
-                    block["flavor"] = JSONValue("com.superlogical.terminal.shell");
-                    JSONValue layout = JSONValue.emptyObject;
-                    layout["block"] = block;
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    payload["layout"] = layout;
-                    payload["focus"] = JSONValue(true);
-                    request("session.new_window", payload);
+                    RexNewTabRequest req;
+                    req.sessionId = sessionId;
+                    request("session.new_window", req);
                     break;
                 }
                 case RexCmdKind.splitRight:
                 case RexCmdKind.splitDown:
                 {
-                    JSONValue block = JSONValue.emptyObject;
-                    block["flavor"] = JSONValue("com.superlogical.terminal.shell");
-                    JSONValue layout = JSONValue.emptyObject;
-                    layout["block"] = block;
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    if (cmd.blockId.length)
-                        payload["anchor_id"] = JSONValue(cmd.blockId);
-                    payload["direction"] = JSONValue(cmd.kind == RexCmdKind.splitRight
-                        ? "horizontal" : "vertical");
-                    payload["side"] = JSONValue("after");
-                    payload["layout"] = layout;
-                    payload["focus"] = JSONValue(true);
-                    request("session.new_split", payload);
+                    RexNewSplitRequest req;
+                    req.sessionId = sessionId;
+                    req.anchorId = cmd.blockId.length ? cmd.blockId : null;
+                    req.direction = cmd.kind == RexCmdKind.splitRight ? "horizontal" : "vertical";
+                    request("session.new_split", req);
                     break;
                 }
                 case RexCmdKind.closeBlock:
                 {
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    payload["block_id"] = JSONValue(cmd.blockId);
-                    request("block.close", payload);
+                    RexBlockRequest req;
+                    req.sessionId = sessionId;
+                    req.blockId = cmd.blockId;
+                    request("block.close", req);
                     break;
                 }
                 case RexCmdKind.closeWindow:
                 {
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    payload["window_id"] = JSONValue(cmd.windowId);
-                    request("session.close_window", payload);
+                    RexWindowRequest req;
+                    req.sessionId = sessionId;
+                    req.windowId = cmd.windowId;
+                    request("session.close_window", req);
                     break;
                 }
                 case RexCmdKind.focusWindow:
                 {
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(sessionId);
-                    payload["window_id"] = JSONValue(cmd.windowId);
-                    request("session.focus_window", payload);
+                    RexWindowRequest req;
+                    req.sessionId = sessionId;
+                    req.windowId = cmd.windowId;
+                    request("session.focus_window", req);
                     break;
                 }
                 case RexCmdKind.newSession:
                 {
-                    JSONValue block = JSONValue.emptyObject;
-                    block["flavor"] = JSONValue("com.superlogical.terminal.shell");
-                    JSONValue layout = JSONValue.emptyObject;
-                    layout["block"] = block;
-                    JSONValue win = JSONValue.emptyObject;
-                    win["layout"] = layout;
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["initial_windows"] = JSONValue([win]);
-                    auto r = control.request("session.create", payload);
+                    RexNewSessionRequest req;
+                    req.initialWindows = [RexWindowSpec.init];
+                    auto r = control.request("session.create", req);
                     if (r.hasValue)
                     {
-                        auto newId = jsonField(r.value.payload, "session_id");
-                        if (newId.type == JSONType.string)
+                        auto reply = decodeWire!RexSessionCreateReply(r.value.payload);
+                        if (reply.hasValue && reply.value.sessionId.length)
                         {
-                            sessionId = newId.str;
+                            sessionId = reply.value.sessionId;
                             preferredSession = sessionId;
-                            request("session.attach", JSONValue(["session_id": sessionId]));
+                            request("session.attach", RexSessionAttachRequest(sessionId));
                             viewRevision = 0;
                             refreshView();
                             requestSessionList();
@@ -902,17 +1041,15 @@ class RexController
                 }
                 case RexCmdKind.attachSession:
                 {
-                    JSONValue payload = JSONValue.emptyObject;
-                    payload["session_id"] = JSONValue(cmd.sessionId);
-                    auto r = control.request("session.attach", payload);
+                    auto r = control.request("session.attach", RexSessionAttachRequest(cmd.sessionId));
                     if (r.hasValue)
                     {
-                        auto attached = parseAttachView(r.value.payload);
-                        if (attached.sessionId.length)
+                        auto attached = parseAttach(r.value.payload);
+                        if (attached.hasValue && attached.value.view.sessionId.length)
                         {
                             sessionId = cmd.sessionId;
                             preferredSession = sessionId;
-                            view = attached;
+                            view = attached.value.view;
                             viewRevision = view.revision;
                             auto u = RexUpdate(RexUpdateKind.view);
                             u.view = view;
@@ -926,7 +1063,7 @@ class RexController
         }
     }
 
-    private void request(string method, JSONValue payload)
+    private void request(Payload)(string method, Payload payload)
     {
         auto r = control.request(method, payload);
         if (r.hasError)
@@ -937,10 +1074,7 @@ class RexController
     {
         if (control is null)
             return;
-        auto r = control.request("session.list", JSONValue.emptyObject);
-        if (r.hasError)
-            return;
-        auto list = parseSessionList(r.value.payload);
+        auto list = control.sessionList();
         if (list.hasError)
             return;
         auto u = RexUpdate(RexUpdateKind.sessions);
@@ -955,23 +1089,23 @@ class RexController
         push(u);
         if (e.name == "session_view_changed" && e.sessionId == sessionId)
         {
-            const rev = jsonULongLocal(e.payload, "revision");
-            if (rev > viewRevision)
+            auto p = decodeWire!RexSessionViewChangedPayload(e.payload);
+            if (p.hasValue && p.value.revision > viewRevision)
                 refreshView();
         }
         else if (e.name == "block_closed")
         {
-            const id = jsonStringLocal(e.payload, "block_id");
-            if (id.length)
+            auto p = decodeWire!RexBlockClosedPayload(e.payload);
+            if (p.hasValue && p.value.blockId.length)
             {
-                stopDataWorker(id);
-                push(RexUpdate(RexUpdateKind.blockClosed, id));
+                stopDataWorker(p.value.blockId);
+                push(RexUpdate(RexUpdateKind.blockClosed, p.value.blockId));
             }
         }
         else if (e.name == "session_destroyed")
         {
-            const id = jsonStringLocal(e.payload, "session_id");
-            if (id == sessionId)
+            auto p = decodeWire!RexSessionDestroyedPayload(e.payload);
+            if (p.hasValue && p.value.sessionId == sessionId)
             {
                 sessionId = null;
                 preferredSession = null;
@@ -983,12 +1117,10 @@ class RexController
     {
         if (control is null || sessionId.length == 0)
             return;
-        JSONValue payload = JSONValue.emptyObject;
-        payload["session_id"] = JSONValue(sessionId);
-        auto r = control.request("session.view", payload);
-        if (r.hasError)
+        auto vr = control.sessionView(sessionId);
+        if (vr.hasError)
             return;
-        auto v = parseView(r.value.payload);
+        auto v = vr.value;
         if (v.revision <= viewRevision)
             return;
         viewRevision = v.revision;
@@ -1035,33 +1167,36 @@ class RexController
             if (auto w = block.blockId in dataWorkers)
             {
                 if (!(*w).finished())
+                {
+                    if ((*w).established())
+                        dataRetries.remove(block.blockId);
                     continue;
+                }
                 dataWorkers.remove(block.blockId);
+                scheduleDataRetry(block.blockId);
             }
             if (auto retry = block.blockId in dataRetries)
                 if (retry.next > MonoTime.currTime)
                     continue;
-            JSONValue payload = JSONValue.emptyObject;
-            payload["session_id"] = JSONValue(sessionId);
-            payload["block_id"] = JSONValue(block.blockId);
-            payload["data_ref_id"] = JSONValue("terminal");
-            payload["subprotocol"] = JSONValue(rexTerminalSubprotocol);
-            auto r = ctl.request("data.connect", payload);
+            RexDataConnectRequest req;
+            req.sessionId = sessionId;
+            req.blockId = block.blockId;
+            req.subprotocol = rexTerminalSubprotocol;
+            auto r = ctl.request("data.connect", req);
             if (r.hasError)
             {
                 trace(i"rex: data.connect $(block.blockId) failed: $(r.error.toString)");
                 scheduleDataRetry(block.blockId);
                 continue;
             }
-            const ticket = jsonStringLocal(r.value.payload, "ticket");
-            if (ticket.length == 0)
+            auto reply = decodeWire!RexDataConnectReply(r.value.payload);
+            if (reply.hasError || reply.value.ticket.length == 0)
             {
                 scheduleDataRetry(block.blockId);
                 continue;
             }
-            auto w = new RexDataWorker(this, block.blockId, endpoint, ticket);
+            auto w = new RexDataWorker(this, block.blockId, endpoint, reply.value.ticket);
             dataWorkers[block.blockId] = w;
-            dataRetries.remove(block.blockId);
             w.start();
         }
         string[] remove;
@@ -1096,29 +1231,6 @@ class RexController
     }
 }
 
-private string jsonStringLocal(JSONValue v, string key)
-{
-    if (v.type != JSONType.object)
-        return null;
-    auto p = key in v;
-    if (p is null || p.type != JSONType.string)
-        return null;
-    return p.str;
-}
-
-private ulong jsonULongLocal(JSONValue v, string key)
-{
-    if (v.type != JSONType.object)
-        return 0;
-    auto p = key in v;
-    if (p is null)
-        return 0;
-    if (p.type == JSONType.uinteger)
-        return p.uinteger;
-    if (p.type == JSONType.integer && p.integer >= 0)
-        return cast(ulong) p.integer;
-    return 0;
-}
 
 @("rex_host.input.discardedAcrossReconnect")
 @system unittest
@@ -1219,6 +1331,18 @@ private ulong jsonULongLocal(JSONValue v, string key)
         Thread.sleep(10.msecs);
     }
     assert(freshBytes && freshPaste);
+    ulong writeIndex = ulong.max;
+    ulong pasteIndex = ulong.max;
+    auto records = server.requestRecords();
+    foreach (i, r; records)
+    {
+        if (writeIndex == ulong.max && r.canFind("\"data\":\"z\""))
+            writeIndex = i;
+        if (pasteIndex == ulong.max && r.canFind("fresh-paste"))
+            pasteIndex = i;
+    }
+    assert(writeIndex != ulong.max && pasteIndex != ulong.max && writeIndex < pasteIndex,
+        "typed input reached the server before the paste");
     foreach (r; server.requestRecords())
         assert(!r.canFind("\"data\":\"q\"") && !r.canFind("stale-paste"), r);
 }
@@ -1317,4 +1441,47 @@ private ulong jsonULongLocal(JSONValue v, string key)
     assert(server.dataConnectCount() >= 3, "the failed replacement ticket retried");
     assert(server.controlConnectionCount() == 1, "control stayed healthy");
     assert(ctrl.currentView() !is null && ctrl.currentView().revision == 1);
+}
+
+@("rex_host.data.handshakeFailuresBackOffUntilEstablished")
+@system unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import sparkles.rex.endpoint : RexEndpoint;
+    import sparkles.rex.mock_server : MockRexServer;
+
+    auto server = new MockRexServer(true);
+    server.dataHandshakeFailures = 2;
+    scope (exit) server.stop();
+    auto ep = RexEndpoint.parse(server.endpoint);
+    assert(ep.hasValue);
+    auto ctrl = new RexController(ep.value, "host", null, "dev", null,
+        1000, 1000, true, 200, false);
+    scope (exit) ctrl.stop();
+    ctrl.start();
+
+    for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
+    {
+        if (server.dataConnectionCount() >= 1 && server.dataConnectCount() >= 1)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(server.dataConnectionCount() >= 1 && server.dataConnectCount() >= 1);
+    Thread.sleep(60.msecs);
+    assert(server.dataConnectCount() == 1, "a rejected handshake bypassed the retry delay");
+
+    bool snapshot;
+    for (const deadline = MonoTime.currTime + 5.seconds; MonoTime.currTime < deadline;)
+    {
+        foreach (u; ctrl.pollUpdates())
+            if (u.kind == RexUpdateKind.snapshot && u.blockId == "block:1")
+                snapshot = true;
+        if (snapshot && server.dataConnectionCount() >= 3)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(snapshot, "a snapshot arrived after the rejected handshakes");
+    assert(server.dataConnectCount() >= 3, "each rejected handshake got a fresh ticket");
+    assert(server.controlConnectionCount() == 1);
 }

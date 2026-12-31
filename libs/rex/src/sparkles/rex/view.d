@@ -8,9 +8,12 @@ fills defaults for missing ones, so a newer server's extra fields are ignored.
 module sparkles.rex.view;
 
 import std.json : JSONType, JSONValue;
+import std.typecons : Nullable;
+
+import sparkles.wired : WireName, WireOptional, WireSkip;
 
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
-import sparkles.rex.json;
+import sparkles.rex.json : decodeWire;
 
 /// A fractional rectangle `[x, y, w, h]` of a window or layer.
 struct RexRect
@@ -135,18 +138,26 @@ struct RexSessionView
 /// A session's entry in a session list.
 struct RexSessionInfo
 {
+    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
     string sessionId;
+    @WireOptional(WireSkip.whenDefault)
     string label;
 }
 
 /// A one-time data ticket returned by `session.bootstrap`.
 struct RexDataTicket
 {
+    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
     string sessionId;
+    @WireName("block_id") @WireOptional(WireSkip.whenDefault)
     string blockId;
+    @WireName("data_ref_id") @WireOptional(WireSkip.whenDefault)
     string dataRefId;
+    @WireOptional(WireSkip.whenDefault)
     string subprotocol;
+    @WireOptional(WireSkip.whenDefault)
     string ticket;
+    @WireName("expires_in_ms") @WireOptional(WireSkip.whenDefault)
     ulong expiresInMs;
 }
 
@@ -176,196 +187,373 @@ struct RexAttachResult
     RexSessionView view;
 }
 
-/// Parses a `[x, y, w, h]` array.
-RexRect parseRect(JSONValue v) @safe
+/// The typed request for `session.list`.
+struct RexSessionListRequest
+{
+}
+
+/// The typed request for `session.view`.
+struct RexSessionViewRequest
+{
+    @WireName("session_id")
+    string sessionId;
+}
+
+/// The typed request for `session.attach`.
+struct RexSessionAttachRequest
+{
+    @WireName("session_id")
+    string sessionId;
+}
+
+/// The typed request for `session.bootstrap`.
+struct RexBootstrapRequest
+{
+    @WireName("event_scope") @WireOptional(WireSkip.whenDefault)
+    string eventScope;
+    @WireName("preferred_session_id") @WireOptional(WireSkip.whenDefault)
+    string preferredSessionId;
+    @WireName("attach_session_ids") @WireOptional(WireSkip.whenDefault)
+    Nullable!(string[]) attachSessionIds;
+}
+
+/// The typed request for `data.connect`.
+struct RexDataConnectRequest
+{
+    @WireName("session_id")
+    string sessionId;
+    @WireName("block_id")
+    string blockId;
+    @WireName("data_ref_id")
+    string dataRefId = "terminal";
+    string subprotocol;
+}
+
+/// The typed reply of `data.connect`.
+struct RexDataConnectReply
+{
+    @WireOptional(WireSkip.whenDefault)
+    string ticket;
+}
+
+/// The typed reply of `session.list`.
+struct RexSessionListReply
+{
+    @WireOptional(WireSkip.whenDefault)
+    RexSessionInfo[] sessions;
+}
+
+private struct RexAvailabilityWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    string state;
+    @WireOptional(WireSkip.whenDefault)
+    string message;
+    @WireOptional(WireSkip.whenDefault)
+    string reason;
+}
+
+private struct RexLayerBlockWire
+{
+    @WireName("block_id") @WireOptional(WireSkip.whenDefault)
+    string blockId;
+    @WireOptional(WireSkip.whenDefault)
+    string label;
+    @WireName("creator_name") @WireOptional(WireSkip.whenDefault)
+    string creatorName;
+    @WireOptional(WireSkip.whenDefault)
+    string flavor;
+    @WireName("host_id") @WireOptional(WireSkip.whenDefault)
+    string hostId;
+    @WireOptional(WireSkip.whenDefault)
+    string host;
+    @WireOptional(WireSkip.whenDefault)
+    string owner;
+    @WireOptional(WireSkip.whenDefault)
+    string[] ui;
+    @WireOptional(WireSkip.whenDefault)
+    RexAvailabilityWire availability;
+}
+
+private struct RexLayerWire
+{
+    @WireName("layer_id") @WireOptional(WireSkip.whenDefault)
+    string layerId;
+    @WireOptional(WireSkip.whenDefault)
+    string kind;
+    @WireOptional(WireSkip.whenDefault)
+    string state;
+    @WireOptional(WireSkip.whenDefault)
+    double[] bounds;
+    @WireOptional(WireSkip.whenDefault)
+    JSONValue layout;
+    @WireOptional(WireSkip.whenDefault)
+    RexLayerBlockWire[] blocks;
+}
+
+private struct RexWindowWire
+{
+    @WireName("window_id") @WireOptional(WireSkip.whenDefault)
+    string windowId;
+    @WireOptional(WireSkip.whenDefault)
+    string label;
+    @WireName("focused_block_id") @WireOptional(WireSkip.whenDefault)
+    string focusedBlockId;
+    @WireName("zoomed_block_id") @WireOptional(WireSkip.whenDefault)
+    string zoomedBlockId;
+    @WireName("tiled_zoomed_block_id") @WireOptional(WireSkip.whenDefault)
+    string tiledZoomedBlockId;
+    @WireOptional(WireSkip.whenDefault)
+    RexLayerWire[] layers;
+}
+
+private struct RexSessionViewWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    ulong revision;
+    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    string sessionId;
+    @WireOptional(WireSkip.whenDefault)
+    string label;
+    @WireName("active_window_id") @WireOptional(WireSkip.whenDefault)
+    string activeWindowId;
+    @WireOptional(WireSkip.whenDefault)
+    RexWindowWire[] windows;
+}
+
+private struct RexAttachAllWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    RexSessionInfo[] sessions;
+}
+
+private struct RexAttachedSessionWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    RexSessionInfo session;
+    @WireOptional(WireSkip.whenDefault)
+    RexSessionViewWire view;
+}
+
+private struct RexAttachWire
+{
+    @WireName("client_id") @WireOptional(WireSkip.whenDefault)
+    string clientId;
+    @WireOptional(WireSkip.whenDefault)
+    RexSessionViewWire view;
+}
+
+private struct RexBootstrapWire
+{
+    @WireName("client_id") @WireOptional(WireSkip.whenDefault)
+    string clientId;
+    @WireName("server_status") @WireOptional(WireSkip.whenDefault)
+    JSONValue serverStatus;
+    @WireName("attach_all") @WireOptional(WireSkip.whenDefault)
+    RexAttachAllWire attachAll;
+    @WireName("selected_session") @WireOptional(WireSkip.whenDefault)
+    RexAttachedSessionWire selectedSession;
+    @WireName("attached_sessions") @WireOptional(WireSkip.whenDefault)
+    RexAttachedSessionWire[] attachedSessions;
+    @WireName("data_tickets") @WireOptional(WireSkip.whenDefault)
+    RexDataTicket[] dataTickets;
+}
+
+private struct RexLayoutNodeWire
+{
+    @WireOptional(WireSkip.whenDefault)
+    double[] rect;
+    @WireName("block_id") @WireOptional(WireSkip.whenDefault)
+    string blockId;
+    @WireOptional(WireSkip.whenDefault)
+    JSONValue split;
+}
+
+private struct RexSplitWire
+{
+    @WireName("split_id") @WireOptional(WireSkip.whenDefault)
+    string splitId;
+    @WireOptional(WireSkip.whenDefault)
+    string direction = "horizontal";
+    @WireOptional(WireSkip.whenDefault)
+    double ratio = 0.5;
+    @WireOptional(WireSkip.whenDefault)
+    JSONValue before;
+    @WireOptional(WireSkip.whenDefault)
+    JSONValue after;
+}
+
+private RexRect rectFromValues(const(double)[] values) @safe pure nothrow @nogc
 {
     RexRect r;
-    if (v.type == JSONType.array)
+    if (values.length >= 4)
     {
-        auto arr = (() @trusted => v.array)();
-        if (arr.length >= 4)
-        {
-            r.x = arr[0].type == JSONType.float_ ? arr[0].floating
-                : arr[0].type == JSONType.integer ? cast(double) arr[0].integer : 0;
-            r.y = arr[1].type == JSONType.float_ ? arr[1].floating
-                : arr[1].type == JSONType.integer ? cast(double) arr[1].integer : 0;
-            r.w = arr[2].type == JSONType.float_ ? arr[2].floating
-                : arr[2].type == JSONType.integer ? cast(double) arr[2].integer : 0;
-            r.h = arr[3].type == JSONType.float_ ? arr[3].floating
-                : arr[3].type == JSONType.integer ? cast(double) arr[3].integer : 0;
-            r.valid = true;
-        }
+        r.x = values[0];
+        r.y = values[1];
+        r.w = values[2];
+        r.h = values[3];
+        r.valid = true;
     }
     return r;
 }
 
-private RexLayoutNode parseLayoutNode(JSONValue v, int depth = 0)
+/// Parses a `[x, y, w, h]` array.
+RexRect parseRect(JSONValue v) @system
 {
-    if (v.type != JSONType.object || depth > 64)
+    auto r = decodeWire!(double[])(v);
+    return r.hasValue ? rectFromValues(r.value) : RexRect.init;
+}
+
+private RexLayoutNode parseLayoutNode(JSONValue v, int depth = 0) @system
+{
+    if (depth > 64)
         return null;
+    auto decoded = decodeWire!RexLayoutNodeWire(v);
+    if (decoded.hasError)
+        return null;
+    auto w = decoded.value;
     auto node = new RexLayoutNode;
-    node.rect = parseRect(jsonField(v, "rect"));
-    const block = jsonString(v, "block_id");
-    if (block.length)
-        node.blockId = block;
-    const split = jsonField(v, "split");
-    if (split.type == JSONType.object)
+    node.rect = rectFromValues(w.rect);
+    if (w.blockId.length)
+        node.blockId = w.blockId;
+    if (w.split.type == JSONType.object)
     {
-        auto s = new RexSplit;
-        s.splitId = jsonString(split, "split_id");
-        s.direction = jsonString(split, "direction", "horizontal");
-        s.ratio = jsonDouble(split, "ratio", 0.5);
-        s.before = parseLayoutNode(jsonField(split, "before"), depth + 1);
-        s.after = parseLayoutNode(jsonField(split, "after"), depth + 1);
-        node.split = s;
+        auto sd = decodeWire!RexSplitWire(w.split);
+        if (sd.hasValue)
+        {
+            auto s = new RexSplit;
+            s.splitId = sd.value.splitId;
+            s.direction = sd.value.direction;
+            s.ratio = sd.value.ratio;
+            s.before = parseLayoutNode(sd.value.before, depth + 1);
+            s.after = parseLayoutNode(sd.value.after, depth + 1);
+            node.split = s;
+        }
     }
     return node;
 }
 
-private RexLayerBlock parseLayerBlock(JSONValue v) @safe
+private RexLayerBlock convertLayerBlock(const ref RexLayerBlockWire w) @system
 {
     RexLayerBlock b;
-    b.blockId = jsonString(v, "block_id");
-    b.label = jsonString(v, "label");
-    b.creatorName = jsonString(v, "creator_name");
-    b.flavor = jsonString(v, "flavor");
-    b.hostId = jsonString(v, "host_id");
-    b.host = jsonString(v, "host");
-    b.owner = jsonString(v, "owner");
-    b.ui = jsonStrings(v, "ui");
-    auto av = jsonField(v, "availability");
-    if (av.type == JSONType.object)
+    b.blockId = w.blockId;
+    b.label = w.label;
+    b.creatorName = w.creatorName;
+    b.flavor = w.flavor;
+    b.hostId = w.hostId;
+    b.host = w.host;
+    b.owner = w.owner;
+    b.ui = w.ui.dup;
+    if (w.availability.state == "unavailable" || w.availability.state == "starting")
     {
-        const state = jsonString(av, "state");
-        if (state == "unavailable" || state == "starting")
-        {
-            b.available = false;
-            b.availabilityReason = jsonString(av, "message", jsonString(av, "reason"));
-        }
+        b.available = false;
+        b.availabilityReason = w.availability.message.length
+            ? w.availability.message : w.availability.reason;
     }
     return b;
 }
 
-private RexLayer parseLayer(JSONValue v)
+private RexLayer convertLayer(const ref RexLayerWire w) @system
 {
     RexLayer l;
-    l.layerId = jsonString(v, "layer_id");
-    l.kind = jsonString(v, "kind");
-    l.state = jsonString(v, "state");
-    l.bounds = parseRect(jsonField(v, "bounds"));
-    l.layout = parseLayoutNode(jsonField(v, "layout"));
-    foreach (e; jsonArray(v, "blocks"))
-        if (e.type == JSONType.object)
-            l.blocks ~= parseLayerBlock(e);
+    l.layerId = w.layerId;
+    l.kind = w.kind;
+    l.state = w.state;
+    l.bounds = rectFromValues(w.bounds);
+    l.layout = parseLayoutNode(w.layout);
+    foreach (ref b; w.blocks)
+        l.blocks ~= convertLayerBlock(b);
     return l;
 }
 
-private RexWindow parseWindow(JSONValue v)
+private RexWindow convertWindow(const ref RexWindowWire w) @system
 {
-    RexWindow w;
-    w.windowId = jsonString(v, "window_id");
-    w.label = jsonString(v, "label");
-    w.focusedBlockId = jsonString(v, "focused_block_id");
-    w.zoomedBlockId = jsonString(v, "zoomed_block_id");
-    w.tiledZoomedBlockId = jsonString(v, "tiled_zoomed_block_id");
-    foreach (e; jsonArray(v, "layers"))
-        if (e.type == JSONType.object)
-            w.layers ~= parseLayer(e);
-    return w;
+    RexWindow win;
+    win.windowId = w.windowId;
+    win.label = w.label;
+    win.focusedBlockId = w.focusedBlockId;
+    win.zoomedBlockId = w.zoomedBlockId;
+    win.tiledZoomedBlockId = w.tiledZoomedBlockId;
+    foreach (ref l; w.layers)
+        win.layers ~= convertLayer(l);
+    return win;
 }
 
-/// Parses a `session.view` response.
-RexSessionView parseView(JSONValue v)
+private RexSessionView convertView(const ref RexSessionViewWire w) @system
 {
     RexSessionView view;
-    view.revision = jsonULong(v, "revision");
-    view.sessionId = jsonString(v, "session_id");
-    view.label = jsonString(v, "label");
-    view.activeWindowId = jsonString(v, "active_window_id");
-    foreach (e; jsonArray(v, "windows"))
-        if (e.type == JSONType.object)
-            view.windows ~= parseWindow(e);
+    view.revision = w.revision;
+    view.sessionId = w.sessionId;
+    view.label = w.label;
+    view.activeWindowId = w.activeWindowId;
+    foreach (ref win; w.windows)
+        view.windows ~= convertWindow(win);
     return view;
 }
 
-/// Parses a session entry `{session_id, label}`.
-RexSessionInfo parseSessionInfo(JSONValue v) @safe
+/// Parses a `session.view` response.
+RexResult!RexSessionView parseView(JSONValue v) @system
 {
-    RexSessionInfo s;
-    s.sessionId = jsonString(v, "session_id");
-    s.label = jsonString(v, "label");
-    return s;
+    auto decoded = decodeWire!RexSessionViewWire(v);
+    if (decoded.hasError)
+        return rexFail!RexSessionView(decoded.error.kind, decoded.error.message);
+    return RexResult!RexSessionView(convertView(decoded.value));
+}
+
+/// Parses a session entry `{session_id, label}`.
+RexSessionInfo parseSessionInfo(JSONValue v) @system
+{
+    auto r = decodeWire!RexSessionInfo(v);
+    return r.hasValue ? r.value : RexSessionInfo.init;
 }
 
 /// Parses `session.list`.
-RexResult!(RexSessionInfo[]) parseSessionList(JSONValue v)
+RexResult!(RexSessionInfo[]) parseSessionList(JSONValue v) @system
 {
-    RexSessionInfo[] out_;
-    foreach (e; jsonArray(v, "sessions"))
-        if (e.type == JSONType.object)
-            out_ ~= parseSessionInfo(e);
-    return RexResult!(RexSessionInfo[])(out_);
+    auto decoded = decodeWire!RexSessionListReply(v);
+    if (decoded.hasError)
+        return rexFail!(RexSessionInfo[])(decoded.error.kind, decoded.error.message);
+    return RexResult!(RexSessionInfo[])(decoded.value.sessions);
 }
 
 /// Parses `session.attach`.
-RexResult!RexAttachResult parseAttach(JSONValue v)
+RexResult!RexAttachResult parseAttach(JSONValue v) @system
 {
+    auto decoded = decodeWire!RexAttachWire(v);
+    if (decoded.hasError)
+        return rexFail!RexAttachResult(decoded.error.kind, decoded.error.message);
     RexAttachResult r;
-    r.clientId = jsonString(v, "client_id");
-    auto view = jsonField(v, "view");
-    if (view.type == JSONType.object)
-        r.view = parseView(view);
+    r.clientId = decoded.value.clientId;
+    r.view = convertView(decoded.value.view);
     return RexResult!RexAttachResult(r);
 }
 
-private RexAttachedSession parseAttached(JSONValue v)
+private RexAttachedSession convertAttached(const ref RexAttachedSessionWire w) @system
 {
     RexAttachedSession a;
-    auto s = jsonField(v, "session");
-    if (s.type == JSONType.object)
-        a.session = parseSessionInfo(s);
-    auto view = jsonField(v, "view");
-    if (view.type == JSONType.object)
-        a.view = parseView(view);
+    a.session = w.session;
+    a.view = convertView(w.view);
     return a;
 }
 
 /// Parses `session.bootstrap`.
-RexResult!RexBootstrapResult parseBootstrap(JSONValue v)
+RexResult!RexBootstrapResult parseBootstrap(JSONValue v) @system
 {
-    if (v.type != JSONType.object)
-        return rexFail!RexBootstrapResult(RexErrorKind.protocol, "session.bootstrap did not return an object");
+    auto decoded = decodeWire!RexBootstrapWire(v);
+    if (decoded.hasError)
+        return rexFail!RexBootstrapResult(decoded.error.kind, decoded.error.message);
+    auto w = decoded.value;
     RexBootstrapResult r;
-    r.clientId = jsonString(v, "client_id");
-    r.serverStatus = jsonField(v, "server_status");
-    auto attachAll = jsonField(v, "attach_all");
-    foreach (e; jsonArray(attachAll, "sessions"))
-        if (e.type == JSONType.object)
-            r.sessions ~= parseSessionInfo(e);
-    auto selected = jsonField(v, "selected_session");
-    if (selected.type == JSONType.object)
-    {
-        r.selected = parseAttached(selected);
-        r.hasSelected = r.selected.session.sessionId.length != 0 || r.selected.view.sessionId.length != 0;
-        if (r.hasSelected)
-            r.attached ~= r.selected;
-    }
-    foreach (e; jsonArray(v, "attached_sessions"))
-        if (e.type == JSONType.object)
-            r.attached ~= parseAttached(e);
-    foreach (e; jsonArray(v, "data_tickets"))
-    {
-        if (e.type != JSONType.object)
-            continue;
-        RexDataTicket t;
-        t.sessionId = jsonString(e, "session_id");
-        t.blockId = jsonString(e, "block_id");
-        t.dataRefId = jsonString(e, "data_ref_id");
-        t.subprotocol = jsonString(e, "subprotocol");
-        t.ticket = jsonString(e, "ticket");
-        t.expiresInMs = jsonULong(e, "expires_in_ms");
-        r.dataTickets ~= t;
-    }
+    r.clientId = w.clientId;
+    r.serverStatus = w.serverStatus;
+    r.sessions = w.attachAll.sessions;
+    r.selected = convertAttached(w.selectedSession);
+    r.hasSelected = r.selected.session.sessionId.length != 0 || r.selected.view.sessionId.length != 0;
+    if (r.hasSelected)
+        r.attached ~= r.selected;
+    foreach (ref a; w.attachedSessions)
+        r.attached ~= convertAttached(a);
+    r.dataTickets = w.dataTickets;
     return RexResult!RexBootstrapResult(r);
 }
 
@@ -374,7 +562,9 @@ RexResult!RexBootstrapResult parseBootstrap(JSONValue v)
 @("rex.view.parsesTiledWindowsAndBlocks")
 @system unittest
 {
-    auto doc = parseJson(`{
+    import sparkles.wired : fromJSON;
+
+    auto doc = fromJSON!JSONValue(`{
     "revision": 12, "session_id": "session:1", "label": "work",
     "active_window_id": "window:1",
     "windows": [{
@@ -393,7 +583,9 @@ RexResult!RexBootstrapResult parseBootstrap(JSONValue v)
     }]
     }`);
     assert(doc.hasValue, doc.error.toString);
-    auto view = parseView(doc.value);
+    auto viewResult = parseView(doc.value);
+    assert(viewResult.hasValue, viewResult.error.toString);
+    auto view = viewResult.value;
     assert(view.revision == 12 && view.sessionId == "session:1" && view.label == "work");
     assert(view.windows.length == 1);
     auto w = &view.windows[0];
@@ -413,7 +605,9 @@ RexResult!RexBootstrapResult parseBootstrap(JSONValue v)
 @("rex.view.parsesBootstrapAndSessionList")
 @system unittest
 {
-    auto doc = parseJson(`{
+    import sparkles.wired : fromJSON;
+
+    auto doc = fromJSON!JSONValue(`{
     "client_id": "client:1",
     "server_status": {"pid": 4},
     "attach_all": {"sessions": [{"session_id": "session:1", "label": "one"}]},
@@ -430,8 +624,39 @@ RexResult!RexBootstrapResult parseBootstrap(JSONValue v)
     assert(b.value.attached.length == 1);
     assert(b.value.dataTickets.length == 1 && b.value.dataTickets[0].ticket == "t");
 
-    auto list = parseJson(`{"sessions":[{"session_id":"session:2","label":"two"}]}`);
+    auto list = fromJSON!JSONValue(`{"sessions":[{"session_id":"session:2","label":"two"}]}`);
     assert(list.hasValue);
     auto sessions = parseSessionList(list.value);
     assert(sessions.hasValue && sessions.value.length == 1 && sessions.value[0].sessionId == "session:2");
+}
+
+@("rex.view.wireFixturesDefaultsAndMalformedFields")
+@system unittest
+{
+    import sparkles.wired : fromJSON;
+    import sparkles.rex.json : encodeWire;
+
+    auto doc = fromJSON!JSONValue(`{"revision":5,"unknown":{"deep":[1,2]}}`);
+    assert(doc.hasValue);
+    auto view = parseView(doc.value);
+    assert(view.hasValue, view.error.toString);
+    assert(view.value.revision == 5 && view.value.windows.length == 0);
+
+    auto bad = fromJSON!JSONValue(`{"revision":"nope"}`);
+    assert(bad.hasValue);
+    auto badView = parseView(bad.value);
+    assert(badView.hasError && badView.error.kind == RexErrorKind.protocol);
+
+    auto bounds = fromJSON!JSONValue(`{"revision":-1}`);
+    assert(bounds.hasValue);
+    auto huge = parseView(bounds.value);
+    assert(huge.hasError && huge.error.kind == RexErrorKind.protocol);
+
+    auto req = RexSessionViewRequest("session:1");
+    auto text = encodeWire(req);
+    assert(text.hasValue && text.value == `{"session_id":"session:1"}`);
+    auto missing = decodeWire!RexSessionViewRequest(`{}`);
+    assert(missing.hasError && missing.error.kind == RexErrorKind.protocol);
+    auto wrongType = decodeWire!RexSessionViewRequest(`{"session_id":7}`);
+    assert(wrongType.hasError && wrongType.error.kind == RexErrorKind.protocol);
 }

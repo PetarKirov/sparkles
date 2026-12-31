@@ -74,7 +74,7 @@ class AndroidSocketStream : RexStream
         if (ep.scheme == RexScheme.tls)
         {
             auto factory = f.callStaticObject("javax/net/ssl/SSLSocketFactory", "getDefault",
-                "()Ljavax/net/ssl/SSLSocketFactory;");
+                "()Ljavax/net/SocketFactory;");
             if (factory is null)
                 return fail!RexStream(f, "cannot get the default SSL socket factory");
             sock = f.callObject(factory, "createSocket",

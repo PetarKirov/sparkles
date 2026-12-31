@@ -13,11 +13,14 @@ module sparkles.rex.data;
 import core.time : MonoTime, msecs;
 import std.base64 : Base64Exception, Base64URLNoPadding;
 import std.conv : to;
-import std.json : JSONType, JSONValue;
+
+import sparkles.test_runner.attributes : serial;
+import sparkles.wired : WireName, WireOptional, WireSkip;
+import sparkles.wired.json : parseJsonDocument;
 
 import sparkles.rex.endpoint : RexEndpoint;
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
-import sparkles.rex.json;
+import sparkles.rex.json : decodeWireView, invalidJson, wireString;
 import sparkles.rex.transport : connectEndpoint;
 import sparkles.rex.websocket : WebSocket, WebSocketKind, rexTerminalSubprotocol;
 import sparkles.rex.stream : rexPollIntervalMs;
@@ -108,18 +111,23 @@ class RexDataStream
         auto stream = connectEndpoint(endpoint, timeoutMs);
         if (stream.hasError)
             return rexFail!RexDataStream(stream.error.kind, stream.error.message);
-        auto ws = WebSocket.connect(stream.value, endpoint.hostHeader(), "/api/data",
+        auto connected = WebSocket.connect(stream.value, endpoint.hostHeader(), "/api/data",
             subprotocol, rexMaxDataChunk);
-        if (ws.hasError)
-            return rexFail!RexDataStream(ws.error.kind, ws.error.message);
-        auto sent = ws.value.sendBinary(hello);
+        if (connected.hasError)
+            return rexFail!RexDataStream(connected.error.kind, connected.error.message);
+        auto ws = connected.value;
+        bool transferred;
+        scope (exit)
+            if (!transferred && ws !is null)
+                ws.abort();
+        auto sent = ws.sendBinary(hello);
         if (sent.hasError)
             return rexFail!RexDataStream(sent.error.kind, sent.error.message);
 
         auto deadline = MonoTime.currTime + timeoutMs.msecs;
         while (true)
         {
-            auto msg = ws.value.recv();
+            auto msg = ws.recv();
             if (msg.hasError)
             {
                 if (msg.error.kind == RexErrorKind.timeout)
@@ -141,13 +149,14 @@ class RexDataStream
             if (isResume && welcome.value.nonce != expectedNonce)
                 return rexFail!RexDataStream(RexErrorKind.protocol, "the channel nonce changed on resume");
             auto ds = new RexDataStream;
-            ds.ws = ws.value;
+            ds.ws = ws;
             ds.token = welcome.value.token;
             ds.nonce = welcome.value.nonce;
             ds.retentionMs = welcome.value.retentionMs;
             ds.received = offset;
             ds.timeoutMs = timeoutMs;
             ds.ws.setTimeout(rexPollIntervalMs);
+            transferred = true;
             return RexResult!RexDataStream(ds);
         }
     }
@@ -288,13 +297,78 @@ enum RexApcPartKind : ubyte
     metadata,
 }
 
+/// A parsed Rex APC's kind.
+enum RexApcKind : ubyte
+{
+    unknown,
+    resize,
+    theme,
+    childExited,
+}
+
+/// A `resize` APC.
+struct RexResizeApc
+{
+    @WireOptional(WireSkip.whenDefault)
+    ushort cols, rows;
+    @WireName("cell_width_px") @WireOptional(WireSkip.whenDefault)
+    int cellWidthPx;
+    @WireName("cell_height_px") @WireOptional(WireSkip.whenDefault)
+    int cellHeightPx;
+    @WireOptional(WireSkip.whenDefault)
+    string owner;
+}
+
+/// A `theme` APC.
+struct RexThemeApc
+{
+    @WireOptional(WireSkip.whenDefault)
+    string foreground;
+    @WireOptional(WireSkip.whenDefault)
+    string background;
+    @WireOptional(WireSkip.whenDefault)
+    string cursor;
+    @WireOptional(WireSkip.whenDefault)
+    string[] palette;
+}
+
+private struct RexChildExitWire
+{
+    @WireName("exit_code") @WireOptional(WireSkip.whenDefault)
+    long exitCode = -1;
+}
+
+/// One APC's owned, typed metadata.
+struct RexApcMetadata
+{
+    RexApcKind kind;
+    RexResizeApc resize;
+    RexThemeApc theme;
+    long exitCode = -1;
+}
+
 /// A piece emitted by $(LREF RexApcParser).
 struct RexApcPart
 {
     RexApcPartKind kind;
     const(ubyte)[] output; /// when `kind == output`
-    JSONValue metadata;    /// when `kind == metadata`
+    RexApcMetadata metadata; /// when `kind == metadata`
 }
+
+/// Parses a `resize` APC metadata record.
+RexResizeApc parseResizeApc(const ref RexApcMetadata m) @safe
+{
+    RexResizeApc r = m.resize;
+    return r;
+}
+
+/// Parses a `theme` APC metadata record.
+const(RexThemeApc) parseThemeApc(const ref RexApcMetadata m) @safe
+    => m.theme;
+
+/// An exit code from `child_exited`; -1 when absent.
+long parseChildExitApc(const ref RexApcMetadata m) @safe
+    => m.exitCode;
 
 /// Splits nonce-matched `ESC _ rex1;<nonce>;<JSON> ESC \` APCs from VT output.
 class RexApcParser
@@ -391,10 +465,40 @@ class RexApcParser
             if (end - at > rexApcLimit)
                 return rexFail!void(RexErrorKind.tooLarge, "Rex APC exceeds 1 MiB");
             const jsonText = cast(const(char)[]) bytes[body .. end - 2];
-            auto parsed = parseJson(jsonText);
+            auto parsed = parseJsonDocument(jsonText);
             if (parsed.hasError)
-                return rexFail!void(RexErrorKind.protocol, "invalid Rex APC JSON: " ~ parsed.error.message);
-            sink(RexApcPart(RexApcPartKind.metadata, null, parsed.value));
+                return rexFail!void(RexErrorKind.protocol,
+                    "invalid Rex APC JSON: " ~ invalidJson(parsed.error, jsonText));
+            auto root = parsed.document.root;
+            const type = wireString(root, "type");
+            RexApcMetadata meta;
+            if (type == "resize")
+            {
+                auto r = decodeWireView!RexResizeApc(root);
+                if (r.hasError)
+                    return rexFail!void(r.error.kind, r.error.message);
+                meta.kind = RexApcKind.resize;
+                meta.resize = r.value;
+            }
+            else if (type == "theme")
+            {
+                auto r = decodeWireView!RexThemeApc(root);
+                if (r.hasError)
+                    return rexFail!void(r.error.kind, r.error.message);
+                meta.kind = RexApcKind.theme;
+                meta.theme = r.value;
+            }
+            else if (type == "child_exited")
+            {
+                auto r = decodeWireView!RexChildExitWire(root);
+                if (r.hasError)
+                    return rexFail!void(r.error.kind, r.error.message);
+                meta.kind = RexApcKind.childExited;
+                meta.exitCode = r.value.exitCode;
+            }
+            else
+                meta.kind = RexApcKind.unknown;
+            sink(RexApcPart(RexApcPartKind.metadata, null, meta));
             i = end;
             outFrom = end;
         }
@@ -403,61 +507,6 @@ class RexApcParser
         return RexResult!void();
     }
 }
-
-/// A parsed Rex APC's kind.
-enum RexApcKind : ubyte
-{
-    unknown,
-    resize,
-    theme,
-    childExited,
-}
-
-/// The metadata type name in an APC.
-string rexApcType(const ref JSONValue v) @safe
-    => jsonString(v, "type");
-
-/// A `resize` APC.
-struct RexResizeApc
-{
-    ushort cols, rows;
-    int cellWidthPx, cellHeightPx;
-    string owner;
-}
-
-/// Parses a `resize` APC.
-RexResizeApc parseResizeApc(const ref JSONValue v) @safe
-{
-    RexResizeApc r;
-    r.cols = cast(ushort) jsonULong(v, "cols");
-    r.rows = cast(ushort) jsonULong(v, "rows");
-    r.cellWidthPx = cast(int) jsonULong(v, "cell_width_px");
-    r.cellHeightPx = cast(int) jsonULong(v, "cell_height_px");
-    r.owner = jsonString(v, "owner");
-    return r;
-}
-
-/// A `theme` APC.
-struct RexThemeApc
-{
-    string foreground, background, cursor;
-    string[] palette;
-}
-
-/// Parses a `theme` APC.
-RexThemeApc parseThemeApc(const ref JSONValue v) @safe
-{
-    RexThemeApc t;
-    t.foreground = jsonString(v, "foreground");
-    t.background = jsonString(v, "background");
-    t.cursor = jsonString(v, "cursor");
-    t.palette = jsonStrings(v, "palette");
-    return t;
-}
-
-/// An exit code from `child_exited`; -1 when absent.
-long parseChildExitApc(const ref JSONValue v) @safe
-    => jsonLong(v, "exit_code", -1);
 
 // Tests.
 
@@ -546,7 +595,7 @@ private ubyte[] snapshotRecord(ushort tag, const(ubyte)[] payload)
 {
     auto parser = new RexApcParser(42);
     string outputs;
-    JSONValue[] metadata;
+    RexApcMetadata[] metadata;
     void sink(RexApcPart p)
     {
         if (p.kind == RexApcPartKind.output)
@@ -557,7 +606,7 @@ private ubyte[] snapshotRecord(ushort tag, const(ubyte)[] payload)
     const stream = "a\x1b_rex1;42;{\"type\":\"resize\",\"cols\":30,\"rows\":4}\x1b\\z";
     assert(!parser.feed(cast(const(ubyte)[]) stream, &sink).hasError);
     assert(outputs == "az", outputs);
-    assert(metadata.length == 1 && rexApcType(metadata[0]) == "resize");
+    assert(metadata.length == 1 && metadata[0].kind == RexApcKind.resize);
     auto r = parseResizeApc(metadata[0]);
     assert(r.cols == 30 && r.rows == 4);
 
@@ -567,7 +616,7 @@ private ubyte[] snapshotRecord(ushort tag, const(ubyte)[] payload)
     {
         auto p = new RexApcParser(42);
         string out_;
-        JSONValue[] metas;
+        RexApcMetadata[] metas;
         void s(RexApcPart part)
         {
             if (part.kind == RexApcPartKind.output)
@@ -578,7 +627,70 @@ private ubyte[] snapshotRecord(ushort tag, const(ubyte)[] payload)
         assert(!p.feed(cast(const(ubyte)[]) mixed[0 .. split], &s).hasError);
         assert(!p.feed(cast(const(ubyte)[]) mixed[split .. $], &s).hasError);
         assert(out_ == "pre\x1b_rex1;7;{\"type\":\"stale\"}\x1b\\midpost", out_);
-        assert(metas.length == 1 && rexApcType(metas[0]) == "child_exited");
+        assert(metas.length == 1 && metas[0].kind == RexApcKind.childExited);
         assert(parseChildExitApc(metas[0]) == 3);
+    }
+}
+
+@("rex.data.apcWireFixturesDefaultsAndMalformed")
+@system unittest
+{
+    auto parser = new RexApcParser(7);
+    RexApcMetadata[] metadata;
+    string output;
+    void sink(RexApcPart p)
+    {
+        if (p.kind == RexApcPartKind.output)
+            output ~= cast(const(char)[]) p.output;
+        else
+            metadata ~= p.metadata;
+    }
+    const stream = "a\x1b_rex1;7;{\"type\":\"future\",\"x\":1}\x1b\\"
+        ~ "b\x1b_rex1;7;{\"type\":\"theme\",\"foreground\":\"#fff\",\"unknown\":true}\x1b\\c";
+    assert(!parser.feed(cast(const(ubyte)[]) stream, &sink).hasError);
+    assert(output == "abc");
+    assert(metadata.length == 2);
+    assert(metadata[0].kind == RexApcKind.unknown);
+    assert(metadata[1].kind == RexApcKind.theme && metadata[1].theme.foreground == "#fff");
+    assert(metadata[1].theme.background is null);
+
+    auto badParser = new RexApcParser(7);
+    auto bad = badParser.feed(cast(const(ubyte)[]) "\x1b_rex1;7;{\"type\":\"resize\",\"cols\":\"x\"}\x1b\\", &sink);
+    assert(bad.hasError && bad.error.kind == RexErrorKind.protocol);
+    auto badJson = new RexApcParser(7).feed(cast(const(ubyte)[]) "\x1b_rex1;7;{\x1b\\", &sink);
+    assert(badJson.hasError && badJson.error.kind == RexErrorKind.protocol);
+}
+
+@("rex.data.rejectedResumeClosesTransport")
+@serial @system unittest
+{
+    version (linux)
+    {
+        import core.memory : GC;
+        import core.thread : Thread;
+        import std.file : dirEntries, SpanMode;
+        import std.range : walkLength;
+        import sparkles.rex.mock_server : MockRexServer;
+
+        ulong openFds() @system
+            => dirEntries("/proc/self/fd", SpanMode.shallow).walkLength;
+
+        const before = openFds();
+        auto server = new MockRexServer(false);
+        server.resumeAccepted = false;
+        scope (exit) server.stop();
+        auto ep = RexEndpoint.parse(server.endpoint);
+        assert(ep.hasValue);
+        ubyte[16] token;
+        foreach (_; 0 .. 12)
+        {
+            auto r = RexDataStream.resume(ep.value, token, 0, 1, rexTerminalSubprotocol, 1000);
+            assert(r.hasError && r.error.kind == RexErrorKind.rejected);
+        }
+        server.stop();
+        Thread.sleep(50.msecs);
+        GC.collect();
+        const after = openFds();
+        assert(after <= before + 2, "rejected RESUME attempts leaked sockets");
     }
 }

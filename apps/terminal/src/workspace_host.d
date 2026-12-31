@@ -54,9 +54,10 @@ import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.style : Slot;
 import workspace : dividerAt, dividerClamp, Direction, maxPanesPerTab, maxTabs, PaneSpec,
     Placement, Refusal, restored, saved, SavedWorkspace, Tab, Workspace;
-import sparkles.rex : RexEvent, RexLayer, RexLayerBlock, RexLayoutNode, RexSessionInfo,
-    RexSessionView, RexSplit, RexWindow;
-import sparkles.rex.json : jsonField, jsonString;
+import sparkles.rex : RexBlockClosedPayload, RexBlockEventPayload, RexEvent, RexLayer,
+    RexLayerBlock, RexLayoutNode, RexPwdChangedPayload, RexSessionDestroyedPayload,
+    RexSessionInfo, RexSessionView, RexSplit, RexTitleChangedPayload, RexWindow;
+import sparkles.rex.json : decodeWire;
 import rex_host : RexController, RexPaneBridge, RexUpdate, RexUpdateKind;
 import rex_catalog : RexCatalog, RexCatalogSpec, RexCatalogUpdate, RexCatalogUpdateKind;
 import termux_config : parseHexColor;
@@ -1071,19 +1072,21 @@ struct WorkspaceHost
     {
         if (e.name == "block_closed")
         {
-            const id = jsonString(e.payload, "block_id");
+            auto p = decodeWire!RexBlockClosedPayload(e.payload);
+            const id = p.hasValue ? p.value.blockId : null;
             if (id.length)
-                if (auto p = id in rexPane)
+                if (auto pane = id in rexPane)
                 {
-                    const pane = *p;
+                    const closed = *pane;
                     rexPane.remove(id);
-                    closePane(pane);
+                    closePane(closed);
                 }
             return;
         }
         if (e.name == "session_destroyed")
         {
-            if (jsonString(e.payload, "session_id") == rexSessionId)
+            auto p = decodeWire!RexSessionDestroyedPayload(e.payload);
+            if (p.hasValue && p.value.sessionId == rexSessionId)
                 detachRex();
             return;
         }
@@ -1092,27 +1095,32 @@ struct WorkspaceHost
         auto payload = e.payload;
         if (name == "block_event")
         {
-            blockId = jsonString(payload, "block_id");
-            auto inner = jsonField(payload, "event");
-            name = jsonString(inner, "type");
-            payload = jsonField(inner, "payload");
+            auto be = decodeWire!RexBlockEventPayload(e.payload);
+            if (!be.hasValue)
+                return;
+            blockId = be.value.blockId;
+            name = be.value.event.type;
+            payload = be.value.event.payload;
         }
         else
-            blockId = jsonString(payload, "block_id");
+        {
+            auto bp = decodeWire!RexBlockEventPayload(e.payload);
+            blockId = bp.hasValue ? bp.value.blockId : null;
+        }
         if (blockId.length && (blockId in rexPane) !is null)
             if (auto spec = ws.spec(rexPane[blockId]))
             {
                 if (name == "title_changed")
                 {
-                    const title = jsonString(payload, "title");
-                    if (title.length)
-                        spec.titlePin = title;
+                    auto t = decodeWire!RexTitleChangedPayload(payload);
+                    if (t.hasValue && t.value.title.length)
+                        spec.titlePin = t.value.title;
                 }
                 else if (name == "pwd_changed")
                 {
-                    const cwd = jsonString(payload, "pwd");
-                    if (cwd.length)
-                        spec.cwd = cwd;
+                    auto p = decodeWire!RexPwdChangedPayload(payload);
+                    if (p.hasValue && p.value.pwd.length)
+                        spec.cwd = p.value.pwd;
                 }
                 repaint = true;
             }
@@ -4862,10 +4870,10 @@ version (unittest)
     const second = sampleRemoteView();
     h.applyRexView(second);
     assert(h.ws.focused != localId);
-    import std.json : parseJSON;
+    import std.json : JSONValue;
     RexEvent destroyed;
     destroyed.name = "session_destroyed";
-    destroyed.payload = parseJSON(`{"session_id":"session:1"}`);
+    destroyed.payload = decodeWire!JSONValue(`{"session_id":"session:1"}`).value;
     h.applyRexEvent(destroyed);
     assert(h.ws.focused == localId && h.pool.byId(localId) is tv);
     assert(tv.s.child == pid && !tv.s.childExited);
