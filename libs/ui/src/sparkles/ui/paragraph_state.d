@@ -16,7 +16,8 @@ import sparkles.ui.layout : childClipOf, Frame, unclipped;
 import sparkles.ui.overlay.arena : floats;
 import sparkles.ui.paragraph : ParagraphCluster, Paragraphs;
 import sparkles.ui.state : cellOffsetAt = sourceOffsetAt, cellRects = selectionRects;
-import sparkles.ui.widget : Visibility, Widget, WidgetTree;
+import sparkles.ui.widget : Visibility, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.wrap : spanPaintAdvance;
 
 @safe:
 
@@ -90,6 +91,139 @@ long sourceBoundaryAt(in WidgetTree tree, in Frame[] frames, Paragraphs host, fl
         offer(right, range[c.rtl ? 0 : 1]);
     });
     return found >= 0 ? found : cellOffsetAt(tree, frames, cellOf(x, y));
+}
+
+/**
+The source boundary a press or a drag at (`x`, `y`) anchors to, wherever in the
+document it is (`SEL12`): $(LREF sourceBoundaryAt) over text; elsewhere the
+nearest line's edge. On a line's row, beside it or in a gap of it, the edge
+of the line nearer the pointer; between lines or past the last, the end of
+the line above; above the first, the start of the line below. -1 only where
+nothing shown has a source.
+*/
+long sourceNearestAt(in WidgetTree tree, in Frame[] frames, Paragraphs host, float x, float y)
+{
+    const direct = sourceBoundaryAt(tree, frames, host, x, y);
+    if (direct >= 0)
+        return direct;
+    long onRow = -1, above = -1, below = -1;
+    float nearest = float.infinity;
+    float aboveBottom = -float.infinity, aboveRight = -float.infinity;
+    float belowTop = float.infinity, belowLeft = float.infinity;
+    eachSourceLine(tree, frames, host, (in SourceLine l) {
+        if (y >= l.top && y < l.bottom)
+        {
+            const away = x < l.left ? l.left - x : x > l.right ? x - l.right : 0;
+            if (away < nearest)
+            {
+                nearest = away;
+                onRow = x * 2 < l.left + l.right ? l.lo : l.hi;
+            }
+        }
+        else if (l.bottom <= y)
+        {
+            if (l.bottom > aboveBottom || l.bottom == aboveBottom && l.right > aboveRight)
+            {
+                aboveBottom = l.bottom;
+                aboveRight = l.right;
+                above = l.hi;
+            }
+        }
+        else if (l.top < belowTop || l.top == belowTop && l.left < belowLeft)
+        {
+            belowTop = l.top;
+            belowLeft = l.left;
+            below = l.lo;
+        }
+    });
+    return onRow >= 0 ? onRow : above >= 0 ? above : below;
+}
+
+// One shown line of what has a source: its box, as much as shows, and the
+// source bytes it starts and ends at.
+private struct SourceLine
+{
+    float left = 0, right = 0, top = 0, bottom = 0;
+    long lo = -1, hi = -1;
+}
+
+// Every line shown with a source: a cell node's wrapped lines, and the lines a
+// paragraph `host` set.
+private void eachSourceLine(in WidgetTree tree, in Frame[] frames, Paragraphs host,
+    scope void delegate(in SourceLine) @safe sink)
+{
+    void offer(SourceLine l, in Rect clip)
+    {
+        l.left = l.left > clip.x ? l.left : clip.x;
+        l.top = l.top > clip.y ? l.top : clip.y;
+        l.right = l.right < float(clip.x) + clip.width ? l.right : float(clip.x) + clip.width;
+        l.bottom = l.bottom < float(clip.y) + clip.height ? l.bottom : float(clip.y) + clip.height;
+        if (l.lo >= 0 && l.right >= l.left && l.bottom > l.top)
+            sink(l);
+    }
+
+    void at(uint idx, Rect clip)
+    {
+        ref const node = tree.nodes[idx];
+        if (node.visibility != Visibility.visible || frames[idx].overlayHidden)
+            return;
+        const inner = frames[idx].rect.deflate(node.padding);
+        if (frames[idx].paragraph && host !is null)
+        {
+            SourceLine l;
+            bool open;
+            uint line;
+            host.eachCluster(frames[idx].paragraph, inner.width, inner.height, node.alignX,
+                (in ParagraphCluster c) {
+                    if (open && c.line != line)
+                    {
+                        offer(l, clip);
+                        l = SourceLine.init;
+                    }
+                    open = true;
+                    line = c.line;
+                    const range = sourceRange(node, c);
+                    if (range[0] < 0)
+                        return;
+                    const left = inner.x + c.x, right = left + c.width;
+                    if (l.lo < 0)
+                        l = SourceLine(left, right, inner.y + c.top, inner.y + c.top + c.height,
+                            range[0], range[1]);
+                    l.left = left < l.left ? left : l.left;
+                    l.right = right > l.right ? right : l.right;
+                    l.lo = range[0] < l.lo ? range[0] : l.lo;
+                    l.hi = range[1] > l.hi ? range[1] : l.hi;
+                });
+            if (open)
+                offer(l, clip);
+        }
+        else if (node.kind == WidgetKind.rich)
+            foreach (li, spans; frames[idx].paintSpanLines)
+            {
+                const x0 = inner.x + (li ? node.hangIndent : 0);
+                const y0 = inner.y + cast(int) li * frames[idx].lineRows;
+                SourceLine l = SourceLine(x0, x0, y0, y0 + frames[idx].lineRows);
+                long width;
+                foreach (ref const s; spans)
+                {
+                    width += spanPaintAdvance(s);
+                    if (s.srcStart == size_t.max)
+                        continue;
+                    if (l.lo < 0 || cast(long) s.srcStart < l.lo)
+                        l.lo = cast(long) s.srcStart;
+                    if (cast(long) s.srcEnd > l.hi)
+                        l.hi = cast(long) s.srcEnd;
+                }
+                l.right = x0 + width;
+                offer(l, clip);
+            }
+        const childClip = childClipOf(node, frames[idx].rect, clip);
+        foreach (ci; node.children)
+            at(ci, floats(tree, ci) ? unclipped() : childClip);
+    }
+
+    if (tree.nodes.length)
+        at(tree.root, unclipped());
 }
 
 /// A box in cells and parts of cells.
@@ -366,7 +500,7 @@ version (unittest)
     import sparkles.ui.layout : DelegateMeasure, layout;
     import sparkles.ui.paragraph : ParagraphId;
     import sparkles.ui.state : documentRows;
-    import sparkles.ui.widget : Align, Builder, WidgetKind;
+    import sparkles.ui.widget : Align, Builder;
     import sparkles.ui.wrap : TextSpan, TextWrap;
 
     // A host that sets every wrapping rich node: half a cell a byte, broken
@@ -471,6 +605,37 @@ version (unittest)
     selectionSpans(tree, frames, host, ranges, all[]);
     foreach (i, r; ranges)
         assert(all[i].length && all[i] == selectionSpans(tree, frames, host, r[0], r[1]));
+}
+
+/// A press off the text anchors to the nearest line's edge: beside a line on
+/// its row, the end nearer; between lines and below the last, the end of the
+/// line above; above the first, the start of the line below (`SEL12`).
+@("ui.paragraphState.sourceNearestAt")
+@safe unittest
+{
+    import sparkles.ui.geometry : Insets;
+
+    auto b = Builder();
+    const one = b.add(Widget(kind: WidgetKind.rich, spans: [TextSpan(text: "one", srcStart: 0, srcEnd: 3)]));
+    const two = b.add(Widget(kind: WidgetKind.rich, spans: [TextSpan(text: "two", srcStart: 10, srcEnd: 13)]));
+    auto tree = b.finish(b.container(WidgetKind.column, [one, two], padding: Insets(1, 0, 0, 2), gap: 1));
+    DelegateMeasure m;
+    const frames = layout(tree, Constraints(10, 10), m);
+    // "one" at (2, 1), "two" at (2, 3).
+    assert(sourceNearestAt(tree, frames, null, 3, 1) == 1, "on the text, as ever");
+    assert(sourceNearestAt(tree, frames, null, 8, 1) == 3, "past its end");
+    assert(sourceNearestAt(tree, frames, null, 0, 3) == 10, "before its start");
+    assert(sourceNearestAt(tree, frames, null, 4, 2) == 3, "between, the line above's end");
+    assert(sourceNearestAt(tree, frames, null, 4, 8) == 13, "below the last");
+    assert(sourceNearestAt(tree, frames, null, 4, 0) == 0, "above the first");
+
+    // In prose a host set, its lines as it set them: "ghij" ends at 2.
+    auto host = new HalfCells;
+    m.paragraphs = host;
+    const prose = sourced();
+    const set = layout(prose, Constraints(4, 20), m);
+    assert(sourceNearestAt(prose, set, host, 3.5f, 2) == 24, "past a set line's end");
+    assert(sourceNearestAt(prose, set, host, 1, 9) == 45, "below everything");
 }
 
 /// A caret scrolled or hidden out of sight is nowhere, and a paragraph cut at

@@ -2879,7 +2879,16 @@ struct PreviewTui
     {
         SelectionHit h;
         if (p.y < 0 || p.y >= cast(long) mdRows.length)
+        {
+            // Past the document's end, the end of its last line.
+            const near = vm.nearestAt(p.x + pointerWithin.x, p.y + pointerWithin.y);
+            if (near >= 0)
+            {
+                h.ok = true;
+                h.lo = h.hi = near;
+            }
             return h;
+        }
         const off = vm.boundaryAt(p.x + pointerWithin.x, p.y + pointerWithin.y);
         foreach (ref const kr; vm.cells)
             if (kr.rect.contains(p))
@@ -2897,10 +2906,13 @@ struct PreviewTui
                     }
                 break;
             }
-        if (off >= 0)
+        // `SEL12`: off the text — a blank row, a margin, past a line's end —
+        // a press still anchors, at the nearest line's edge.
+        const near = off >= 0 ? off : vm.nearestAt(p.x + pointerWithin.x, p.y + pointerWithin.y);
+        if (near >= 0)
         {
             h.ok = true;
-            h.lo = h.hi = off;
+            h.lo = h.hi = near;
             return h;
         }
         const r = mdRows[cast(size_t) p.y];
@@ -3474,13 +3486,16 @@ unittest
     assert(row(cast(ushort) hdrY).canFind("\U0000F00C"),
         "copied feedback glyph not shown");
 
-    // Drag-selecting the paragraph row and pressing `y` copies its source.
+    // Drag-selecting the paragraph row (past its end: `SEL12`) and pressing
+    // `y` copies its source.
     t.clipReady = false;
     t.handle(Event(PointerEvent(action: PointerAction.press,
         button: PointerButton.left, pos: Point(1, 1))));
+    t.handle(Event(PointerEvent(action: PointerAction.drag,
+        button: PointerButton.left, pos: Point(30, 1))));
     t.copySelection();
     assert(t.clipReady);
-    assert((cast(string) t.clip[]).canFind(src[0 .. 11]));
+    assert((cast(string) t.clip[]).canFind(src[0 .. 11]), cast(string) t.clip[]);
 }
 
 @("tui.fold.zTogglesInnermostRegion")
@@ -4577,6 +4592,108 @@ version (unittest)
     assert(t.runCommand(Command.copySelection));
     const row = t.takeClipboard.idup;
     assert(row == "apple\t3", row);
+}
+
+@("tui.selection.aDragStartsAnywhereInTheView")
+@system unittest
+{
+    import sparkles.syntax : extractMarkdown, GrammarRegistry, LabelSet;
+    import sparkles.test_runner.skip : skipTest;
+    import std.string : indexOf;
+
+    // `SEL12`: a press anywhere in the document starts a selection, not only
+    // one on text — on the blank row between blocks, past a heading's end,
+    // in a table cell beside its text — anchored at the nearest boundary in
+    // reading order, so a drag from there to a letter selects what lies
+    // between.
+    auto registry = GrammarRegistry.fromEnvironment();
+    if (registry.grammar("markdown").hasError)
+        skipTest("no Markdown grammar: $SPARKLES_TS_GRAMMAR_PATH is unset");
+    const src = "# Title\n\nFirst paragraph.\n\nSecond one.\n\n"
+        ~ "| name | n |\n| ---- | - |\n| long cell text | x |\n";
+    auto doc = extractMarkdown(registry, src);
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    PreviewTui t;
+    t.labels = LabelSet.standard();
+    t.names = names[];
+    t.themes = themes[];
+    t.width = 50;
+    t.height = 24;
+    t.relayout();
+    t.setDocument("doc.md", src, null, PreviewModel(present: true, doc: doc),
+        startPreview: true);
+
+    Grid g;
+    g.resize(50, 24);
+    t.paint(g);
+    string row(int y)
+    {
+        import std.conv : to;
+
+        dchar[] s;
+        foreach (x; 0 .. g.cols)
+            s ~= g[cast(ushort) x, cast(ushort) y].grapheme.to!(dchar[]);
+        return s.to!string;
+    }
+    // The screen cell of `needle`'s first character.
+    Point at(string needle)
+    {
+        import std.utf : count;
+
+        foreach (y; 0 .. g.rows)
+        {
+            const r = row(y);
+            const i = r.indexOf(needle);
+            if (i >= 0)
+                return Point(cast(int) r[0 .. i].count, y);
+        }
+        assert(0, needle);
+    }
+    string dragged(Point from, Point to)
+    {
+        t.handle(leftAt(PointerAction.press, from.x, from.y));
+        t.handle(leftAt(PointerAction.drag, to.x, to.y));
+        t.handle(leftAt(PointerAction.release, to.x, to.y));
+        return t.sel.active ? t.vm.source[t.sel.selMin .. t.sel.selMax].idup : null;
+    }
+
+    const first = at("First"), second = at("Second"), title = at("Title");
+    assert(second.y > first.y + 1, "a blank row between the paragraphs");
+
+    // From the blank row between them, to the end of "Second".
+    const blank = Point(first.x + 3, first.y + 1);
+    const tail = Point(second.x + 6, second.y);
+    assert(dragged(blank, tail) == "\n\nSecond", dragged(blank, tail));
+
+    // From past the heading's end, back into it.
+    const pastTitle = Point(title.x + 20, title.y);
+    assert(dragged(pastTitle, Point(title.x + 2, title.y)) == "tle",
+        dragged(pastTitle, Point(title.x + 2, title.y)));
+
+    // From the blank margin left of a paragraph, to inside it.
+    assert(dragged(Point(0, first.y), Point(first.x + 5, first.y)) == "First",
+        dragged(Point(0, first.y), Point(first.x + 5, first.y)));
+
+    // In the table: from beside "x" in its cell, still a selection.
+    const cellRow = at("long cell text");
+    Point x = cellRow;
+    {
+        import std.utf : count;
+
+        const r = row(cellRow.y);
+        const from = r.indexOf("text") + 4;
+        const i = r[from .. $].indexOf("x");
+        assert(i >= 0, r);
+        x.x = cast(int) r[0 .. from + i].count;
+    }
+    t.handle(leftAt(PointerAction.press, x.x + 2, x.y));
+    t.handle(leftAt(PointerAction.drag, x.x - 4, x.y));
+    assert(t.sel.active, "a drag from a cell's empty part selects");
+
+    // Below the document's last line, too.
+    const below = Point(first.x, x.y + 3);
+    assert(dragged(below, x).length, "a drag from below the end selects");
 }
 
 // ── the resize contract (`NAV5`/`NAV6`, issue #299) ──────────────────────────
