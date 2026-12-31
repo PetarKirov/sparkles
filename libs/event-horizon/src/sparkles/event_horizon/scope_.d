@@ -464,7 +464,7 @@ template withScope(alias fn, E = IoError)
 {
     auto withScope(X)(ref X exec, ScopeOptions opts = ScopeOptions())
     if (isFiberExecutor!X)
-        => runScope!(fn, E)(exec, Duration.max, opts);
+        => runScope!(fn, E)(exec, Duration.max, opts, false);
 }
 
 /// ditto — with a deadline: "a deadline IS a cancel scope" (SPEC §8.3).
@@ -475,14 +475,44 @@ template withDeadline(alias fn, E = IoError)
     auto withDeadline(X)(ref X exec, Duration timeout,
         ScopeOptions opts = ScopeOptions())
     if (isFiberExecutor!X && hasDeadlineTimer!X)
-        => runScope!(fn, E)(exec, timeout, opts);
+        => runScope!(fn, E)(exec, timeout, opts, false);
+}
+
+/**
+Runs `fn(ref Scope)` for at most `limit`, also when the calling fiber is already
+cancelled or is cancelled meanwhile: a last message to a peer, for example. Such
+a cancellation waits, and is delivered at the first checkpoint after the return.
+Unlike under `protect`, the operations of `fn` do end when the time is up.
+*/
+template withGrace(alias fn, E = IoError)
+{
+    auto withGrace(X)(ref X exec, Duration limit)
+    if (isFiberExecutor!X && hasDeadlineTimer!X)
+    {
+        auto f = exec.currentContext();
+        const depth = f.protectDepth, interrupted = f.interrupted;
+        const reason = f.pendingInterrupt;
+        f.protectDepth = 0;
+        f.interrupted = false;
+        scope (exit)
+        {
+            f.protectDepth = depth;
+            if (interrupted)
+            {
+                f.interrupted = true;
+                f.pendingInterrupt = reason; // the first one wins
+            }
+        }
+        return runScope!(fn, E)(exec, limit, ScopeOptions.init, true);
+    }
 }
 
 private template runScope(alias fn, E)
 {
-    auto runScope(X)(ref X exec, Duration timeout, ScopeOptions opts)
+    auto runScope(X)(ref X exec, Duration timeout, ScopeOptions opts, bool shielded)
     {
         auto sc = Scope!(X, E)((() @trusted => &exec)(), opts);
+        sc.node.isProtected = shielded;
 
         // The calling fiber joins the node for cancellation targeting;
         // membership is restored before the daemon reap.
@@ -1293,6 +1323,64 @@ unittest
     assert(!r.hasError);
     assert(sleptCleanly, "protect lets the in-flight op finish");
     assert(sawPendingInterrupt, "the latched interrupt lands after the shield");
+}
+
+/// A grace period ends at its limit and not at the cancellation that it outlives.
+@("scope.withGrace.outlivesTheCancellation")
+@safe
+unittest
+{
+    import core.time : minutes, msecs;
+    import sparkles.event_horizon.io : sleep;
+
+    Sched s;
+    schedOrSkip(s);
+    // Cancelled before the grace period, or in the middle of it.
+    foreach (before; [true, false])
+    {
+        uint checks;
+        auto r = s.run(() {
+            cast(void) withScope!((ref sc) {
+                sc.spawn(() {
+                    if (before)
+                        assert(sleep(s, 1.minutes).hasError);
+                    auto finished = withGrace!((ref inner) => !sleep(s, 5.msecs).hasError)(s, 1.minutes);
+                    assert(finished.value, "its operations go on");
+                    assert(checkCancellation(s).hasError, "the cancellation comes afterwards");
+                    auto stuck = withGrace!((ref inner) => sleep(s, 1.minutes).hasError)(s, 5.msecs);
+                    assert(stuck.error.isTimeout);
+                    assert(checkCancellation(s).hasError);
+                    ++checks;
+                });
+                cast(void) sleep(s, 1.msecs);
+                sc.cancel();
+            })(s);
+        });
+        assert(!r.hasError && checks == 1);
+    }
+}
+
+/// Without a cancellation it is a deadline like any other.
+@("scope.withGrace.leavesNothingBehind")
+@safe
+unittest
+{
+    import core.time : minutes, msecs;
+    import sparkles.event_horizon.io : sleep;
+
+    Sched s;
+    schedOrSkip(s);
+    auto r = s.run(() {
+        auto stuck = withGrace!((ref sc) => sleep(s, 1.minutes).hasError)(s, 2.msecs);
+        assert(stuck.error.isTimeout);
+        assert(!checkCancellation(s).hasError);
+        cast(void) protect!(() {
+            assert(withGrace!((ref sc) => sleep(s, 1.minutes).hasError)(s, 2.msecs).hasError);
+            return 0;
+        })(s);
+        assert(!sleep(s, 1.msecs).hasError);
+    });
+    assert(!r.hasError);
 }
 
 /// A daemon is reaped wherever it waits, also inside a scope of its own.
