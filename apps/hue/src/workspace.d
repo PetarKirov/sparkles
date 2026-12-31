@@ -1877,7 +1877,13 @@ struct WorkspaceTui
                 (in KeyEvent k) {
                     if (k.key != Key.back)
                         return;
-                    if (modal)
+                    // An open line (search, goto, the explorer's filter)
+                    // or a key sequence in flight is the topmost thing on
+                    // screen too: Back closes it before the explorer.
+                    const lineOpen = (treeFocused && tree.inputActive)
+                        || (!treeFocused && viewer.inputActive)
+                        || tree.lanternPending || viewer.lanternPending;
+                    if (modal || lineOpen)
                     {
                         asEscape = true;
                         escape = k;
@@ -4371,9 +4377,25 @@ unittest
     cast(void) w.view(h);
     assert(h.fontSizePx == 20 + 2 * WorkspaceTui.fontStepPx, "one step for 16 %");
 
-    // Back closes the explorer (held, it steps once), then leaves.
+    // An open line is on top of the explorer: Back closes it first, as
+    // Escape does — the document's search line, then the explorer's filter,
+    // which raised the soft keyboard as well.
     if (!w.treeVisible)
         w.toggleExplorerPane();
+    w.treeFocused = false;
+    w.handle(h, Event(KeyEvent(Key.char_, '/')));
+    assert(w.viewer.inputActive);
+    assert(w.handle(Event(KeyEvent(Key.back))));
+    assert(!w.viewer.inputActive && w.treeVisible, "Back closed the line, not the explorer");
+    w.treeFocused = true;
+    w.tree.filterStart();
+    cast(void) w.view(h);
+    assert(w.handle(Event(KeyEvent(Key.back))));
+    assert(!w.tree.searching && w.treeVisible, "…and the explorer's filter");
+    cast(void) w.view(h);
+    assert(h.keyboard == [true, false, true, false], "the filter's keyboard came and went");
+
+    // Back closes the explorer (held, it steps once), then leaves.
     assert(w.handle(Event(KeyEvent(Key.back))));
     assert(!w.treeVisible, "Back closed the explorer");
     assert(w.handle(Event(KeyEvent(key: Key.back, action: KeyAction.repeat))),
