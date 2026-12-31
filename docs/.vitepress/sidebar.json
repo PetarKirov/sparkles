@@ -4420,6 +4420,155 @@
         ]
       },
       {
+        "text": "HTTP/1.1, HTTP/2 & HTTP/3",
+        "link": "/research/http/",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Concepts",
+            "link": "/research/http/concepts"
+          },
+          {
+            "text": "Comparison",
+            "link": "/research/http/comparison"
+          },
+          {
+            "text": "Sparkles Baseline",
+            "link": "/research/http/sparkles-baseline"
+          },
+          {
+            "text": "Servers & Proxies",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "nginx",
+                "link": "/research/http/nginx"
+              },
+              {
+                "text": "H2O",
+                "link": "/research/http/h2o"
+              },
+              {
+                "text": "HAProxy",
+                "link": "/research/http/haproxy"
+              },
+              {
+                "text": "Envoy",
+                "link": "/research/http/envoy"
+              },
+              {
+                "text": "Pingora",
+                "link": "/research/http/pingora"
+              }
+            ]
+          },
+          {
+            "text": "Libraries",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "curl",
+                "link": "/research/http/curl"
+              },
+              {
+                "text": "nghttp2",
+                "link": "/research/http/nghttp2"
+              },
+              {
+                "text": "hyper",
+                "link": "/research/http/hyper"
+              },
+              {
+                "text": "Go",
+                "link": "/research/http/go"
+              },
+              {
+                "text": ".NET",
+                "link": "/research/http/dotnet"
+              },
+              {
+                "text": "Java",
+                "link": "/research/http/java"
+              },
+              {
+                "text": "JavaScript",
+                "link": "/research/http/javascript"
+              },
+              {
+                "text": "Sans-I/O Cores",
+                "link": "/research/http/sans-io"
+              },
+              {
+                "text": "D Landscape",
+                "link": "/research/http/d-landscape"
+              }
+            ]
+          },
+          {
+            "text": "Protocol Topics",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "HTTP/1.1 Parsing",
+                "link": "/research/http/http1-parsing"
+              },
+              {
+                "text": "HPACK",
+                "link": "/research/http/hpack"
+              },
+              {
+                "text": "TLS",
+                "link": "/research/http/tls"
+              },
+              {
+                "text": "Name Resolution",
+                "link": "/research/http/name-resolution"
+              },
+              {
+                "text": "Kernel I/O",
+                "link": "/research/http/kernel-io"
+              },
+              {
+                "text": "Client Policy",
+                "link": "/research/http/client-policy"
+              },
+              {
+                "text": "Security",
+                "link": "/research/http/security"
+              },
+              { "text": "HTTP/3", "link": "/research/http/http3" },
+              { "text": "QUIC", "link": "/research/http/quic" },
+              {
+                "text": "QUIC Implementations",
+                "link": "/research/http/quic-implementations"
+              },
+              { "text": "UDP I/O", "link": "/research/http/udp-io" },
+              { "text": "Zero Copy", "link": "/research/http/zero-copy" },
+              { "text": "Platforms", "link": "/research/http/platforms" },
+              { "text": "Static Files", "link": "/research/http/static-files" }
+            ]
+          },
+          {
+            "text": "Evidence",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "Conformance Suites",
+                "link": "/research/http/conformance-suites"
+              },
+              {
+                "text": "Published Benchmarks",
+                "link": "/research/http/benchmarks"
+              },
+              {
+                "text": "Measurements",
+                "link": "/research/http/measurements/"
+              }
+            ]
+          }
+        ]
+      },
+      {
         "text": "Fine-Grained Locking",
         "link": "/research/fine-grained-locking/",
         "collapsed": true,
