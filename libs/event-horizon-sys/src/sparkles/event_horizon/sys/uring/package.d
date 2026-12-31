@@ -30,6 +30,8 @@
  *       `ZCRX_IFQ` 6.15, `QUERY` 6.18, `ZCRX_CTRL` 6.19 and `BPF_FILTER` 7.0;
  *     * `Uring.registerBuffers(ubyte[][])` registers every buffer: upstream passed the kernel a
  *       count of 1. A refused registration no longer leaves the ring reporting `-EBUSY`;
+ *     * `prepRecvZc` sets `IORING_RECV_MULTISHOT`, which the kernel requires, and it and
+ *       `registerIfq` note Linux 6.15, where the kernel added them, not 6.13 and 6.11;
  *     * the query interface (`linux/io_uring/query.h`, Linux 6.18), which upstream does not
  *       bind: `io_uring_query` and the `io_uring_query_*` structs.
  * )
@@ -1349,7 +1351,7 @@ struct Uring
      * Register a NIC hardware receive queue for zerocopy receive. Requires a supported NIC
      * and is hence environment-dependent — the SQE-side counterpart is `IORING_OP_RECV_ZC`.
      *
-     * Note: Available from Linux 6.11
+     * Note: Available from Linux 6.15
      */
     int registerIfq(scope ref io_uring_zcrx_ifq_reg reg) @trusted
     in (payload !is null, "Uring hasn't been initialized yet")
@@ -2710,18 +2712,26 @@ ref SubmissionEntry prepEpollWait(return ref SubmissionEntry entry,
 
 /**
  * Prepares zero-copy receive (`IORING_OP_RECV_ZC`). The receive uses a pre-registered
- * interface queue (`registerIfq`, available in a later phase) addressed by `ifqIdx`; the
- * kernel fills a provided buffer ring with received packet payloads without copying. Returns
- * one or more CQEs marked with `CQEFlags.MORE` (multishot) or a single CQE without `MORE`
- * (one-shot).
+ * interface queue (`registerIfq`) addressed by `ifqIdx`; the kernel places received payloads in
+ * the area registered with it, without copying. The operation is multishot only: this sets
+ * `IORING_RECV_MULTISHOT`, without which the kernel refuses it with `-EINVAL`. Every received
+ * payload posts a CQE marked with `CQEFlags.MORE`; one without `MORE` ends the operation.
  *
- * Note: Available from Linux 6.13. Requires a configured NIC zerocopy-RX ifq, so this op is
+ * Params:
+ *      entry = `SubmissionEntry` to prepare
+ *      sockfd = connected TCP socket whose flow is steered to the registered queue
+ *      len = total number of bytes to receive before the operation ends, 0 for no limit
+ *      flags = must be `MsgFlags.NONE`: the kernel refuses every other value with `-EINVAL`
+ *      ifqIdx = id of the registered interface queue (`io_uring_zcrx_ifq_reg.zcrx_id`)
+ *
+ * Note: Available from Linux 6.15. Requires a configured NIC zerocopy-RX ifq, so this op is
  * functionally testable only on hosts with a supported network interface.
  */
 ref SubmissionEntry prepRecvZc(return ref SubmissionEntry entry, int sockfd, uint len,
     MsgFlags flags, uint ifqIdx) @safe
 {
     entry.prepRW(Operation.RECV_ZC, sockfd, null, len, 0);
+    entry.ioprio = cast(ushort)(entry.ioprio | IORING_RECV_MULTISHOT);
     entry.msg_flags = flags;
     entry.zcrx_ifq_idx = ifqIdx;
     return entry;

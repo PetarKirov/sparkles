@@ -187,3 +187,22 @@ unittest
     assert(io.registerBuffers(tooMany) == -EINVAL);
     assert(io.registerBuffers(tooMany[0 .. 2]) == 0);
 }
+
+/// Preparation only: running the operation needs a network card with a
+/// zero-copy receive queue. The kernel's `io_recvzc_prep` refuses an entry
+/// with an address, message flags or without the multishot flag.
+@("uring.prepRecvZc.preparesWhatTheKernelRequires")
+@safe nothrow @nogc
+unittest
+{
+    SubmissionEntry e;
+    e.prepRecvZc(7, 4096, MsgFlags.NONE, 3);
+
+    assert(e.opcode == Operation.RECV_ZC);
+    assert(e.fd == 7);
+    assert(e.len == 4096);
+    assert(e.zcrx_ifq_idx == 3);
+    assert(e.ioprio == IORING_RECV_MULTISHOT);
+    assert(e.msg_flags == MsgFlags.NONE);
+    assert(e.addr == 0 && e.off == 0 && e.addr3 == 0);
+}
