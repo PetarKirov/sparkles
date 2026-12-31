@@ -65,7 +65,8 @@ how a second header or a second response is injected.
 `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`,
 `Proxy-Connection`, `Upgrade`, `TE`, `Trailer`, `Expect` or a pseudo-header as a
 field, nor `Accept-Encoding` while decoding is on. The library derives them from
-the URL, the body, the version and the options. Setting one is an error of the
+the URL, the body, the version and the options, and `Upgrade` from the
+[operation for upgrades](./client.md#hc39-upgrade). Setting one is an error of the
 caller.
 
 <a id="hm6-lifetime"></a>

@@ -327,7 +327,26 @@ memory for `gzip` and `zstd`, and 17 MiB for `br`, whose format allows a window 
 16 MiB that common tools use. Data that declares a larger window is refused before
 the window is allocated.
 
-## 9. Observation
+## 9. Upgrades
+
+<a id="hc39-upgrade"></a>
+**HC39: Upgrade.** `upgrade(request, protocol)` **must** send the request with an
+[offer](./http1.md#h1u1-offer) and return either the connection or, when the
+server did not accept, the response. The connection arrives with the head of the
+101, is owned by the caller, and is a
+[byte stream](../event-horizon/networking.md#ehn42-same-code) whose first bytes
+are those that came behind that head. Everything up to the head follows the rules
+of any request: address filter, credentials, retries, redirects, phases and
+timings. In particular:
+
+- For `https` the client **must** offer only `http/1.1` in the TLS handshake, and
+  use no HTTP/2 connection to that origin.
+- Through a proxy the client **must** open a tunnel for `http` URLs too, because
+  `Connection` and `Upgrade` end at the next hop.
+- After the head, no limit or deadline of this library applies to the connection.
+  It never returns to the pool, and counts against HL23 until it is closed.
+
+## 10. Observation
 
 <a id="hc36-timings"></a>
 **HC36: Timings.** Each attempt **must** record monotonic times in a fixed
@@ -341,11 +360,12 @@ the start and end of requests, attempts and connections. An operation that the
 observer does not have **must** cost nothing. An observer **may** add fields to an
 attempt, for trace context. It never receives sensitive values or query strings.
 
-## 10. The blocking entry point
+## 11. The blocking entry point
 
 <a id="hc38-blocking"></a>
 **HC38: Blocking.** `BlockingClient` **must** offer the operations of the client to
 code without an event loop, by running a loop of its own on the calling thread
-during each call. Connections stay in its pool between calls; an idle connection
+during each call, except [upgrades](#hc39-upgrade), whose connection needs a loop
+of the program. Connections stay in its pool between calls; an idle connection
 is examined at the next call. Used from inside a running loop it **must** fail
 with an error of the caller instead of blocking that loop.

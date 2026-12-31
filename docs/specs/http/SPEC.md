@@ -49,8 +49,10 @@ ordinary sequential code on fibers.
 
 The library is a client and an origin server, which answers requests itself. It
 is not a proxy, though the client can use one. It has no cookie jar and no cache,
-because what to keep and for whom is policy of the program, and no WebSocket,
-which is another protocol after its first message. It does not follow a browser's
+because what to keep and for whom is policy of the program. WebSocket is another
+protocol after its first message and has [a library of its
+own](../websocket/SPEC.md), to which this one [hands a connection
+over](./http1.md#_5-handing-the-connection-over). The library does not follow a browser's
 lenient URL rules, because two readings of one URL are how requests reach the
 wrong host. Server push, HTTP/2 priorities and the upgrade from clear text are
 left out: browsers or the standards have given them up. TLS belongs to

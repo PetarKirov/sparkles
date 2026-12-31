@@ -56,9 +56,9 @@ No slice starts before this gate.
 
 ### S1: Streams that a protocol can use
 
-**Obligations:** EHN1 to EHN15, EHN45; EHN38 to EHN42 without `SimResolver`; EHN44.
+**Obligations:** EHN1 to EHN15, EHN45 to EHN47; EHN38 to EHN42 without `SimResolver`; EHN44.
 **Prerequisite:** the socket corrections of pull request 852. **Deliverable:** both IP
-families, owned streams, options, gathering send, half-close, error kinds; a receiver that
+families and Unix-domain sockets, owned streams, options, gathering send, half-close, error kinds; a receiver that
 lends from memory of the connection; handing a stream to a child fiber; a simulated network
 with capacities, segment sizes, latency and scripted peers, whose waits can be cancelled.
 Every user of `Stream` in the repository moves. **Acceptance:** the checks of
@@ -87,7 +87,7 @@ also needs the threads that can be abandoned, which S2a builds first.
 ### S3: The HTTPS client, HTTP/1.1
 
 **Obligations:** HX1 to HX19 as far as HTTP/1.1 goes; HM1 to HM13; HU1 to HU6; H1P, H1B, H1S,
-H1C for the client; HC1 to HC38 without HC16, HC17 and the parts about HTTP/2 and HTTP/3.
+H1C and H1U for the client; HC1 to HC39 without HC16, HC17 and the parts about HTTP/2 and HTTP/3.
 **Prerequisites:** S1, S2. In this order, each a pull request:
 
 1. **S3a, the core.** Messages, URLs, the body-length decision, the HTTP/1.1 engine for both
@@ -96,7 +96,7 @@ H1C for the client; HC1 to HC38 without HC16, HC17 and the parts about HTTP/2 an
 2. **S3b, one connection.** The driver: exchanges, bodies, deadlines, cancellation, on
    `SimNet` with the scripted peer, then on loopback with TLS.
 3. **S3c, the client.** Pool, retries, redirects, credentials, proxies, address filter,
-   observer, blocking entry point.
+   observer, upgrades, blocking entry point.
 4. **S3d, decoding.** `sparkles:content-coding` and HC33 to HC35.
 5. **S3e, other systems.** Android: an example in an APK fetches an HTTPS URL on the emulator.
    Windows: the same checks in CI.
@@ -161,9 +161,16 @@ That contract is written first. **Prerequisites:** S6, S7. **Acceptance:** the c
 one foreign client against the server, under loss; the attack table of the
 [QUIC research](../../research/http/quic.md) for the server role.
 
+### S12: WebSocket
+
+**Obligations:** the [WebSocket specification](../websocket/SPEC.md): first the engine for both
+roles, which needs nothing from HTTP, then the client, then, after S7, the server.
+**Prerequisites:** S3c for the client. **Acceptance:** the checks of that specification, and the
+terminal's Rex client running on it instead of on code of its own.
+
 ## Progress
 
 | Slice  | State       | Pull requests            |
 | ------ | ----------- | ------------------------ |
 | S1     | not started | 852 (prerequisite), done |
-| S2–S11 | not started | —                        |
+| S2–S12 | not started | —                        |

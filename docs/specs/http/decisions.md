@@ -146,6 +146,16 @@ field, and some public services refuse requests without it. **Alternative:** sen
 which tells the server less and makes the first request of a new program to such a service
 fail.
 
+### HTTP-D20: A 101 hands the connection over (accepted)
+
+The client and the server can give a connection to another protocol after status 101. The
+first consumer is [`sparkles:websocket`](../websocket/SPEC.md). Before, a 101 was always an
+error, and a program that needed WebSocket had to write its own HTTP request, TLS and proxy
+code. **Rejected:** WebSocket inside this library, because its frames, limits and deadlines
+have nothing in common with HTTP's. HTTP/2 has another way to begin a WebSocket
+([RFC 8441](https://www.rfc-editor.org/rfc/rfc8441)); it is left for a program that
+needs many of them to one origin.
+
 ## Open questions
 
 ### HTTP-Q1: Is a field count of 128 enough for browsers? {#http-q1-field-count}

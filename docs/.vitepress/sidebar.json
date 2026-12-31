@@ -1765,6 +1765,16 @@
         ]
       },
       {
+        "text": "WebSocket (draft)",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Specification",
+            "link": "/specs/websocket/SPEC"
+          }
+        ]
+      },
+      {
         "text": "Window System Integration",
         "collapsed": true,
         "items": [

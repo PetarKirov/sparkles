@@ -74,8 +74,9 @@ request line that alone exceeds HL1 gets 414, any other head 431.
 **H1P4: Events.** For one message the engine **must** report, in this order:
 one head, any number of data events, trailers if there are any, and one end.
 Interim responses (100 to 199, except 101) are reported as heads of their own
-kind before the final head. Status 101 is an error, because the library never
-offers an upgrade.
+kind before the final head. Status 101 is an error unless the request
+[offered an upgrade](#h1u1-offer), and then it ends the messages of the
+connection.
 
 ## 2. Chunked bodies
 
@@ -184,3 +185,39 @@ time and size of HL22 before it closes.
 
 _Rationale:_ Closing with unread input makes the system send a reset, and the
 client may then lose the response that explains the refusal.
+
+## 5. Handing the connection over
+
+Another protocol can begin as an HTTP/1.1 request and then keep the connection
+([RFC 9110 §7.8](https://www.rfc-editor.org/rfc/rfc9110#section-7.8)). WebSocket
+does. The engine carries the request and the answer, and gives up the connection
+at the exact byte at which the other protocol starts.
+
+<a id="h1u1-offer"></a>
+**H1U1: Offer.** Only the operation for upgrades **may** create an offer. The
+request **must** be a `GET` without a body, over HTTP/1.1, and name exactly one
+protocol in `Upgrade`, with `Connection: Upgrade`.
+
+<a id="h1u2-acceptance"></a>
+**H1U2: Acceptance by the client.** A 101 **must** count as acceptance only when
+it has the option `upgrade` in `Connection` and names the offered protocol, and
+no other, in `Upgrade`, compared without regard to case. Any other 101 is a
+framing error. A final response of another status is an ordinary response, and
+the connection continues as after any request.
+
+<a id="h1u3-server"></a>
+**H1U3: Acceptance by the server.** The engine **must** report an offer together
+with the request's head, and accept only when told to. It **must not** report one
+from a request that has a body, is not a `GET`, came over HTTP/1.0, or names
+`Upgrade` without the option in `Connection`; such a request is answered as if it
+had no offer. After accepting, it sends the 101 and nothing else.
+
+<a id="h1u4-exact-end"></a>
+**H1U4: The exact end.** After acceptance the state is `handedOver` for both
+sides. The engine **must not** consume a byte behind the empty line of the 101 or
+of the accepted request, and refuses every later command. The bytes that were
+received behind it belong to the other protocol, and the driver gives them to it
+before anything it receives later.
+
+_Rationale:_ A server may send its first WebSocket frame in the same segment as
+the 101. A byte lost or read twice there shifts every later frame.
