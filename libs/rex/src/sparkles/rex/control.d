@@ -17,7 +17,7 @@ import std.string : replace;
 import std.typecons : Nullable;
 
 import sparkles.test_runner.attributes : serial;
-import sparkles.wired : WireName, WireOptional, WireSkip;
+import sparkles.wired : WireInvalid, WireName, WireOptional, WireSkip;
 import sparkles.wired.json : JsonKind, parseJsonDocument;
 
 import sparkles.rex.endpoint : RexEndpoint;
@@ -115,6 +115,8 @@ struct RexBlockClosedPayload
 {
     @WireName("block_id") @WireOptional(WireSkip.whenDefault)
     string blockId;
+    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    string sessionId;
 }
 
 /// The payload of a `session_destroyed` event.
@@ -138,6 +140,8 @@ struct RexBlockEventPayload
 {
     @WireName("block_id") @WireOptional(WireSkip.whenDefault)
     string blockId;
+    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    string sessionId;
     @WireOptional(WireSkip.whenDefault)
     RexBlockEventInner event;
 }
@@ -147,6 +151,13 @@ struct RexTitleChangedPayload
 {
     @WireOptional(WireSkip.whenDefault)
     string title;
+}
+
+/// The payload of a session list event (`session_created`, `session_moved`, `session_label_changed`).
+struct RexSessionRefPayload
+{
+    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    string sessionId;
 }
 
 /// The payload of a `pwd_changed` block event.
@@ -195,8 +206,7 @@ private struct RexHelloWire
 private struct RexWelcomeLimitsWire
 {
     @WireName("max_message_bytes")
-    @WireOptional(WireSkip.whenDefault)
-    ulong maxMessageBytes = 1_048_576;
+    ulong maxMessageBytes;
 }
 
 private struct RexWelcomeClientWire
@@ -225,7 +235,6 @@ private struct RexWelcomeWire
     @WireName("api_min_revision")
     @WireOptional(WireSkip.whenDefault)
     uint apiMinRevision;
-    @WireOptional(WireSkip.whenDefault)
     RexWelcomeLimitsWire limits;
     @WireOptional(WireSkip.whenDefault)
     RexWelcomeClientWire client;
@@ -282,12 +291,10 @@ private struct RexSessionEventWire
     RexInnerEventWire event;
 }
 
-private struct RexDirectEventHeaderWire
+private struct RexLenientSessionRefWire
 {
-    @WireOptional(WireSkip.whenDefault)
-    string type;
     @WireName("session_id")
-    @WireOptional(WireSkip.whenDefault)
+    @WireOptional(WireSkip.whenDefault, WireInvalid.useDefault)
     string sessionId;
 }
 
@@ -344,6 +351,11 @@ class RexControlCore
         if (w.protocol != rexControlSubprotocol)
             return rexFail!RexControlCore(RexErrorKind.protocol,
                 "unexpected control protocol: " ~ w.protocol);
+        if (w.apiRevision < rexMinApiRevision || w.apiRevision > rexApiRevision)
+            return rexFail!RexControlCore(RexErrorKind.protocol,
+                "the server's api_revision " ~ w.apiRevision.to!string
+                ~ " is outside the offered range " ~ rexMinApiRevision.to!string
+                ~ ".." ~ rexApiRevision.to!string);
         if (w.limits.maxMessageBytes == 0)
             return rexFail!RexControlCore(RexErrorKind.protocol, "the server's max_message_bytes is zero");
         auto core = new RexControlCore;
@@ -442,10 +454,49 @@ class RexControlCore
                 in_.event.name = evType.length ? evType.idup : null;
                 if (evPayload.kind == JsonKind.object)
                 {
-                    auto decoded = decodeWireView!RexDirectEventHeaderWire(evPayload);
-                    if (decoded.hasError)
-                        return rexFail!RexIncoming(decoded.error.kind, decoded.error.message);
-                    in_.event.sessionId = decoded.value.sessionId;
+                    if (evType == "session_view_changed")
+                    {
+                        auto p = decodeWireView!RexSessionViewChangedPayload(evPayload);
+                        if (p.hasError)
+                            return rexFail!RexIncoming(p.error.kind, p.error.message);
+                        in_.event.sessionId = p.value.sessionId;
+                    }
+                    else if (evType == "block_closed")
+                    {
+                        auto p = decodeWireView!RexBlockClosedPayload(evPayload);
+                        if (p.hasError)
+                            return rexFail!RexIncoming(p.error.kind, p.error.message);
+                        in_.event.sessionId = p.value.sessionId;
+                    }
+                    else if (evType == "session_destroyed")
+                    {
+                        auto p = decodeWireView!RexSessionDestroyedPayload(evPayload);
+                        if (p.hasError)
+                            return rexFail!RexIncoming(p.error.kind, p.error.message);
+                        in_.event.sessionId = p.value.sessionId;
+                    }
+                    else if (evType == "block_event")
+                    {
+                        auto p = decodeWireView!RexBlockEventPayload(evPayload);
+                        if (p.hasError)
+                            return rexFail!RexIncoming(p.error.kind, p.error.message);
+                        in_.event.sessionId = p.value.sessionId;
+                    }
+                    else if (evType == "session_created" || evType == "session_moved"
+                        || evType == "session_label_changed")
+                    {
+                        auto p = decodeWireView!RexSessionRefPayload(evPayload);
+                        if (p.hasError)
+                            return rexFail!RexIncoming(p.error.kind, p.error.message);
+                        in_.event.sessionId = p.value.sessionId;
+                    }
+                    else
+                    {
+                        // Unknown event: do not apply a known payload schema.
+                        auto p = decodeWireView!RexLenientSessionRefWire(evPayload);
+                        if (p.hasValue)
+                            in_.event.sessionId = p.value.sessionId;
+                    }
                 }
                 if (evPayload.kind != JsonKind.none)
                 {
@@ -526,6 +577,8 @@ class RexControl
         auto deadline = MonoTime.currTime + timeoutMs.msecs;
         while (true)
         {
+            if (MonoTime.currTime >= deadline)
+                return rexFail!RexControl(RexErrorKind.timeout, "the welcome timed out");
             auto msg = ctl.ws.recv();
             if (msg.hasError)
             {
@@ -537,6 +590,8 @@ class RexControl
                 }
                 return rexFail!RexControl(msg.error.kind, msg.error.message);
             }
+            if (MonoTime.currTime >= deadline)
+                return rexFail!RexControl(RexErrorKind.timeout, "the welcome timed out");
             if (msg.value.kind == WebSocketKind.close)
                 return rexFail!RexControl(RexErrorKind.closed,
                     "the server closed before the welcome (" ~ msg.value.closeCode.to!string ~ ")");
@@ -582,6 +637,8 @@ class RexControl
         auto deadline = MonoTime.currTime + timeoutMs.msecs;
         while (true)
         {
+            if (MonoTime.currTime >= deadline)
+                return rexFail!RexReply(RexErrorKind.timeout, "the request timed out");
             auto msg = ws.recv();
             if (msg.hasError)
             {
@@ -593,6 +650,8 @@ class RexControl
                 }
                 return rexFail!RexReply(msg.error.kind, msg.error.message);
             }
+            if (MonoTime.currTime >= deadline)
+                return rexFail!RexReply(RexErrorKind.timeout, "the request timed out");
             if (msg.value.kind == WebSocketKind.close)
                 return rexFail!RexReply(RexErrorKind.closed,
                     "the control connection closed (" ~ msg.value.closeCode.to!string ~ ")");
@@ -759,10 +818,12 @@ private string welcomeJson()
 @("rex.control.wireFixturesUnknownAndDefaults")
 @system unittest
 {
-    // Missing optional fields default; unknown fields and events are ignored.
-    auto core = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","future":{"x":1}}`);
+    // Missing limits is a protocol error; unknown fields and events are ignored.
+    auto missingLimits = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","future":{"x":1}}`);
+    assert(missingLimits.hasError && missingLimits.error.kind == RexErrorKind.protocol);
+    auto core = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","limits":{"max_message_bytes":65536},"future":{"x":1}}`);
     assert(core.hasValue, core.error.toString);
-    assert(core.value.welcome.maxMessageBytes == 1_048_576);
+    assert(core.value.welcome.maxMessageBytes == 65536);
     assert(core.value.welcome.clientId is null);
 
     auto unknown = core.value.receive(`{"type":"event","seq":4,"payload":{"type":"future_event","payload":{"session_id":"s1","extra":true}}}`);
@@ -770,6 +831,25 @@ private string welcomeJson()
     assert(unknown.value.event.name == "future_event");
     assert(unknown.value.event.sessionId == "s1");
     assert(unknown.value.event.payload["extra"].type == JSONType.true_);
+    auto unknownBadSession = core.value.receive(`{"type":"event","seq":6,"payload":{"type":"future_event2","payload":{"session_id":7,"extra":true}}}`);
+    assert(unknownBadSession.hasValue && unknownBadSession.value.kind == RexIncoming.Kind.event);
+    assert(unknownBadSession.value.event.sessionId is null);
+    assert(unknownBadSession.value.event.payload["extra"].type == JSONType.true_);
+    auto unknownArray = core.value.receive(`{"type":"event","seq":7,"payload":{"type":"future_event3","payload":[1,2]}}`);
+    assert(unknownArray.hasValue && unknownArray.value.kind == RexIncoming.Kind.event);
+    assert(unknownArray.value.event.sessionId is null);
+    assert(unknownArray.value.event.payload.type == JSONType.array);
+    auto viewChanged = core.value.receive(`{"type":"event","seq":8,"payload":{"type":"session_view_changed","payload":{"session_id":"s2","revision":5}}}`);
+    assert(viewChanged.hasValue && viewChanged.value.event.name == "session_view_changed");
+    assert(viewChanged.value.event.sessionId == "s2");
+    auto closed = core.value.receive(`{"type":"event","seq":9,"payload":{"type":"block_closed","payload":{"session_id":"s3","block_id":"b2"}}}`);
+    assert(closed.hasValue && closed.value.event.sessionId == "s3");
+    auto destroyed = core.value.receive(`{"type":"event","seq":10,"payload":{"type":"session_destroyed","payload":{"session_id":"s4"}}}`);
+    assert(destroyed.hasValue && destroyed.value.event.sessionId == "s4");
+    auto blockEv = core.value.receive(`{"type":"event","seq":11,"payload":{"type":"block_event","payload":{"session_id":"s5","block_id":"b3","event":{"type":"title_changed","payload":{"title":"t"}}}}}`);
+    assert(blockEv.hasValue && blockEv.value.event.sessionId == "s5");
+    auto created = core.value.receive(`{"type":"event","seq":12,"payload":{"type":"session_created","payload":{"session_id":"s6"}}}`);
+    assert(created.hasValue && created.value.event.sessionId == "s6");
 
     auto direct = core.value.receive(`{"type":"event","seq":5,"payload":{"type":"block_closed","payload":{"block_id":"b1"}}}`);
     assert(direct.hasValue && direct.value.event.name == "block_closed");
@@ -779,8 +859,12 @@ private string welcomeJson()
     // Malformed required fields and integer bounds map to protocol errors.
     auto badRequired = core.value.receive(`{"type":"event","seq":"nope","payload":{"type":"x"}}`);
     assert(badRequired.hasError && badRequired.error.kind == RexErrorKind.protocol);
-    auto badRange = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","api_revision":4294967296}`);
+    auto badRange = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","api_revision":4294967296,"limits":{"max_message_bytes":65536}}`);
     assert(badRange.hasError && badRange.error.kind == RexErrorKind.protocol);
+    auto tooNew = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","api_revision":65,"limits":{"max_message_bytes":65536}}`);
+    assert(tooNew.hasError && tooNew.error.kind == RexErrorKind.protocol);
+    auto minOk = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","api_revision":0,"limits":{"max_message_bytes":65536}}`);
+    assert(minOk.hasValue, minOk.error.toString);
     auto zeroLimit = RexControlCore.accept(`{"type":"welcome","protocol":"rex.control.v1","limits":{"max_message_bytes":0}}`);
     assert(zeroLimit.hasError);
 }
@@ -821,5 +905,30 @@ private string welcomeJson()
         GC.collect();
         const after = openFds();
         assert(after <= before + 2, "rejected control handshakes leaked sockets");
+    }
+}
+
+@("rex.control.requestDeadlineHoldsWhileEventsArrive")
+@serial @system unittest
+{
+    version (linux)
+    {
+        import core.time : MonoTime, msecs;
+        import sparkles.rex.endpoint : RexEndpoint;
+        import sparkles.rex.mock_server : MockRexServer;
+
+        auto server = new MockRexServer(false);
+        server.stallListWithEvents = true;
+        scope (exit) server.stop();
+        auto ep = RexEndpoint.parse(server.endpoint);
+        assert(ep.hasValue);
+        auto ctl = RexControl.connect(ep.value, "test", "dev", null, 400);
+        assert(ctl.hasValue, ctl.error.toString);
+        const started = MonoTime.currTime;
+        auto r = ctl.value.sessionList();
+        const elapsed = MonoTime.currTime - started;
+        assert(r.hasError && r.error.kind == RexErrorKind.timeout);
+        assert(elapsed < 1500.msecs,
+            "the request outlived its deadline while events arrived");
     }
 }
