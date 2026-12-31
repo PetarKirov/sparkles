@@ -179,8 +179,21 @@ struct Text
             return true;
         if (length != other.length)
             return false;
-        return equalTrees(root, other.root);
+        return commonLength!true(root, other.root) == length;
     }
+
+    /**
+    The bytes this text and `other` share from the front: the offset of the
+    first byte where they differ, or the shorter one's length. Subtrees both
+    hold at the same offset are skipped without reading them, so for a text
+    and an edit of it this costs about the tree's depth, not its length.
+    */
+    size_t commonPrefix(in Text other) const scope @safe pure nothrow @nogc
+        => root is other.root ? length : commonLength!true(root, other.root);
+
+    /// ditto, from the back: the bytes both end with.
+    size_t commonSuffix(in Text other) const scope @safe pure nothrow @nogc
+        => root is other.root ? length : commonLength!false(root, other.root);
 
     /// ditto
     bool opEquals(scope const(char)[] content) const scope @safe pure nothrow @nogc
@@ -510,12 +523,21 @@ package size_t bytesCompared;
 static assert(Text.sizeof <= 2 * (void*).sizeof, "TXB-OWN4: a Text is at most two pointers");
 static assert(isChunkedSource!Text);
 
-/// Whether the trees hold the same bytes; both have the same length.
-private bool equalTrees(scope const(Node)* a, scope const(Node)* b) @safe pure nothrow @nogc
+// Counts bytes read for the tests; outside a template, so a dependent's
+// `-unittest` build sees the same code (BGV4).
+private void noteCompared(size_t n) @safe pure nothrow @nogc
 {
-    // Each side is a stack of pending subtrees covering the rest of its text,
-    // plus how much of the front leaf was consumed. Equal subtrees at the
-    // same offset are skipped without reading them.
+    version (unittest) debug bytesCompared += n;
+}
+
+/*
+How many bytes the trees hold in common, from the front (`forward`) or from
+the back. Each side is a stack of pending subtrees covering the rest of its
+text, plus how much of the front (or back) leaf was consumed. A subtree both
+sides hold at the same offset is skipped without reading it.
+*/
+private size_t commonLength(bool forward)(scope const(Node)* a, scope const(Node)* b)
+{
     static struct Side
     {
         const(Node)*[maxDepth * maxFanout] stack;
@@ -525,25 +547,34 @@ private bool equalTrees(scope const(Node)* a, scope const(Node)* b) @safe pure n
         void push(scope const(Node)* node) @safe pure nothrow @nogc { stack[depth++] = keep(node); }
         const(Node)* top() const scope @safe pure nothrow @nogc => stack[depth - 1];
 
+        // The next child to walk ends on top.
         void expand() @safe pure nothrow @nogc
         {
             const node = stack[--depth];
             const kids = children(node);
-            foreach_reverse (child; kids)
-                push(child);
+            static if (forward)
+                foreach_reverse (child; kids)
+                    push(child);
+            else
+                foreach (child; kids)
+                    push(child);
         }
     }
 
+    if (a is null || b is null)
+        return 0;
     Side left;
     Side right;
     left.push(a);
     right.push(b);
+    size_t common;
     while (left.depth && right.depth)
     {
         auto x = left.top;
         auto y = right.top;
         if (x is y && left.skip == 0 && right.skip == 0)
         {
+            common += x.summary.bytes;
             --left.depth;
             --right.depth;
             continue;
@@ -557,12 +588,39 @@ private bool equalTrees(scope const(Node)* a, scope const(Node)* b) @safe pure n
                 right.expand();
             continue;
         }
-        const p = bytes(x)[left.skip .. $];
-        const q = bytes(y)[right.skip .. $];
+        static if (forward)
+        {
+            const p = bytes(x)[left.skip .. $];
+            const q = bytes(y)[right.skip .. $];
+        }
+        else
+        {
+            const p = bytes(x)[0 .. $ - left.skip];
+            const q = bytes(y)[0 .. $ - right.skip];
+        }
         const n = p.length < q.length ? p.length : q.length;
-        version (unittest) debug bytesCompared += n;
-        if (p[0 .. n] != q[0 .. n])
-            return false;
+        noteCompared(n);
+        static if (forward)
+        {
+            if (p[0 .. n] != q[0 .. n])
+            {
+                size_t i;
+                while (p[i] == q[i])
+                    ++i;
+                return common + i;
+            }
+        }
+        else
+        {
+            if (p[$ - n .. $] != q[$ - n .. $])
+            {
+                size_t i;
+                while (p[$ - 1 - i] == q[$ - 1 - i])
+                    ++i;
+                return common + i;
+            }
+        }
+        common += n;
         left.skip += n;
         right.skip += n;
         if (left.skip == x.count)
@@ -576,7 +634,7 @@ private bool equalTrees(scope const(Node)* a, scope const(Node)* b) @safe pure n
             right.skip = 0;
         }
     }
-    return true;
+    return common;
 }
 
 /// The chunks of a text in one direction, each with its start offset.

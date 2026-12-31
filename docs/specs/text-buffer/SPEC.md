@@ -164,6 +164,15 @@ nodes; every other node of the result is shared with the source.
 when both operands share a root, and **must** skip shared subtrees that
 occupy the same byte range in both operands.
 
+**TXB-TEXT8: Common ends.** A text **must** report how many bytes it shares
+with another from the front and from the back, skipping the subtrees both
+hold at the same offset from that end as `==` does, so that comparing a text
+with an edit of it reads O(log _n_) chunks rather than _n_ bytes. That
+bound holds while a common end stops at the edit. One that runs on past it
+reads every byte it runs on for: inserting `a` before a run of `a`, the
+common prefix continues through the run, whose subtrees lie one byte
+further on in the edited text.
+
 ## 3. Chunks, positions and conversion
 
 **TXB-POS1: Chunk iteration in both directions.** A text **must** expose
@@ -353,6 +362,7 @@ in size.
 | TXB-TEXT5 | complexity                      | full    | `join`, `sliceLeaves`, `checkTree`, test `Text.model.randomEdits`                                                                                    |
 | TXB-TEXT6 | sharing bound                   | full    | `allocatedNodes`, test `Text.sharingBound`                                                                                                           |
 | TXB-TEXT7 | equality                        | full    | `Text.opEquals`, tests `Text.equality.sharedAndUnshared`, `Text.equality.skipsSharedSubtrees`                                                        |
+| TXB-TEXT8 | common ends                     | full    | `Text.commonPrefix`, `Text.commonSuffix`, test `Text.commonPrefixAndSuffix`                                                                          |
 | TXB-POS1  | chunk iteration both directions | full    | `Text.chunks`, `Text.chunksBackward`, `Text.chunkAt`, tests `Text.model.randomEdits`, `Text.chunks.outliveReassignment`                              |
 | TXB-POS2  | coordinate conversion           | full    | `Text.scalarIndexOf`, `Text.utf16IndexOf`, `Text.positionOfUtf16`, `Text.pointOf`, tests `Text.model.randomEdits`, `Text.point.betweenCrAndLf`       |
 | TXB-POS3  | lines                           | full    | `Text.lineStart`, `Text.lineEnd`, `Text.lineOf`, test `Text.model.randomEdits`                                                                       |

@@ -452,6 +452,76 @@ unittest
     assert(read == model.length);
 }
 
+/// `commonPrefix` and `commonSuffix` agree with a byte-by-byte count, edited
+/// or rebuilt, and read about a path for an edit of a long text.
+@("Text.commonPrefixAndSuffix")
+@safe pure nothrow
+unittest
+{
+    import sparkles.text_buffer.text : bytesCompared;
+
+    static size_t naive(bool forward)(scope const(char)[] p, scope const(char)[] q)
+    {
+        size_t i;
+        while (i < p.length && i < q.length
+            && (forward ? p[i] == q[i] : p[$ - 1 - i] == q[$ - 1 - i]))
+            ++i;
+        return i;
+    }
+
+    char[] model;
+    auto random = Xorshift(11);
+    foreach (_; 0 .. 3000)
+        model ~= pieces[random.next(pieces.length)];
+    const text = Text(model);
+    assert(text.commonPrefix(text) == text.length && text.commonSuffix(text) == text.length);
+    assert(text.commonPrefix(Text.init) == 0 && Text.init.commonSuffix(text) == 0);
+    foreach (step; 0 .. 300)
+    {
+        const from = random.next(model.length + 1);
+        const to = from + random.next(model.length - from + 1 < 64 ? model.length - from + 1 : 64);
+        const inserted = randomBytes(random, random.next(8));
+        const edited = text.replace(from, to, inserted);
+        const flat = model[0 .. from] ~ inserted ~ model[to .. $];
+        assert(text.commonPrefix(edited) == naive!true(model, flat));
+        assert(edited.commonPrefix(text) == naive!true(flat, model));
+        assert(text.commonSuffix(edited) == naive!false(model, flat));
+        assert(edited.commonSuffix(text) == naive!false(flat, model));
+        // A separately built tree holding the same bytes: read, not skipped.
+        const rebuilt = Text(flat);
+        assert(text.commonPrefix(rebuilt) == naive!true(model, flat));
+        assert(text.commonSuffix(rebuilt) == naive!false(model, flat));
+    }
+
+    char[] long_;
+    foreach (i; 0 .. 200_000)
+        long_ ~= "abcdefghij"[i % 10];
+    const big = Text(long_);
+    const one = big.replace(100_000, 100_001, "Z");
+    size_t before;
+    debug before = bytesCompared;
+    assert(big.commonPrefix(one) == 100_000 && big.commonSuffix(one) == 99_999);
+    size_t read;
+    debug read = bytesCompared - before;
+    assert(read < 40 * maxChunk, "the common ends read shared subtrees");
+
+    // Repeated bytes: an `a` inserted before a run of them leaves a common
+    // prefix that runs on through the run, its subtrees a byte further on in
+    // the edited text, so it is read (`TXB-TEXT8`), and still right.
+    char[] run;
+    run.length = 100_000;
+    run[] = 'a';
+    const repeated = Text(run);
+    foreach (at; [0, 1, 50_000, 99_999, 100_000])
+    {
+        const edited = repeated.replace(at, at, "a");
+        assert(repeated.commonPrefix(edited) == run.length && edited.commonPrefix(repeated) == run.length);
+        assert(repeated.commonSuffix(edited) == run.length && edited.commonSuffix(repeated) == run.length);
+        const shrunk = repeated.replace(at, at < run.length ? at + 1 : at, "");
+        assert(repeated.commonPrefix(shrunk) == shrunk.length && repeated.commonSuffix(shrunk) == shrunk.length);
+    }
+}
+
 /// A chunk range owns a reference: reassigning the text it came from leaves
 /// it readable, and dropping both frees every node.
 @("Text.chunks.outliveReassignment")
