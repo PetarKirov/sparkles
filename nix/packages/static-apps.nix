@@ -62,6 +62,9 @@ let
     "libghostty-vt"
     "curl"
     "libcurl"
+    "libssl"
+    "libcrypto"
+    "openssl"
   ];
 
   # The shared libraries a self-contained program may need (TC20): the C

@@ -27,6 +27,14 @@
           pkgs.vulkan-loader.dev
         ];
 
+        # `libs "ssl" "crypto"` in libs/rex: the desktop TLS bridge's
+        # OpenSSL headers, pkg-config files and shared libraries. Android uses
+        # the framework's TLS stack instead.
+        rex = [
+          pkgs.openssl
+          pkgs.openssl.dev
+        ];
+
         # The window system's native libraries, `libs "wayland-client" "xcb" …
         # "xkbcommon-x11"` in libs/wsi: Linux only. `xcb-imdkit` is the X11
         # backend's XIM client, and its `.pc` requires xcb-util.
