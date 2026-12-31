@@ -447,11 +447,16 @@ lookups and all attempts; it is 10 s unless the caller chooses. The race fails
 when the deadline passes, or when both families have finished, no untried
 address is left and no attempt runs. The failure is a `ConnectFailure!E`, where
 `E` is the error of the [ready function](#ehn29-ready). It **must** hold the
-phase that failed (lookup, filter, connect or deadline), the first error, and
-how many addresses were tried, were refused by the peer, timed out, and were
-refused by the filter. An attempt that the deadline ended counts as timed out.
-When only lookups failed, `unavailable` is reported before `notFound`; when
-neither family has an address and no lookup failed, the error is `notFound`.
+phase that failed (lookup, filter, connect or deadline), one error, and how many
+addresses were tried, were refused by the peer, timed out, and were refused by
+the filter. An attempt that the deadline ended counts as timed out.
+
+The error is the first of these that applies: `cancelled`, when the caller was
+interrupted; `addressRefused`, when the filter refused every address; the first
+error of an attempt, of type `E` when the ready function gave it; the error of a
+lookup, any other before `notFound`; `timedOut`, when the deadline passed;
+`notFound`. A defect of the caller's functions is not a failure of the race: it
+**must** reach the caller as it was thrown, after every attempt has ended.
 
 ## 7. Datagrams
 
@@ -624,20 +629,25 @@ with `kqueue`. On Windows they ran under Wine only, which says nothing about the
 exact count that [EHN10](#ehn10-gathering-send) demands of a cancelled send
 there.
 
-| Requirement    | Status      | Evidence                                                                                                                                                                                                                                  |
-| -------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| EHN1 to EHN4   | implemented | `parseIpAddress`, `writeSockAddr`, `isGloballyReachable`; tests `address.parseIpAddress.examples`, `address.layout.agreesWithThePlatform`, `address.isGloballyReachable.registryEdges`                                                    |
-| EHN5, EHN45    | implemented | `SocketOwner`, `spawnWith`; tests `net.sim.scenarios`, `net.loopback.handedOver`, `scope.spawnWith.ownsItsValue`                                                                                                                          |
-| EHN6 to EHN9   | implemented | `openStream`, `openListener`; tests `net.loopback.notInherited`, `net.loopback.optionsReadBack`, `net.loopback.resetBeforeAccept`, `net.loopback.sharedPort`, `net.loopback.v6Only`, `net.loopback.noFamily`                              |
-| EHN10 to EHN13 | implemented | `sendAll`, `shutdownSend`, `recvInto`; tests `net.loopback.gatheredSend`, `net.loopback.cancelledSendIsExact`, `net.loopback.endings`, `net.loopback.halfClose`, `net.loopback.aSendToAGonePeerRaisesNoSignal`                            |
-| EHN14          | implemented | tests `sys.errorKinds.errno.network`, `sys.errorKinds.win32`, `net.loopback.refusedAndInUse`                                                                                                                                              |
-| EHN15          | implemented | `Receiver`; tests `net.loopback.lending`, `net.receiver.loanEnds`                                                                                                                                                                         |
-| EHN16 to EHN18 | not started | every receiver uses memory of its connection; lent slices tried in the [zero-copy research](../../research/http/zero-copy.md)                                                                                                             |
-| EHN19 to EHN31 | not started | a connector prototype measured in the [name-resolution research](../../research/http/name-resolution.md)                                                                                                                                  |
-| EHN32 to EHN37 | not started | control messages, segmentation and zero-copy measured in [UDP](../../research/http/udp-io.md) and [zero-copy](../../research/http/zero-copy.md); no card for EHN37 was used                                                               |
-| EHN38 to EHN42 | implemented | `SimNet`, `SimLink`, `SimBehaviour`, `SimAttempt`; tests `net.sim.times.link`, `net.sim.times.scriptedAnswers`, `net.sim.bytesBeforeReset`, `net.sim.resetWhileSending`, `net.sim.scenarios.links`; the simulated resolver is not started |
-| EHN43          | not started | —                                                                                                                                                                                                                                         |
-| EHN44          | implemented | `ParkResult`; tests `testing.interrupt.loserEndsWithTheWinner`, `testing.deadline.virtualTime`, `net.sim.raceAgainstSilence`                                                                                                              |
+| Requirement    | Status      | Evidence                                                                                                                                                                                                                                                                           |
+| -------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| EHN1 to EHN4   | implemented | `parseIpAddress`, `writeSockAddr`, `isGloballyReachable`; tests `address.parseIpAddress.examples`, `address.layout.agreesWithThePlatform`, `address.isGloballyReachable.registryEdges`                                                                                             |
+| EHN5, EHN45    | implemented | `SocketOwner`, `spawnWith`; tests `net.sim.scenarios`, `net.loopback.handedOver`, `scope.spawnWith.ownsItsValue`                                                                                                                                                                   |
+| EHN6 to EHN9   | implemented | `openStream`, `openListener`; tests `net.loopback.notInherited`, `net.loopback.optionsReadBack`, `net.loopback.resetBeforeAccept`, `net.loopback.sharedPort`, `net.loopback.v6Only`, `net.loopback.noFamily`                                                                       |
+| EHN10 to EHN13 | implemented | `sendAll`, `shutdownSend`, `recvInto`; tests `net.loopback.gatheredSend`, `net.loopback.cancelledSendIsExact`, `net.loopback.endings`, `net.loopback.halfClose`, `net.loopback.aSendToAGonePeerRaisesNoSignal`                                                                     |
+| EHN14          | implemented | tests `sys.errorKinds.errno.network`, `sys.errorKinds.win32`, `net.loopback.refusedAndInUse`                                                                                                                                                                                       |
+| EHN15          | implemented | `Receiver`; tests `net.loopback.lending`, `net.receiver.loanEnds`                                                                                                                                                                                                                  |
+| EHN16 to EHN18 | not started | every receiver uses memory of its connection; lent slices tried in the [zero-copy research](../../research/http/zero-copy.md)                                                                                                                                                      |
+| EHN19, EHN20   | implemented | `resolveHost`, `LookupResult`, `SimResolver`; tests `resolver.classifyHost`, `resolver.resolveHost.asksOnlyForNames`, `resolver.LookupResult.countsWhatDoesNotFit`, `systemResolver.lookup.localhost`                                                                              |
+| EHN21, EHN22   | implemented | `SystemResolver`, `DetachedPool`; tests `systemResolver.outcomeOf`, `systemResolver.lookup.stuckNameService`, `detachedPool.abandon.aRunningJobOutlivesItsCallerAndTheScheduler`, `detachedPool.abandon.aWaitingJobLeavesTheQueue`, `detachedPool.exit.doesNotWaitForAStuckWorker` |
+| EHN23          | implemented | `CachingResolver`; tests `resolver.cache.keepsAnswersAndNoFailures`, `resolver.cache.dropsTheOldest`, `resolver.cache.oneQuestionForManyCallers`, `resolver.cache.endsBeforeItsQuestion`                                                                                           |
+| EHN24 to EHN28 | implemented | `ConnectRacer`, `connectHost`; tests `connectRacer.researchTable`, `connectRacer.specificationTable`, `connectRacer.randomScripts`, `connector.simulated.scenarios`, `connector.simulated.readyInTheTurnOfTheDeadlineWins`                                                         |
+| EHN29          | implemented | test `connector.simulated.readyDecides`                                                                                                                                                                                                                                            |
+| EHN30, EHN31   | implemented | `ConnectFailure`; tests `connector.simulated.filterSeesEveryAddress`, `connector.simulated.errorsOfLookups`, `connector.simulated.interruptedReturnsAtOnce`, `connector.simulated.defectOfReadyIsTheCallers`, `net.loopback.connectHost`                                           |
+| EHN32 to EHN37 | not started | control messages, segmentation and zero-copy measured in [UDP](../../research/http/udp-io.md) and [zero-copy](../../research/http/zero-copy.md); no card for EHN37 was used                                                                                                        |
+| EHN38 to EHN42 | implemented | `SimNet`, `SimLink`, `SimBehaviour`, `SimAttempt`; tests `net.sim.times.link`, `net.sim.times.scriptedAnswers`, `net.sim.bytesBeforeReset`, `net.sim.resetWhileSending`, `net.sim.scenarios.links`                                                                                 |
+| EHN43          | not started | —                                                                                                                                                                                                                                                                                  |
+| EHN44          | implemented | `ParkResult`; tests `testing.interrupt.loserEndsWithTheWinner`, `testing.deadline.virtualTime`, `net.sim.raceAgainstSilence`                                                                                                                                                       |
 | EHN46, EHN47   | not started | —  |
 
 ## 11. Decisions
