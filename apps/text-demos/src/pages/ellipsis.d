@@ -507,7 +507,7 @@ final class Ellipsis : Page
                 }
             }
             if (hover(link_))
-                f.cursor = PointerKind.hand;
+                f.cursor = Affordance.activate;
             kit.clip(f.x, f.y, f.width, f.height);
         }
         const contentBottom = y + scroll_ + 48;

@@ -12,6 +12,7 @@ import std.algorithm : max, min;
 import std.format : format;
 
 import sparkles.base.term_control : PointerShape;
+import sparkles.ui.pointer_affordance : shapeOf;
 import sparkles.input : Event, isEndOfInput, KeyAction, KeyEvent, match, PointerAction, PointerEvent;
 import sparkles.ui.layout : Frame_ = Frame;
 import sparkles.ui.widget : Builder, WidgetKind, WidgetTree;
@@ -63,7 +64,7 @@ final class Demos
     private bool started_;
     private Frame frame_;
     private double frameMicros_ = 0, layoutMicros_ = 0;
-    private PointerKind cursor_;
+    private PointerShape cursor_; // what the host was last asked for
     private enum tabHeight = 44;
     private HitBox[] tabs_;
     private MarkdownChat preloading_;
@@ -162,7 +163,11 @@ final class Demos
         frame_.dt = min((now - last_).total!"usecs" / 1e6, 0.05);
         last_ = now;
         frame_.animating = false;
-        frame_.cursor = PointerKind.arrow;
+        frame_.cursor = Affordance.inert;
+        frame_.cursorHeld = false;
+        frame_.target = h.target;
+        static if (__traits(hasMember, H, "capabilities"))
+            frame_.input = h.capabilities;
         frame_.layoutMicros = 0;
         frame_.creditDrawn = false;
 
@@ -175,12 +180,16 @@ final class Demos
 
         frameMicros_ = frameMicros_ * 0.9 + 0.1 * (MonoTime.currTime - t0).total!"usecs";
         layoutMicros_ = layoutMicros_ * 0.9 + 0.1 * frame_.layoutMicros;
-        if (frame_.cursor != cursor_)
+        // The tab bar's own controls: a hand over a tab (`INP29`).
+        if (frame_.pointerY < tabHeight)
+            foreach (t; tabs_)
+                if (t.contains(frame_.pointerX, frame_.pointerY))
+                    frame_.cursor = Affordance.activate;
+        const shape = shapeOf(frame_.cursor, frame_.cursorHeld);
+        if (shape != cursor_)
         {
-            cursor_ = frame_.cursor;
-            h.pointerShape(cursor_ == PointerKind.hand ? PointerShape.pointer
-                : cursor_ == PointerKind.grab ? PointerShape.grab
-                : cursor_ == PointerKind.grabbing ? PointerShape.grabbing : PointerShape.default_);
+            cursor_ = shape;
+            h.pointerShape(shape);
         }
     }
 

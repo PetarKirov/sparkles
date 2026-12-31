@@ -533,7 +533,9 @@ final class Editorial : Page
 
         // The pointer's shape (editorial-engine.ts:847-848).
         const hovered = hitOrb(f.pointerX - ox, f.pointerY - oy, active, orbScale);
-        f.cursor = dragging_ ? PointerKind.grabbing : hovered >= 0 ? PointerKind.grab : PointerKind.arrow;
+        // A held orb grabs, a hovered one can be (`INP29`).
+        f.cursor = dragging_ || hovered >= 0 ? Affordance.drag : Affordance.inert;
+        f.cursorHeld = dragging_;
     }
 
     // The one line of a short prepared label.

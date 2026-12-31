@@ -189,7 +189,8 @@ final class Bubbles : Page
     private bool ready_;
     private int requested_ = 340;
     private Slider slider_ = Slider("", 340, 220, 500);
-    private double scroll_ = 0;
+    private PageScroll scroll; // one `SCV14` axis, in pixels
+    private double scroll_ = 0; // where this frame is drawn from
 
     string name() => "Bubbles";
     string blurb() => "Shrinkwrapped chat bubbles: the narrowest width that keeps the line count.";
@@ -246,6 +247,7 @@ final class Bubbles : Page
         }
         const g = Geometry(f.width, requested_);
         const x0 = f.x + (f.width - g.pageWidth) / 2;
+        scroll_ = scroll.begin(f);
         const top = f.y - scroll_;
 
         // Layout: both widths of every bubble, and the prose's heights.
@@ -312,7 +314,7 @@ final class Bubbles : Page
         y += whyBoxH + 40;
 
         const contentBottom = y + scroll_;
-        scroll_ = max(0.0, min(scroll_, contentBottom - (f.y + f.height)));
+        scroll.end(contentBottom - f.y, f.height);
     }
 
     /*
@@ -418,7 +420,7 @@ final class Bubbles : Page
                 if (slider_.event(p))
                     requested_ = cast(int) slider_.value;
             },
-            (in WheelEvent w) { scroll_ += w.exactY * 40; },
+            (in WheelEvent w) { scroll.wheel(w); },
             (in _) {},
         );
     }

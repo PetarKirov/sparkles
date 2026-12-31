@@ -95,7 +95,7 @@ final class Masonry : Page
     private Paragraph[] cards_;
     private MasonryLayout layout_;
     private double prepareMillis_ = 0;
-    private double scroll_ = 0, target_ = 0;
+    private PageScroll scroll;
 
     string name() => "Masonry";
     string blurb() => "1904 cards in columns, all laid out every frame, drawn only near the viewport.";
@@ -128,14 +128,10 @@ final class Masonry : Page
         const layoutMicros = (MonoTime.currTime - t0).total!"nsecs" / 1000.0;
         f.layoutMicros += layoutMicros;
 
-        // Smoothed wheel scrolling, towards a clamped target.
-        const maxScroll = max(0.0, layout_.contentHeight - f.height);
-        target_ = max(0.0, min(target_, maxScroll));
-        scroll_ += (target_ - scroll_) * (1 - exp(-f.dt * 16));
-        if (abs(target_ - scroll_) < 0.25)
-            scroll_ = target_;
-        else
-            f.animating = true;
+        // The page's scroll, one `SCV14` axis: eased by a notch, flung by
+        // lifted fingers, on whatever the target can show.
+        scroll.end(layout_.contentHeight, f.height);
+        const scroll_ = scroll.begin(f);
 
         kit.fill(f.x, f.y, f.width, f.height, rgb(0xf0f0f0));
         const viewTop = scroll_ - 200, viewBottom = scroll_ + f.height + 200;
@@ -168,7 +164,7 @@ final class Masonry : Page
     void event(ref Frame f, in Event e)
     {
         e.match!(
-            (in WheelEvent w) { target_ += w.exactY * 40; },
+            (in WheelEvent w) { scroll.wheel(w); },
             (in _) {},
         );
     }
