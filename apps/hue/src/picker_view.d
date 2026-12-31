@@ -299,7 +299,9 @@ WidgetTree pickerView(size_t Capacity, size_t PromptCapacity)(
     // The PAINTED window, not the whole ranking (`pickerTopK` is deeper
     // than the viewport). `highlights` is window-relative; `selection` is
     // ranking-relative, so the comparison adds the scroll offset back.
-    foreach (i, ranked; state.visible)
+    // `SCV14`: mid-glide the window sits a fraction past `firstRow`, and the
+    // row that fraction brings half into view at the bottom is painted too.
+    foreach (i, ranked; state.painted)
     {
         TextSpan[] spans;
         // How many leading spans identify the ROW rather than describe it,
@@ -389,9 +391,13 @@ WidgetTree pickerView(size_t Capacity, size_t PromptCapacity)(
         // so the last character showed while the row's background, which
         // covers the frame, stopped before it. The reported symptom was a
         // selected row whose final letter looked unselected.
-        const rowsColumn = builder.add(Widget(kind: WidgetKind.column,
+        // `SCV14`, `LAY7`: a pixel target paints the rows a fraction of a
+        // row up while the list glides; layout keeps whole rows.
+        auto rowsWidget = Widget(kind: WidgetKind.column,
             children: rowNodes, width: SizeSpec.grow(),
-            height: SizeSpec.grow(), clipX: true, clipY: true));
+            height: SizeSpec.grow(), clipX: true, clipY: true);
+        rowsWidget.childOffsetFracY = state.rowFrac;
+        const rowsColumn = builder.add(rowsWidget);
         uint[] listChildren = [rowsColumn];
         if (state.rowCount > state.viewRows)
             listChildren ~= scrollbar(builder, ScrollbarSpec(
@@ -403,7 +409,9 @@ WidgetTree pickerView(size_t Capacity, size_t PromptCapacity)(
                 // `SCV14`: lit under the pointer, pressed while held.
                 trackLit: state.scroll.v.hovered || state.scroll.v.dragging,
                 held: state.scroll.v.dragging,
-                hitId: hits.vBar.id),
+                hitId: hits.vBar.id,
+                // The thumb slides with the rows (`SCV14`).
+                offsetFrac: state.rowFrac),
                 cast(int) state.viewRows);
         else
             listChildren ~= builder.add(Widget(kind: WidgetKind.box,
