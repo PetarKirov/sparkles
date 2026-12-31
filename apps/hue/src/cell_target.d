@@ -27,7 +27,7 @@ names on its canvas.
 module cell_target;
 
 import sparkles.base.term_color : RgbColor;
-import sparkles.ui.canvas : DrawOp, RuleEdge;
+import sparkles.ui.canvas : DrawOp, popShiftOp, pushShiftOp, RuleEdge;
 import sparkles.ui.geometry : Point, Rect;
 import sparkles.ui.frame_list : FrameList;
 import sparkles.ui.layout : DelegateMeasure;
@@ -380,6 +380,35 @@ struct CanvasTarget(C)
             canvas.popClip();
             record(popClipOp());
         }
+    }
+
+    /// What follows paints inside `r`, in cells, until `popClip`.
+    void pushClip(in Rect r)
+    {
+        canvas.pushClip(r);
+        record(pushClipOp(r));
+    }
+
+    /// ditto
+    void popClip()
+    {
+        record(popClipOp());
+        canvas.popClip();
+    }
+
+    /// What follows paints moved by a fraction of a cell (`LAY7`) until
+    /// `popShift`: a document scrolled between rows (`SCV14`).
+    void pushShift(float dx, float dy)
+    {
+        canvas.pushShift(dx, dy);
+        record(pushShiftOp(dx, dy));
+    }
+
+    /// ditto
+    void popShift()
+    {
+        record(popShiftOp());
+        canvas.popShift();
     }
 
     /// A translucent band of `bg` over the cell at `(x, y)`; `slot` says
