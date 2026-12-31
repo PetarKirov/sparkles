@@ -336,8 +336,10 @@ that object is in progress or a native callback may still reach it. A call
 in progress is one admitted before the destroy: on a lost device it returns
 promptly (RHQ5), and the destroy **must** wait for it to leave the object,
 not for the GPU. Every call that may wait through `sparkles.base.sync`
-pins its caller, every other wait is native and the diagnostic callback
-does not suspend (RHG2, RHG3, RHI-D90), so a call in progress is never a
+or runs the program's completions and abandonments pins its caller,
+every other wait is native, and no program code a call runs suspends:
+neither a completion, an abandonment nor the diagnostic callback (RHG2,
+RHG3, RHQ10, RHI-D90, RHI-D97), so a call in progress is never a
 suspended fiber of the destroying thread, which a destroy blocking that
 thread would never let leave. On a live or a lost device, a native
 callback, such as Metal's commit feedback, **must** hold its own reference to the state it reports to, released only
@@ -368,11 +370,15 @@ on demand, with the same observable effects as a real loss, and to make
 `waitIdle` fail a chosen number of times. They **must** also be able to
 pause a waiter after the driver returns and a native callback before it
 publishes its status, so that a destroy, a failed drain and quarantine can
-be raced against each (RHQ16).
+be raced against each (RHQ16). They **must** also record the timeout
+argument of every native wait the library makes that takes one, so that
+a test can check its conversion (RHW2, RHI-D99).
 
 _Rationale:_ No software driver loses a device, and a real GPU hang on a
 workstation resets the display too. Without injection the loss path is
-untested code.
+untested code. A wait that returns at once cannot reveal the timeout it
+was given, so the conversion RHW2 requires is checked only through the
+recorded argument.
 
 ## 3. Retiring and joining
 
@@ -403,6 +409,19 @@ when a query fails. Releases on one timeline, retired at points that do not
 decrease, therefore run in the order their points are reached. Across
 timelines the queue promises no order of reaching. A release **must not**
 call its own retire queue; the debug mode **must** report one that does.
+A collection, a join (RHQ11) and `releaseAfterDrain` (RHQ12) run the
+program's completions and abandonments inside the call, and each **must**
+pin its caller ([SYK9](../base/sync/SPEC.md#_4-parkers)) for the whole
+call, as a call that may wait through `sparkles.base.sync` does
+([RHG3](./SPEC.md#_4-requirements-that-span-the-topics), RHI-D90), so
+that a wait inside a release blocks the thread and no other fiber of that
+thread enters the queue while a call it made has taken releases out and
+not yet run them. A completion or an abandonment **must not** suspend its
+fiber, nor wait on a `Condition`, which the pin forbids, nor wait for
+anything another fiber of its own thread provides, which the pin keeps
+from running; a suspension or a `Condition` wait there is a programming
+error, which builds with assertions detect (SYK9), and a wait for another
+fiber of the thread blocks it, undetected (RHI-D97).
 
 _Rationale:_ A release retired before its `submit` returned could
 complete on another thread's collection while the call still uses what it

@@ -257,17 +257,29 @@ reaches through a pointer, a class reference or a handle type **must**
 define `retirementMark`, or the retiring allocator **must not** compile;
 the search continues through a marked allocator held by reference, into
 its members as it follows its own, so an unmarked range allocator below
-one is still found and refuses the build; the search visits each
-allocator type once, so a type that refers to its own type, directly or
-through others, compiles and is searched once, a type seen again adding
-nothing (RHI-D94); and it
+one is still found and refuses the build. At every pointer, class
+reference or handle it reaches, the search checks the mark first, so an
+unmarked range allocator reached by reference refuses the build however
+often its type was seen before, by value or by reference; whether a type
+was seen decides only whether the search enters its members, which it
+does once for each allocator type, so a type that refers to its own type,
+directly or through others, compiles and its members are searched once
+(RHI-D94, RHI-D98). And it
 claims each marked parent it reaches, by its own search or through a
 combinator's mark, exactly once, counting its outstanding extents there
 once, so that the refusal needs no combinator's cooperation and a retiring
-allocator never refuses its own claim. A second claim on any
-marked parent is refused as above. An allocator list's bookkeeping
-pointer to its own spaces, which it alone creates and destroys, is not a
-parent shared by reference: the search does not follow it, so a list of
+allocator never refuses its own claim; a claim is made for each parent
+reached, not for each type, so two parents of one marked type are two
+claims. The claims follow values, not types: they pass through the
+members of every value the retiring allocator holds, a type seen before
+included, so two members of one combinator type, each over its own
+marked parent held by reference, are two claims too. The claims pass
+into no parent this search has already claimed; since what is held by
+value is finite, a cycle runs only through references, and that rule ends
+it (RHI-D98). A second claim on any marked parent is refused as above. An
+allocator list's bookkeeping pointer to its own spaces, which it alone
+creates and destroys, is not a parent shared by reference: the search does not
+follow it, so a list of
 plain bitmaps stays legal, and the spaces behind it are RAL12's. The search
 sees only what exists when the retiring allocator is built, so a space an
 allocator list creates later through its factory **must not** reach a
@@ -399,7 +411,8 @@ its destructor. `deallocate` of the empty extent, a refused `deallocate`,
 `expand` and its queries **must not** destroy a space. A space the factory
 creates **must not** reach a range allocator that carries
 `retirementMark` by reference: a list whose space type, followed recursively through its
-members held by value as RAL10 follows a retiring allocator's, reaches
+members held by value as RAL10 follows a retiring allocator's, every
+reference checked however often its type was seen (RHI-D98), reaches
 such an allocator through a pointer, a class reference or a handle type
 **must not** compile, since a retiring allocator built before the space
 exists cannot claim what it reaches (RAL10). When a retiring allocator

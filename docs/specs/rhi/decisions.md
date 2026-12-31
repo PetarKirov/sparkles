@@ -1528,8 +1528,10 @@ parker is Q11.
 
 ### RHI-D90: The library pins its caller for any call that may take a lock
 
-**State:** accepted (owner, 2026-12-30) · **Revisit when** Q11 is
-decided.
+**State:** accepted (owner, 2026-12-30); narrowed (owner, 2026-12-31) by
+RHI-D97: its premise names the program code a call runs, and a call that
+runs the program's completions and abandonments pins its caller too ·
+**Revisit when** Q11 is decided.
 
 Every wait of `sparkles.base.sync` parks through the caller's parker, so
 after RHI-D89 a fiber that finds one of the library's locks held suspends,
@@ -1584,7 +1586,10 @@ RHI-D89.
 
 ### RHI-D91: F1 states its preemption bound
 
-**State:** accepted (owner, 2026-12-30) · **Revisit when**
+**State:** accepted (owner, 2026-12-30); its rule confirmed by the
+seventeenth independent round, which measured the explorer's gap
+(2026-12-31; the testing page's limits), and extended by RHI-D100: the
+real run's search must be complete · **Revisit when**
 `sparkles.base.sync`'s explorer is shown to find every order within its
 bound.
 
@@ -1619,7 +1624,10 @@ RHI-D89.
 
 ### RHI-D93: A deadline past the clock's range
 
-**State:** accepted (owner, 2026-12-30) · **Revisit when**
+**State:** accepted (owner, 2026-12-30); narrowed (owner, 2026-12-31) by
+RHI-D99: the check compares the timeout with the room left on the clock
+before adding, and a native wait's conversion saturates ·
+**Revisit when**
 `sparkles.base.sync`'s deadline form saturates on its own.
 
 RHW2 takes a relative timeout to the absolute deadline of `lockUntil`. A
@@ -1637,7 +1645,9 @@ acquire with the longest timeout behind a held lock.
 
 ### RHI-D94: RAL10's search visits each type once
 
-**State:** accepted (owner, 2026-12-30) · **Revisit when** the search
+**State:** accepted (owner, 2026-12-30); narrowed (owner, 2026-12-31) by
+RHI-D98: the mark is checked at every reference, and a claim is made for
+each parent reached · **Revisit when** the search
 needs to tell two members of one type apart.
 
 Since RHI-D89's amendment RAL10's recursive search continues through
@@ -1670,7 +1680,9 @@ change it.
 
 ### RHI-D96: The diagnostic callback must not suspend
 
-**State:** accepted (owner, 2026-12-30) · **Revisit with** Q11.
+**State:** accepted (owner, 2026-12-30); narrowed (owner, 2026-12-31) by
+RHI-D97: the callback also must not wait for anything another fiber of its
+thread provides, and adds no pin of its own · **Revisit with** Q11.
 
 RHG2's callback runs on the failing call's thread, inside that call,
 possibly under one of the library's locks. With `sparkles.base.sync`'s
@@ -1684,6 +1696,122 @@ call that is not pinned, such as a recording call, which takes no lock, a
 suspension is still forbidden but not detected. Calling it with no lock
 held was rejected: it means deferring the message past the call that
 failed.
+
+### RHI-D97: Program code the library runs
+
+**State:** accepted (owner, 2026-12-31) · **Revisit with** Q11.
+
+RHI-D90's conclusion rested on the library having no suspension point
+but its lock waits and the diagnostic callback. A collection, a join and
+`releaseAfterDrain` also run program code: the completions and
+abandonments RHQ10 lets the program supply, which nothing pinned and
+nothing forbade to suspend. The view, the texture and the heap of one
+timeline retired at 1, 2 and 3: a first fiber collects at 2 and takes the
+first two out of the queue, and the view's completion waits for a
+program's `sparkles.base.sync` `Mutex` that another thread holds, so the
+fiber suspends; a second fiber of the same thread, as RHG3's one thread
+at a time allows, joins 3. The seventeenth independent round's
+`release_fiber.d`, on `sparkles:event-horizon`'s scheduler with the real
+`Mutex` and a queue written to RHQ10's text, saw in 200 of 200 runs the
+heap released before its texture, the join return with a reached release
+not run, and the debug check for a release that calls its own queue
+blame the second call; in none of 200 with the collection pinned.
+
+Every call that runs the program's completions and abandonments
+therefore pins its caller (SYK9), as a call that may wait through
+`sparkles.base.sync` already does (RHI-D90):
+a collection, a join and `releaseAfterDrain` (RHQ10, RHQ11, RHQ12). A
+completion or an abandonment must not suspend its fiber, nor wait on a
+`Condition`, which the pin forbids, and a suspension or a `Condition`
+wait there is a programming error, which builds with assertions detect.
+The `Condition` ban is a new restriction, which follows from the pin
+(SYK9): an unpinned collection let a completion on a plain thread wait on
+a `Condition`, such as one waiting for room in a bounded queue. Neither
+a release nor the diagnostic callback may wait for anything another fiber
+of its own thread provides: in a pinned call the pin blocks the thread, so
+that fiber never runs, and the round's probe saw a callback wait on a
+`Semaphore` a second fiber would post never woken in 300 ms, with nothing
+reported (RHQ10, RHG2). RHI-D90's premise, and RHG3's, RHQ16's and RHW6's
+"a call in progress is never a suspended fiber", now name the program
+code a call runs.
+
+The callback adds no pin of its own. A call during which only the
+diagnostic callback may run, such as a recording call, stays unpinned:
+pinning it would forbid the callback a `Condition` wait on a plain thread,
+which RHI-D96 keeps, and would put a pin on the recording path RHG3 keeps
+free of locks. There the narrower rule of RHG2 holds: the callback must
+not suspend or wait for another fiber of its thread, and a suspension is
+forbidden but not detected. F2 adds the collection's witness and a
+completion that suspends, caught by assertions. This narrows RHI-D90.
+
+### RHI-D98: The search checks every reference and claims every parent
+
+**State:** accepted (owner, 2026-12-31) · **Revisit when** the
+compile-time search needs to tell two members of one type apart.
+
+RHI-D94 let RAL10's search add nothing for a type seen again, in the
+wording the sixteenth independent round proposed. But whether a type is
+allowed depends on how it is reached: an unmarked bitmap held by value is
+legal, the same type held by pointer is not. A fallback allocator holding
+one bitmap by value and then a shared one by pointer compiled, and two
+retiring allocators over it shared the bitmap: the first retired a unit
+whose point was not reached, a reset of the bitmap was accepted, and the
+second was handed the same unit. The same wording made one claim for two
+parents of one marked type, so a second retiring allocator over the other
+parent was accepted (the seventeenth independent round's `seen_types.d`,
+the search as a compile-time function, no prototype having one).
+
+At every pointer, class reference or handle the search reaches, it checks
+the mark first, so an unmarked range allocator reached by reference
+refuses the build however often its type was seen; "each type once"
+decides only whether the search enters a type's members. Claims are made
+for each marked parent reached, not for each type, so two parents of one
+marked type are two claims. The claims follow values, not types: a
+member of a type seen before is still claimed through, and only a parent
+this search has already claimed is not entered again, which ends a cycle, since
+one can
+run only through references. RAL12, which follows a list's space type as
+RAL10 follows members, inherits both. Oracle 28 adds the fallback of one
+bitmap by value then a shared one by pointer, which must not compile,
+two parents of one marked type, both claimed, and two statistics
+collectors of one type held by value, each over its own marked parent,
+both claimed. This narrows RHI-D94.
+
+### RHI-D99: No timeout conversion wraps
+
+**State:** accepted (owner, 2026-12-31) · **Revisit when**
+`sparkles.base.sync`'s deadline form saturates on its own.
+
+RHI-D93's rule was right, but P1 tried only `Duration.max`, which a wrong
+check passes. `MonoTime` counts nanoseconds on Linux, so a sum with the
+clock's reading can wrap past the clock's range into the near future: in
+the seventeenth independent round's `far_timeout.d`, a timeout of about
+584 years timed out after 10 ms behind a lock free after 50 ms, with no check
+and under the check that the sum lies before the reading alike. The
+native acquire has the same trap: that timeout converts to about 10 ms of
+nanoseconds.
+
+The deadline check compares the timeout with the room left on the clock,
+its range less its reading, before adding, and never the sum with the
+reading (RHG3, RHW2). The conversion to a native wait's nanoseconds, the
+cleanup's and the native acquire's, saturates at the largest value each
+native call accepts, for the acquire below `UINT64_MAX` when forward
+progress cannot be guaranteed for the surface, which Vulkan then forbids
+(VUID-vkAcquireNextImageKHR-surface-07783). P1 adds the timeout of about
+584 years, observed through the timeout arguments a test build records
+(RHQ9). This narrows RHI-D93.
+
+### RHI-D100: F1 requires a complete search
+
+**State:** accepted (owner, 2026-12-31) · **Revisit with** RHI-D91.
+
+F1 set the explorer's bound but not that its search finish.
+`sparkles.base.sync`'s explorer stops at its execution limit
+(`maxExecutions`, 500,000 by default) and reports the search incomplete
+(`complete` of `ModelReport` false) without a failure, so a mutant could
+hold only because the search stopped. The real run of F1 must report its
+search complete, and an incomplete search fails the fixture, as that
+library's `exploreAll` already asserts.
 
 ## Open questions
 
@@ -1796,8 +1924,8 @@ with no work between the barriers would be evidence short of an answer.
 
 ### Q11: Waiting from a fiber
 
-**Affects:** RHG2, RHG3, RHQ4, RHQ6, RHQ16, RHW6, RHI-D89, RHI-D90,
-RHI-D96.
+**Affects:** RHG2, RHG3, RHQ4, RHQ6, RHQ10, RHQ11, RHQ12, RHQ16, RHW6,
+RHI-D89, RHI-D90, RHI-D96, RHI-D97.
 **Resolver:** the owner.
 **Blocks:** nothing before R2.
 

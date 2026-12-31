@@ -188,13 +188,17 @@ callback.
 synchronously on the thread whose call failed, with a message valid only for
 the duration of the callback, and the callback **must not** call back into
 the library. It runs inside the failing call, possibly while one of the
-library's locks is held, and **must not** suspend its fiber. While the
-failing call is pinned, as a call that may wait through
-`sparkles.base.sync` is (RHG3, RHI-D90), the callback also **must not** wait on a `Condition`, and
-either is a programming error, which builds with assertions detect
-([SYK9](../base/sync/SPEC.md#_4-parkers), RHI-D96); in a call that is
-not pinned, such as a recording call, a suspension is still forbidden but
-not detected.
+library's locks is held, and **must not** suspend its fiber, nor wait
+for anything another fiber of its own thread provides, which could run
+only if the callback suspended (RHI-D97). While the failing call is
+pinned, as a call that may wait through `sparkles.base.sync` or runs the
+program's completions and abandonments is (RHG3, RHI-D90, RHI-D97), the
+callback also **must not** wait on a `Condition`, and a suspension or a
+`Condition` wait is a programming error, which builds with assertions detect
+([SYK9](../base/sync/SPEC.md#_4-parkers), RHI-D96); a wait for another
+fiber of its thread blocks that thread and is not detected. The callback
+adds no pin of its own (RHI-D97), so in a call that is not pinned, such
+as a recording call, a suspension is still forbidden but not detected.
 
 **RHG3: External synchronization.** Each queue and each command pool,
 including the recording of its command buffers, **must** be used by one
@@ -230,23 +234,31 @@ containment, as a native queue handle, the retire queue or RHB9's view
 tables may; a wait for one
 that counts against a timeout
 ([RHW2](./presentation.md#requirements)) **must** use its deadline form
-(SYM3), except when the clock's reading (`MonoTime`) plus the time the
-timeout leaves would pass the clock's range: that wait **must** use the
-form without a deadline, so the longest timeout (`Duration.max`) waits and
-never returns `timeout` at once, and it counts as requesting what the
-timeout leaves, and leaves what remains of the timeout when it returns
-(RHI-D93). Every call that may take one of these three
+(SYM3), except when the time the timeout leaves exceeds the room left on
+the clock (`MonoTime`), its range less its reading, which the check
+compares before adding the two, so that no sum wraps: that wait **must**
+use the form without a deadline, so the longest timeout (`Duration.max`)
+waits and never returns `timeout` at once, and it counts as requesting
+what the timeout leaves, and leaves what remains of the timeout when it returns
+(RHI-D93, RHI-D99). Every call that may take one of these three
 locks **must** pin its caller
 ([SYK9](../base/sync/SPEC.md#_4-parkers)) for the whole call, so that a
 wait for a lock blocks the thread as a native wait does and no other fiber
-of that thread runs meanwhile. One thread at a time is then also one call
-at a time, and a call in progress is never a suspended fiber, so the
-quiesced operations above need no rule for fibers (RHI-D90). The library
-waits through `sparkles.base.sync` only for these locks; a call that waits
-through any other of its primitives **must** pin its caller in the same
-way, and no pinned call waits on a `Condition`, which a pin other than its
-lock's forbids (SYK9). Every other wait the library makes is native and
-blocks the thread, and RHG2 forbids the diagnostic callback to suspend.
+of that thread runs meanwhile; so **must** every call that runs the
+program's completions and abandonments, a collection, a join and
+`releaseAfterDrain`
+([RHQ10–RHQ12](./submission.md#_3-retiring-and-joining), RHI-D97). One
+thread at a time is then also one call at a time, and a call in progress,
+the program code it runs included, is never a suspended fiber, so the
+quiesced operations above need no rule for fibers (RHI-D90, RHI-D97).
+The library waits through `sparkles.base.sync` only for these locks; a
+call that waits through any other of its primitives **must** pin its
+caller in the same way, and no pinned call waits on a `Condition`, which
+a pin other than its lock's forbids (SYK9). Every other wait the library makes
+is native and
+blocks the thread, and the program code a call runs adds no suspension
+point: RHQ10 forbids a completion or an abandonment to suspend its fiber,
+and RHG2 the diagnostic callback (RHI-D97).
 Queue zero's lock serializes submissions but does not order the timeline values that
 several threads took before submitting: a program that signals one
 timeline from several threads **must** order taking a value and

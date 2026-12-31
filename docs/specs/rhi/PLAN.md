@@ -132,10 +132,13 @@ The specification is a draft. Its gate requires:
       add to oracles 9, 25 and 28, so it is not the second reading either.
       The sixteenth round, at `158606e17`, by the same returning reader,
       agreed with oracle 23's verdicts and again declined to count as the
-      second reading; the fixtures RHI-D87 to RHI-D96 add have no second
-      classification. The second is owed for the fixtures of the RHI-D69 to
-      RHI-D96 amendments: once the other returning reader, who
-      wrote the ninth and eleventh, classifies them, the two count, with
+      second reading. The seventeenth round, at `08bc38198`, by the same
+      returning reader, agreed with oracle 23's verdicts and again declined
+      to count as the second reading; the fixtures RHI-D87 to RHI-D100 add
+      have no second classification. The second is owed for the fixtures
+      of the RHI-D69 to RHI-D100 amendments: once the other returning
+      reader, who wrote the ninth and eleventh, classifies them, the two count,
+      with
       RHI-D60's caveat that both are Claude models and neither is new.
       Oracle 23 still requires two readers of a trace before a slice
       relies on it.
@@ -181,6 +184,14 @@ The specification is a draft. Its gate requires:
 - [x] A review of the RHI-D90 to RHI-D96 amendment by a reviewer other
       than the author: three rounds, the last finding nothing blocking on
       2026-12-30 (`rhi-review-author-side/d90-d96-round-*.md`).
+- [x] The seventeenth independent round, of the RHI-D90 to RHI-D96
+      amendment, at `08bc38198` (2026-12-31): accept with mandatory
+      amendments. The owner's decisions RHI-D97 and RHI-D98 answer its
+      mandatory findings, M-1 and M-2, and RHI-D99 and RHI-D100 its lower
+      ones.
+- [x] A review of the RHI-D97 to RHI-D100 amendment by a reviewer other
+      than the author: three rounds, the last finding nothing blocking on
+      2026-12-31 (`rhi-review-author-side/d97-d100-round-*.md`).
 
 No slice starts before the gate.
 
@@ -197,7 +208,9 @@ returned answer covers, RHI-D83 the spaces a list makes later and,
 under a retiring allocator with a clock, their reaching no allocator by
 reference, however it reaches the list, RHI-D86 and RHI-D88 the bytes a point
 covers, which nothing else uses between, RAL10's search through marked
-allocators held by reference, visiting each type once (RHI-D94), and its
+allocators held by reference, visiting each type once (RHI-D94), its mark
+checked at every reference and a claim made for each parent reached
+(RHI-D98), and its
 rules naming range allocators only, and RAL10's refused reset, which
 changes nothing at any level). **Deliverable:** the
 allocators, moved from the prototype into `sparkles:range-alloc`, with the
@@ -230,7 +243,9 @@ prove, RHI-D85 the order in which that bound is loaded and applied,
 RHI-D87 the fences around it and after an observation's read, RHI-D89
 the locks and the platform policy the handshake and the bound are
 written over, RHI-D90 the pinning of a caller for any call that may take
-a lock, RHI-D91 the preemption bound F1 runs at, and RHI-D92 what the
+a lock, RHI-D97 the pinning of a call that runs the program's
+completions, RHI-D91 the preemption bound F1 runs at, RHI-D100 the
+complete search it requires, and RHI-D92 what the
 bound's litmus test must show, and
 RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
 inside a render pass at a stage other than vertex or fragment, is a
@@ -260,9 +275,12 @@ separates them, and the bound's litmus test over `sparkles.base.sync`'s
 native and weakened platforms, where the weakened platform and the
 variant without the reader's fence lose a healthy device on arm64 and the
 variant without the writer's fence is run and its count recorded, F1's
-mutants failing at the preemption bound the run uses (RHI-D87, RHI-D89,
-RHI-D91, RHI-D92); and the retire-queue scripts retire no release of what a
-`submit` names before that call has returned (RHQ10), production use
+mutants failing at the preemption bound the run uses, its search
+complete (RHI-D87, RHI-D89, RHI-D91, RHI-D92, RHI-D100); and the
+retire-queue scripts retire no release of what a `submit` names before
+that call has returned (RHQ10), and a collection whose completion waits
+pins its caller, so no other fiber of its thread enters the queue
+meanwhile (oracle 23's F2, RHI-D97), production use
 further needing the corpus, L2 and L3 on a non-coherent GPU and the
 bound's litmus test on an Arm host in CI, outside these slices; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
 instrumentation and profile conformance (oracles 26, 29 and 30) pass; the layers report
@@ -302,7 +320,9 @@ allocation from several threads.
 
 **Obligations:** RHW1–RHW9 on the Vulkan paths. **Prerequisites:** R2, and R3 for
 the lease check; RHI-D90 settles that a presenter admits one call at a
-time, a fiber's included, and RHI-D93 the acquire's longest timeout.
+time, a fiber's included, and RHI-D93 and RHI-D99 the acquire's longest
+timeout, compared with the room left on the clock and converted without
+wrapping.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an

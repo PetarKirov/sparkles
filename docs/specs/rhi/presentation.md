@@ -75,15 +75,21 @@ the wait requests of the whole call: the cleanup's wait, the wait for queue
 zero's lock that the cleanup's resubmissions take (RHW6), made by the
 lock's deadline form
 ([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)), or by its form
-without a deadline when the clock's reading plus what the timeout leaves
-would pass the clock's range, so that the longest timeout waits and never
+without a deadline when what the timeout leaves exceeds the room left on
+the clock, its range less its reading, compared before the two are added,
+so that no sum wraps and the longest timeout waits and never
 returns `timeout` at once, such a wait counting as requesting what the
 timeout leaves, and leaving the later requests what remains of the
-timeout when it returns (RHI-D93), and the native acquire together, each
-requesting at most what the earlier ones left. It bounds what the call
-asks to wait, not the time it takes: a driver **may** round a
-wait up, so the elapsed time can pass the timeout, and a test records it
-apart.
+timeout when it returns (RHI-D93, RHI-D99), and the native acquire
+together, each requesting at most what the earlier ones left. The
+conversion of what the timeout leaves to the nanoseconds of a native
+wait, the cleanup's and the native acquire's, **must** saturate, never
+wrap: at the largest value each native call accepts, for the acquire
+below `UINT64_MAX` where forward progress cannot be guaranteed for the
+surface (VUID-vkAcquireNextImageKHR-surface-07783, RHI-D99). The budget
+bounds what the call asks to wait, not the time it takes: a driver
+**may** round a wait up, so the elapsed time can pass the timeout, and a
+test records it apart.
 If waiting for the lock uses the whole budget, the acquire **must** return
 `timeout`, make no native acquire and keep the cleanup outstanding for its
 next call. A native acquire with a zero timeout that reports the image not
@@ -216,11 +222,14 @@ reentrant. A presenter **must** be used by one thread at a time, which
 **must** be the owner thread of its window's connection where there is
 one; since each of its calls that may wait through `sparkles.base.sync`
 pins its caller for the whole call, every other wait is native and the
-diagnostic callback, which RHG2 forbids to suspend, does not (RHG2, RHG3,
-RHI-D90), one thread at a time is also one call at a time, and a second
-fiber of the owner thread cannot enter a presenter while a first waits
-there; a call from another thread **must** be refused with `invalidArgument` before any native call or
-submission, a check made before any other, a lost device's `deviceLost` included. Each call **must** hold the borrow only while it calls into the
+program code such a call runs, the diagnostic callback, which RHG2
+forbids to suspend, does not suspend (RHG2, RHG3, RHI-D90, RHI-D97), one
+thread at a time is also one call at a time, and a second fiber of the
+owner thread cannot enter a presenter while a first waits there; a call
+from another thread **must** be refused with `invalidArgument` before any
+native call or submission, a check made before any other, a lost
+device's `deviceLost` included. Each call **must** hold the borrow only
+while it calls into the
 window system. An acquire holds it for its native acquire, which requests
 no longer a wait than the acquire's timeout leaves (RHW2), so the program bounds how long the other
 windows' events wait by the timeout it passes; a present holds it for its
