@@ -33,6 +33,7 @@ import std.stdio : writefln, writeln;
 
 /// A program over platform `P` (`NativePlatform` or `WeakPlatform`).
 enum string header = q{
+import core.atomic : atomicFetchAdd, atomicLoad, MemoryOrder;
 import core.thread : Thread;
 import sparkles.base.sync.barrier : BarrierT;
 import sparkles.base.sync.condition : ConditionT;
@@ -48,11 +49,21 @@ import sparkles.base.sync.seam : Deadline;
 import sparkles.base.sync.semaphore : SemaphoreT;
 import sparkles.base.sync.weak_platform : WeakPlatform;
 
+/// Runs `body` on `threads` threads, none of which begins before all have
+/// started. The runtime takes a lock when a thread starts and when it ends, so
+/// a thread that ended before the next one started would be ordered before it,
+/// and its races hidden. The gate is relaxed: it orders nothing.
 void run(void delegate() body, uint threads = 4)
 {
+    shared uint started;
     Thread[] ts;
     foreach (_; 0 .. threads)
-        ts ~= new Thread(body).start();
+        ts ~= new Thread({
+            atomicFetchAdd!(MemoryOrder.raw)(started, 1);
+            while (atomicLoad!(MemoryOrder.raw)(started) != threads)
+                Thread.yield();
+            body();
+        }).start();
     foreach (t; ts)
         t.join();
 }
