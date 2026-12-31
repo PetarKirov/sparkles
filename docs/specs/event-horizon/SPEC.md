@@ -423,6 +423,13 @@ as readiness-synthesized completions, so the loop never distinguishes the two
 paths, and a worker that finishes while the loop is blocked in
 `submitAndWait` wakes it via the backend's own waker.
 
+The syscall a readiness event runs **must** complete the op with that
+syscall's own result: `-errno` on failure, including an error that only the
+event itself still carries (`EV_EOF` with a non-zero `fflags`, since libkqueue
+clears `SO_ERROR` when it reads it). Two results are not the op's: `EINTR`
+repeats the call, and `EAGAIN` means something else used up the readiness, so
+the op stays armed and waits for the next event.
+
 IOCP (M11) is natively completion-based: each op slot's kernel-stable operand
 store embeds the op's `OVERLAPPED`; at `GetQueuedCompletionStatusEx` time the
 backend maps the returned `OVERLAPPED*` back to its containing slot and emits
