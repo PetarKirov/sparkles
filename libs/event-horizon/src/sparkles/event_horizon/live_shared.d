@@ -53,7 +53,7 @@ struct RingClock
     MonoTime now() const @safe nothrow @nogc => MonoTime.currTime;
 
     /// Parks the calling fiber for `d` on an in-ring `TIMEOUT`.
-    IoResult!void sleep(Duration d)
+    IoResult!void sleep(Duration d) @safe nothrow @nogc
     {
         import sparkles.event_horizon.io : sleep_ = sleep;
 

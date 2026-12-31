@@ -86,7 +86,7 @@ package:
     }
 
     /// Rebinds a recycled (never-started or terminated) fiber to a new body.
-    void rebind(void delegate() body_) nothrow
+    void rebind(void delegate() body_) nothrow @nogc
     {
         _body = body_;
         ectx = FiberContext.init;
@@ -356,7 +356,7 @@ struct Sched
     runs. Allocation-free spawns pass a non-capturing delegate (a member
     delegate like `JoinHandle.runShell`, or a function pointer).
     */
-    IoResult!void spawn(void delegate() body_) @trusted nothrow
+    IoResult!void spawn(void delegate() body_) @trusted nothrow @nogc
     {
         return spawnFiber(null, SpawnOptions.init, body_) is null
             ? ioErr!void(ENOBUFS, OpKind.none, IoErrorStage.submit,
@@ -373,13 +373,17 @@ struct Sched
 
     /// Spawns a child bound to `node` (may be null for an unscoped fiber —
     /// `run`'s root); enqueued, never run inline; `null` = slab exhausted.
+    /// It takes from the garbage collector only for a fiber past
+    /// `SchedOptions.prefill`, which by default covers the whole slab.
     FiberContext* spawnFiber(scope CancelContext* node, in SpawnOptions opts,
-        void delegate() body_) @trusted nothrow
+        void delegate() body_) @trusted nothrow @nogc
     {
         // Past the fibers made so far, one more, while the slab has room.
         if (_freeHead is null && _made < _opts.maxFibers)
         {
-            _freeHead = makeTask(_made);
+            // The one allocation of a run, which `prefill` moves to its start.
+            alias Make = FiberTask delegate(uint) nothrow @nogc;
+            _freeHead = (cast(Make) &makeTask)(_made);
             ++_made;
         }
         auto t = _freeHead;
@@ -429,7 +433,7 @@ struct Sched
     /// `disarmDeadline`. The node must stay address-stable while armed —
     /// `runScope` pins it on the scope frame and always disarms before the
     /// frame dies.
-    void armDeadline(CancelContext* node, Duration timeout) @trusted nothrow @nogc
+    void armDeadline(scope CancelContext* node, Duration timeout) @trusted nothrow @nogc
     in (!node.deadlineArmed, "node already carries a deadline")
     {
         const now = MonoTime.currTime;
@@ -450,7 +454,7 @@ struct Sched
 
     /// Disarms `node`'s deadline — synchronous unlink, idempotent; a no-op
     /// for a node that was never armed or was already swept.
-    void disarmDeadline(CancelContext* node) @trusted nothrow @nogc
+    void disarmDeadline(scope CancelContext* node) @trusted nothrow @nogc
     {
         if (!node.deadlineArmed)
             return;

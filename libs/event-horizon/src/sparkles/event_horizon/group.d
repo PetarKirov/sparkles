@@ -558,7 +558,7 @@ auto runApplication(F)(scope F main)
     try
     {
         other.runResult((ref RootScope root, ref Env env) {
-            root.onExit(() nothrow { cleaned = true; });
+            root.onExit(() nothrow @nogc { cleaned = true; });
             throw defect;
             return ioOk();
         });
@@ -576,7 +576,7 @@ auto runApplication(F)(scope F main)
     groupOrSkip(group);
     bool cleaned;
     auto result = group.runResult((ref RootScope root, ref Env env) {
-        root.onExit(() nothrow { cleaned = true; });
+        root.onExit(() nothrow @nogc { cleaned = true; });
         root.fail(Cause!IoError.fromFailure(ioError(EINVAL)));
         return ioErr!int(EIO, OpKind.none);
     });

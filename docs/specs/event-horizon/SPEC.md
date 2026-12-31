@@ -1052,7 +1052,11 @@ whichever thread wakes it. Its contract is
   with `InterruptKind.daemon` once only daemons remain;
 - the join itself is **uncancellable** — structured concurrency never
   abandons children; outer cancellation reaches the children instead;
-- `onExit` hooks run LIFO at scope exit, inside `protect`.
+- `onExit` hooks run LIFO at scope exit, inside `protect`. What a hook refers to
+  must outlive the scope's body, which the compiler cannot check, so `onExit` is
+  `@system`;
+- `withScope` and `withDeadline` are `@safe`, `nothrow` and `@nogc` as far as the
+  body and the executor are.
 
 ```d
 template withScope(alias fn)
@@ -1075,7 +1079,7 @@ struct Scope(X, E = IoError)
         scope Expected!(T, E, NoGcHook) delegate() body_);
     void cancel(Interrupt reason = Interrupt(InterruptKind.cancelled));
     void fail(Cause!E cause);                           // Eio Switch.fail
-    void onExit(scope void delegate() nothrow hook);
+    void onExit(scope void delegate() nothrow @nogc hook) @system; // outlives the body
 }
 
 /// Exact-expression scope trait: what the §10.4/§12 drivers constrain on.

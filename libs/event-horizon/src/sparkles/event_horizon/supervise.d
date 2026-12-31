@@ -985,7 +985,7 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
     // frame too, which outlives the scope's join.
     CancelContext shield;
     shield.isProtected = true;
-    auto unlinkShield = delegate() nothrow {
+    auto unlinkShield = delegate() nothrow @nogc {
         if (shield.parent !is null)
             shield.parent.removeChild(&shield);
     };
