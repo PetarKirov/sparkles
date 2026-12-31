@@ -178,3 +178,38 @@ private Event release(int x, int y, Mods m = Mods.init)
     run(r, [Event(WheelEvent(dy: -3, pos: Point(50, 50)))]);
     assert(r.tv.scrollPos < before, text(r.tv.scrollPos, " vs ", before));
 }
+
+private Event move(int x, int y, Mods m = Mods.init)
+    => Event(PointerEvent(action: PointerAction.move, pos: Point(x, y), mods: m));
+/// `SEL12` on the grid: a press anywhere in the pane starts a selection — on
+/// a blank row, past a line's end, below the last line of output — and a
+/// drag from there selects what it crosses.
+@("terminal_view.pointer.aPressAnywhereStartsASelection")
+@system unittest
+{
+    auto r = pane("alpha\r\nbeta\r\n");
+    scope (exit) r.close();
+
+    run(r, [press(15, 85)]); // row 4: below the last line, blank
+    assert(r.tv.hasSelection && r.tv.s.selState.isSelecting, "a blank row starts one");
+    run(r, [drag(15, 5), release(15, 5)]);
+    assert(r.tv.selectionText.length && r.tv.selectionText[0 .. 4] == "lpha",
+        r.tv.selectionText);
+
+    run(r, [press(250, 5), drag(25, 25), release(25, 25)]); // past row 0's end
+    assert(r.tv.selectionText == "\nbet" || r.tv.selectionText == "bet",
+        r.tv.selectionText);
+
+    run(r, [press(295, 115)]); // the pane's last cell
+    assert(r.tv.hasSelection && r.tv.s.selState.isSelecting,
+        "the bottom-right corner of nothing starts one too");
+    run(r, [drag(5, 25), release(5, 25)]);
+    assert(r.tv.selectionText.length >= 4 && r.tv.selectionText[0 .. 4] == "beta",
+        r.tv.selectionText);
+
+    // Released over blanks alone, nothing is selected: there is nothing to
+    // copy (`TSE4`).
+    run(r, [press(15, 85), drag(25, 105), release(25, 105)]);
+    run(r, [move(25, 105)]);
+    assert(!r.tv.hasSelection);
+}

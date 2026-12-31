@@ -3011,9 +3011,14 @@ struct TerminalView
         return tracking;
     }
 
-    // Whether a selection exists whose text the program cleared away.
+    // Whether a selection exists whose text the program cleared away. One a
+    // press is still dragging is the user's, wherever it is: a press on a
+    // blank row, past a line's end or below the last line starts a selection
+    // (`SEL12`) whose ends are blanks, which is not the screen erased under
+    // it (`TSE4`) — until the release, when nothing but blanks is nothing.
     private bool selectionCleared() @system nothrow @nogc
         => (s.selState.start !is null || s.selState.end !is null)
+            && !s.selState.isSelecting
             && selectionEmptied(s.terminal, s.selState);
 
     /// Where `paintPanePx` last put the pane, in window pixels.
