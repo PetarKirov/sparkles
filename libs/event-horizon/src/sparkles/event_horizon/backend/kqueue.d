@@ -51,7 +51,7 @@ version (EventHorizonLibkqueue)
 
 version (EventHorizonKqueue)  :
 
-import core.stdc.errno : EAGAIN, ECANCELED, EINPROGRESS, errno, ESRCH;
+import core.stdc.errno : EAGAIN, ECANCELED, EINPROGRESS, EINTR, errno, ESRCH;
 import core.sys.posix.sys.socket : accept, connect, recv, send;
 
 import sparkles.event_horizon.backend.concept : BackendConfig, RawCompletion, WakeTarget;
@@ -743,21 +743,36 @@ private:
             return;
         }
 
+        // A signal that interrupted the call says nothing about the op.
+        int res;
+        do
+            res = performOp(op, ev);
+        while (res == -EINTR);
+
+        // Readiness is a hint: another reader or writer of the same socket may
+        // have used it up. The op has not finished, so it waits for the next.
+        if (res == -EAGAIN)
+            return rearm(op);
+
         // A multishot poll's knote is disabled by EV_DISPATCH, not consumed.
         // Re-arm with EV_ENABLE so the next edge is a change entry rather than
         // a fresh add (O28). One-shot ops delete on release instead.
         const retained = op.kind == OpKindLocal.poll_ && op.multishot;
-        pushReady(RawCompletion(op.token, performOp(op, ev), retained ? rawFlagMore : 0));
+        pushReady(RawCompletion(op.token, res, retained ? rawFlagMore : 0));
         if (retained)
-        {
-            // drainKevent consumed the sent prefix before ingest, so there is
-            // always room for one re-arm per delivered event (same accounting
-            // as the delete in `release`).
-            cast(void) enqueueChange(cast(size_t) op.fd, op.filter,
-                cast(ushort)(EV_ENABLE | EV_DISPATCH), 0, 0, slotToken(op));
-        }
+            rearm(op);
         else
             release(op, true);
+    }
+
+    /// Enables the knote `EV_DISPATCH` disabled on delivery. `drainKevent`
+    /// consumed the sent prefix before `ingest`, so there is always room for
+    /// one re-arm per delivered event (same accounting as the delete in
+    /// `release`).
+    void rearm(KqOp* op) @safe nothrow @nogc
+    {
+        cast(void) enqueueChange(cast(size_t) op.fd, op.filter,
+            cast(ushort)(EV_ENABLE | EV_DISPATCH), 0, 0, slotToken(op));
     }
 
     /// Stashes a completion for `reap`. `drainKevent` never asks the kernel for
@@ -787,19 +802,22 @@ private:
         return true;
     }
 
-    /// Removes a not-yet-submitted change carrying `udata`, if any. Linear and
-    /// order-preserving: the list is small, cancellation is rare, and the FIFO
-    /// order is the guarantee the whole batching scheme rests on.
+    /// Removes a not-yet-submitted change carrying `udata`, if any. `true`
+    /// means that change was the registration itself, so the kernel has nothing
+    /// to delete; a withdrawn re-arm leaves its disabled knote behind. Linear
+    /// and order-preserving: the list is small, cancellation is rare, and the
+    /// FIFO order is the guarantee the whole batching scheme rests on.
     bool dropPendingChange(scope const(void)* udata) @trusted nothrow @nogc
     {
         foreach (i; 0 .. _changeCount)
         {
             if (_changes[i].udata !is udata)
                 continue;
+            const wasAdd = (_changes[i].flags & EV_ADD) != 0;
             foreach (j; i + 1 .. _changeCount)
                 _changes[j - 1] = _changes[j];
             --_changeCount;
-            return true;
+            return wasAdd;
         }
         return false;
     }
@@ -816,7 +834,9 @@ private:
         final switch (op.kind)
         {
             case OpKindLocal.recv:
-                return syscallResult(recv(op.fd, op.buf, op.len, 0));
+                const got = syscallResult(recv(op.fd, op.buf, op.len, 0));
+                // Not the end of the stream when the event took the error.
+                return got == 0 ? -socketError(ev) : got;
             case OpKindLocal.send:
                 return syscallResult(send(op.fd, op.buf, op.len, 0));
             case OpKindLocal.read_:
@@ -829,7 +849,7 @@ private:
                 int err;
                 socklen_t elen = err.sizeof;
                 getsockopt(op.fd, SOL_SOCKET, SO_ERROR, &err, &elen);
-                return err == 0 ? 0 : -err;
+                return err == 0 ? -socketError(ev) : -err;
             case OpKindLocal.timer:
                 return 0; // expiry is success (the loop maps timeout res)
             case OpKindLocal.poll_:
@@ -848,6 +868,13 @@ private:
                 return 0;
         }
     }
+
+    /// The socket error an event carries, or 0. Darwin leaves the error for
+    /// the next call on the socket to report as well, but libkqueue reads it
+    /// with `SO_ERROR`, which clears it: there the event is its only record,
+    /// and a reset connection would look like an orderly end.
+    static int socketError(ref const kevent_t ev) @safe pure nothrow @nogc
+        => ev.flags & EV_EOF ? cast(int) ev.fflags : 0;
 
     /// `waitid`, as the completion result convention wants it: 0 on success,
     /// `-errno` on failure.
@@ -902,8 +929,10 @@ private:
             fcntl(fd, F_SETFL, fl | O_NONBLOCK);
     }
 
-    static int syscallResult(ptrdiff_t r) @safe pure nothrow @nogc
-        => r < 0 ? -EAGAIN : cast(int) r;
+    /// A system call's return value as a completion `res`. Read right after
+    /// the call: a failure's reason is in `errno`.
+    static int syscallResult(ptrdiff_t r) @safe nothrow @nogc
+        => r < 0 ? -errno : cast(int) r;
 
     /**
     The `udata` a registration carries: which slot, and which *use* of it.
@@ -1634,6 +1663,241 @@ unittest
     char[16] rbuf;
     const got = recv(client, rbuf.ptr, 16, 0);
     assert(got == 5 && rbuf[0 .. 5] == "hello", "client received the echo");
+}
+
+// ── socket results: errors, SIGPIPE, accepted sockets, spurious readiness ───
+
+version (unittest)
+{
+    private:
+
+    import core.sys.posix.sys.socket : AF_UNIX, socketpair, SOCK_STREAM;
+
+    /// A connected TCP loopback pair, and the listener it came from. `client`
+    /// connected first, so `server` is still in the accept queue.
+    private struct TcpPair
+    {
+        int listener = -1;
+        int client = -1;
+        int server = -1;
+
+        ~this() @system nothrow @nogc
+        {
+            static import core.sys.posix.unistd;
+
+            const int[3] fds = [listener, client, server];
+            foreach (fd; fds)
+                if (fd >= 0)
+                    core.sys.posix.unistd.close(fd);
+        }
+    }
+
+    /// Opens the listener and connects `client` to it, leaving the connection
+    /// for the test to accept.
+    private void connectPair(ref TcpPair p) @system
+    {
+        import core.sys.posix.arpa.inet : htonl;
+        import core.sys.posix.netinet.in_ : INADDR_LOOPBACK, sockaddr_in;
+        import core.sys.posix.sys.socket : AF_INET, bind, getsockname, listen,
+            sockaddr, socket, socklen_t;
+
+        p.listener = socket(AF_INET, SOCK_STREAM, 0);
+        p.client = socket(AF_INET, SOCK_STREAM, 0);
+        assert(p.listener >= 0 && p.client >= 0);
+
+        sockaddr_in at; // port 0: the kernel picks one
+        at.sin_family = AF_INET;
+        at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t len = at.sizeof;
+        assert(bind(p.listener, cast(const(sockaddr)*) &at, len) == 0);
+        assert(listen(p.listener, 1) == 0);
+        assert(getsockname(p.listener, cast(sockaddr*) &at, &len) == 0);
+        assert(connect(p.client, cast(const(sockaddr)*) &at, len) == 0);
+    }
+
+    /// A slot pinning `bytes`, with `length` valid.
+    private void pin(ref OpSlot slot, ubyte[] bytes)
+    {
+        import core.lifetime : move;
+
+        auto buf = Buf.fromForeign(bytes, null);
+        buf.length = buf.capacity;
+        slot.pinned = move(buf);
+    }
+
+    /// Pumps until one completion arrives and returns its `res`; `int.min`
+    /// when none does within a second.
+    private int awaitRes(ref KqueueBackend b)
+    {
+        int res = int.min;
+        foreach (spin; 0 .. 10)
+            if (pumpOnce(b, (ref const RawCompletion c) { res = c.res; }) > 0)
+                break;
+        return res;
+    }
+}
+
+/// A failed socket call completes with its own errno: a reset connection is
+/// not "try again", which a caller would wait on forever.
+@("kqueue.socket.aResetConnectionReportsItsErrno")
+@system
+unittest
+{
+    import core.stdc.errno : ECONNRESET;
+    import core.sys.posix.sys.socket : linger, setsockopt, SO_LINGER, SOL_SOCKET;
+    import core.sys.posix.unistd : close_ = close;
+
+    KqueueBackend b;
+    if (!openOrSkip(b))
+        return;
+    scope (exit)
+        b.close();
+
+    TcpPair p;
+    connectPair(p);
+    p.server = accept(p.listener, null, null);
+    assert(p.server >= 0);
+
+    // A zero linger makes `close` send a reset instead of an orderly end.
+    const reset = linger(1, 0);
+    assert(setsockopt(p.client, SOL_SOCKET, SO_LINGER, &reset, reset.sizeof) == 0);
+    close_(p.client);
+    p.client = -1;
+
+    ubyte[16] store;
+    OpSlot slot;
+    pin(slot, store[]);
+    assert(b.trySubmit(OpRecv(p.server), OpToken.pack(1, 1, OpClass.user), slot));
+    assert(awaitRes(b) == -ECONNRESET);
+}
+
+/// A refused connection fails its connect, however the refusal is noticed.
+@("kqueue.socket.aRefusedConnectReportsItsErrno")
+@system
+unittest
+{
+    import core.stdc.errno : ECONNREFUSED;
+    import core.sys.posix.sys.socket : AF_INET, getsockname, sockaddr, socket, socklen_t;
+    import core.sys.posix.unistd : close_ = close;
+    import sparkles.event_horizon.net : SockAddr;
+
+    KqueueBackend b;
+    if (!openOrSkip(b))
+        return;
+    scope (exit)
+        b.close();
+
+    // A port that was just listening and no longer is.
+    SockAddr at;
+    {
+        TcpPair p;
+        connectPair(p);
+        socklen_t len = at.storage.length;
+        assert(getsockname(p.listener, cast(sockaddr*) at.storage.ptr, &len) == 0);
+        at.len = len;
+    }
+
+    const fd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(fd >= 0);
+    scope (exit)
+        close_(fd);
+    OpSlot slot;
+    assert(b.trySubmit(OpConnect(fd, at), OpToken.pack(1, 1, OpClass.user), slot));
+    assert(awaitRes(b) == -ECONNREFUSED);
+}
+
+/// Readiness is a hint: something else may take the bytes first. The op then
+/// waits for the next readiness; it does not complete with `-EAGAIN`, which
+/// io_uring never does for a socket either.
+@("kqueue.socket.spuriousReadinessKeepsTheOpWaiting")
+@system
+unittest
+{
+    import core.sys.posix.unistd : close_ = close, dup;
+
+    KqueueBackend b;
+    if (!openOrSkip(b))
+        return;
+    scope (exit)
+        b.close();
+
+    int[2] fds;
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    KqueueBackend.setNonBlocking(fds[0]);
+    // A second descriptor of the same socket: both ops become ready in one
+    // `kevent`, and the first to run takes the only byte.
+    const twin = dup(fds[0]);
+    assert(twin >= 0);
+    scope (exit)
+    {
+        close_(twin);
+        close_(fds[0]);
+        close_(fds[1]);
+    }
+
+    immutable ubyte one = 1;
+    assert(send(fds[1], &one, 1, 0) == 1);
+
+    ubyte[2][2] stores;
+    OpSlot[2] slots;
+    foreach (i, fd; [fds[0], twin])
+    {
+        pin(slots[i], stores[i][]);
+        assert(b.trySubmit(OpRecv(fd), OpToken.pack(cast(uint) i + 1, 1, OpClass.user),
+            slots[i]));
+    }
+
+    uint completed;
+    void count(ref const RawCompletion c)
+    {
+        assert(c.res == 1, "a recv completes with the byte, never with -EAGAIN");
+        ++completed;
+    }
+
+    foreach (spin; 0 .. 3)
+        pumpOnce(b, &count);
+    assert(completed == 1, "the op that lost the byte is still waiting");
+
+    assert(send(fds[1], &one, 1, 0) == 1);
+    foreach (spin; 0 .. 10)
+        if (pumpOnce(b, &count) > 0)
+            break;
+    assert(completed == 2, "and the next byte completes it");
+}
+
+/// The re-arm after spurious readiness names a registration the kernel
+/// already has, so cancelling before it goes down still needs the delete.
+@("kqueue.cancel.aPendingRearmStillQueuesTheDelete")
+@system
+unittest
+{
+    import core.sys.posix.unistd : close_ = close;
+
+    KqueueBackend b;
+    if (!openOrSkip(b))
+        return;
+    scope (exit)
+        b.close();
+
+    int[2] fds;
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    scope (exit)
+    {
+        close_(fds[0]);
+        close_(fds[1]);
+    }
+
+    immutable ubyte one = 1;
+    assert(send(fds[1], &one, 1, 0) == 1);
+    const target = OpToken.pack(2, 1, OpClass.user);
+    OpSlot slot;
+    assert(b.trySubmit(OpPollAdd(fds[0], PollEvents.readable, true), target, slot));
+    assert(awaitRes(b) & PollEvents.readable);
+    assert(b._changeCount == 1 && b._changes[0].flags == (EV_ENABLE | EV_DISPATCH));
+
+    assert(b.trySubmitCancel(OpToken.pack(3, 1, OpClass.internal), target));
+    assert(b._changeCount == 1, "the enable was withdrawn, the delete took its place");
+    assert(b._changes[0].flags == EV_DELETE);
 }
 
 // ── O29: EVFILT_USER wake ───────────────────────────────────────────────────
