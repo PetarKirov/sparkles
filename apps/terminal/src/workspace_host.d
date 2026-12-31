@@ -972,6 +972,43 @@ struct WorkspaceHost
         return Affordance.inert;
     }
 
+    /**
+    The frame's pointer shape for an embedder that routes its own gestures
+    (`mousePointer` off — the Android terminal), from one pointer event
+    (`INP29`, `INP30`). A mouse, a touchpad or a hovering stylus moves with
+    no button down, which no finger does: from the first such move the
+    pointer is composed as on the desktop — the topmost element's shape, a
+    press's kept until its release, nothing once it has left — and written
+    to the host, whose window writes it as Android's pointer icon. A finger
+    alone never hovers, and is never shaped.
+    */
+    void shapePointer(H)(ref H h, in PointerEvent p)
+    {
+        import sparkles.input.events : PointerAction, PointerButton;
+
+        if (p.action == PointerAction.move)
+            hoverPointer = true;
+        if (!hoverPointer)
+            return;
+        const inside = p.action != PointerAction.leave;
+        const at = inside ? affordanceAt(p.pos.x, p.pos.y) : Affordance.inert;
+        if (p.action == PointerAction.press && p.button == PointerButton.left)
+            shapes.pressed(at);
+        if (p.action == PointerAction.release || !inside)
+            shapes.released();
+        const want = shapes.wanted(at);
+        if (want != shownShape || shapes.held)
+        {
+            shownShape = want;
+            static if (__traits(compiles, h.pointerShape(want)))
+                h.pointerShape(want);
+        }
+        if (!inside)
+            hoverPointer = false;
+    }
+
+    private bool hoverPointer; // a pointer that hovers is over the window
+
     void notePointer(in PointerEvent p)
     {
         import sparkles.input.events : PointerAction, PointerButton, Point;
@@ -2912,4 +2949,58 @@ version (unittest)
     assert(s.shown == PointerShape.grab, "at a junction, either way");
     at(50, 300);
     assert(s.shown == PointerShape.default_, "no pane, nothing");
+}
+
+/// `INP29`, `INP30`: where the embedder routes its own gestures (Android),
+/// a mouse or a hovering stylus is still shaped — the bar its arrows, Back
+/// the hand, a press's shape kept off its element until the release, and
+/// nothing once it has left — while a finger, which never hovers, is not.
+@("workspace_host.shapePointer.aHoveringPointerIsShapedAFingerIsNot")
+@system unittest
+{
+    import sparkles.input.events : Point, PointerAction, PointerButton;
+
+    Rows page;
+    auto h = pageHost(page);
+    h.mousePointer = false;
+    ShapeHost s;
+    void ev(PointerAction a, int x, int y)
+    {
+        const b = a == PointerAction.press || a == PointerAction.release
+            ? PointerButton.left : PointerButton.none;
+        h.shapePointer(s, PointerEvent(action: a, button: b, pos: Point(x, y)));
+        h.placeSurfaces(h.panesArea);
+    }
+
+    WorkspaceHost.BarTarget t;
+    assert(h.barTarget(PaneId.init, t));
+    const bx = t.band.x + t.band.width / 2, by = t.band.y + t.band.height / 2;
+    ev(PointerAction.press, bx, by);
+    ev(PointerAction.drag, bx, by + 20);
+    ev(PointerAction.release, bx, by + 20);
+    assert(s.shapes.length == 0, "a finger is never shaped");
+
+    ev(PointerAction.move, bx, by);
+    assert(s.shown == PointerShape.nsResize, "a mouse over the bar");
+    int kx = -1, ky = -1;
+    foreach (y; 0 .. 3)
+        foreach (x; 0 .. 80)
+            if (kx < 0 && h.affordanceAt(x * 10 + 5, y * 20 + 5) == Affordance.activate)
+            {
+                kx = x * 10 + 5;
+                ky = y * 20 + 5;
+            }
+    ev(PointerAction.move, kx, ky);
+    assert(s.shown == PointerShape.pointer, "over Back");
+    ev(PointerAction.press, kx, ky);
+    ev(PointerAction.drag, 200, by);
+    assert(s.shown == PointerShape.pointer, "held, the press decides");
+    ev(PointerAction.release, 200, by);
+    assert(s.shown == PointerShape.default_, "released over a label");
+    ev(PointerAction.move, bx, by);
+    ev(PointerAction.leave, bx, by);
+    assert(s.shown == PointerShape.default_, "gone, nothing stays");
+    const written = s.shapes.length;
+    ev(PointerAction.press, bx, by);
+    assert(s.shapes.length == written, "and a finger after it is not shaped");
 }

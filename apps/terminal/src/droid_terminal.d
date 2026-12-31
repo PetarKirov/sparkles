@@ -836,6 +836,9 @@ struct DroidTerminal
 
     private void onPointer(H)(ref H h, in PointerEvent p)
     {
+        // A mouse, a touchpad or a hovering stylus gets the composed shape,
+        // written as the window's pointer icon (`INP29`, `INP30`).
+        host.shapePointer(h, p);
         if (surfaceGesture)
             return;
         if (p.action == PointerAction.press)
