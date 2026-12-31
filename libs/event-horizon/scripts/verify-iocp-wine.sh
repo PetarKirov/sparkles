@@ -19,9 +19,6 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 eh="$repo/libs/event-horizon/src"
-# The `expected` runtime dep, resolved from the dub package cache.
-exp="$(find "$HOME/.dub/packages/expected" -name expected.d -path '*source*' | sort -V | tail -1)"
-exp_src="$(dirname "$exp")"
 
 work="$(mktemp -d)"
 export WINEPREFIX="$work/wine"
@@ -33,9 +30,8 @@ includes=(
   -I"$repo/libs/event-horizon-sys/src"
   -I"$repo/libs/base/src"
   -I"$repo/libs/reflection/src"
-  -I"$repo/libs/test-runner/src"
-  -I"$repo/libs/test-runner-impl/src"
-  -I"$exp_src"
+  -I"$repo/libs/test-attributes/src"
+  -I"$repo/libs/test-harness/src"
 )
 ehm="$eh/sparkles/event_horizon"
 
@@ -48,7 +44,7 @@ echo ">> building dependency closure (no -unittest) ..."
 echo "module deps; import sparkles.event_horizon.backend.iocp;" > deps.d
 win32-ldc2 -lib -i -i=-sparkles.event_horizon.backend.iocp \
   -preview=in -preview=dip1000 "${includes[@]}" \
-  deps.d "$repo/libs/test-runner-impl/src/sparkles/test_runner/skip.d" \
+  deps.d "$repo/libs/test-harness/src/sparkles/test_runner/skip.d" \
   "$repo/libs/event-horizon-sys/src/sparkles/event_horizon/sys/pipe.d" \
   -of=deps.lib
 
