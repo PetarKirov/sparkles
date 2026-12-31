@@ -103,17 +103,11 @@ private Event at(PointerAction action, Point p, PointerButton button = PointerBu
 
 // A window's target: it paints between rows. The recorder's own is a
 // terminal's, which cannot.
-private struct PixelHost
+private RecordingHost pixelHost() @safe pure nothrow
 {
-    RecordingHost rec;
-    alias rec this;
-
-    TargetCapabilities target() const @safe pure nothrow @nogc
-    {
-        auto t = rec.target;
-        t.subCellScroll = true;
-        return t;
-    }
+    RecordingHost h;
+    h.declarePixels();
+    return h;
 }
 
 // One frame of `app` on `h`: its view, laid out on the screen, and painted.
@@ -156,7 +150,7 @@ private WidgetTree drive(H)(ref ExplorerApp app, ref H h, Event[] script, int se
 @system unittest
 {
     auto window = longTree();
-    PixelHost px;
+    auto px = pixelHost();
     drive(*window, px, null);
     const r = window.barRect(ExplorerApp.Bar.tree);
     const notch = Event(WheelEvent(dy: 1, pos: Point(r.x - 5, r.y + 2)));
@@ -187,7 +181,7 @@ private WidgetTree drive(H)(ref ExplorerApp app, ref H h, Event[] script, int se
         return s ~ Event(WheelEvent(precise: true, ends: true, pos: at));
     }
     auto window = longTree();
-    PixelHost px;
+    auto px = pixelHost();
     drive(*window, px, null);
     const r = window.barRect(ExplorerApp.Bar.tree);
     const at = Point(r.x - 5, r.y + 2);

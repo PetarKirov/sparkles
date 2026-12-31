@@ -63,17 +63,11 @@ private double secondsNow() @safe nothrow @nogc
         RecordingHost recording;
         alias recording this;
         int cellWidth = 10, cellHeight = 20;
-        // A window's target: it paints between rows (`SCV14`).
-        TargetCapabilities target() const @safe pure nothrow @nogc
-        {
-            auto t = recording.target;
-            t.subCellScroll = true;
-            return t;
-        }
     }
     LabSettings model;
     auto controls = new LabControls(&model);
     Host host;
+    host.declarePixels(); // a window's target: it paints between rows (`SCV14`)
     host.capabilities.hover = false;
     RecordingCanvas canvas;
     bool shown = true;
@@ -1312,18 +1306,12 @@ final class LabControls
         alias recording this;
         bool[] keyboard;
         int cellWidth = 10, cellHeight = 20;
-        // A window's target: it paints between rows (`SCV14`).
-        TargetCapabilities target() const @safe pure nothrow @nogc
-        {
-            auto t = recording.target;
-            t.subCellScroll = true;
-            return t;
-        }
         void textInput(bool on) { keyboard ~= on; }
     }
     LabSettings model;
     auto controls = new LabControls(&model);
     Host host;
+    host.declarePixels(); // a window's target: it paints between rows (`SCV14`)
     host.capabilities.hover = false;
     bool shown = true;
     controls.openPicker();
@@ -1618,18 +1606,8 @@ final class LabControls
     controls.finder.search(controls.picker);
     assert(controls.picker.rowCount > 40, "the corpus is ranked");
     // A window: it paints between rows, so the list can coast (`SCV14`).
-    struct Window
-    {
-        RecordingHost recording;
-        alias recording this;
-        TargetCapabilities target() const @safe pure nothrow @nogc
-        {
-            auto t = recording.target;
-            t.subCellScroll = true;
-            return t;
-        }
-    }
-    Window host;
+    RecordingHost host;
+    host.declarePixels();
     bool shown = true;
     auto pad(float cells, bool begins = false, bool ends = false, bool momentum = false)
         => Event(WheelEvent(precise: true, fdy: cells, begins: begins, ends: ends,
@@ -1674,12 +1652,6 @@ final class LabControls
         RecordingHost recording;
         alias recording this;
         int cellWidth = 10, cellHeight = 20;
-        TargetCapabilities target() const @safe pure nothrow @nogc
-        {
-            auto t = recording.target;
-            t.subCellScroll = true;
-            return t;
-        }
     }
     Event[] swipe()
     {
@@ -1694,6 +1666,7 @@ final class LabControls
     LabSettings windowModel;
     auto window = new LabControls(&windowModel);
     Window w;
+    w.declarePixels();
     window.draw(&canvas, Size(49, 50), shown, Palette.init);
     assert(window.scrollMax > 3, "the sheet scrolls");
     cast(void) window.handle(w, Event(WheelEvent(dy: 1)), shown, true);

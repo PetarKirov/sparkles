@@ -29,6 +29,7 @@ import sparkles.input : Event, InputCapabilities, InputTextPool, cellPointer, ma
 import sparkles.ui.arena : GcArena;
 import sparkles.ui.canvas : DrawOp, RecordingCanvas;
 import sparkles.ui.geometry : Size;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.paragraph_state : CellSpan;
 import sparkles.ui_app.backend : Backend;
 import sparkles.ui_app.host : FrameOpsOf, HostState, canReadClipboard, isHost, modsOf,
@@ -109,6 +110,25 @@ struct RecordingHost
     /// The canvas an application reaches for at the third render level. A
     /// recorder, so even a hand-written renderer is checkable here.
     RecordingCanvas canvas;
+
+    /**
+    Declares the target a test proves against (`CAP1`), as a live loop
+    declares its own when it opens: a window's, say, that paints between
+    rows (`subCellScroll`, `SCV14`), where the recorder's own is a
+    terminal's. A narrowing ($(LREF narrowTarget)) still meets it.
+    */
+    void declare(in TargetCapabilities target) pure nothrow @nogc
+    {
+        declareTarget(target);
+    }
+
+    /// ditto, a window's pixels: the recorder's target, painting between rows.
+    void declarePixels() pure nothrow @nogc
+    {
+        auto t = declaredTarget;
+        t.subCellScroll = true;
+        declareTarget(t);
+    }
 
     void pointerShape(PointerShape s) pure nothrow { shapes ~= s; }
     void clipboard(scope const(char)[] text) pure nothrow { clipboardWrites ~= text.idup; }
@@ -639,6 +659,27 @@ unittest
     assert(!h.target.unicode && h.declaredTarget == declared);
     h.widenTarget();
     assert(h.target == declared);
+}
+
+@("ui_app.record.declaresAWindowsTarget")
+@safe pure nothrow @nogc
+unittest
+{
+    import sparkles.ui.tokens : capabilitiesOf, meet, Profile;
+
+    // A test proves against a window's pixels as a live loop would declare
+    // them (`SCV14`), and a narrowing still meets the declaration (`CAP5`).
+    RecordingHost h;
+    assert(!h.target.subCellScroll, "the recorder's own target is a terminal's");
+    h.declarePixels();
+    assert(h.target.subCellScroll && h.declaredTarget.subCellScroll);
+    h.narrowTarget(capabilitiesOf(Profile.baseline));
+    assert(h.target == meet(h.declaredTarget, capabilitiesOf(Profile.baseline)));
+    h.widenTarget();
+    auto t = h.declaredTarget;
+    t.reducedMotion = true;
+    h.declare(t);
+    assert(h.target.reducedMotion && h.target.subCellScroll);
 }
 
 /// The id a recording's `n`th text has once `RecordingHost.holdTexts` interns it.
