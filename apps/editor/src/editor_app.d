@@ -1352,8 +1352,7 @@ struct EditorApp
             if (want != shape)
             {
                 shape = want;
-                // The terminal host writes OSC 22 through `@system` I/O.
-                (() @trusted => host.pointerShape(want))();
+                host.pointerShape(want); // `@safe` on every host (`HST8`)
             }
     }
 

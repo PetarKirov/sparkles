@@ -108,7 +108,9 @@ struct GuiHost
     /// ditto
     void fontSize(int px) @system => session.setFontSize(px);
 
-    void pointerShape(PointerShape s) @system => session.window.pointerShape(s);
+    /// The pointer's shape over the window (`INP30`); the one write is trusted.
+    void pointerShape(PointerShape s) @safe
+        => (() @trusted => session.window.pointerShape(s))();
 
     /**
     Captures the frame about to be presented into `path`, an errand only the
