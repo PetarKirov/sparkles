@@ -13,7 +13,7 @@ module sparkles.event_horizon.sim_net;
 
 import core.lifetime : move;
 import core.stdc.errno : EADDRINUSE, EADDRNOTAVAIL, EBADF, ECANCELED, ECONNREFUSED, ECONNRESET,
-    EHOSTUNREACH, EPIPE;
+    EHOSTUNREACH, ENOENT, EOPNOTSUPP, EPIPE;
 import core.time : Duration, MonoTime;
 
 import sparkles.event_horizon.capability : isTimedWaker, ParkResult;
@@ -403,6 +403,8 @@ private:
             {
                 case SimBehaviour.Kind.listener:
                     auto port = portAt(to);
+                    if (port is null && to.family == AddressFamily.unix)
+                        return fail(ENOENT, SimAttempt.Outcome.refused, "no socket at that path");
                     if (port is null)
                         return fail(ECONNREFUSED, SimAttempt.Outcome.refused,
                             "no listener at that address");
@@ -427,8 +429,18 @@ private:
             return ioOk(Stream(self, conn, 0));
         }
 
+        /// The address of a Unix-domain socket that is bound to nothing.
+        static SockAddr unnamed()
+        {
+            auto a = unixSocket("-").value;
+            a.len = 2; // the family alone
+            return a;
+        }
+
         SockAddr ephemeral(SockAddr to)
         {
+            if (to.family == AddressFamily.unix)
+                return unnamed;
             const port = nextPort++;
             return to.family == AddressFamily.ipv6 ? ipv6("::1", port) : ipv4("127.0.0.1", port);
         }
@@ -437,10 +449,14 @@ private:
 
         IoResult!Listener listen(SockAddr at, in ListenOptions options)
         {
-            if (!at.isIp)
+            const isUnix = at.family == AddressFamily.unix && at.unixPath.length > 0;
+            if (!at.isIp && !isUnix)
                 return ioErr!Listener(EADDRNOTAVAIL, OpKind.none, IoErrorStage.setup,
-                    "not an IP address");
-            if (at.port == 0)
+                    "neither an IP address nor a path");
+            if (isUnix && options.sharePort)
+                return ioErr!Listener(EOPNOTSUPP, OpKind.none, IoErrorStage.setup,
+                    "a path belongs to one socket");
+            if (at.isIp && at.port == 0)
                 at = at.withPort(nextPort++);
             foreach (p; ports)
                 if (p.open && p.at == at && !(p.shared_ && options.sharePort))

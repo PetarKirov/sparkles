@@ -16,7 +16,9 @@ import sparkles.event_horizon.capability : isCapability;
 import sparkles.event_horizon.errors : IoResult, ioErr, ioOk;
 
 /// Options of a connected stream (EHN8). One that the platform cannot honour
-/// makes the creation fail with `unsupported`.
+/// makes the creation fail with `unsupported`. A Unix-domain stream never waits
+/// to fill a segment, so `noDelay` holds there whatever its value, and it has no
+/// probes, so `keepAlive` is `unsupported`.
 struct StreamOptions
 {
     /// Sends at once instead of waiting to fill a segment (`TCP_NODELAY`). On

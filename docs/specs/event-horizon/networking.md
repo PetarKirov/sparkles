@@ -648,7 +648,8 @@ there.
 | EHN38 to EHN42 | implemented | `SimNet`, `SimLink`, `SimBehaviour`, `SimAttempt`; tests `net.sim.times.link`, `net.sim.times.scriptedAnswers`, `net.sim.bytesBeforeReset`, `net.sim.resetWhileSending`, `net.sim.scenarios.links`                                                                                 |
 | EHN43          | not started | —                                                                                                                                                                                                                                                                                  |
 | EHN44          | implemented | `ParkResult`; tests `testing.interrupt.loserEndsWithTheWinner`, `testing.deadline.virtualTime`, `net.sim.raceAgainstSilence`                                                                                                                                                       |
-| EHN46, EHN47   | not started | —  |
+| EHN46          | implemented | `unixSocket`, `unixPath`; tests `address.unixSocket`, `address.unixSocket.agreesWithThePlatform`, `net.unix.abstractName`                                                                                                                                                          |
+| EHN47          | implemented | `BoundPath`, `RingNet`, `SimNet`; tests `net.sim.scenarios`, `net.loopback.halfClose`, `net.loopback.endings`, `net.unix.fileOfAListener`, `net.unix.fullQueue`, the last also over libkqueue on Linux                                                                             |
 
 ## 11. Decisions
 

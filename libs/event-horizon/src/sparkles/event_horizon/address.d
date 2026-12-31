@@ -1,7 +1,7 @@
 /**
 Socket addresses (networking.md §2): the library-owned `SockAddr`, a strict
-parser and a canonical writer for IP addresses, and the classification of an
-address by the IANA special-purpose registries.
+parser and a canonical writer for IP addresses, the classification of an address
+by the IANA special-purpose registries, and Unix-domain addresses.
 
 $(B Effects-side module): no ring import and no libc call, so every function
 here also works during compilation.
@@ -17,12 +17,14 @@ enum AddressFamily : ubyte
     none,  /// an empty address
     ipv4,  /// `AF_INET`
     ipv6,  /// `AF_INET6`
-    other, /// any other family (a Unix-domain path, a test double's key)
+    unix,  /// `AF_UNIX`: a path in the file system, or a name on Linux
+    other, /// any other family (a test double's key)
 }
 
 // The platform's numbers. `sockaddr` begins with a 16-bit family, except where
 // a length byte comes first and the family has one byte.
 private enum ushort afInet = 2;
+private enum ushort afUnix = 1;
 
 version (OSX)
     private enum ushort afInet6 = 30;
@@ -47,11 +49,23 @@ else
 private enum uint inetLength = 16;  // sizeof(sockaddr_in)
 private enum uint inet6Length = 28; // sizeof(sockaddr_in6)
 
+// `sun_path`, which follows the family. The BSDs have room for four bytes less.
+private enum uint unixPathAt = 2;
+private enum uint unixPathRoom = hasLengthByte ? 104 : 108;
+
+/// Whether the system has Unix-domain names that are no paths. They begin with
+/// a NUL byte.
+version (linux)
+    private enum bool hasAbstractNames = true;
+else
+    private enum bool hasAbstractNames = false;
+
 /**
 A `sockaddr_storage`-sized value plus its length, owned by this library (SPEC
 §4.1): peer backends and test doubles use it without any libc coupling. An IP
-address has the layout of the platform's `sockaddr_in` or `sockaddr_in6` (EHN2);
-other families are carried as raw bytes.
+address has the layout of the platform's `sockaddr_in` or `sockaddr_in6` (EHN2),
+a Unix-domain address that of `sockaddr_un` (EHN46); other families are carried
+as raw bytes.
 */
 struct SockAddr
 {
@@ -107,6 +121,18 @@ struct SockAddr
         len = length;
     }
 
+    /// `path` fits: see `unixSocket`.
+    private static SockAddr fromUnixPath(in char[] path)
+    {
+        SockAddr a;
+        // The NUL behind a path counts, except behind a name.
+        const terminated = path.length > 0 && path[0] != '\0';
+        a.putHeader(afUnix, cast(uint) (unixPathAt + path.length + terminated), 0);
+        foreach (i, c; path)
+            a.storage[unixPathAt + i] = c;
+        return a;
+    }
+
 const:
 
     /// The family, `none` for an empty address.
@@ -124,6 +150,8 @@ const:
             return AddressFamily.ipv4;
         if (native == afInet6 && len >= inet6Length)
             return AddressFamily.ipv6;
+        if (native == afUnix)
+            return AddressFamily.unix;
         return AddressFamily.other;
     }
 
@@ -142,8 +170,28 @@ const:
         {
             case AddressFamily.ipv4: return storage[4 .. 8];
             case AddressFamily.ipv6: return storage[8 .. 24];
-            case AddressFamily.none, AddressFamily.other: return null;
+            case AddressFamily.none, AddressFamily.unix, AddressFamily.other: return null;
         }
+    }
+
+    /**
+    The path of a Unix-domain address, or its name with the leading NUL byte.
+    Empty for an unnamed socket, such as the connecting end of most
+    connections, and for every other family.
+    */
+    const(char)[] unixPath() return @trusted
+    {
+        if (family != AddressFamily.unix || len <= unixPathAt)
+            return null;
+        // Systems differ in whether the length they report counts the NUL.
+        const end = len < storage.length ? len : cast(uint) storage.length;
+        auto path = cast(const(char)[]) storage[unixPathAt .. end];
+        if (path[0] == '\0')
+            return hasAbstractNames ? path : null;
+        foreach (i, c; path)
+            if (c == '\0')
+                return path[0 .. i];
+        return path;
     }
 
     /// The IPv6 scope (an interface's number); 0 for every other family.
@@ -175,14 +223,16 @@ const:
     }
 
     /// IP addresses are equal when family, port, address and scope are;
-    /// padding and flow information do not count. Other families compare
-    /// their valid bytes.
+    /// padding and flow information do not count. Unix-domain addresses are
+    /// equal when their paths are, and other families compare their valid bytes.
     bool opEquals(in SockAddr rhs)
     {
         if (family != rhs.family)
             return false;
         if (isIp)
             return port == rhs.port && ipBytes == rhs.ipBytes && scopeId == rhs.scopeId;
+        if (family == AddressFamily.unix)
+            return unixPath == rhs.unixPath;
         return len == rhs.len && storage[0 .. len] == rhs.storage[0 .. len];
     }
 
@@ -197,6 +247,12 @@ const:
                 h = (h ^ b) * 16_777_619u;
         }
 
+        if (family == AddressFamily.unix)
+        {
+            foreach (c; unixPath)
+                h = (h ^ c) * 16_777_619u;
+            return h;
+        }
         if (!isIp)
         {
             add(storage[0 .. len]);
@@ -248,6 +304,33 @@ SockAddr ipv6(in char[] literal, ushort port) @safe pure nothrow @nogc
     const parsed = parseIpv6(literal, address);
     assert(parsed, "malformed IPv6 literal");
     return SockAddr.fromIpv6(address, port);
+}
+
+/**
+The Unix-domain address of `path`.
+
+On Linux and Android a `path` that begins with a NUL byte is a name of the
+abstract namespace, which no file stands for. A path that is empty, holds
+another NUL byte, or does not fit the system's structure (107 bytes, on macOS
+103) fails with `invalidArgument`: cut short, it would name another socket.
+*/
+IoResult!SockAddr unixSocket(in char[] path) @safe pure nothrow @nogc
+{
+    static IoResult!SockAddr refused(string why)
+        => ioErr!SockAddr(ErrorKind.invalidArgument, OpKind.none, 0, IoErrorStage.setup, why);
+
+    if (path.length == 0)
+        return refused("an empty socket path");
+    const isName = path[0] == '\0';
+    if (isName && (!hasAbstractNames || path.length == 1))
+        return refused("a socket path beginning with NUL");
+    if (path.length > unixPathRoom - (isName ? 0 : 1))
+        return refused("a socket path too long for the system");
+    if (!isName)
+        foreach (c; path)
+            if (c == '\0')
+                return refused("a socket path containing NUL");
+    return ioOk(SockAddr.fromUnixPath(path));
 }
 
 private bool parseIpv4(in char[] text, out ubyte[4] address) @safe pure nothrow @nogc
@@ -371,17 +454,42 @@ void writeIpAddress(Writer)(ref Writer w, in SockAddr address)
         case AddressFamily.ipv6:
             writeGroups(w, address.ipBytes);
             return;
-        case AddressFamily.none, AddressFamily.other:
+        case AddressFamily.none, AddressFamily.unix, AddressFamily.other:
             return;
     }
 }
 
 /// Writes `address` with its port, an IPv6 address in brackets: `127.0.0.1:80`,
-/// `[::1]:443`.
+/// `[::1]:443`. A Unix-domain address is written as `unix:/run/x.sock`, a name
+/// as `unix:@name`, and an unnamed socket as `unix:`; control bytes and
+/// backslashes in it are written as `\xHH`, so that a log line stays one line.
 void writeSockAddr(Writer)(ref Writer w, in SockAddr address)
 {
     import std.range.primitives : put;
 
+    if (address.family == AddressFamily.unix)
+    {
+        put(w, "unix:");
+        auto path = address.unixPath;
+        if (path.length > 0 && path[0] == '\0')
+        {
+            put(w, "@");
+            path = path[1 .. $];
+        }
+        foreach (c; path)
+        {
+            char[1] one = c;
+            if (c >= ' ' && c != 0x7F && c != '\\')
+            {
+                put(w, one[]);
+                continue;
+            }
+            static immutable digits = "0123456789abcdef";
+            char[4] escaped = ['\\', 'x', digits[c >> 4], digits[c & 15]];
+            put(w, escaped[]);
+        }
+        return;
+    }
     if (!address.isIp)
         return;
     const brackets = address.family == AddressFamily.ipv6;
@@ -467,7 +575,7 @@ bool isGloballyReachable(in SockAddr address) @safe pure nothrow @nogc
 {
     final switch (address.family)
     {
-        case AddressFamily.none, AddressFamily.other:
+        case AddressFamily.none, AddressFamily.unix, AddressFamily.other:
             return false;
         case AddressFamily.ipv4:
             return lookupBlock(ipv4Blocks, address.ipBytes);
@@ -789,6 +897,61 @@ unittest
 
     static assert(ipv4("10.0.0.1", 80).port == 80, "usable at compile time");
     static assert(ipv6("::1", 80).family == AddressFamily.ipv6);
+}
+
+/// EHN46: which paths make an address, and what it says.
+@("address.unixSocket")
+@safe pure nothrow @nogc
+unittest
+{
+    import sparkles.base.buffer : checkWriter;
+
+    const a = unixSocket("/run/x.sock").value;
+    assert(a.family == AddressFamily.unix && !a.isIp && a.port == 0 && a.ipBytes is null);
+    assert(a.unixPath == "/run/x.sock");
+    assert(a == unixSocket("/run/x.sock").value && a != unixSocket("/run/y.sock").value);
+    assert(!isGloballyReachable(a));
+    checkWriter!((ref w) => writeSockAddr(w, unixSocket("/run/x.sock").value))("unix:/run/x.sock");
+    checkWriter!((ref w) => writeSockAddr(w, unixSocket("a\n\\b").value))(`unix:a\x0a\x5cb`);
+
+    // A length that counts the NUL or does not is the same address.
+    SockAddr shorter = a;
+    --shorter.len;
+    assert(shorter == a && shorter.toHash == a.toHash);
+
+    assert(unixSocket("").error.kind == ErrorKind.invalidArgument);
+    assert(unixSocket("a\0b").error.kind == ErrorKind.invalidArgument);
+    assert(unixSocket("\0").error.kind == ErrorKind.invalidArgument);
+    static immutable char[128] long_ = 'p';
+    assert(unixSocket(long_[0 .. unixPathRoom - 1]).value.unixPath.length == unixPathRoom - 1);
+    assert(unixSocket(long_[0 .. unixPathRoom]).error.kind == ErrorKind.invalidArgument);
+
+    static if (hasAbstractNames)
+    {
+        const name = unixSocket("\0name").value;
+        assert(name.unixPath == "\0name" && name.len == 7);
+        checkWriter!((ref w) => writeSockAddr(w, unixSocket("\0name").value))("unix:@name");
+    }
+    else
+        assert(unixSocket("\0name").error.kind == ErrorKind.invalidArgument);
+}
+
+/// EHN46: the layout is the platform's.
+version (Posix)
+@("address.unixSocket.agreesWithThePlatform")
+@system nothrow @nogc
+unittest
+{
+    import core.sys.posix.sys.socket : AF_UNIX;
+    import core.sys.posix.sys.un : sockaddr_un;
+
+    const a = unixSocket("/run/x.sock").value;
+    const native = cast(const(sockaddr_un)*) a.storage.ptr;
+    assert(native.sun_family == AF_UNIX && native.sun_path.length == unixPathRoom);
+    assert((cast(const(char)[]) native.sun_path[])[0 .. 12] == "/run/x.sock\0");
+    assert(sockaddr_un.sun_path.offsetof == unixPathAt && a.len == unixPathAt + 12);
+    static if (hasLengthByte)
+        assert(a.storage[0] == a.len);
 }
 
 @("address.isGloballyReachable.registryEdges")
