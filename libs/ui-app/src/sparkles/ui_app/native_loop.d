@@ -1190,8 +1190,10 @@ struct NativeHost
         }
     }
 
-    /// The pointer's shape over the window (`IXB4`).
-    void pointerShape(PointerShape shape) @system => session_.setCursor(shape);
+    /// The pointer's shape over the window (`IXB4`, `INP30`): the session's
+    /// write, the one trusted call.
+    void pointerShape(PointerShape shape) @safe
+        => (() @trusted => session_.setCursor(shape))();
 
     /// Offers `text` as the clipboard's (`HST8`).
     void clipboard(in char[] text) @system => session_.setClipboard(text);

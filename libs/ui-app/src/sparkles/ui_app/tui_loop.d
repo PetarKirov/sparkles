@@ -129,8 +129,11 @@ struct TuiHost
     itself as one known to draw it (D42) — so a terminal that would drop it
     is not handed a sequence a frame. A narrowed target (a profile preview)
     sends none either: what a preview shows is what that terminal would do.
+
+    `@safe`: the one write to the terminal is trusted — a compile-time
+    sequence, handed to the session this host borrows for its run.
     */
-    void pointerShape(PointerShape s) @system
+    void pointerShape(PointerShape s) @safe
     {
         if (!target.pointerShape)
             return;
@@ -139,9 +142,9 @@ struct TuiHost
             static foreach (m; __traits(allMembers, PointerShape))
             {
                 case __traits(getMember, PointerShape, m):
-                    session.writeOutOfBand("\x1b]22;"
-                        ~ cast(string) __traits(getMember, PointerShape, m)
-                        ~ "\x1b\\");
+                    enum string seq = "\x1b]22;"
+                        ~ cast(string) __traits(getMember, PointerShape, m) ~ "\x1b\\";
+                    (() @trusted => session.writeOutOfBand(seq))();
                     return;
             }
         }
@@ -546,6 +549,19 @@ bool interrupts(in Event e, bool grabbed) @safe
     TuiHost h;
     h.grabKeyboard(true);
     assert(h.keyboardGrabbed);
+}
+
+/// A component composes its pointer shape in `@safe` code and writes it here
+/// without trusting anything itself (`INP29`, `HST8`): the host's one write
+/// is the trusted call, and a target that cannot draw the shape is sent none.
+@("ui_app.tui_loop.pointerShapeIsSafe")
+@safe unittest
+{
+    import sparkles.ui.tokens : capabilitiesOf, Profile;
+
+    TuiHost bare;
+    bare.narrowTarget(capabilitiesOf(Profile.enhanced));
+    bare.pointerShape(PointerShape.text);
 }
 
 // A template arm is only analysed where it is instantiated, so a broken one
