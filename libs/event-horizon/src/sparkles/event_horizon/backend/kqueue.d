@@ -854,7 +854,7 @@ private:
             case OpKindLocal.write_:
                 return syscallResult(write(op.fd, op.buf, op.len));
             case OpKindLocal.accept_:
-                return syscallResult(accept(op.fd, null, null));
+                return acceptNonBlocking(op.fd);
             case OpKindLocal.connect_:
                 int err;
                 socklen_t elen = err.sizeof;
@@ -928,6 +928,24 @@ private:
         }
         ++_pendCount;
         return true;
+    }
+
+    /// Accepts one connection as a non-blocking, close-on-exec socket: this
+    /// backend runs the socket's own calls on the loop's thread, where a
+    /// blocking send of more than the socket buffers stops every other op.
+    /// Darwin has no `accept4`, so a `fork` in another thread between these
+    /// calls still inherits the socket.
+    static int acceptNonBlocking(int listenFd) @trusted nothrow @nogc
+    {
+        import core.sys.posix.fcntl : F_SETFD, FD_CLOEXEC, fcntl;
+
+        const fd = syscallResult(accept(listenFd, null, null));
+        if (fd >= 0)
+        {
+            cast(void) fcntl(fd, F_SETFD, FD_CLOEXEC);
+            setNonBlocking(fd);
+        }
+        return fd;
     }
 
     static void setNonBlocking(int fd) @trusted nothrow @nogc
@@ -1860,6 +1878,39 @@ unittest
     const res = awaitRes(b);
     assert(atomicLoad(raised) == 0, "the send raised SIGPIPE");
     assert(res == -EPIPE || res == -ECONNRESET);
+}
+
+/// An accepted socket is non-blocking and close-on-exec, so a send larger
+/// than the socket's buffer is a short send rather than a stopped loop.
+@("kqueue.socket.anAcceptedSocketNeverBlocksTheLoop")
+@system
+unittest
+{
+    import core.sys.posix.fcntl : F_GETFD, F_GETFL, fcntl, FD_CLOEXEC, O_NONBLOCK;
+
+    KqueueBackend b;
+    if (!openOrSkip(b))
+        return;
+    scope (exit)
+        b.close();
+
+    TcpPair p;
+    connectPair(p);
+    OpSlot acceptSlot;
+    assert(b.trySubmit(OpAccept(p.listener), OpToken.pack(1, 1, OpClass.user), acceptSlot));
+    p.server = awaitRes(b);
+    assert(p.server >= 0);
+    // Before the send, which never returns on a blocking socket.
+    assert(fcntl(p.server, F_GETFL) & O_NONBLOCK);
+    assert(fcntl(p.server, F_GETFD) & FD_CLOEXEC);
+
+    // More than a loopback connection buffers when its peer reads nothing.
+    auto large = new ubyte[](64 << 20);
+    OpSlot sendSlot;
+    pin(sendSlot, large);
+    assert(b.trySubmit(OpSend(p.server), OpToken.pack(2, 1, OpClass.user), sendSlot));
+    const sent = awaitRes(b);
+    assert(sent > 0 && sent < large.length);
 }
 
 /// Readiness is a hint: something else may take the bytes first. The op then
