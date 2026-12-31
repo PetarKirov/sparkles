@@ -60,6 +60,7 @@ import sparkles.event_horizon.errors;
 import sparkles.event_horizon.op : KernelTimespec, OpAccept, OpConnect, OpNop,
     OpPollAdd, OpRead, OpRecv, OpSend, OpSlot, OpTimeout, OpToken, OpWaitid,
     OpWrite, PollEvents;
+import sparkles.test_runner.attributes : serial;
 
 // ── minimal kqueue bindings (the exact BSD struct layout) ───────────────────
 
@@ -102,6 +103,15 @@ version (OSX)
     enum short EVFILT_USER = -10;
 else
     enum short EVFILT_USER = -11;
+/// `send` flag: a closed peer is `EPIPE`, without the `SIGPIPE` whose default
+/// action ends the process. Declared here because druntime has no Darwin value;
+/// macOS has the flag since 11.
+version (OSX)
+    enum int MSG_NOSIGNAL = 0x80000;
+else version (linux)
+    enum int MSG_NOSIGNAL = 0x4000;
+else
+    static assert(0, "MSG_NOSIGNAL is not known for this platform");
 /// `EVFILT_PROC` fflag: the process exited. The only note this backend asks
 /// for — fork/exec tracking has no op to lower onto.
 enum uint NOTE_EXIT = 0x8000_0000;
@@ -838,7 +848,7 @@ private:
                 // Not the end of the stream when the event took the error.
                 return got == 0 ? -socketError(ev) : got;
             case OpKindLocal.send:
-                return syscallResult(send(op.fd, op.buf, op.len, 0));
+                return syscallResult(send(op.fd, op.buf, op.len, MSG_NOSIGNAL));
             case OpKindLocal.read_:
                 return syscallResult(read(op.fd, op.buf, op.len));
             case OpKindLocal.write_:
@@ -1804,6 +1814,52 @@ unittest
     OpSlot slot;
     assert(b.trySubmit(OpConnect(fd, at), OpToken.pack(1, 1, OpClass.user), slot));
     assert(awaitRes(b) == -ECONNREFUSED);
+}
+
+/// A send to a closed peer completes with an error instead of raising
+/// `SIGPIPE`, whose default action ends the process.
+@serial
+@("kqueue.socket.aSendToAClosedPeerRaisesNoSigpipe")
+@system
+unittest
+{
+    import core.atomic : atomicLoad, atomicOp;
+    import core.stdc.errno : ECONNRESET, EPIPE;
+    import core.sys.posix.signal : sigaction, sigaction_t, sigemptyset, SIGPIPE;
+    import core.sys.posix.unistd : close_ = close;
+
+    KqueueBackend b;
+    if (!openOrSkip(b))
+        return;
+    scope (exit)
+        b.close();
+
+    static shared int raised;
+    static extern (C) void onSigpipe(int) nothrow @nogc
+    {
+        atomicOp!"+="(raised, 1);
+    }
+
+    sigaction_t counting, previous;
+    counting.sa_handler = &onSigpipe;
+    sigemptyset(&counting.sa_mask);
+    assert(sigaction(SIGPIPE, &counting, &previous) == 0);
+    scope (exit)
+        sigaction(SIGPIPE, &previous, null);
+
+    int[2] fds;
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    scope (exit)
+        close_(fds[0]);
+    close_(fds[1]);
+
+    ubyte[16] store;
+    OpSlot slot;
+    pin(slot, store[]);
+    assert(b.trySubmit(OpSend(fds[0]), OpToken.pack(1, 1, OpClass.user), slot));
+    const res = awaitRes(b);
+    assert(atomicLoad(raised) == 0, "the send raised SIGPIPE");
+    assert(res == -EPIPE || res == -ECONNRESET);
 }
 
 /// Readiness is a hint: something else may take the bytes first. The op then
