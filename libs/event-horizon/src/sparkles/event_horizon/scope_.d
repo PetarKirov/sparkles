@@ -11,7 +11,7 @@ a mock executor makes every semantic here unit-testable with no ring.
 module sparkles.event_horizon.scope_;
 
 import core.lifetime : move;
-import core.stdc.errno : ECANCELED, ENOBUFS, ENOMEM;
+import core.stdc.errno : ECANCELED, ENOBUFS;
 import core.time : Duration;
 
 import sparkles.base.expected : Expected;
@@ -82,16 +82,10 @@ if (isFiberExecutor!X)
     bool spawnWith(V, F)(V value, F fn)
     if (is(typeof((ref V v, ref F f) { f(v); })))
     {
-        auto parcel = Parcel!(V, F).make(value, fn);
-        if (parcel is null)
-        {
-            fail(Cause!E.fromFailure(ioError(ENOMEM, OpKind.none,
-                IoErrorStage.submit, "no memory for a child's value")));
-            return false;
-        }
-        if (spawnImpl(&parcel.run, SpawnOptions(daemon: false)))
+        if (trySpawnWith(move(value), fn))
             return true;
-        parcel.dispose();
+        fail(Cause!E.fromFailure(ioError(ENOBUFS, OpKind.none,
+            IoErrorStage.submit, "no fiber or no memory for a child")));
         return false;
     }
 
@@ -181,6 +175,20 @@ package:
     bool spawnImpl(void delegate() body_, SpawnOptions opts)
         => attach(&node, body_, opts);
 
+    /// As `spawnWith`, but a refusal is the caller's to report: the scope does
+    /// not fail.
+    bool trySpawnWith(V, F)(V value, F fn)
+    if (is(typeof((ref V v, ref F f) { f(v); })))
+    {
+        auto parcel = Parcel!(V, F).make(value, fn);
+        if (parcel is null)
+            return false;
+        if (tryAttach(&node, &parcel.run, SpawnOptions(daemon: false)))
+            return true;
+        parcel.dispose();
+        return false;
+    }
+
     /**
     Spawns a child under `shield` — an `isProtected` node the owner has
     placed beneath this scope's node (SPEC §8.2) — so that neither this
@@ -207,13 +215,19 @@ package:
     bool attach(scope CancelContext* under, void delegate() body_,
         SpawnOptions opts)
     {
+        if (tryAttach(under, body_, opts))
+            return true;
+        fail(Cause!E.fromFailure(ioError(ENOBUFS, OpKind.none,
+            IoErrorStage.submit, "fiber slab exhausted")));
+        return false;
+    }
+
+    bool tryAttach(scope CancelContext* under, void delegate() body_,
+        SpawnOptions opts)
+    {
         auto child = _exec.spawnFiber(under, opts, body_);
         if (child is null)
-        {
-            fail(Cause!E.fromFailure(ioError(ENOBUFS, OpKind.none,
-                IoErrorStage.submit, "fiber slab exhausted")));
             return false;
-        }
         child.onExitFn = &childExit;
         child.onExitCtx = (() @trusted => cast(void*) &this)();
         ++_childCount;
