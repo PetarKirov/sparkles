@@ -1318,14 +1318,23 @@ defines the network and process kinds. Only a code some caller branches on
 has a kind of its own; every other code **must** map to `other`, with the raw
 value in `code`.
 
-| Kind                | POSIX errno             | Win32 and Winsock                                                        |
-| ------------------- | ----------------------- | ------------------------------------------------------------------------ |
-| `cancelled`         | `ECANCELED`             | `ERROR_OPERATION_ABORTED`, `ERROR_CANCELLED`                             |
-| `wouldBlock`        | `EAGAIN`, `EWOULDBLOCK` | `WSAEWOULDBLOCK`                                                         |
-| `connectionReset`   | `ECONNRESET`, `EPIPE`   | `WSAECONNRESET`, `WSAECONNABORTED`, `ERROR_BROKEN_PIPE`, `ERROR_NO_DATA` |
-| `connectionRefused` | `ECONNREFUSED`          | `WSAECONNREFUSED`, `ERROR_CONNECTION_REFUSED`                            |
-| `invalidArgument`   | `EINVAL`                | `WSAEINVAL`, `ERROR_INVALID_PARAMETER`                                   |
-| `noProcess`         | `ESRCH`, `ECHILD`       | —                                                                        |
+| Kind                 | POSIX errno                                                    | Win32 and Winsock                                                                                                                             |
+| -------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cancelled`          | `ECANCELED`                                                    | `ERROR_OPERATION_ABORTED`, `ERROR_CANCELLED`                                                                                                  |
+| `wouldBlock`         | `EAGAIN`, `EWOULDBLOCK`                                        | `WSAEWOULDBLOCK`                                                                                                                              |
+| `connectionReset`    | `ECONNRESET`, `EPIPE`, `ECONNABORTED`, `ENETRESET`             | `WSAECONNRESET`, `WSAECONNABORTED`, `WSAENETRESET`, `ERROR_NETNAME_DELETED`, `ERROR_CONNECTION_ABORTED`, `ERROR_BROKEN_PIPE`, `ERROR_NO_DATA` |
+| `connectionRefused`  | `ECONNREFUSED`                                                 | `WSAECONNREFUSED`, `ERROR_CONNECTION_REFUSED`                                                                                                 |
+| `unreachable`        | `EHOSTUNREACH`, `ENETUNREACH`, `ENETDOWN`, `EHOSTDOWN`         | `WSAEHOSTUNREACH`, `WSAENETUNREACH`, `WSAENETDOWN`, `WSAEHOSTDOWN`, `ERROR_NETWORK_UNREACHABLE`, `ERROR_HOST_UNREACHABLE`                     |
+| `timedOut`           | `ETIMEDOUT`                                                    | `WSAETIMEDOUT`, `ERROR_SEM_TIMEOUT`, `ERROR_TIMEOUT`                                                                                          |
+| `addressInUse`       | `EADDRINUSE`                                                   | `WSAEADDRINUSE`                                                                                                                               |
+| `addressUnavailable` | `EADDRNOTAVAIL`                                                | `WSAEADDRNOTAVAIL`                                                                                                                            |
+| `resourceExhausted`  | `EMFILE`, `ENFILE`, `ENOBUFS`, `ENOMEM`                        | `WSAEMFILE`, `WSAENOBUFS`, `ERROR_TOO_MANY_OPEN_FILES`, `ERROR_NOT_ENOUGH_MEMORY`, `ERROR_OUTOFMEMORY`                                        |
+| `unsupported`        | `EAFNOSUPPORT`, `EPROTONOSUPPORT`, `ENOPROTOOPT`, `EOPNOTSUPP` | `WSAEAFNOSUPPORT`, `WSAEPROTONOSUPPORT`, `WSAENOPROTOOPT`, `WSAEOPNOTSUPP`, `ERROR_NOT_SUPPORTED`                                             |
+| `invalidArgument`    | `EINVAL`                                                       | `WSAEINVAL`, `ERROR_INVALID_PARAMETER`                                                                                                        |
+| `noProcess`          | `ESRCH`, `ECHILD`                                              | —                                                                                                                                             |
+
+`addressRefused` and `unavailable` have no native code; the operations of the
+[networking specification](./networking.md) report them.
 
 The two tables are `errnoKind` and `win32Kind` in
 `sparkles.event_horizon.sys.error_kinds`, shared with the blocking VFS backend.
