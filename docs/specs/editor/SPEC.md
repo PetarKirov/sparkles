@@ -269,6 +269,16 @@ and input-method placement **must** use the same layout result or an
 equivalent result with explicit revision identity. A stale layout **must not**
 direct an edit into a different revision's byte offsets.
 
+A press anywhere in the document's text area — a blank row below the last
+line, past a line's end, the line-number margin, an empty document — **must**
+place the caret at the nearest position, and a drag **must** extend a
+selection from there (`SEL12`). Under the pointer, the text area and every
+field **must** want the I-beam and a control the hand, a held press keeping
+its shape until release ([`INP29`](../ui/input.md#pointer-shape-inp29-inp31)).
+The document's and the palette's scrolls are [`SCV14`](../ui/containers.md)
+axes whose motion follows the host's target: a window glides by the pixel
+and flings lifted trackpad fingers, a terminal steps whole rows.
+
 **EAP18: Unicode editing.** The curated corpus **must** support visible
 fallback glyphs, shaping and whole-grapheme editing for mixed scripts,
 combining marks, complex-script syllables and emoji sequences. Left/Right

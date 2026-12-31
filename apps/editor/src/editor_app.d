@@ -3,13 +3,16 @@ module editor_app;
 
 import std.conv : text;
 import core.time : MonoTime, msecs;
-import sparkles.input : CompositionEvent, EndOfInput, Event, KeyAction, KeyEvent,
+import sparkles.input : cellPointer, CompositionEvent, EndOfInput, Event, InputCapabilities, KeyAction, KeyEvent,
+    PointerShape,
     match, PasteEvent, PointerAction, PointerButton, PointerEvent, WheelEvent;
 import sparkles.text_buffer.text : Text;
 import sparkles.ui.command_palette : PaletteChoice, PaletteEffect, PaletteEffectKind, PaletteInvocation, PaletteStatus;
 import sparkles.ui.command_palette_input : PaletteInput;
 import sparkles.ui.components.command_palette : PaletteViewOptions, viewCommandPalette;
 import sparkles.ui.components.scroll_body : ScrollBody, scrollSeconds, TouchPan, TouchStep;
+import sparkles.ui.pointer_affordance : Affordance, PointerShapes;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.components.command_palette : PaletteHit, paletteHitAt, PaletteTouch;
 import sparkles.ui_app.pointer_cells : pointerCells;
 import sparkles.ui.components.editor : DragSelection, drawIndentGuides, editorLineSpans, editorView, EditorViewOptions, markSpans, PaintedRow, PaintedRows, TextMark, visualRows;
@@ -35,7 +38,7 @@ import sparkles.ui.editor.field : EditorField, forwardClipboard;
 import sparkles.ui.editor.command : EditCommand, EditKind;
 import sparkles.ui.components.controls : chip, ControlSize;
 import sparkles.ui.editor.keys : commandOf, EditorAction, EditorTarget, windowTarget;
-import sparkles.ui.geometry : Insets, Point, SizeSpec;
+import sparkles.ui.geometry : Insets, Point, Rect, SizeSpec;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.keymap : bindingsAt;
 import sparkles.ui.lantern : LanternState, step, StepKind;
@@ -80,6 +83,9 @@ private class DisplayedFrame
     ulong[] tabs;
     /// The document's drawn rows and the wrap they were laid out at.
     PaintedRows painted;
+    /// The document's text area as drawn, blank rows and margin included:
+    /// a press anywhere in it places the caret (`SEL12`). Empty: none drawn.
+    Rect documentRect;
 
     /// The painted rows, top to bottom.
     inout(PaintedRow)[] rows() inout @safe pure nothrow @nogc => painted.rows;
@@ -1093,6 +1099,8 @@ struct EditorApp
     private DisplayedFrame displayed;
     /// The rows the last view drew, for the frame `paint` retains.
     private PaintedRows shownRows;
+    /// The document's text area in the tree `view` built; `uint.max`: none.
+    private uint documentNode = uint.max;
     /// Whether text input has been asked for since the text was last tapped.
     private bool keyboardAsked;
     private HoverTarget[] hits;
@@ -1153,6 +1161,7 @@ struct EditorApp
         displayed.dialogEpoch = dialogEpoch;
         if (pathDialog) displayed.pathSource = Text(pathInput.state.text);
         displayed.painted = shownRows;
+        if (documentNode < frames.length) displayed.documentRect = frames[documentNode].rect;
         hits = hoverTargets(tree, frames);
         static if (__traits(hasMember, H, "textInputArea"))
         {
@@ -1294,7 +1303,64 @@ struct EditorApp
     private bool drawnCaretArea(out int[4] area) @safe
         => displayed !is null && displayed.painted.caretCell(displayed.frames, area);
 
+    /**
+    What kind of element the hit `hit` at cell `point` is (`INP29`): the
+    document's text area, blank rows and margin included, and every field
+    are selectable text; a header control, a tab, a palette row, a dialog's
+    or the find bar's button and an undo revision are controls a click
+    activates; the rest is inert.
+    */
+    private Affordance affordanceAt(size_t hit, Point point) const @safe
+    {
+        if (displayed is null || displayed.dialogEpoch != dialogEpoch)
+            return Affordance.inert;
+        size_t index;
+        if (modal)
+            return hitIds.find(dialogKey).contains(hit) ? Affordance.activate : Affordance.inert;
+        if (commands.palette.active)
+        {
+            if (hitIds.find(paletteKey).indexOf(hit, index))
+                return index == PaletteControl.query ? Affordance.text : Affordance.activate;
+            return hitIds.find(paletteRowsKey).contains(hit) || hitIds.find(headerKey).contains(hit)
+                ? Affordance.activate : Affordance.inert;
+        }
+        if (hitIds.find(findFieldsKey).contains(hit))
+            return Affordance.text;
+        if (hitIds.find(headerKey).contains(hit) || hitIds.find(findCommandsKey).contains(hit)
+            || hitIds.find(findOptionsKey).contains(hit) || hitIds.find(undoKey).contains(hit)
+            || hitIds.find(restoreKey).contains(hit) || hitIds.find(tabsKey).contains(hit))
+            return Affordance.activate;
+        return displayed.documentRect.contains(point) ? Affordance.text : Affordance.inert;
+    }
+
+    // The pointer's one shape per frame around routing an event (`INP29`):
+    // the element under it wants one, a held press keeps the shape it began
+    // with until let go.
     private void pointer(H)(ref H host, in PointerEvent pointer) @safe
+    {
+        const cells = pointerCells(host);
+        const over = pointer.action == PointerAction.leave ? Affordance.inert
+            : affordanceAt(hits.hitAt(cells.column(pointer.pos.x), cells.row(pointer.pos.y)),
+                cells.cell(pointer.pos));
+        if (pointer.action == PointerAction.press && pointer.button == PointerButton.left)
+            shapes.pressed(over);
+        routePointer(host, pointer);
+        if (pointer.action == PointerAction.release || pointer.action == PointerAction.leave)
+            shapes.released();
+        const want = shapes.wanted(over);
+        static if (__traits(hasMember, H, "pointerShape"))
+            if (want != shape)
+            {
+                shape = want;
+                // The terminal host writes OSC 22 through `@system` I/O.
+                (() @trusted => host.pointerShape(want))();
+            }
+    }
+
+    private PointerShapes shapes;
+    private PointerShape shape = PointerShape.default_; // what the host was last asked for
+
+    private void routePointer(H)(ref H host, in PointerEvent pointer) @safe
     {
         const cells = pointerCells(host);
         const touch = cells.touch;
@@ -1450,11 +1516,19 @@ struct EditorApp
 
     private void placeCaretAt(Point point, bool shift, bool press) @safe
     {
-        // A press must land on a row; a drag beyond the rows follows the nearest one.
+        // A press anywhere in the text area — a blank row below the last
+        // line, past a line's end, the line-number margin — places the caret
+        // at the nearest position (`SEL12`); outside it a press must land on
+        // a row. A drag beyond the rows follows the nearest one.
+        const inText = displayed.documentRect.contains(point);
         CaretTarget at;
         if (!displayed.painted.caretAtPoint(document.field.context, document.field.state.text,
-            displayed.frames, point, press, at))
-            return;
+            displayed.frames, point, press && !inText, at))
+        {
+            // An empty document paints no row: its only position is the start.
+            if (!inText || displayed.rows.length) return;
+            at = CaretTarget(0);
+        }
         if (press)
         {
             drag.press(document.field.state, at, shift);
@@ -1877,6 +1951,24 @@ struct EditorApp
     }
 
     /// The same event vocabulary reaches every rendering host.
+    /**
+    What the palette's and the document's scrolls do follows from the host's
+    target and input (`SCV14`), never from which backend it is: a window
+    glides and flings, a terminal steps whole rows at once.
+    */
+    private void adoptTarget(H)(ref H host)
+    {
+        InputCapabilities input = cellPointer;
+        static if (__traits(hasMember, H, "capabilities"))
+            input = host.capabilities;
+        TargetCapabilities target;
+        static if (__traits(hasMember, H, "target"))
+            target = host.target;
+        paletteScroll.adopt(target, input);
+        foreach (tab; tabs)
+            tab.scroll.adopt(target, input);
+    }
+
     void handle(H)(ref H host, in Event event)
     {
         if (recoveryExit)
@@ -1925,15 +2017,14 @@ struct EditorApp
                 });
             },
             (in WheelEvent wheel) {
+                adoptTarget(host);
                 if (commands.palette.active)
                 {
-                    paletteScroll.motion.instant = host.backend != Backend.gui;
                     paletteScroll.scroll(wheel, scrollSeconds());
                     return;
                 }
                 if (modal) return;
                 document.followCaret = false;
-                document.scroll.motion.instant = host.backend != Backend.gui;
                 document.scroll.scroll(wheel, scrollSeconds());
             },
             (in EndOfInput _) { closeRequested(host); },
@@ -1962,6 +2053,8 @@ struct EditorApp
         // Every id this frame draws is asked for below; what it no longer
         // draws is freed (INP27).
         hitIds.beginFrame();
+        documentNode = uint.max; // the document draws it below, when it shows
+        adoptTarget(host);
         if (!recoveryExit) ensureInitialized();
         pollDocuments();
         if (languageCatalog !is null)
@@ -2169,7 +2262,6 @@ struct EditorApp
                 const int paletteWidth = availWidth > 68 ? 68 : availWidth;
                 paletteScroll.content = cast(long) commands.palette.rowCount * paletteRowHeight;
                 paletteScroll.viewport = cast(long) rows * paletteRowHeight;
-                paletteScroll.motion.instant = host.backend != Backend.gui;
                 static if (__traits(hasMember, H, "frameSeconds"))
                     if (paletteScroll.animate(host.frameSeconds)) host.requestFrame();
                 const sel = commands.palette.snapshot.selection;
@@ -2230,7 +2322,6 @@ struct EditorApp
             const totalRows = rowIndex(document).total;
             document.scroll.content = totalRows;
             document.scroll.viewport = cast(long) visible;
-            document.scroll.motion.instant = host.backend != Backend.gui;
             if (document.followCaret)
             {
                 const primary = document.field.state.selection.primary;
@@ -2328,6 +2419,7 @@ struct EditorApp
             }
             else field = editorView(b, document.field.state, options);
             b.nodes[field].height = SizeSpec.grow();
+            documentNode = field;
             children ~= field;
         }
         if (lantern.shown)
@@ -3691,4 +3783,189 @@ struct EditorApp
     assert(app.document.field.text == "must survive" && app.status.length);
     app.execute(CommandId(Command.cancel));
     assert(!app.quitRequested && app.document.id == id && app.document.field.text == "must survive");
+}
+
+version (unittest)
+{
+    // A window's target: it paints between rows. The recorder's own is a
+    // terminal's, which cannot (`SCV14`).
+    private struct PixelHost
+    {
+        import sparkles.ui_app.record : RecordingHost;
+
+        RecordingHost rec;
+        alias rec this;
+
+        TargetCapabilities target() const @safe pure nothrow @nogc
+        {
+            auto t = rec.target;
+            t.subCellScroll = true;
+            return t;
+        }
+    }
+
+    // One frame of `app` on `host`: built, laid out, and kept for routing.
+    private void editorFrame(H)(ref EditorApp app, ref H host) @safe
+    {
+        import sparkles.ui_app.run_app : FrameSnapshot, presentApp;
+        import sparkles.ui.style : defaultTwoslashPalette;
+
+        FrameSnapshot frame;
+        presentApp(app, host, AppTheme(defaultTwoslashPalette()), frame);
+        app.paint(host, frame.tree, frame.frames);
+    }
+
+    private string numberedLines(size_t count) @safe pure
+    {
+        string s;
+        foreach (i; 0 .. count)
+            s ~= text("line ", i, "\n");
+        return s;
+    }
+}
+
+/// SCV14: in a window a wheel notch glides the document — a frame in, it is
+/// a fraction past a row and its rows are painted shifted by it — and lifted
+/// trackpad fingers fling it on; in a terminal the notch steps whole rows at
+/// once and the lift stops where it is.
+@("editor.app.SCV14.theDocumentGlidesInAWindowAndStepsInATerminal")
+@safe unittest
+{
+    import sparkles.input : Point;
+    import sparkles.ui_app.record : RecordingHost;
+    import sparkles.ui.geometry : Size;
+
+    Event[] swipe()
+    {
+        Event[] s = [Event(WheelEvent(precise: true, fdy: 0.5f, begins: true, pos: Point(5, 6)))];
+        foreach (_; 0 .. 5)
+            s ~= Event(WheelEvent(precise: true, fdy: 0.5f, pos: Point(5, 6)));
+        return s ~ Event(WheelEvent(precise: true, ends: true, pos: Point(5, 6)));
+    }
+    const notch = Event(WheelEvent(dy: 3, pos: Point(5, 6)));
+
+    EditorApp window;
+    window.document.field.setText(numberedLines(200));
+    window.document.field.run(EditCommand.setRange(0, 0));
+    PixelHost px;
+    px.size = Size(80, 24);
+    editorFrame(window, px);
+    window.handle(px, notch);
+    editorFrame(window, px);
+    assert(window.document.scroll.motion.frac > 0, text("a notch glides: ", window.document.scroll.motion.pos));
+    foreach (e; swipe())
+        window.handle(px, e);
+    const lifted = window.document.scroll.motion.pos;
+    assert(window.document.scroll.motion.active, "the lift flings");
+    editorFrame(window, px);
+    assert(window.document.scroll.motion.pos > lifted, "the fling carries the document on");
+
+    EditorApp terminal;
+    terminal.document.field.setText(numberedLines(200));
+    terminal.document.field.run(EditCommand.setRange(0, 0));
+    RecordingHost cell;
+    cell.size = Size(80, 24);
+    editorFrame(terminal, cell);
+    terminal.handle(cell, notch);
+    assert(terminal.document.scroll.motion.pos == 3 && terminal.document.scroll.motion.frac == 0,
+        "a terminal steps at once");
+    foreach (e; swipe())
+        terminal.handle(cell, e);
+    assert(!terminal.document.scroll.motion.active);
+}
+
+/// INP29: the document's text, a blank row below its last line included, is
+/// the I-beam, a header control and a tab the hand; a press in the text
+/// keeps the I-beam dragged over the header, and let go and moved off the
+/// window's controls nothing stays.
+@("editor.app.INP29.eachElementItsShape")
+@safe unittest
+{
+    import sparkles.base.term_control : PointerShape;
+    import sparkles.input : Point;
+    import sparkles.ui_app.record : RecordingHost;
+    import sparkles.ui.geometry : Size;
+
+    EditorApp app;
+    app.document.field.setText("one\ntwo");
+    RecordingHost host;
+    host.size = Size(60, 24);
+    editorFrame(app, host);
+    const text_ = app.displayed.documentRect;
+    assert(text_.height > 4, "the text area fills the window");
+    Point header;
+    foreach (target; app.hits)
+        if (target.hitId == app.hitIds.find(EditorApp.headerKey)[0])
+            header = Point(cast(int) target.rect.x, cast(int) target.rect.y);
+    const row = Point(text_.x + 1, text_.y), below = Point(text_.x + 10, text_.y + text_.height - 1);
+    auto move(Point at) => Event(PointerEvent(PointerAction.move, PointerButton.none, at));
+    auto button(PointerAction action, Point at) => Event(PointerEvent(action, PointerButton.left, at));
+
+    app.handle(host, move(row));
+    assert(host.shapes[$ - 1] == PointerShape.text);
+    app.handle(host, move(header));
+    assert(host.shapes[$ - 1] == PointerShape.pointer, "a header control");
+    app.handle(host, move(below));
+    assert(host.shapes[$ - 1] == PointerShape.text, "a blank row of the text area");
+    app.handle(host, button(PointerAction.press, below));
+    app.handle(host, button(PointerAction.drag, header));
+    assert(host.shapes[$ - 1] == PointerShape.text, "held, the press keeps its shape");
+    app.handle(host, button(PointerAction.release, header));
+    assert(host.shapes[$ - 1] == PointerShape.pointer, "let go over the header: its hand");
+    app.handle(host, Event(PointerEvent(PointerAction.leave, PointerButton.none, header)));
+    assert(host.shapes[$ - 1] == PointerShape.default_);
+}
+
+/// SEL12: a press anywhere in the text area places the caret at the nearest
+/// position — past a line's end at its end, on a blank row below the last
+/// line on that line — and a drag extends a selection from there.
+@("editor.app.SEL12.aPressAnywhereInTheTextStartsASelection")
+@safe unittest
+{
+    import sparkles.input : Point;
+    import sparkles.ui_app.record : RecordingHost;
+    import sparkles.ui.geometry : Size;
+
+    EditorApp app;
+    app.document.field.setText("one\ntwo");
+    RecordingHost host;
+    host.size = Size(60, 24);
+    editorFrame(app, host);
+    const area = app.displayed.documentRect;
+    const first = app.displayed.frames[app.displayed.rows[0].node].rect.origin;
+    auto button(PointerAction action, Point at) => Event(PointerEvent(action, PointerButton.left, at));
+
+    app.handle(host, button(PointerAction.press, Point(first.x + 30, first.y)));
+    app.handle(host, button(PointerAction.release, Point(first.x + 30, first.y)));
+    assert(app.document.field.state.selection.primary.head == 3, "past the line's end, at its end");
+
+    const below = Point(first.x + 1, area.y + area.height - 1);
+    assert(below.y > first.y + 1, "a blank row below the last line");
+    app.handle(host, button(PointerAction.press, below));
+    const placed = app.document.field.state.selection.primary;
+    assert(placed.empty && placed.head == 5, text("on the last line: ", placed.head));
+    app.handle(host, button(PointerAction.drag, Point(first.x, first.y)));
+    app.handle(host, button(PointerAction.release, Point(first.x, first.y)));
+    const s = app.document.field.state.selection.primary;
+    assert(s.anchor == 5 && s.head == 0, text(s.anchor, "..", s.head));
+}
+
+/// SEL12: an empty document has no row to land on; a press in its text area
+/// still puts the caret at its start and takes the keyboard.
+@("editor.app.SEL12.aPressInAnEmptyDocument")
+@safe unittest
+{
+    import sparkles.input : Point;
+    import sparkles.ui_app.record : RecordingHost;
+    import sparkles.ui.geometry : Size;
+
+    EditorApp app;
+    RecordingHost host;
+    host.size = Size(60, 24);
+    editorFrame(app, host);
+    const area = app.displayed.documentRect;
+    assert(area.height > 0 && !app.displayed.rows.length);
+    app.handle(host, Event(PointerEvent(PointerAction.press, PointerButton.left,
+        Point(area.x + 5, area.y + 5))));
+    assert(app.selecting, "the press began a selection");
 }
