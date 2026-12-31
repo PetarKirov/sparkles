@@ -357,6 +357,19 @@ Not run: the ported emulator tests against the renamed package with NOD16's
 socket path, and a first boot with a bootstrap that writes `socketPath`
 (NOD15).
 
+### Extra keys and settings on Android 16
+
+These captures compare the original key row with the widget row on an API 36
+emulator at 720 × 1080 and 280 dpi. Set `extraKeys.visible` to `always`, tap
+Ctrl once, then compare the latched key and the spacing of the labels.
+Open Settings from the guide to check that the controls still line up.
+The scrollbar fades independently of the layout.
+
+| View       | Before                                                       | After                                                       |
+| ---------- | ------------------------------------------------------------ | ----------------------------------------------------------- |
+| Extra keys | [Ctrl latched](./screenshots/keys-before.png)                | [Ctrl latched](./screenshots/keys-after.png)                |
+| Settings   | [Appearance and Keyboard](./screenshots/settings-before.png) | [Appearance and Keyboard](./screenshots/settings-after.png) |
+
 ## Open issues
 
 - **Phantom-process killing.** Android 12 and later kill an app's child
