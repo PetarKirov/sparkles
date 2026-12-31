@@ -35,6 +35,7 @@ import sparkles.input : EndOfInput, Event, isEndOfInput, Key, KeyEvent,
 import sparkles.ui.components.chrome : headerBar;
 import sparkles.ui.components.file_icons : fileIcon, folderFg, folderGlyph;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
+import sparkles.ui.pointer_affordance : Affordance;
 import sparkles.ui.components.tree_view : filterServe, jumpMatching, measureContent,
     treeActivate = activate, treeCollapseOrUp = collapseOrUp, TreeStep,
     TreeViewState, viewSlice;
@@ -51,6 +52,24 @@ import sparkles.ui_tui : CellStyle, Color, Grid;
 
 private enum RgbColor fallbackFg = RgbColor(0xcc, 0xcc, 0xcc);
 private enum RgbColor fallbackBg = RgbColor(0x1e, 0x1e, 0x1e);
+
+/**
+What a press at pane cell `p` of a tree acts on (`INP29`): a row is a control
+a click activates (it selects, and a second click opens it), a bar a
+scrollbar, and the blank past the last row nothing.
+*/
+Affordance rowAffordance(K)(ref const TreeViewState!K tv, Point p)
+{
+    const frame = tv.scrollFrame();
+    if (frame.vLive && frame.vTrack.contains(p))
+        return Affordance.scrollY;
+    if (frame.hLive && frame.hTrack.contains(p))
+        return Affordance.scrollX;
+    if (!frame.content.contains(p))
+        return Affordance.inert;
+    const i = tv.top + (p.y - frame.content.y);
+    return i >= 0 && i < cast(long) tv.rows.length ? Affordance.activate : Affordance.inert;
+}
 
 /// One filesystem node. `label`/`icon`/`iconFg`/`slot` are the tree view's
 /// DbI capabilities: `slot` highlights the currently open document (`XPL3`);

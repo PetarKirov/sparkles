@@ -98,6 +98,7 @@ struct PickerHits
     HitBlock rows;      /// a row's id is `rows[corpusIndex]`
     HitBlock hBar;      /// the list's horizontal bar
     HitBlock vBar;      /// ditto, the vertical one
+    HitBlock prompt;    /// the prompt's text, where the pointer is an I-beam (`INP29`)
 
     /// The blocks, under `HitKey("hue.picker.<kind>", instance)`. A corpus
     /// index is any of the slot's offsets, so the rows take the whole slot.
@@ -105,7 +106,8 @@ struct PickerHits
         => PickerHits(
             rows: registry.block(HitKey("hue.picker.rows", instance), HitRegistry.stride - 1),
             hBar: registry.block(HitKey("hue.picker.hBar", instance)),
-            vBar: registry.block(HitKey("hue.picker.vBar", instance)));
+            vBar: registry.block(HitKey("hue.picker.vBar", instance)),
+            prompt: registry.block(HitKey("hue.picker.prompt", instance)));
 }
 
 /// The eased 0..100 the scrollbar op carries, clamped from a float.
@@ -255,7 +257,7 @@ WidgetTree pickerView(size_t Capacity, size_t PromptCapacity)(
     if (state.searching)
         promptSpans ~= TextSpan(text: " …", slot: Slot.muted);
     const promptText = builder.add(Widget(kind: WidgetKind.rich,
-        spans: promptSpans, width: SizeSpec.grow()));
+        spans: promptSpans, width: SizeSpec.grow(), hitId: hits.prompt.id));
     uint[] promptChildren = [promptText];
     // `PKL5`: the active search mode, shown because `PKC9` classifies the
     // query ONCE and falls back at most once — a reader who cannot see

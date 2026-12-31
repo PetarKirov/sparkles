@@ -22,6 +22,7 @@ import format_preview : formatPreviewPump, formatPreviewRulerDragging,
 import sparkles.source_view.search : SearchPolicy;
 import sparkles.base.logger : warning;
 import sparkles.base.term_control : PointerShape;
+import sparkles.ui.pointer_affordance : Affordance, PointerShapes, shapeOf;
 import sparkles.base.unique : makeUnique;
 import sparkles.source_view.markdown : OverflowPolicy;
 import sparkles.syntax : HighlightEvent, LabelSet, resolveTheme, RgbColor,
@@ -1463,28 +1464,29 @@ struct WorkspaceTui
     // The shape a live PANE grab wants (empty when none is grabbing) and
     // the one a mere hover wants — apart, because the container's
     // precedence (DCK9) puts every grab above every hover.
-    private PointerShape paneGrabShape() @safe pure nothrow @nogc
+    private PointerShape paneGrabShape() const @safe pure nothrow @nogc
     {
         if (formatPreviewRulerDragging(viewer.vm))
             return PointerShape.ewResize; // the ruler grab (`RUL3`)
         if (viewer.vm.barGrabbing)
             return viewer.vm.barShape();
-        return PointerShape.default_;
+        // The element a press landed on keeps its shape until release
+        // (`INP29`): a selection's I-beam, a row's hand.
+        return paneShapes.held ? paneShapes.wanted(Affordance.inert) : PointerShape.default_;
     }
 
-    /// ditto
-    private PointerShape paneHoverShape() @safe pure nothrow @nogc
+    /// ditto, with `over` what is under the pointer (`pointerAffordance`).
+    private PointerShape paneHoverShape(Affordance over) const @safe pure nothrow @nogc
     {
-        if (viewer.rulerHovering)
+        if (hoverPane == docPane && viewer.rulerHovering)
             return PointerShape.ewResize; // the ruler hover (`RUL3`/`RUL6`)
-        const bar = viewer.vm.barShape();
+        // The ruler and the bars are chrome affordances that offer an action
+        // ON the view, and chrome outranks content (`DCK9`): a link's hand
+        // (`MDP25`) and the text's I-beam come after them.
+        const bar = hoverPane == docPane ? viewer.vm.barShape() : PointerShape.default_;
         if (bar != PointerShape.default_)
             return bar;
-        // A link in the rendered preview wants the hand (`MDP25`), ranked
-        // last: the ruler and the bars are chrome affordances that offer an
-        // action ON the view, and chrome outranks content (`DCK9`).
-        return viewer.linkHovering
-            ? PointerShape.pointer : PointerShape.default_;
+        return shapeOf(over, false);
     }
 
     /// Applies one event; returns false to quit.
@@ -1615,6 +1617,110 @@ struct WorkspaceTui
     private bool popupDragHeld;
 
     bool handle(in Event e) @system
+    {
+        const go = handleEvent(e);
+        // The shape is composed once the event reached what it addresses,
+        // so it names what is under the pointer now, not before.
+        e.match!((in PointerEvent p) { composeShape(p); }, (_) {});
+        return go;
+    }
+
+    // Who decides the shape while a press is held (`INP29`): the element
+    // the press landed on, until release, wherever the pointer goes.
+    private PointerShapes paneShapes;
+    // The pane the dock routed the last pointer event to (0: none, a
+    // divider, a bar) and where in it.
+    private PaneId hoverPane;
+    private Point hoverLocal;
+
+    private bool pickerShown() const @safe pure nothrow @nogc
+        => !picker.empty && picker.get.state.active;
+
+    /**
+    What the pointer is over (`INP29`), as the pane under it says: the
+    document's text, the blank space a drag selects from, a link or a
+    control; an explorer or inspector row; on the picker, a row, the prompt,
+    a bar or the preview's own content.
+    */
+    private Affordance pointerAffordance() @system
+    {
+        import explorer : rowAffordance;
+
+        if (pickerShown)
+            return picker.get.pointerOverPreview && pickerDoc !is null
+                ? pickerDoc.pointerAffordance() : picker.get.pointerOver;
+        if (hoverPane == docPane)
+            return viewer.pointerAffordance();
+        if (hoverPane == treePane && treeVisible)
+            return rowAffordance(tree.tv, hoverLocal);
+        if (hoverPane == inspPane && inspVisible)
+            return rowAffordance(insp.tv, hoverLocal);
+        return Affordance.inert;
+    }
+
+    // The pane under window cell `at` and the cell in it, by geometry: a
+    // release the capture routed to the pane it began in still ends over
+    // whatever is under it, which then decides the shape.
+    private void hoverAt(Point at) @system
+    {
+        hoverPane = 0;
+        foreach (ref const f; dock.paneFrames)
+            if (f.rect.contains(at))
+            {
+                hoverPane = f.pane;
+                // As `paneLocal` gives it: the inspector counts from its
+                // rect, the others keep the header rows above it.
+                hoverLocal = Point(at.x - f.rect.x, f.pane == inspPane ? at.y - f.rect.y : at.y);
+                if (f.pane == docPane)
+                    viewer.pointerAt(hoverLocal);
+            }
+    }
+
+    // The frame's one pointer shape (`INP29`): a held press first — the
+    // dock's dividers and bars, a pane's grab, the element a press landed
+    // on — then what is under the pointer. Only a change, or a drag that
+    // must re-assert a held shape, is an errand.
+    private void composeShape(in PointerEvent p) @system
+    {
+        if (settings.active)
+            return; // the modal's own bar decides, above
+        const left = p.button == PointerButton.left;
+        if (left && p.action == PointerAction.release)
+        {
+            paneShapes.released();
+            if (!pickerShown)
+                hoverAt(Point(p.pos.x, p.pos.y));
+        }
+        const over = pointerAffordance();
+        PointerShape want;
+        bool grabbed;
+        if (pickerShown)
+        {
+            if (left && p.action == PointerAction.press)
+                paneShapes.pressed(over);
+            want = paneShapes.wanted(over);
+            grabbed = paneShapes.held;
+        }
+        else
+        {
+            const dockGrab = dock.resizing
+                || dock.scrollOf(treePane).grabbing
+                || dock.scrollOf(docPane).grabbing
+                || dock.scrollOf(inspPane).grabbing;
+            if (left && p.action == PointerAction.press && hoverPane != 0 && !dockGrab)
+                paneShapes.pressed(over);
+            grabbed = dockGrab || paneGrabShape() != PointerShape.default_;
+            want = dock.shape(paneGrabShape(), paneHoverShape(over));
+        }
+        if (want != curShape || (grabbed && p.action == PointerAction.drag))
+        {
+            curShape = want;
+            pendingShape = want;
+            shapePending = true;
+        }
+    }
+
+    private bool handleEvent(in Event e) @system
     {
         // A clipboard read's answer (`INP25`) is the seam's, not a paste
         // the terminal sent: the field that asked takes it when it is whole.
@@ -1982,25 +2088,22 @@ struct WorkspaceTui
         if (r.kind != RouteKind.pane || r.pane != docPane)
             e.match!((in PointerEvent p) {
                 if (p.action == PointerAction.move)
+                {
                     viewer.pointerLeftText();
+                    viewer.pointerLeftPane();
+                }
                 else if (p.button == PointerButton.left)
                     viewer.pointerOutsideText(p.action, Point(p.pos.x, p.pos.y));
             }, (_) {});
-        // Routing refreshed both divider and bar hover from the very frames
-        // paint consumes. Compose content-level fence chrome after it.
-        e.match!((in PointerEvent p) {
-            const grabbed = dock.resizing
-                || dock.scrollOf(treePane).grabbing
-                || dock.scrollOf(docPane).grabbing
-                || dock.scrollOf(inspPane).grabbing
-                || paneGrabShape() != PointerShape.default_;
-            const want = dock.shape(paneGrabShape(), paneHoverShape());
-            if (want != curShape || (grabbed && p.action == PointerAction.drag))
-            {
-                curShape = want;
-                pendingShape = want;
-                shapePending = true;
-            }
+        // Where the pointer is, for the shape composed once the pane has the
+        // event (`composeShape`): the pane, and the cell in it its own hit
+        // test reads.
+        e.match!((in PointerEvent _) {
+            hoverPane = r.kind == RouteKind.pane ? r.pane : 0;
+            if (hoverPane != 0)
+                (hoverPane == inspPane ? r.event : paneLocal(r)).match!(
+                    (in PointerEvent q) { hoverLocal = Point(q.pos.x, q.pos.y); },
+                    (_) {});
         }, (_) {});
         if (r.kind == RouteKind.container)
         {
@@ -4933,7 +5036,8 @@ unittest
     assert(!w.takeCursorShape(shape), "no transition, no errand");
     assert(w.handle(Event(PointerEvent(action: PointerAction.move,
         pos: Point(60, 6)))));
-    assert(w.takeCursorShape(shape) && shape == PointerShape.default_);
+    assert(w.takeCursorShape(shape) && shape == PointerShape.text,
+        "over the document's text the I-beam (`INP29`)");
 
     // The viewer's scrollbar column hovers as ns-resize (vertical), and a
     // grab HOLDS the shape wherever the drag strays — no revert mid-drag.
@@ -4954,7 +5058,12 @@ unittest
         action: PointerAction.release, pos: Point(60, 6)))));
     assert(w.handle(Event(PointerEvent(action: PointerAction.move,
         pos: Point(60, 6)))));
-    assert(w.takeCursorShape(shape) && shape == PointerShape.default_);
+    assert(w.takeCursorShape(shape) && shape == PointerShape.text,
+        "released over the text, the I-beam");
+    assert(w.handle(Event(PointerEvent(action: PointerAction.move,
+        pos: Point(60, 0)))));
+    assert(w.takeCursorShape(shape) && shape == PointerShape.default_,
+        "over the header, nothing");
 
     // Focus indication: paint stamps the focused pane; the hidden-tree
     // viewer is always focused (the standalone look).
@@ -5032,6 +5141,85 @@ version (unittest)
         w.commitPaneScrolls(); // the bars learn their extents
         return tmp;
     }
+}
+
+@("workspace.pointerShape.eachElementKindHoveredAndHeld")
+@system
+unittest
+{
+    import std.conv : text;
+    import std.path : buildPath;
+    import sparkles.syntax : LabelSet;
+
+    // `INP29`/`INP31`: the composed shape over each kind of element hue
+    // draws, hovered and held — a held shape outlives its element, and the
+    // frame after release and leave is `default`.
+    auto tmp = TmpFS.create("hue-workspace-shapes-test");
+    foreach (i; 0 .. 3)
+        tmp.writeFileAt(text("f", i, ".d"), "int x;\n");
+    string src;
+    foreach (i; 0 .. 40)
+        src ~= "int line;\n";
+    tmp.writeFileAt("long.d", src);
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    WorkspaceTui w;
+    w.loadDoc = delegate WorkspaceDoc(string path) @system {
+        import std.file : readText;
+        import std.path : baseName;
+
+        const s = readText(path);
+        return WorkspaceDoc(title: baseName(path), source: s,
+            events: [HighlightEvent.sourceSpan(0, s.length)]);
+    };
+    w.tree.root = tmp.dir;
+    w.tree.themeValue = &themes[0];
+    w.tree.theme = resolveTheme(themes[0], LabelSet.standard());
+    w.viewer.names = names[];
+    w.viewer.themes = themes[];
+    w.viewer.labels = LabelSet.standard();
+    w.treeVisible = true;
+    w.tree.rebuild();
+    w.arrange(100, 12);
+    w.openDoc(buildPath(tmp.dir, "long.d"));
+    w.commitPaneScrolls();
+
+    PointerShape shapeAt(PointerAction action, Point at)
+    {
+        PointerShape s;
+        w.handle(Event(PointerEvent(action: action, pos: at,
+            button: action == PointerAction.move ? PointerButton.none : PointerButton.left)));
+        cast(void) w.takeCursorShape(s);
+        return w.curShape;
+    }
+
+    const div = w.dock.dividers[0].rect.x;
+    const docBar = w.dock.scrollFrameOf(WorkspaceTui.docPane).vTrack;
+    const row = Point(4, 1), blankTree = Point(4, 9);
+    const prose = Point(div + 4, 3), pastTheEnd = Point(div + 40, 3);
+    struct Case { Point at; PointerShape want; string what; }
+    const Case[] hovered = [
+        Case(row, PointerShape.pointer, "an explorer row is a control"),
+        Case(blankTree, PointerShape.default_, "the blank below the rows"),
+        Case(prose, PointerShape.text, "the document's text"),
+        Case(pastTheEnd, PointerShape.text, "past a line's end a drag still selects (SEL12)"),
+        Case(Point(div + 4, 0), PointerShape.default_, "the document's header"),
+        Case(Point(div, 5), PointerShape.ewResize, "a divider"),
+        Case(Point(docBar.x, 4), PointerShape.nsResize, "the document's bar"),
+    ];
+    foreach (ref c; hovered)
+        assert(shapeAt(PointerAction.move, c.at) == c.want, c.what);
+
+    // A selection's I-beam survives a drag over a row, a row's hand a drag
+    // over the text; after release the element under the pointer decides.
+    assert(shapeAt(PointerAction.press, prose) == PointerShape.text);
+    assert(shapeAt(PointerAction.drag, row) == PointerShape.text, "held, the press's shape");
+    assert(shapeAt(PointerAction.release, row) == PointerShape.pointer, "released, the row's");
+    assert(shapeAt(PointerAction.press, row) == PointerShape.pointer);
+    assert(shapeAt(PointerAction.drag, prose) == PointerShape.pointer, "held, the row's hand");
+    assert(shapeAt(PointerAction.release, prose) == PointerShape.text);
+    assert(shapeAt(PointerAction.move, Point(div + 4, 0)) == PointerShape.default_,
+        "left for nothing, nothing stays");
 }
 
 @("workspace.docBar.theThumbSlidesLightsAndHolds")

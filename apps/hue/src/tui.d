@@ -24,6 +24,7 @@ import selection_drag : ownTextDomain, Regime, SelectionDrag, SelectionHit;
 import sparkles.ui.components.table : GridHit;
 import sparkles.doc_view.scroll_latch : LatchTarget, ScrollLatch;
 import sparkles.doc_view.view_ops : presentInPlace;
+import sparkles.ui.pointer_affordance : Affordance;
 import sparkles.ui.components.scroll_body : scrollSeconds;
 import sparkles.ui.scroll_axis : ScrollAxis;
 import std.math : round;
@@ -479,6 +480,14 @@ struct PreviewTui
         hoverOverPopup = false;
         hoverTrig.hovered(0, false);
         syncHover();
+    }
+
+    /// The pointer left the pane: a block bar it lit drops the hover, and
+    /// nothing here is under it (`INP29`).
+    void pointerLeftPane() @system
+    {
+        hoverAffordance = Affordance.inert;
+        blockBarHover(Point.init, false);
     }
 
     /// A left press or release routed off the document (a divider, another
@@ -1325,6 +1334,48 @@ struct PreviewTui
     /// The pane's other shape contribution (`MDP25`): the link hand while the
     /// pointer is over a link in the rendered preview.
     bool linkHovering() const @safe pure nothrow @nogc => linkHover;
+
+    /**
+    What the pointer is over in this pane (`INP29`), for the workspace to
+    compose the one shape: a link, a fold, a copy button or a code tab is a
+    control a click activates; a block's bar is a scrollbar; the rest of the
+    body — the text and the blank space a drag selects from (`SEL12`) — is
+    text; the header and the status line are inert.
+    */
+    Affordance pointerAffordance() const @safe pure nothrow @nogc => hoverAffordance;
+
+    private Affordance hoverAffordance;
+
+    /// The pointer is at pane cell `at` (a release its capture routed here
+    /// from elsewhere): what is under it now.
+    void pointerAt(Point at) @system
+    {
+        hoverAffordance = affordanceAt(at);
+    }
+
+    // ditto, at pane cell `at`.
+    private Affordance affordanceAt(Point at) @system
+    {
+        if (at.y < bodyTop || at.y >= bodyTop + shownBodyRows || at.x < 0 || at.x >= width)
+            return Affordance.inert;
+        const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
+        const p = Point(at.x - padX + hx, cast(int)(top + (at.y - bodyTop)));
+        foreach_reverse (ref const t; mdTargets)
+        {
+            if (!t.rect.contains(p))
+                continue;
+            size_t owner;
+            bool horizontal, isFence;
+            if (vm.hits.barOf(t.hitId, owner, horizontal, isFence))
+                return horizontal ? Affordance.scrollX : Affordance.scrollY;
+            if (vm.hits.fold.contains(t.hitId) || vm.hits.fence.contains(t.hitId)
+                || vm.hits.codeTab.contains(t.hitId) || vm.hits.tableCopy.contains(t.hitId))
+                return Affordance.activate;
+        }
+        if (showPreview && vm.linkAt(docPointOf(at), pointerWithin) !is null)
+            return Affordance.activate;
+        return Affordance.text;
+    }
 
     /// A pane cell → the document point the identity channel is indexed by:
     /// the body starts at row 1 under the header, and the content is shifted
@@ -2771,6 +2822,9 @@ struct PreviewTui
         // A press while the document glides lands on the row it shows.
         if (e.action == PointerAction.press)
             settleScroll();
+        // What the pointer is over, hovered or pressed (`INP29`).
+        if (e.action == PointerAction.move || e.action == PointerAction.press)
+            hoverAffordance = affordanceAt(Point(e.pos.x, e.pos.y));
         const rows = bodyRows();
 
         // The format-preview ruler (`RUL2`/`RUL6`): pane cell → document
