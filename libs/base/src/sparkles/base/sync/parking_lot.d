@@ -203,6 +203,12 @@ package(sparkles.base.sync) void resetTable(P)() @trusted
         b = Bucket!P.init;
 }
 
+/// Resets bucket `index`: the model between executions, for the buckets one touched.
+package(sparkles.base.sync) void resetBucket(P)(size_t index) @trusted
+{
+    table!P[index] = Bucket!P.init;
+}
+
 // ---------------------------------------------------------------------------
 // The bucket lock (SYP13).
 
