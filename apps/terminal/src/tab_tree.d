@@ -26,6 +26,7 @@ pick delegate, so it holds no reference into the workspace's storage.
 module tab_tree;
 
 import sparkles.base.text.grapheme : visibleWidth;
+import sparkles.input : touchPointer;
 import sparkles.input.events : Key, KeyAction, KeyEvent, WheelEvent;
 import sparkles.ui.components.dock : PaneId;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
@@ -36,7 +37,7 @@ import sparkles.ui.geometry : SizeSpec;
 import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import chrome : band, uiLabel;
-import page_kit : fitCells, hitBlock, PageClipboard, QueryField, ScrollBody, scrollSeconds, scrollViewport, searchRow, settleViewport;
+import page_kit : adoptContext, fitCells, hitBlock, PageClipboard, QueryField, ScrollBody, scrollSeconds, scrollViewport, searchRow, settleViewport;
 import sparkles.ui.editor.keys : editorBinds, windowTarget;
 import surfaces : Pasteable, Placement, Scrollable, Surface, SurfaceContext;
 
@@ -135,8 +136,7 @@ final class TabTree : Surface, Scrollable, Pasteable
         rebuild(cols);
         controls = hits.block(controlsKey, TreeControl.max + 1);
         rowHits = hitBlock(hits, rowsKey, data.nodes.length);
-        body.touch = ctx.touch;
-        body.wide = ctx.touch && ctx.wideBars;
+        adoptContext(body, ctx);
         per = ctx.targetRows > 1 ? ctx.targetRows : 1;
 
         Builder b;
@@ -573,7 +573,7 @@ version (unittest)
     assert(shown.canFind("● 2 panes"), "the unseen mark on its tab");
     assert(shown[0] == iconText(ActionIcon.search), "the search field on top on the desktop");
 
-    SurfaceContext touch = {touch: true};
+    SurfaceContext touch = {input: touchPointer};
     const last = texts(t.build(touch, 40, hits));
     assert(last[$ - 2] == iconText(ActionIcon.search), "at the bottom on touch");
 }
@@ -746,7 +746,7 @@ long fuzzyScore(scope const(char)[] query, scope const(char)[] text) @trusted
     // height, its touch search at the bottom; below the pill it floats.
     HitRegistry hits;
     auto t = tree();
-    SurfaceContext rail = {touch: true, cellW: 1, cellH: 1, panelArea: Rect(0, 0, 40, 30),
+    SurfaceContext rail = {input: touchPointer, cellW: 1, cellH: 1, panelArea: Rect(0, 0, 40, 30),
         panelFull: true};
     const full = place(t.build(rail, 40, hits), 40, 30, 0, 0, 1, 1, Place.top);
     assert(full.bounds.height == 30);
@@ -771,7 +771,7 @@ long fuzzyScore(scope const(char)[] query, scope const(char)[] text) @trusted
     // under the overlay bar; the search field stays on the panel.
     HitRegistry hits;
     auto t = new TabTree(() => sample(), (size_t, PaneId) {}, () {});
-    SurfaceContext kb = {touch: true, cellW: 1, cellH: 1, targetRows: 2,
+    SurfaceContext kb = {input: touchPointer, cellW: 1, cellH: 1, targetRows: 2,
         panelArea: Rect(0, 0, 40, 12)};
     const l = place(t.build(kb, 40, hits), 40, 12, 0, 0, 1, 1, Place.top);
     assert(l.bounds.height <= 12, "the panel's height, not the list's");

@@ -644,11 +644,10 @@ final class LogPage : Page
         // the fraction reveals it, scrolled by that fraction alone.
         const want = viewRows + (f > 0 ? 1 : 0);
         const count = shown.length - first < want ? shown.length - first : want;
-        ScrollBody window;
-        window.touch = scrollBody.touch;
-        window.wide = scrollBody.wide;
-        window.bar = scrollBody.bar;
-        window.motion.pos = f;
+        // The window takes the body's bar as it is — adopted, hovered, held
+        // (`SCV14`) — and only the fraction for its position.
+        ScrollBody window = scrollBody;
+        window.motion.jumpTo(f, 1);
         auto tree = finishPage(b, [head, search, filters], body_(b, first, count), [footer],
             viewRows, window, cols, rows);
         // The bar is the whole log's.

@@ -23,7 +23,10 @@ module surfaces;
 
 import core.time : Duration, MonoTime, seconds;
 
+import sparkles.input : InputCapabilities, mousePointer;
 import sparkles.input.events : KeyEvent, PointerAction, PointerEvent, Point, WheelEvent;
+import sparkles.ui.pointer_affordance : Affordance;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.geometry : Rect, Size;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
@@ -49,9 +52,15 @@ struct SurfaceContext
     OverlayStyle style;
     /// How many rows a button takes to be a touch target (`TOK7`).
     int targetRows = 1;
-    /// A touch screen: search fields sit at the bottom, within reach of the
-    /// keyboard (`TSS13`).
-    bool touch;
+    /// What the host paints for and how its pointer behaves: the scrollers
+    /// adopt them (`SCV14`) — a target that shows a fraction glides, one
+    /// without hover fades its bars. The terminal paints pixels on every arm.
+    TargetCapabilities target = pixelTarget;
+    /// ditto
+    InputCapabilities input = mousePointer;
+    /// A touch screen — a pointer without hover: search fields sit at the
+    /// bottom, within reach of the keyboard (`TSS13`).
+    bool touch() const @safe pure nothrow @nogc => !input.hover;
     /// Where a `panel` goes: beside the tab rail, or below the tab pill.
     Rect panelArea;
     /// The panel takes all of `panelArea`'s height — the tree slid out beside
@@ -66,6 +75,15 @@ struct SurfaceContext
     /// Where a `page` goes: the whole workspace, the tab pill or rail included
     /// — a page is full screen, as the page mockups draw it (D49). Empty: `area`.
     Rect pageArea;
+}
+
+/// What every arm of the terminal paints for until its host says (`SCV14`):
+/// a window's pixels, which show a list scrolled between cells (`LAY7`).
+TargetCapabilities pixelTarget() @safe pure nothrow @nogc
+{
+    TargetCapabilities t;
+    t.subCellScroll = true;
+    return t;
 }
 
 /// Where a surface goes.

@@ -28,7 +28,10 @@ import sparkles.base.text.grapheme : visibleWidth;
 import sparkles.ui.geometry : Constraints, Insets, Point, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.layout : Frame, layout;
-import sparkles.ui.style : Decoration, FontRole, Slot, TextStyle, TypeStep;
+import sparkles.ui.style : Decoration, FontRole, InteractionState, Slot, StateSet, TextStyle,
+    TypeStep;
+import sparkles.ui.components.chrome : ScrollbarSpec;
+import sparkles.ui.state : Axis;
 import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 public import sparkles.ui.components.scroll_body : ScrollBody, scrollSeconds;
 import sparkles.ui.wrap : TextWrap;
@@ -72,6 +75,36 @@ long, and a key not asked this frame is freed at the next.
 */
 HitBlock hitBlock(ref HitRegistry hits, HitKey key, size_t length) @safe pure nothrow @nogc
     => length ? hits.block(key, length) : HitBlock.init;
+
+/**
+A surface's scroller takes its context's capabilities (`SCV14`): a target
+that shows a fraction glides, one without hover fades its bar, and neither
+is the surface's choice. `wide` stays the user's, for a touch bar
+(`scrollbar.touchWidth`, `SCV13`).
+*/
+void adoptContext(ref ScrollBody body, in SurfaceContext ctx) @safe pure nothrow @nogc
+{
+    body.adopt(ctx.target, ctx.input);
+    body.wide = body.touch && ctx.wideBars;
+}
+
+/// The overlay bar `body` shows (`SCV13`, `SCV14`): as wide as its hover has
+/// eased it, lit under the pointer — the theme's `scrollbar.thumb.hover` —
+/// and pressed while held.
+ScrollbarSpec barSpec(in ScrollBody body) @safe pure nothrow @nogc
+    => ScrollbarSpec(axis: Axis.y, expandPercent: body.bar.expandPercent(body.wide),
+        trackLit: body.lit, held: body.held);
+
+/// A bar node already built — a reused tree — brought up to `body`: its
+/// width, its light, its press and its fade (`SCV13`, `SCV14`).
+void presentBar(ref Widget bar, in ScrollBody body) @safe pure nothrow @nogc
+{
+    bar.barExpandPercent = body.bar.expandPercent(body.wide);
+    bar.barTrackLit = body.lit;
+    bar.states = body.held ? StateSet.of(InteractionState.pressed)
+        : body.lit ? StateSet.of(InteractionState.hover) : StateSet.init;
+    bar.barFadePercent = body.touch ? body.bar.anim.fadePercent : 100;
+}
 
 /// The clipboard a page's field copies to and pastes from (`EDY5`).
 alias PageClipboard = FieldClipboard!(void delegate(scope const(char)[]) @system,
@@ -224,8 +257,7 @@ abstract class Page : Surface, Scrollable, Pasteable, TextInputSurface
 
     final WidgetTree build(in SurfaceContext ctx, int cols, ref HitRegistry hits) @safe
     {
-        scrollBody.touch = ctx.touch;
-        scrollBody.wide = ctx.touch && ctx.wideBars;
+        adoptContext(scrollBody, ctx);
         chromeHits = hits.block(HitKey("terminal.page"), PageControl.max + 1);
         return buildPage(ctx, cols, ctx.cellH > 0 ? ctx.area.height / ctx.cellH : 24, hits);
     }
@@ -635,8 +667,7 @@ leaves wide rows to cut themselves, with an ellipsis (`LAY14`).
 Viewport scrollViewport(ref Builder b, uint content, int bodyRows, ref ScrollBody body,
     bool clipX = true) @safe
 {
-    import sparkles.ui.components.chrome : scrollbar, ScrollbarSpec;
-    import sparkles.ui.state : Axis;
+    import sparkles.ui.components.chrome : scrollbar;
 
     Viewport v;
     v.rows = bodyRows;
@@ -648,8 +679,7 @@ Viewport scrollViewport(ref Builder b, uint content, int bodyRows, ref ScrollBod
         clipX: clipX,
         clipY: true,
     ));
-    v.bar = scrollbar(b, ScrollbarSpec(axis: Axis.y,
-        expandPercent: body.bar.expandPercent(body.wide)), bodyRows);
+    v.bar = scrollbar(b, barSpec(body), bodyRows);
     v.view = b.add(Widget(
         kind: WidgetKind.row,
         children: [v.port, v.bar],
@@ -694,8 +724,8 @@ void settleViewport(ref WidgetTree tree, in Viewport v, long content, ref Scroll
         barViewport = v.rows;
         barOffset = body.motion.whole;
         barOffsetFrac = fracByte(body.motion.frac);
-        barFadePercent = body.touch ? body.bar.anim.fadePercent : 100;
     }
+    presentBar(tree.nodes[v.bar], body);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -842,6 +872,119 @@ version (unittest)
     assert(bar, "the bar slides with it");
 }
 
+
+version (unittest)
+{
+    // The page's bar node and its port's offset, as `t` laid them out.
+    private const(Widget) barOf(in WidgetTree t) @safe
+    {
+        foreach (ref n; t.nodes)
+            if (n.kind == WidgetKind.scrollbar)
+                return n;
+        assert(0, "the page has a bar");
+    }
+
+    private float fracOf(in WidgetTree t) @safe
+    {
+        float f = 0;
+        foreach (ref n; t.nodes)
+            if (n.clipY && n.childOffsetFracY > f)
+                f = n.childOffsetFracY;
+        return f;
+    }
+}
+
+/// `SCV14`: a notch glides by the pixel in a window — mid-ease the body and
+/// the thumb sit between rows — and steps whole rows at once on a target that
+/// shows no fraction. The page chooses neither: its context's target does.
+@("page_kit.Page.aNotchGlidesInAWindowAndStepsOnACellTarget")
+@system unittest
+{
+    import sparkles.input.events : WheelEvent;
+    import sparkles.ui.tokens : TargetCapabilities;
+
+    SurfaceContext window;
+    window.cellW = window.cellH = 1;
+    window.area = Rect(0, 0, 80, 12);
+    auto p = new Lines(30);
+    HitRegistry hits;
+    cast(void) p.build(window, 40, hits);
+    p.scroll(WheelEvent(dy: 3));
+    cast(void) p.animate(1.0f / 60);
+    auto t = p.build(window, 40, hits);
+    assert(fracOf(t) > 0 && barOf(t).barOffsetFrac > 0, "mid-ease, between rows");
+
+    SurfaceContext cells = window;
+    cells.target = TargetCapabilities.init;
+    auto q = new Lines(30);
+    cast(void) q.build(cells, 40, hits);
+    q.scroll(WheelEvent(dy: 3));
+    t = q.build(cells, 40, hits);
+    assert(q.scrollBody.motion.whole == 3, "the notch lands at once");
+    assert(fracOf(t) == 0 && barOf(t).barOffsetFrac == 0, "never between rows");
+    cast(void) q.animate(1.0f / 60);
+    assert(fracOf(q.build(cells, 40, hits)) == 0);
+}
+
+/// `SCV14`, `INP26`: a trackpad's lifted fingers fling the page on.
+@("page_kit.Page.aPreciseScrollThatEndsKeepsMoving")
+@system unittest
+{
+    import sparkles.input.events : WheelEvent;
+
+    SurfaceContext ctx;
+    ctx.cellW = ctx.cellH = 1;
+    ctx.area = Rect(0, 0, 80, 12);
+    auto p = new Lines(300);
+    HitRegistry hits;
+    cast(void) p.build(ctx, 40, hits);
+    p.scroll(WheelEvent(precise: true, fdy: 0.5f, begins: true));
+    foreach (_; 0 .. 5)
+        p.scroll(WheelEvent(precise: true, fdy: 0.5f));
+    p.scroll(WheelEvent(precise: true, ends: true));
+    const lifted = p.scrollBody.motion.pos;
+    assert(p.animate(1.0f / 60) && p.scrollBody.motion.pos > lifted, "it coasts on");
+}
+
+/// `SCV13`, `SCV14`: under the pointer the bar widens and takes the theme's
+/// hover colours; held, its pressed ones; on a touch screen it never hovers,
+/// and fades once still.
+@("page_kit.Page.theBarHoveredWidensAndLightsHeldIsPressed")
+@system unittest
+{
+    import sparkles.input : touchPointer;
+    import sparkles.ui.style : InteractionState;
+
+    SurfaceContext ctx;
+    ctx.cellW = ctx.cellH = 1;
+    ctx.area = Rect(0, 0, 80, 12);
+    auto p = new Lines(30);
+    HitRegistry hits;
+    auto t = p.build(ctx, 40, hits);
+    assert(barOf(t).barExpandPercent == 0 && !barOf(t).barTrackLit);
+    p.scrollBody.hover(true);
+    foreach (_; 0 .. 10)
+        cast(void) p.animate(1.0f / 60);
+    t = p.build(ctx, 40, hits);
+    assert(barOf(t).barExpandPercent > 0, "it widens");
+    assert(barOf(t).barTrackLit && barOf(t).states.has(InteractionState.hover), "lit");
+    p.scrollBody.bar.grabbed = true;
+    t = p.build(ctx, 40, hits);
+    assert(barOf(t).states.has(InteractionState.pressed), "held");
+    p.scrollBody.bar.release();
+    p.scrollBody.hover(false);
+
+    SurfaceContext phone = ctx;
+    phone.input = touchPointer;
+    auto q = new Lines(30);
+    cast(void) q.build(phone, 40, hits);
+    q.scrollBody.hover(true);
+    assert(!q.scrollBody.lit, "a finger does not hover");
+    q.scroll(WheelEvent(precise: true, fdy: 2));
+    foreach (_; 0 .. 120)
+        cast(void) q.animate(1.0f / 60);
+    assert(barOf(q.build(phone, 40, hits)).barFadePercent == 0, "still, it fades");
+}
 @("page_kit.Page.backAndSearchHits")
 @system unittest
 {
