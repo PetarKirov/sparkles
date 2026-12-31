@@ -440,6 +440,24 @@ final class ExamplePlan
         // The transcript names a task by its label (`link base:example
         // 4a0065`), not its id.
         static string labelOf(string id) => shortLabel(taskId(id.split(":")).value);
+        // The task whose failure made fail-fast cancel the rest, and its lines.
+        static string firstFailure(string log)
+        {
+            enum summary = "cancelled: fail-fast after ";
+            string found;
+            foreach (line; log.lineSplitter)
+                if (line.startsWith(summary))
+                {
+                    // The summary names it by id; its lines, by label.
+                    const first = labelOf(line[summary.length .. $]);
+                    found = line ~ "\n";
+                    foreach (l; log.lineSplitter)
+                        if (l.startsWith("[" ~ first ~ " ") || l.startsWith(first ~ ": "))
+                            found ~= l ~ "\n";
+                    break;
+                }
+            return found;
+        }
         foreach (i, ref j; jobs)
         {
             if (runTask[i].length && i in outputOf)
@@ -454,7 +472,11 @@ final class ExamplePlan
                 if (reportTask[i].length && !reported && g.stats.succeeded.get(runTask[i], false))
                     foreach (line; g.log.lineSplitter)
                         if (line.startsWith(labelOf(reportTask[i]) ~ ": "))
+                        {
                             output ~= line ~ "\n";
+                            if (line.canFind(": cancelled"))
+                                output ~= firstFailure(g.log);
+                        }
                 bool success = reported || (!reportTask[i].length && g.stats.succeeded.get(runTask[i], false));
                 // Its verifier must have judged it: a match or a mismatch,
                 // which presenting it tells apart. One that never ran, as
@@ -530,17 +552,7 @@ final class ExamplePlan
             }
             // Cancelled by fail-fast: the task that failed first, and its lines.
             if (diagnostics.canFind("cancelled"))
-                foreach (line; g.log.lineSplitter)
-                    if (line.startsWith("cancelled: fail-fast after "))
-                    {
-                        // The summary names it by id; its lines, by label.
-                        const first = labelOf(line["cancelled: fail-fast after ".length .. $]);
-                        diagnostics ~= line ~ "\n";
-                        foreach (l; g.log.lineSplitter)
-                            if (l.startsWith("[" ~ first ~ " ") || l.startsWith(first ~ ": "))
-                                diagnostics ~= l ~ "\n";
-                        break;
-                    }
+                diagnostics ~= firstFailure(g.log);
             const refused = g.plan.singleFileErrors.get(j.file, null);
             result[i] = ExampleOutcome(j.buildOnly && built, diagnostics.length ? diagnostics
                 : refused.length ? "the example could not be planned: " ~ refused
@@ -896,6 +908,29 @@ unittest
     }
     else
         return skipTest("oom_score_adj is Linux's");
+}
+
+/// An example that passed, its report cancelled because another failed, says
+/// which one failed and what that one printed: with fail-fast it may be the
+/// only example shown.
+@("example_graph.ExamplePlan.reportCancelledByFailFast")
+@system unittest
+{
+    import graph_driver : GraphRun;
+
+    auto plan = new ExamplePlan([ExampleJob("/w/a.mjs", "a")], Duration.zero, "/w", null, "m");
+    plan.runTask[0] = "example:run:0:a.mjs";
+    plan.reportTask[0] = "example:0:a.mjs";
+    plan.outputOf[0] = "fine\n";
+    GraphRun g;
+    g.stats.succeeded["example:run:0:a.mjs"] = true;
+    g.log = "[example:run:1:b.mjs stdout] it broke\nexample:run:1:b.mjs: failed: exit-status 1\n"
+        ~ "example:0:a.mjs: cancelled: not-admitted\ncancelled: fail-fast after example:run:1:b.mjs\n";
+    const got = plan.outcomes(g)[0];
+    assert(!got.success);
+    assert(got.output == "fine\nexample:0:a.mjs: cancelled: not-admitted\n"
+        ~ "cancelled: fail-fast after example:run:1:b.mjs\n"
+        ~ "[example:run:1:b.mjs stdout] it broke\nexample:run:1:b.mjs: failed: exit-status 1\n", got.output);
 }
 
 /// An example's output is judged by a node after the task that left it, a
