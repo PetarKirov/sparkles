@@ -51,9 +51,14 @@ struct TlsSessionKey
     ///
     this(in PeerName name, ushort service, in TlsClientConfig config) @safe nothrow @nogc
     {
+        this(name, service, config.identity);
+    }
+
+    package this(in PeerName name, ushort service, ulong identity) @safe pure nothrow @nogc
+    {
         this.name = name;
         this.service = service;
-        identity = config.identity;
+        this.identity = identity;
     }
 
     private bool matches(in TlsSessionKey other) const @safe pure nothrow @nogc

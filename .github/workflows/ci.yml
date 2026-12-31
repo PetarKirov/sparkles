@@ -630,7 +630,9 @@ jobs:
       # `sparkles:tls` on its second TLS library: `ci test` runs it on OpenSSL.
       - &tls-aws-lc
         name: sparkles:tls on AWS-LC
-        run: ci test :tls --compiler=${{ matrix.DC }} -c unittest-aws-lc --no-coverage
+        run: |
+          ci test :tls --compiler=${{ matrix.DC }} -c unittest-aws-lc --no-coverage
+          ci test :tls-event-horizon --compiler=${{ matrix.DC }} -c unittest-aws-lc --no-coverage
 
       - name: Build and run examples
         run: |
