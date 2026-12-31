@@ -136,3 +136,15 @@ by whoever writes them; `writeEscaped` does so.
 
 _Rationale:_ A flood of refused requests is invisible in a log that is written
 when a request completes.
+
+## 4. Upgrades
+
+<a id="hv15-upgrade"></a>
+**HV15: Upgrade.** A handler **may** answer an [offer](./http1.md#h1u3-server) by
+accepting it with the fields of the 101, and gets the connection as a byte
+stream. The connection belongs to the handler, which runs until the other
+protocol has ended. It goes on counting against HL23 and HL30; HL13, HL14 and
+HL21 no longer apply. A handler that does not accept answers as if there were no
+offer. At [shutdown](#hv13-shutdown) a handler that holds such a connection is
+told at once, so that it can say goodbye in its own protocol, and is cancelled
+after the grace time like any other.
