@@ -1,10 +1,10 @@
 /** Shared scroll position, spring/fling motion, touch tracking and overlay-bar state. */
 module sparkles.ui.components.scroll_body;
 
-import std.math : exp, isFinite;
-import sparkles.input : PointerAction, PointerEvent, WheelEvent;
+import sparkles.input : InputCapabilities, PointerAction, PointerEvent, PointerShape, WheelEvent;
 import sparkles.ui.components.scroll_view : OverlayBar;
-import sparkles.ui.scroll_motion : ScrollMotion;
+import sparkles.ui.scroll_motion : ScrollMomentum, ScrollMotion;
+import sparkles.ui.tokens : TargetCapabilities;
 
 /// The monotonic clock, in seconds: what a caller of
 /// `ScrollBody.scroll(w, seconds)` and the drag methods passes. The body
@@ -16,7 +16,13 @@ double scrollSeconds() @safe nothrow @nogc
     return MonoTime.currTime.ticks / cast(double) MonoTime.ticksPerSecond;
 }
 
-/// One vertical scroll body, in caller-chosen content units.
+/**
+One vertical scroll body, in caller-chosen content units: one `SCV14` axis for
+a consumer that paints its own bar node. It moves as `ScrollAxis` does (the
+same `ScrollMomentum`), takes its target's capabilities through $(LREF
+ScrollBody.adopt), and under the pointer its bar widens, lights and wants its
+axis's resize shape (`SCV13`, `INP29`).
+*/
 struct ScrollBody
 {
     /// The position, in content units.
@@ -27,127 +33,95 @@ struct ScrollBody
     long content, viewport;
     /// The bar's node in the last tree (`uint.max`: none).
     uint barNode = uint.max;
-    /// A touch screen: the bar fades when idle.
+    /// A target without hover (a touch screen): the bar stays wide and fades
+    /// when idle. `adopt` sets it.
     bool touch;
     /// Draw the bar at its full width (`scrollbar.touchWidth`).
     bool wide;
-    private bool dragging;
-    private double pointer = 0, sampledAt = 0, dragVelocity = 0;
-    // A trackpad's precise scroll: its filtered velocity, when it was last
-    // sampled, and when it last moved (`scroll(w, seconds)`).
-    private double wheelVelocity = 0, wheelSampledAt = 0, wheelMovedAt = -double.infinity;
+    /// The pointer is over the bar (`hover`).
+    bool hovered;
+    private ScrollMomentum momentum;
+
+    /**
+    Takes the target's capabilities (`SCV14`): a target that cannot show a
+    fraction, or that asks for reduced motion, jumps in whole units; one
+    without hover fades its bar. A consumer never sets these itself.
+    */
+    void adopt(in TargetCapabilities target, in InputCapabilities input) @safe pure nothrow @nogc
+    {
+        motion.instant = !target.subCellScroll || target.reducedMotion;
+        touch = !input.hover;
+    }
+
+    /// Whether the pointer is over the bar, from the consumer's hit test.
+    void hover(bool over) @safe pure nothrow @nogc
+    {
+        hovered = over && !touch;
+    }
+
+    /// The bar is lit: under the pointer, or held (`scrollbar.thumb.hover`).
+    bool lit() const @safe pure nothrow @nogc => hovered || bar.grabbed;
+
+    /// The bar is held (`scrollbar.thumb.pressed`).
+    bool held() const @safe pure nothrow @nogc => bar.grabbed;
+
+    /// The pointer shape the bar wants (`INP29`): the vertical resize shape
+    /// under the pointer and through a drag.
+    PointerShape shape() const @safe pure nothrow @nogc
+        => lit ? PointerShape.nsResize : PointerShape.default_;
 
     /// Begins a content drag; pointer coordinates use the same units as pos.
     /// Times are monotonic seconds supplied by the caller, with no clock owned here.
     void beginDrag(double at, double seconds) @safe pure nothrow @nogc
     {
-        if (!at.isFinite || !seconds.isFinite) return;
-        motion.stop();
-        dragging = true;
-        pointer = at;
-        sampledAt = seconds;
-        dragVelocity = 0;
-        bar.anim.stepFade(true, 0);
+        momentum.beginDrag(motion, at, seconds);
+        if (momentum.dragging)
+            bar.anim.stepFade(true, 0);
     }
 
     /// Follows the finger exactly, retaining a filtered actual-content velocity.
     void dragTo(double at, double seconds) @safe pure nothrow @nogc
     {
-        if (!dragging || !at.isFinite || !seconds.isFinite || at == pointer) return;
-        const before = motion.pos;
-        motion.drag(pointer - at, limit);
-        const dt = seconds - sampledAt;
-        if (dt > 0)
-        {
-            const weight = 1 - exp(-dt / 0.04);
-            dragVelocity += ((motion.pos - before) / dt - dragVelocity) * weight;
-            sampledAt = seconds;
-        }
-        pointer = at;
-        bar.anim.stepFade(true, 0);
+        if (momentum.dragTo(motion, limit, at, seconds))
+            bar.anim.stepFade(true, 0);
     }
 
     /// Releases into a fling; a held/stale contact releases without momentum.
     void endDrag(double seconds) @safe pure nothrow @nogc
     {
-        if (!dragging) return;
-        dragging = false;
-        if (seconds.isFinite && seconds >= sampledAt && seconds - sampledAt <= 0.1)
-            motion.fling(dragVelocity);
-        dragVelocity = 0;
+        momentum.endDrag(motion, seconds);
     }
 
     /// Cancels a contact without releasing a fling (capture went to an editor).
     void cancelDrag() @safe pure nothrow @nogc
     {
-        dragging = false;
-        dragVelocity = 0;
+        momentum.cancelDrag();
     }
 
     /// The largest position.
     double limit() const @safe pure nothrow @nogc
         => content > viewport ? content - viewport : 0;
 
-    /// A wheel notch eases, a drag follows (`WheelEvent.precise`).
+    /// A wheel notch eases, a drag follows (`WheelEvent.precise`), with no
+    /// momentum: `scroll(w, seconds)` is the one that flings.
     void scroll(in WheelEvent w) @safe pure nothrow @nogc
     {
-        const rows = w.exactY;
         if (w.precise)
-            motion.drag(rows, limit);
+            motion.drag(w.exactY, limit);
         else
-            motion.nudge(rows, limit);
+            motion.nudge(w.exactY, limit);
         bar.anim.stepFade(true, 0);
     }
 
     /**
     A wheel event at `seconds` (monotonic, the caller's clock), with this
-    body's own momentum (`INP26`): a precise scroll follows the fingers, and
-    when they lift (`WheelEvent.ends`) the view flings at the velocity they
-    had — the same fling a touch drag releases into (`endDrag`), so a
-    trackpad coasts as a phone does. The platform's own inertia
-    (`WheelEvent.momentum`) is ignored, so the view coasts once. A notch
-    eases, as `scroll(w)` does.
-
-    Nothing is held open between events: a source that never reports `ends`
-    (a touch recognizer's fling tail, a continuous wheel) just scrolls.
+    body's own momentum (`INP26`, `ScrollMomentum.wheel`): a precise scroll
+    follows the fingers and flings when they lift, a notch eases.
     */
     void scroll(in WheelEvent w, double seconds) @safe pure nothrow @nogc
     {
-        if (w.momentum)
-            return;
-        if (!w.precise)
-        {
-            scroll(w);
-            return;
-        }
-        if (w.begins)
-        {
-            motion.stop();
-            wheelVelocity = 0;
-            wheelSampledAt = seconds;
-        }
-        const rows = w.exactY;
-        if (rows != 0 && seconds.isFinite)
-        {
-            const before = motion.pos;
-            motion.drag(rows, limit);
-            const dt = seconds - wheelSampledAt;
-            if (dt > 0)
-            {
-                const weight = 1 - exp(-dt / 0.04);
-                wheelVelocity += ((motion.pos - before) / dt - wheelVelocity) * weight;
-            }
-            wheelSampledAt = seconds;
-            wheelMovedAt = seconds;
-        }
-        else if (rows != 0)
-            motion.drag(rows, limit);
-        bar.anim.stepFade(true, 0);
-        // Fingers that rested before lifting release without momentum.
-        if (w.ends && seconds.isFinite && seconds - wheelMovedAt <= 0.1)
-            motion.fling(wheelVelocity);
-        if (w.ends)
-            wheelVelocity = 0;
+        if (momentum.wheel(motion, limit, w, w.exactY, seconds))
+            bar.anim.stepFade(true, 0);
     }
 
     /// A key moved the view `rows`: eased.
@@ -164,16 +138,54 @@ struct ScrollBody
         bar.anim.stepFade(true, 0);
     }
 
-    /// One frame: true while the motion or the fade needs the next.
+    /// One frame: the motion advances; with hover the bar eases toward wide
+    /// under the pointer or while held, without it the bar fades once the
+    /// content is still. True while anything needs the next frame.
     bool animate(float dt) @safe pure nothrow @nogc
     {
+        const dragging = momentum.dragging;
         if (dragging) motion.drag(0, limit);
         const moving = !dragging && motion.step(dt, limit);
         if (!touch)
-            return moving;
+        {
+            const was = bar.anim.percent;
+            bar.anim.step(lit, dt);
+            return moving || bar.anim.percent != was;
+        }
         bar.anim.stepFade(moving || dragging || bar.grabbed, dt);
         return moving || bar.anim.fading;
     }
+}
+
+/// Under the pointer the bar widens, lights and wants the resize shape;
+/// held it stays so wherever the pointer goes; a touch target never hovers.
+@("ui.scroll_body.theBarHoversAndHolds")
+@safe pure nothrow @nogc unittest
+{
+    ScrollBody b;
+    b.content = 100;
+    b.viewport = 10;
+    b.adopt(TargetCapabilities.init, InputCapabilities.init);
+    assert(b.motion.instant && !b.touch, "a cell target with hover");
+    b.hover(true);
+    assert(b.lit && b.shape == PointerShape.nsResize);
+    foreach (_; 0 .. 30)
+        cast(void) b.animate(1.0f / 30);
+    assert(b.bar.expandPercent(false) == 100, "hovered, it widens");
+    b.hover(false);
+    b.bar.grabbed = true;
+    assert(b.held && b.lit && b.shape == PointerShape.nsResize, "held, it keeps the shape");
+    b.bar.release();
+    foreach (_; 0 .. 30)
+        cast(void) b.animate(1.0f / 30);
+    assert(b.bar.expandPercent(false) == 0 && b.shape == PointerShape.default_);
+
+    TargetCapabilities px;
+    px.subCellScroll = true;
+    b.adopt(px, InputCapabilities(hover: false));
+    assert(!b.motion.instant && b.touch);
+    b.hover(true);
+    assert(!b.lit, "a finger is not a hover");
 }
 
 /// What one pointer event did to a $(LREF TouchPan).

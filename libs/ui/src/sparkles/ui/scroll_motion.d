@@ -19,6 +19,8 @@ the rate the touch recogniser's fling always has (`GST5`).
 */
 module sparkles.ui.scroll_motion;
 
+import sparkles.input : WheelEvent;
+
 @safe pure nothrow @nogc:
 
 /// What a $(LREF ScrollMotion) is doing between inputs.
@@ -202,6 +204,118 @@ struct ScrollMotion
 
     private static double clamp(double v, double limit)
         => v < 0 ? 0 : (v > limit ? (limit > 0 ? limit : 0) : v);
+}
+
+
+/**
+The momentum every scroller shares (`INP23`, `INP26`): a finger's or a
+trackpad's velocity, filtered as the content follows it, and the fling it
+releases into. $(LREF ScrollMotion) moves; this decides how. Times are the
+caller's monotonic seconds: nothing here reads a clock.
+*/
+struct ScrollMomentum
+{
+    private bool dragging_;
+    private double pointer = 0, sampledAt = 0, dragVelocity = 0;
+    private double wheelVelocity = 0, wheelSampledAt = 0, wheelMovedAt = -double.infinity;
+
+@safe pure nothrow @nogc:
+
+    /// A finger holds the content.
+    bool dragging() const => dragging_;
+
+    /// A finger took the content at `at` (the motion's units).
+    void beginDrag(ref ScrollMotion m, double at, double seconds)
+    {
+        if (!finite(at) || !finite(seconds))
+            return;
+        m.stop();
+        dragging_ = true;
+        pointer = at;
+        sampledAt = seconds;
+        dragVelocity = 0;
+    }
+
+    /// ditto, moved to `at`: the content follows exactly. True when it moved.
+    bool dragTo(ref ScrollMotion m, double limit, double at, double seconds)
+    {
+        if (!dragging_ || !finite(at) || !finite(seconds) || at == pointer)
+            return false;
+        const before = m.pos;
+        m.drag(pointer - at, limit);
+        const dt = seconds - sampledAt;
+        if (dt > 0)
+        {
+            dragVelocity += ((m.pos - before) / dt - dragVelocity) * (1 - exp(-dt / 0.04));
+            sampledAt = seconds;
+        }
+        pointer = at;
+        return true;
+    }
+
+    /// ditto, lifted: a fling, unless the finger rested first.
+    void endDrag(ref ScrollMotion m, double seconds)
+    {
+        if (!dragging_)
+            return;
+        dragging_ = false;
+        if (finite(seconds) && seconds >= sampledAt && seconds - sampledAt <= 0.1)
+            m.fling(dragVelocity);
+        dragVelocity = 0;
+    }
+
+    /// ditto, taken away (the capture went elsewhere): no fling.
+    void cancelDrag()
+    {
+        dragging_ = false;
+        dragVelocity = 0;
+    }
+
+    /**
+    A wheel event moving `units` along the axis, at `seconds`: a notch eases;
+    a precise scroll follows the fingers and, when they lift
+    (`WheelEvent.ends`), flings at the velocity they had, so a trackpad
+    coasts as a phone does. The platform's own inertia (`WheelEvent.momentum`)
+    is ignored, so the view coasts once. A source that never reports `ends`
+    just scrolls. False when the event was ignored.
+    */
+    bool wheel(ref ScrollMotion m, double limit, in WheelEvent w, double units, double seconds)
+    {
+        if (w.momentum)
+            return false;
+        if (!w.precise)
+        {
+            m.nudge(units, limit);
+            return true;
+        }
+        if (w.begins)
+        {
+            m.stop();
+            wheelVelocity = 0;
+            wheelSampledAt = seconds;
+        }
+        if (units != 0)
+        {
+            const before = m.pos;
+            m.drag(units, limit);
+            const dt = seconds - wheelSampledAt;
+            if (finite(seconds) && dt > 0)
+                wheelVelocity += ((m.pos - before) / dt - wheelVelocity) * (1 - exp(-dt / 0.04));
+            if (finite(seconds))
+            {
+                wheelSampledAt = seconds;
+                wheelMovedAt = seconds;
+            }
+        }
+        // Fingers that rested before lifting release without momentum.
+        if (w.ends && finite(seconds) && seconds - wheelMovedAt <= 0.1)
+            m.fling(wheelVelocity);
+        if (w.ends)
+            wheelVelocity = 0;
+        return true;
+    }
+
+    private static bool finite(double v) => v == v && v != double.infinity && v != -double.infinity;
 }
 
 // `std.math.exp` is not `pure` in every configuration this repo builds; the

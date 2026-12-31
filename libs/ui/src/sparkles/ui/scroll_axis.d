@@ -14,12 +14,11 @@ content is still.
 */
 module sparkles.ui.scroll_axis;
 
-import std.math : exp, isFinite;
 
-import sparkles.input : InputCapabilities, WheelEvent;
+import sparkles.input : InputCapabilities, PointerShape, WheelEvent;
 import sparkles.ui.components.chrome : ScrollbarView;
 import sparkles.ui.components.scroll_view : ScrollbarAnim, ScrollExtents, ScrollPointer, ScrollView;
-import sparkles.ui.scroll_motion : ScrollMotion;
+import sparkles.ui.scroll_motion : ScrollMomentum, ScrollMotion;
 import sparkles.ui.state : Axis, CaptureState, ScrollbarState;
 import sparkles.ui.style : ScrollbarGlyphs;
 import sparkles.ui.tokens : TargetCapabilities;
@@ -42,9 +41,7 @@ struct ScrollAxis
     long content, viewport;
 
     private bool hoverTarget = true;
-    private bool dragging;
-    private double pointer = 0, sampledAt = 0, dragVelocity = 0;
-    private double wheelVelocity = 0, wheelSampledAt = 0, wheelMovedAt = -double.infinity;
+    private ScrollMomentum momentum;
 
 @safe pure nothrow @nogc:
 
@@ -85,47 +82,14 @@ struct ScrollAxis
     float frac() const => motion.frac;
 
     /**
-    A wheel event at `seconds`, the caller's monotonic clock (`INP26`): a
-    precise scroll follows the fingers and flings when they lift
-    (`WheelEvent.ends`), a notch eases. The platform's own inertia
-    (`WheelEvent.momentum`) is ignored, so the view coasts once.
+    A wheel event at `seconds`, the caller's monotonic clock (`INP26`,
+    `ScrollMomentum.wheel`): a precise scroll follows the fingers and flings
+    when they lift, a notch eases, the platform's own inertia is ignored.
     */
     void wheel(in WheelEvent w, double seconds)
     {
-        if (w.momentum)
-            return;
-        const rows = bar.axis == Axis.x ? w.exactX : w.exactY;
-        if (!w.precise)
-        {
-            motion.nudge(rows, limit);
+        if (momentum.wheel(motion, limit, w, bar.axis == Axis.x ? w.exactX : w.exactY, seconds))
             shown();
-            return;
-        }
-        if (w.begins)
-        {
-            motion.stop();
-            wheelVelocity = 0;
-            wheelSampledAt = seconds;
-        }
-        if (rows != 0)
-        {
-            const before = motion.pos;
-            motion.drag(rows, limit);
-            const dt = seconds - wheelSampledAt;
-            if (seconds.isFinite && dt > 0)
-            {
-                const weight = 1 - exp(-dt / 0.04);
-                wheelVelocity += ((motion.pos - before) / dt - wheelVelocity) * weight;
-            }
-            wheelSampledAt = seconds;
-            wheelMovedAt = seconds;
-        }
-        shown();
-        // Fingers that rested before lifting release without momentum.
-        if (w.ends && seconds.isFinite && seconds - wheelMovedAt <= 0.1)
-            motion.fling(wheelVelocity);
-        if (w.ends)
-            wheelVelocity = 0;
     }
 
     /// A key moved the view `units`: eased, or at once on an instant target.
@@ -146,51 +110,33 @@ struct ScrollAxis
     /// exactly until `endDrag`.
     void beginDrag(double at, double seconds)
     {
-        if (!at.isFinite || !seconds.isFinite)
-            return;
-        motion.stop();
-        dragging = true;
-        pointer = at;
-        sampledAt = seconds;
-        dragVelocity = 0;
-        shown();
+        momentum.beginDrag(motion, at, seconds);
+        if (momentum.dragging)
+            shown();
     }
 
     /// ditto, moved to `at`.
     void dragTo(double at, double seconds)
     {
-        if (!dragging || !at.isFinite || !seconds.isFinite || at == pointer)
-            return;
-        const before = motion.pos;
-        motion.drag(pointer - at, limit);
-        const dt = seconds - sampledAt;
-        if (dt > 0)
-        {
-            const weight = 1 - exp(-dt / 0.04);
-            dragVelocity += ((motion.pos - before) / dt - dragVelocity) * weight;
-            sampledAt = seconds;
-        }
-        pointer = at;
-        shown();
+        if (momentum.dragTo(motion, limit, at, seconds))
+            shown();
     }
 
     /// ditto, lifted: it flings, unless the finger rested first.
     void endDrag(double seconds)
     {
-        if (!dragging)
-            return;
-        dragging = false;
-        if (seconds.isFinite && seconds >= sampledAt && seconds - sampledAt <= 0.1)
-            motion.fling(dragVelocity);
-        dragVelocity = 0;
+        momentum.endDrag(motion, seconds);
     }
 
     /// ditto, taken away (the capture went elsewhere): no fling.
     void cancelDrag()
     {
-        dragging = false;
-        dragVelocity = 0;
+        momentum.cancelDrag();
     }
+
+    /// The pointer shape the bar wants (`INP29`): its axis's resize shape
+    /// under the pointer and through a drag.
+    PointerShape shape() const => bar.shape;
 
     /**
     The bar's pointer for one event (`STM9`, through the container-issued
@@ -219,6 +165,7 @@ struct ScrollAxis
     */
     bool tick(float dt)
     {
+        const dragging = momentum.dragging;
         if (dragging)
             motion.drag(0, limit);
         const moving = !dragging && motion.step(dt, limit);
