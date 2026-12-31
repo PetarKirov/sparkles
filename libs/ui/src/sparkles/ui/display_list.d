@@ -679,8 +679,8 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
     auto pal = defaultTwoslashPalette();
 
     auto b = Builder();
-    const rest = b.add(Widget(kind: WidgetKind.text, text: "a", slot: Slot.thumb));
-    const hovered = b.add(Widget(kind: WidgetKind.text, text: "b", slot: Slot.thumb,
+    const rest = b.add(Widget(kind: WidgetKind.text, text: "a", slot: Slot.muted));
+    const hovered = b.add(Widget(kind: WidgetKind.text, text: "b", slot: Slot.muted,
         states: StateSet.of(InteractionState.hover)));
     const tree = b.finish(b.add(Widget(kind: WidgetKind.column, children: [rest, hovered])));
     const frames = layout(tree);
@@ -689,7 +689,7 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
     assert(plain.length == 2 && plain[0].visual.fg == plain[1].visual.fg,
         "no overlay ⇒ hover paints as rest");
 
-    pal.overlay(InteractionState.hover).fg[Slot.thumb] = Color.fromRgb(0x00, 0xcc, 0xff);
+    pal.overlay(InteractionState.hover).fg[Slot.muted] = Color.fromRgb(0x00, 0xcc, 0xff);
     const lit = buildDisplayList(tree, frames, pal, fg, bg);
     assert(lit[0].visual.fg == plain[0].visual.fg, "the rest node is untouched");
     assert(lit[1].visual.fg == RgbColor(0x00, 0xcc, 0xff), "the hovered node took the overlay");

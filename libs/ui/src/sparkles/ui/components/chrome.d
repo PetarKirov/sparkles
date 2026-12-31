@@ -83,7 +83,11 @@ struct ScrollbarSpec
     Axis axis = Axis.y; /// the axis the bar travels along: `y` is the usual right-edge bar
     ubyte expandPercent;
     int gutter = 1;
+    /// The pointer is over the bar or holds it: the track is lit and the thumb
+    /// takes the theme's hover colours (`SCV14`).
     bool trackLit;
+    /// The pointer holds the thumb: its pressed colours.
+    bool held;
     ScrollbarGlyphs glyphs;
     RuleEdge edge;
     bool hasEdge;
@@ -138,6 +142,8 @@ uint scrollbar(ref Builder b, in ScrollbarSpec spec, int track)
         barEdge: edge,
         barExpandPercent: spec.expandPercent,
         barTrackLit: spec.trackLit,
+        states: spec.held ? StateSet.of(InteractionState.pressed)
+            : spec.trackLit ? StateSet.of(InteractionState.hover) : StateSet.init,
         barPaintsIdleTrack: spec.paintsIdleTrack,
         barTrackGlyph: spec.glyphs.track,
         barThumbGlyph: spec.glyphs.thumb,
@@ -213,6 +219,10 @@ struct ScrollbarView
     bool lit;
     ScrollbarGlyphs glyphs;
     size_t hitId;
+    /// The thumb is held: it takes the pressed colours (`SCV14`).
+    bool held;
+    /// The fraction past `offset` a pixel target slides the thumb by (`SCV13`).
+    float offsetFrac = 0;
 }
 
 /// The vertical bar's presentation, read off the machine that animates it.
@@ -220,14 +230,14 @@ ScrollbarView vBar(in ScrollView sv, long offset,
     ScrollbarGlyphs glyphs = ScrollbarGlyphs.init, size_t hitId = 0)
     pure nothrow @nogc
     => ScrollbarView(offset, cast(ubyte) sv.vAnim.percent,
-        sv.v.hovered || sv.v.dragging, glyphs, hitId);
+        sv.v.hovered || sv.v.dragging, glyphs, hitId, sv.v.dragging);
 
 /// ditto, for the horizontal bar.
 ScrollbarView hBar(in ScrollView sv, long offset,
     ScrollbarGlyphs glyphs = ScrollbarGlyphs.init, size_t hitId = 0)
     pure nothrow @nogc
     => ScrollbarView(offset, cast(ubyte) sv.hAnim.percent,
-        sv.h.hovered || sv.h.dragging, glyphs, hitId);
+        sv.h.hovered || sv.h.dragging, glyphs, hitId, sv.h.dragging);
 
 /**
 The scroll-frame composition (`SCV10`): `content` clipped to the frame's
@@ -278,6 +288,8 @@ uint scrollBox(ref Builder b, uint content, in ScrollLayout frame,
             expandPercent: h.expandPercent,
             gutter: frame.hTrack.height,
             trackLit: h.lit,
+            held: h.held,
+            offsetFrac: h.offsetFrac,
             glyphs: h.glyphs,
             hitId: h.hitId,
         ), frame.hExtents.track);
@@ -304,6 +316,8 @@ uint scrollBox(ref Builder b, uint content, in ScrollLayout frame,
         expandPercent: v.expandPercent,
         gutter: frame.vTrack.width,
         trackLit: v.lit,
+        held: v.held,
+        offsetFrac: v.offsetFrac,
         glyphs: v.glyphs,
         hitId: v.hitId,
     ), frame.vExtents.track);

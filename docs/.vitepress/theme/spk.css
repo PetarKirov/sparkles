@@ -79,6 +79,8 @@
   --spk-palette-indigo-600: #4f46e5;
   --spk-palette-violet-400: #a78bfa;
   --spk-scrollbar-thumb-fg: #888888;
+  --spk-scrollbar-thumb-hover-fg: var(--spk-accent-primary-fg);
+  --spk-scrollbar-thumb-pressed-fg: var(--spk-accent-primary-fg);
   --spk-scrollbar-track-fg: rgb(136 136 136 / 0.3137);
   --spk-selection-bg: rgb(55 114 207 / 0.1882);
   --spk-shadow-blur: 4px;
@@ -192,6 +194,8 @@ html.dark {
   --spk-palette-indigo-600: #4f46e5;
   --spk-palette-violet-400: #a78bfa;
   --spk-scrollbar-thumb-fg: #888888;
+  --spk-scrollbar-thumb-hover-fg: var(--spk-accent-primary-fg);
+  --spk-scrollbar-thumb-pressed-fg: var(--spk-accent-primary-fg);
   --spk-scrollbar-track-fg: rgb(136 136 136 / 0.3137);
   --spk-selection-bg: rgb(55 114 207 / 0.1882);
   --spk-shadow-blur: 4px;

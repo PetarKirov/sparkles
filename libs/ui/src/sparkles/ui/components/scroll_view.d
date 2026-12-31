@@ -512,7 +512,7 @@ pure nothrow @nogc:
                 : v.hovered ? v.shape()
                     : h.hovered ? h.shape() : PointerShape.default_;
 
-    private static ScrollbarState run(ScrollbarState bar,
+    package(sparkles.ui) static ScrollbarState run(ScrollbarState bar,
         ref CaptureState capture, size_t capId, bool live,
         in ScrollPointer p, long offset, in ScrollExtents e)
     {
