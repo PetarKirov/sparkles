@@ -18,7 +18,7 @@ import std.typecons : Nullable;
 
 import sparkles.test_runner.attributes : serial;
 import sparkles.wired : WireInvalid, WireName, WireOptional, WireSkip;
-import sparkles.wired.json : JsonKind, parseJsonDocument;
+import sparkles.wired.json : JsonKind, JsonValue, parseJsonDocument;
 
 import sparkles.rex.endpoint : RexEndpoint;
 import sparkles.rex.errors : RexError, RexErrorKind, RexResult, rexFail;
@@ -298,6 +298,19 @@ private struct RexLenientSessionRefWire
     string sessionId;
 }
 
+private bool decodeEventSessionId(Payload)(JsonValue payload, ref string sessionId,
+    out RexError error) @system
+{
+    auto decoded = decodeWireView!Payload(payload);
+    if (decoded.hasError)
+    {
+        error = decoded.error;
+        return false;
+    }
+    sessionId = decoded.value.sessionId;
+    return true;
+}
+
 private struct RexRequestWire(Payload)
 {
     string type = "request";
@@ -454,49 +467,43 @@ class RexControlCore
                 in_.event.name = evType.length ? evType.idup : null;
                 if (evPayload.kind == JsonKind.object)
                 {
-                    if (evType == "session_view_changed")
+                    RexError err;
+                    bool decoded = true;
+                    switch (evType)
                     {
-                        auto p = decodeWireView!RexSessionViewChangedPayload(evPayload);
-                        if (p.hasError)
-                            return rexFail!RexIncoming(p.error.kind, p.error.message);
-                        in_.event.sessionId = p.value.sessionId;
+                        case "session_view_changed":
+                            decoded = decodeEventSessionId!RexSessionViewChangedPayload(
+                                evPayload, in_.event.sessionId, err);
+                            break;
+                        case "block_closed":
+                            decoded = decodeEventSessionId!RexBlockClosedPayload(
+                                evPayload, in_.event.sessionId, err);
+                            break;
+                        case "session_destroyed":
+                            decoded = decodeEventSessionId!RexSessionDestroyedPayload(
+                                evPayload, in_.event.sessionId, err);
+                            break;
+                        case "block_event":
+                            decoded = decodeEventSessionId!RexBlockEventPayload(
+                                evPayload, in_.event.sessionId, err);
+                            break;
+                        case "session_created":
+                        case "session_moved":
+                        case "session_label_changed":
+                            decoded = decodeEventSessionId!RexSessionRefPayload(
+                                evPayload, in_.event.sessionId, err);
+                            break;
+                        default:
+                        {
+                            // Unknown event: do not apply a known payload schema.
+                            auto p = decodeWireView!RexLenientSessionRefWire(evPayload);
+                            if (p.hasValue)
+                                in_.event.sessionId = p.value.sessionId;
+                            break;
+                        }
                     }
-                    else if (evType == "block_closed")
-                    {
-                        auto p = decodeWireView!RexBlockClosedPayload(evPayload);
-                        if (p.hasError)
-                            return rexFail!RexIncoming(p.error.kind, p.error.message);
-                        in_.event.sessionId = p.value.sessionId;
-                    }
-                    else if (evType == "session_destroyed")
-                    {
-                        auto p = decodeWireView!RexSessionDestroyedPayload(evPayload);
-                        if (p.hasError)
-                            return rexFail!RexIncoming(p.error.kind, p.error.message);
-                        in_.event.sessionId = p.value.sessionId;
-                    }
-                    else if (evType == "block_event")
-                    {
-                        auto p = decodeWireView!RexBlockEventPayload(evPayload);
-                        if (p.hasError)
-                            return rexFail!RexIncoming(p.error.kind, p.error.message);
-                        in_.event.sessionId = p.value.sessionId;
-                    }
-                    else if (evType == "session_created" || evType == "session_moved"
-                        || evType == "session_label_changed")
-                    {
-                        auto p = decodeWireView!RexSessionRefPayload(evPayload);
-                        if (p.hasError)
-                            return rexFail!RexIncoming(p.error.kind, p.error.message);
-                        in_.event.sessionId = p.value.sessionId;
-                    }
-                    else
-                    {
-                        // Unknown event: do not apply a known payload schema.
-                        auto p = decodeWireView!RexLenientSessionRefWire(evPayload);
-                        if (p.hasValue)
-                            in_.event.sessionId = p.value.sessionId;
-                    }
+                    if (!decoded)
+                        return rexFail!RexIncoming(err.kind, err.message);
                 }
                 if (evPayload.kind != JsonKind.none)
                 {
