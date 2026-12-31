@@ -18,6 +18,7 @@ import sparkles.tls.errors : TlsError, TlsErrorKind, TlsResult, tlsErr, tlsOk;
 import sparkles.tls.handle : Handle;
 import sparkles.tls.name : PeerName;
 import sparkles.tls.sessions : TlsSession;
+import sparkles.tls.system_verdict : TrustVerdict;
 import sparkles.tls.trust : Decider;
 
 /// How an operation goes on.
@@ -30,17 +31,6 @@ enum TlsStep : ubyte
     closed,      /// this direction ended in order: the peer said so, or this side did
     truncated,   /// the transport ended and the peer never said that it was finished
     failed,      /// the connection is over; `error` says why
-}
-
-/// What the operating system says about a chain of certificates.
-enum TrustVerdict : ubyte
-{
-    trusted,          ///
-    unknownAuthority, /// it leads to no authority that is trusted
-    expired,          /// a certificate is not valid at this time
-    wrongName,        /// it is for another name
-    revoked,          /// a certificate was withdrawn
-    refused,          /// for another reason
 }
 
 /// The greatest number of bytes that one TLS record can hold.

@@ -12,6 +12,10 @@ dflags "-preview=in" "-preview=dip1000"
 
 dependency "sparkles:base" path="../.."
 
+// The system's own judgement of certificates (TLV3).
+lflags "-framework" "Security" "-framework" "CoreFoundation" platform="osx"
+libs "crypt32" platform="windows"
+
 // `c.c` is imported only; the bodies it declares are compiled from here. The
 // package is a source library, so that pkg-config's include path reaches the
 // compiler: docs/guidelines/importc-c-libraries.md.

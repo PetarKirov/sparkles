@@ -223,13 +223,14 @@ X509 *stls_issue(const stls_certificate *what, EVP_PKEY *key, X509 *issuer, EVP_
     ok = ok && X509_set_issuer_name(x, issuer ? X509_get_subject_name(issuer) : name);
     ok = ok && X509_set_pubkey(x, key);
     X509V3_set_ctx(&v3, issuer ? issuer : x, x, NULL, NULL, 0);
-    struct { int nid; const char *value; } ext[4] = {
+    struct { int nid; const char *value; } ext[5] = {
         {NID_basic_constraints, what->is_authority ? "critical,CA:TRUE" : "critical,CA:FALSE"},
         {NID_key_usage, what->is_authority ? "critical,keyCertSign,cRLSign" : "critical,digitalSignature"},
+        {NID_ext_key_usage, what->is_authority ? NULL : "serverAuth,clientAuth"},
         {NID_subject_key_identifier, "hash"},
         {NID_subject_alt_name, what->alternative_names},
     };
-    for (int i = 0; ok && i < 4; i++) {
+    for (int i = 0; ok && i < 5; i++) {
         if (!ext[i].value) continue;
         X509_EXTENSION *e = X509V3_EXT_conf_nid(NULL, &v3, ext[i].nid, (char *)ext[i].value);
         ok = e && X509_add_ext(x, e, -1);

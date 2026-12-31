@@ -12,3 +12,4 @@ public import sparkles.tls.memory;
 public import sparkles.tls.name;
 public import sparkles.tls.sessions;
 public import sparkles.tls.trust;
+public import sparkles.tls.verdict;
