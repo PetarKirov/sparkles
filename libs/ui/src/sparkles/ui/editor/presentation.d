@@ -203,6 +203,69 @@ struct CaretPosition
         counted = Text(text);
         head = caret;
     }
+
+    /**
+    Ditto, from the caret line's clusters as `context` lays the line out
+    (`context.paragraph(text, line)`): the clusters before the caret are
+    found by a search, not a walk of the line, so a caret deep in a long
+    line costs no more than one near its start (`EDR9`).
+    */
+    void refresh(Context)(in Text text, size_t caret, ref Context context)
+    {
+        import sparkles.base.buffer : UniqueBuffer;
+        import sparkles.base.text.seek : nextGraphemeBoundary;
+        if (caret == head && text == counted) return;
+        const at = caret < text.length ? caret : text.length;
+        const index = text.lineOf(at);
+        ref layout = context.paragraph(text, index);
+        const clusters = layout.clusters[];
+        size_t low, high = clusters.length;
+        while (low < high)
+        {
+            const middle = low + (high - low) / 2;
+            if (clusters[middle].end > at)
+                high = middle;
+            else
+                low = middle + 1;
+        }
+        size_t count = 1 + low;
+        // A caret inside a cluster, or past the line's end inside its break
+        // (between a CR and its LF): what lies between counts as in the
+        // line's first `at` bytes.
+        const from = low < clusters.length ? clusters[low].start : layout.end;
+        if (from < at)
+        {
+            UniqueBuffer!(char, 64) piece;
+            piece.length = at - from;
+            text.copyTo(from, at, piece[]);
+            for (size_t i = 0; i < piece.length; i = nextGraphemeBoundary(piece[], i))
+                ++count;
+        }
+        line = index + 1;
+        column = count;
+        counted = Text(text);
+        head = caret;
+    }
+}
+
+/// The column from the layout's clusters is the one counted from the line
+/// start, at every byte: between clusters, inside joined emoji, flags and
+/// marks, and between a CR and its LF.
+@("editor.presentation.caretPositionFromTheLayout")
+@safe pure nothrow unittest
+{
+    import sparkles.ui.editor.layout : LayoutContext;
+
+    const text = Text("ab\ne\u0301x👩\u200D👩\u200D👧 🇩🇪🇫🇷y\u0301\u0301 漢字\r\nCR\r\r\nlast");
+    LayoutContext context;
+    context.options.wrapCells = 4;
+    foreach (caret; 0 .. text.length + 1)
+    {
+        CaretPosition walked, searched;
+        walked.refresh(text, caret);
+        searched.refresh(text, caret, context);
+        assert(walked.line == searched.line && walked.column == searched.column);
+    }
 }
 
 /// Columns count grapheme clusters, not bytes; the count follows the caret.

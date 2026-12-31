@@ -544,12 +544,12 @@ affinity that draws it on the hit's side of a soft wrap or bidi boundary.
 **EDR8: A long line costs its layout once.** A line laid out to count its
 rows **must** be the layout that drawing and caret queries then read, not
 laid out again for them, while the context still holds it: the context
-keeps the last four lines it laid out, so a frame that lays out more long
-lines than that before drawing lays the earliest out again. Drawing some
-rows of a line **must** style, highlight and search only those rows' bytes,
-and draw them exactly as the whole line's spans would; while a composition
-is active the whole line is styled, since its preedit stands at its range's
-start.
+keeps the four lines it used last, so a frame that reaches more long lines
+than that before drawing lays the earliest out again. Drawing some rows of a
+line **must** style, highlight and search only those rows' bytes, and draw
+them exactly as the whole line's spans would; its trailing whitespace is
+marked reading past them only to the first byte that is not blank; while a composition is active the whole line is
+styled, since its preedit stands at its range's start.
 
 **EDR9: An edit lays out what it reaches.** A line laid out again after an
 edit inside it **must** equal the line laid out whole. On a long
@@ -557,7 +557,8 @@ left-to-right line, the clusters and rows the edit cannot reach **must** be
 kept, moved by its change in length, so a keystroke analyses and wraps the
 edit's neighbourhood, not the line. What follows the edit is still moved in
 memory, and its offsets shifted, once per edit: a linear copy, with nothing
-to shift when the edit keeps the line's length.
+to shift when the edit keeps the line's length. The caret's column **must** be read from the
+line's laid-out clusters, not counted from the line start.
 
 ## 8. Consumers and migration
 
@@ -738,8 +739,8 @@ reach abandoned branches.
 | EDR3                   | highlighting off the key path                          | full    | `DiffEdit.styled`, `DiffEdit.tick`: the edited diff draws plain while typing and re-highlights once the edit settles (`DiffEdit.settle`); test `diff_edit.DiffEdit.rediffsAsItIsEdited`                                                                                                                                                                                                                                                                 |
 | EDR6                   | rows counted once per text and width                   | full    | `RowIndex` in `sparkles.ui.editor.layout`; tests `editor.layout.rowIndex`, `editor.layout.rowIndex.incremental`; the editor app's scroll position (`EAP29` workloads)                                                                                                                                                                                                                                                                                   |
 | EDR7                   | hits come from the painted rows                        | full    | `PaintedRows`, `PaintedRows.caretAtPoint`, `PaintedRows.caretCell`, `DragSelection`; tests `editor.view.paintedRows.caretAtPoint`, `editor.view.paintedRows.bidi`, `editor.view.dragSelection`, `editor.view.paintedRows.caretCell`; the editor app drives its pointer and input-method area through them (`editor.app.wrappedRowsShareLayout`, `editor.app.rtlRowHits`, `editor.app.textInputAreaFollowsDrawnCaret`)                                   |
-| EDR8                   | a long line costs its layout once                      | full    | `LayoutContextOf.rowCount` keeps the layout it counts; `ParagraphLayout.rowBytes` and `editorLineSpans`' byte window, which `highlightedEditorLine` passes on; tests `editor.layout.rowCountKeepsTheLayout`, `editor.view.windowedSpansDrawTheSameRows`; the editor app's long-line workload (`EAP29`)                                                                                                                                                  |
-| EDR9                   | an edit lays out what it reaches                       | full    | `ParagraphLayout.edit`, `CellLayouts.edit`, `LayoutContextOf.paragraph` (an earlier text's layout of the line is edited in place); tests `editor.layout.editedIsTheWholeLayout`, `editor.layout.editedContextReaches`, `editor.layout.context.startsFromTheEarlierLayout`; the editor app's long-line workload (`EAP29`)                                                                                                                                                                      |
+| EDR8                   | a long line costs its layout once                      | full    | `LayoutContextOf.rowCount` keeps the layout it counts; `ParagraphLayout.rowBytes` and `editorLineSpans`' byte window, which `highlightedEditorLine` passes on; `trailingWhitespace` over the same window; tests `editor.layout.rowCountKeepsTheLayout`, `editor.view.windowedSpansDrawTheSameRows`, `editor.layout.context.startsFromTheEarlierLayout`, `editor.presentation.trailingWhitespace.window`; the editor app's long-line workload (`EAP29`)  |
+| EDR9                   | an edit lays out what it reaches                       | full    | `ParagraphLayout.edit`, `CellLayouts.edit`, `LayoutContextOf.paragraph` (an earlier text's layout of the line is edited in place), `CaretPosition.refresh` from the context; tests `editor.layout.editedIsTheWholeLayout`, `editor.layout.editedContextReaches`, `editor.layout.context.startsFromTheEarlierLayout`, `editor.presentation.caretPositionFromTheLayout`; the editor app's long-line workload (`EAP29`)                                    |
 | EDU1–EDU3              | write-wave consumers                                   | full    | `DiffEdit` (`DST5`), the comment composer and suggestion editor (`DCM2`, `DCM3`), `ConflictSession` with read-only markers (`CFV4`); tests `tui.diff.editTheWorktreeSideAndSave`, `tui.diff.suggestionAppliesToTheWorktree`, `conflict_view.ConflictSession.handEditsKeepTheMarkers`                                                                                                                                                                    |
 | EDU4                   | every existing field migrates                          | full    | `EditorField`; `TreeViewState.filterKey`, `InputState.key`, `PickerPrompt.key`, `SettingsPane.handlePaste`, `QueryField`, `editKey`; the line-edit state it replaced is removed                                                                                                                                                                                                                                                                         |
 | EDS1                   | queries                                                | full    | `SearchQuery`, `SearchPattern`, `findMatches`; tests `editor.search.literal`, `editor.search.caseInsensitiveUnicode`, `editor.search.wholeWord`, `editor.search.regex`, `editor.search.emptyMatches`                                                                                                                                                                                                                                                    |

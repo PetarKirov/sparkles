@@ -247,15 +247,14 @@ evidence for a promised capability.
   and the Unicode corpus, real-font hits, touch and IME remain open.
 - Evidence and reviews: [testing §6](./testing.md#6-evidence-ledger).
 - Next executable action (2026-12-31): drawing the document in its chosen
-  face (a widget subtree with its own cell metrics), an edit on a 1 MiB line
-  that does not lay the whole line out again (incremental row counts, the
-  kept layout and windowed spans are delivered, testing §6), then the
+  face (a widget subtree with its own cell metrics), then the
   device gates: Android live IME, keyboard insets, providers and lifecycle on
   the tablet, candidates with a candidate-producing input method, and touch
   selection. Presentation, the undo inspector, indentation and comments,
   find/replace, generated and persisted settings, the font choice, the
   Unicode corpus replay and the workload measurements are delivered (testing
-  §6, 2026-11-16).
+  §6, 2026-11-16), and so are edits that lay out only what they reach on a
+  1 MiB line (testing §6, 2026-12-31).
 - Owner policies: visual bidi movement/collapse, convention-aware Enter and
   one-second recovery checkpoints are accepted in EAD9–EAD11. Layout,
   storage and scheduling implementations still require their acceptance tests.
