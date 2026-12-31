@@ -42,6 +42,8 @@ import sparkles.ui.components.scroll_view : AutoScroll, scrollLayout, ScrollArea
     ScrollAreaAxis, ScrollLayout, ScrollView;
 public import sparkles.base.geometry : Axis, Side;
 import sparkles.ui.geometry : Point, Rect;
+import sparkles.ui.pointer_affordance : Affordance, shapeOf;
+import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.state : CaptureState, FocusState, PressState,
     scrollbarThumbIntersectsCell, SplitState;
 
@@ -1123,12 +1125,18 @@ struct DockContainer
     private SplitState drag;
     private uint dragDivider = uint.max;
     private uint hoverDivider = uint.max;
+    private bool hoverTab; // a tab is under the pointer: it drags (`INP29`)
     private PaneId pointerPane;
     private bool havePointerPane;
     private Point lastPointer;
     private bool havePointer;
     private PaneId pendingScrollPane;
     private TopLayer[maxTopLayers] topLayerStore;
+    // The target every pane scrolls for (`SCV14`), once a host `adopt`s it.
+    private TargetCapabilities scrollTarget;
+    private InputCapabilities scrollInput;
+    private bool scrollAdopted;
+    private bool panesMoving_;
     private uint topLayerCount;
 
     // Capture ids (STM11): panes and dividers must not collide, and `0`
@@ -1232,6 +1240,79 @@ struct DockContainer
             pendingScrollPane = pane;
     }
 
+    /**
+    What the target can show and how it is pointed at (`SCV14`): every pane's
+    scroll takes it, so on a target that paints between cells a $(LREF wheel)
+    glides and lifted fingers fling, on a cell target or one asking for
+    reduced motion a pane steps whole cells at once, and without hover its
+    bars fade when still. Until a host adopts one, panes scroll as before:
+    whole units, at once.
+    */
+    void adopt(in TargetCapabilities target, in InputCapabilities input) pure nothrow @nogc
+    {
+        scrollTarget = target;
+        scrollInput = input;
+        scrollAdopted = true;
+        foreach (ref s; paneScrolls)
+            s.view.adopt(target, input);
+    }
+
+    /**
+    A wheel event the composition routed to `pane` (`DCK7`), at `seconds` on
+    the caller's monotonic clock (`SCV14`): a notch eases, a precise scroll
+    follows and flings, through the pane's axes; a sideways one moves the
+    horizontal axis. `offsetV` reads the whole units back at once, $(LREF
+    fracV) the fraction, and $(LREF tickScroll) moves the rest.
+    */
+    void wheel(PaneId pane, in WheelEvent w, double seconds) pure nothrow @nogc
+    {
+        const si = paneScrollIndex(pane);
+        const fi = barIndex(pane);
+        if (si >= paneScrolls.length || fi >= bars.length)
+            return;
+        ref view = paneScrolls[si].view;
+        const x0 = view.h.offset;
+        const y0 = view.v.offset;
+        if (w.exactX != 0 && w.exactY == 0)
+            view.wheelH(w, seconds, bars[fi].hExtents);
+        else
+            view.wheelV(w, seconds, bars[fi].vExtents);
+        if (view.h.offset != x0 || view.v.offset != y0)
+            pendingScrollPane = pane;
+    }
+
+    /// A key moved `pane` by `dx`/`dy` content units (`SCV14`): eased where
+    /// the adopted target shows fractions, at once where it does not.
+    void nudge(PaneId pane, double dx, double dy) pure nothrow @nogc
+    {
+        const si = paneScrollIndex(pane);
+        const fi = barIndex(pane);
+        if (si >= paneScrolls.length || fi >= bars.length)
+            return;
+        ref view = paneScrolls[si].view;
+        const x0 = view.h.offset;
+        const y0 = view.v.offset;
+        if (dx != 0)
+            view.byH(dx, bars[fi].hExtents);
+        if (dy != 0)
+            view.byV(dy, bars[fi].vExtents);
+        if (view.h.offset != x0 || view.v.offset != y0)
+            pendingScrollPane = pane;
+    }
+
+    /// The fraction past `offsetV(pane)` a pixel target paints the pane's
+    /// content and thumb at (`LAY7`); 0 on a cell target and at rest.
+    float fracV(PaneId pane) const pure nothrow @nogc
+    {
+        const i = paneScrollIndex(pane);
+        return i < paneScrolls.length ? paneScrolls[i].view.fracV : 0;
+    }
+
+    /// Whether a pane's scroll moved on its own in the last $(LREF
+    /// tickScroll) — a glide, a fling, a bar easing — so the host asks for
+    /// another frame.
+    bool panesMoving() const pure nothrow @nogc => panesMoving_;
+
     /// Sets both pane offsets in content units, clamped.
     void scrollTo(PaneId pane, long x, long y) pure nothrow @nogc
     {
@@ -1277,22 +1358,33 @@ struct DockContainer
     */
     Route tickScroll(float dt, in InputCapabilities caps) pure nothrow @nogc
     {
+        panesMoving_ = false;
         foreach (ref b; bars)
         {
             const i = paneScrollIndex(b.pane);
             if (i >= paneScrolls.length)
                 continue;
-            if (dt > 0)
+            ref view = paneScrolls[i].view;
+            if (scrollAdopted && dt > 0)
             {
-                paneScrolls[i].view.easeV(caps, dt);
-                paneScrolls[i].view.easeH(caps, dt);
+                // `SCV14`: the glide or fling, and the bars' hover through
+                // the axes, from the target the host adopted.
+                view.adopt(scrollTarget, caps);
+                const y0 = view.v.offset, x0 = view.h.offset;
+                if (view.tick(dt, b.vExtents, b.hExtents))
+                    panesMoving_ = true;
+                if (view.v.offset != y0 || view.h.offset != x0)
+                    pendingScrollPane = b.pane;
+            }
+            else if (dt > 0)
+            {
+                view.easeV(caps, dt);
+                view.easeH(caps, dt);
             }
             else
             {
-                paneScrolls[i].view.vAnim.percent =
-                    paneScrolls[i].view.v.expanded(caps) ? 100 : 0;
-                paneScrolls[i].view.hAnim.percent =
-                    paneScrolls[i].view.h.expanded(caps) ? 100 : 0;
+                view.vAnim.percent = view.v.expanded(caps) ? 100 : 0;
+                view.hAnim.percent = view.h.expanded(caps) ? 100 : 0;
             }
         }
 
@@ -1353,6 +1445,8 @@ struct DockContainer
         if (i < paneScrolls.length)
             return i;
         paneScrolls ~= PaneScroll(pane);
+        if (scrollAdopted)
+            paneScrolls[$ - 1].view.adopt(scrollTarget, scrollInput);
         return paneScrolls.length - 1;
     }
 
@@ -1547,39 +1641,47 @@ struct DockContainer
         // A divider under an overlay is covered: no resize cursor through it.
         PaneId over;
         if (capture.isFree)
-            hoverDivider = topLayerAt(p, over) ? uint.max : dividerAt(p);
+        {
+            const covered = topLayerAt(p, over);
+            hoverDivider = covered ? uint.max : dividerAt(p);
+            hoverTab = !covered && hoverDivider == uint.max && tabAt(p) != uint.max;
+        }
+        else
+            hoverTab = false; // a drag owns the pointer; the press's shape holds
     }
 
     /**
-    The one wanted pointer shape (`DCK9`). The pane shapes are supplied by
-    the host — only it knows what its panes' contents want — split into
-    the shape a live pane GRAB wants and the one a mere hover wants, so
-    the established precedence holds exactly: any grab (divider, re-dock or
-    pane) outranks every hover.
+    The one wanted pointer shape (`DCK9`, `INP29`). The pane shapes are
+    supplied by the host — only it knows what its panes' contents want —
+    split into the shape a live pane GRAB wants and the one a mere hover
+    wants, so the established precedence holds exactly: any grab (divider,
+    tab, re-dock or pane) outranks every hover.
 
-    A tab that has become a re-dock asks for `grabbing` for as long as it is
-    in flight, which is the one piece of feedback that distinguishes
-    "carrying a pane" from "clicked a tab and nothing happened". Merely
-    hovering a tab is deliberately left alone: a strip that changes the
-    cursor on approach reads as draggable content rather than as a control.
+    Every shape of the container's own comes from the `INP29` table
+    (`shapeOf`): a divider resizes across itself, a bar scrolls, and a tab —
+    content dragged as a whole, the pane it carries — is `grab` under the
+    pointer and `grabbing` from the press until release, through a re-dock
+    in flight.
     */
     PointerShape shape(PointerShape paneGrab = PointerShape.default_,
         PointerShape paneHover = PointerShape.default_) const
         pure nothrow @nogc
     {
         if (resizing)
-            return dividerShape(dividers[dragDivider].axis);
-        if (redock.active)
-            return PointerShape.grabbing;
+            return dividerShape(dividers[dragDivider].axis, true);
+        if (redock.active || tabPress.armed != 0)
+            return shapeOf(Affordance.drag, true);
         const sg = scrollShape(true);
         if (sg != PointerShape.default_)
             return sg;
         if (paneGrab != PointerShape.default_)
             return paneGrab;
         if (hoverDivider != uint.max)
-            return dividerShape(dividers[hoverDivider].axis);
+            return dividerShape(dividers[hoverDivider].axis, false);
         const sh = scrollShape(false);
-        return sh != PointerShape.default_ ? sh : paneHover;
+        if (sh != PointerShape.default_)
+            return sh;
+        return hoverTab ? shapeOf(Affordance.drag, false) : paneHover;
     }
 
     private PointerShape scrollShape(bool grabs) const pure nothrow @nogc
@@ -1600,9 +1702,8 @@ struct DockContainer
         return PointerShape.default_;
     }
 
-    private static PointerShape dividerShape(Axis axis) pure nothrow @nogc
-        => axis == Axis.x
-            ? PointerShape.ewResize : PointerShape.nsResize;
+    private static PointerShape dividerShape(Axis axis, bool held) pure nothrow @nogc
+        => shapeOf(axis == Axis.x ? Affordance.divideX : Affordance.divideY, held);
 
     /**
     Moves focus to the next (`+1`) or previous (`-1`) visible pane in layout
@@ -1813,6 +1914,10 @@ struct DockContainer
         lastPointer = cell.pos;
         havePointer = true;
         hovered(cell.pos);
+        // A press while a pane glides lands on the row it shows (`SCV14`).
+        if (cell.action == PointerAction.press)
+            foreach (ref s; paneScrolls)
+                s.view.settle();
 
         // 1. A live divider drag owns everything until release (DCK3).
         if (resizing)
@@ -2349,10 +2454,15 @@ version (unittest)
     c.layout.root = c.layout.addTabs([a, b]);
     c.arrange(Rect(0, 0, 100, 40));
 
+    // `INP29`: a tab is content dragged as a whole — the open hand under the
+    // pointer, the closed one from the press on.
+    c.handle(Event(PointerEvent(action: PointerAction.move, pos: Point(70, 0))));
+    assert(c.shape(PointerShape.default_, PointerShape.text) == PointerShape.grab,
+        "a tab under the pointer drags");
     c.handle(Event(PointerEvent(action: PointerAction.press,
         button: PointerButton.left, pos: Point(70, 0))));
     assert(c.shape(PointerShape.default_, PointerShape.text)
-        == PointerShape.text, "an armed tab is not yet a drag");
+        == PointerShape.grabbing, "held, before the drag begins");
 
     c.handle(Event(PointerEvent(action: PointerAction.drag,
         pos: Point(70, 20))));
@@ -2364,6 +2474,53 @@ version (unittest)
         button: PointerButton.left, pos: Point(70, 20))));
     assert(c.shape(PointerShape.default_, PointerShape.text)
         == PointerShape.text, "and the hand lets go on release");
+}
+
+/// `SCV14`: once the host adopts a target that paints between cells, a
+/// wheel notch over a pane glides — mid-ease a fraction for the content and
+/// frames wanted — and rests on a whole row; lifted fingers fling; a cell
+/// target steps the same notch at once.
+@("ui.dock.aPaneGlidesWhereFractionsShow")
+@safe unittest
+{
+    enum PaneId page = 1;
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    const caps = InputCapabilities.init;
+    DockContainer pane(in TargetCapabilities target)
+    {
+        DockContainer c;
+        const n = c.layout.addLeaf(page);
+        c.layout.nodes[n].scrollGutterV = 1;
+        c.layout.root = n;
+        c.focused = page;
+        c.arrange(Rect(0, 0, 20, 10));
+        c.contentExtent(page, 10, 400);
+        c.adopt(target, caps);
+        return c;
+    }
+
+    auto c = pane(pixels);
+    c.wheel(page, WheelEvent(dy: 3), 0);
+    cast(void) c.tickScroll(0.05f, caps);
+    assert(c.panesMoving && c.fracV(page) > 0, "mid-glide, between rows");
+    foreach (_; 0 .. 60)
+        cast(void) c.tickScroll(1.0f / 60, caps);
+    assert(c.offsetV(page) == 3 && c.fracV(page) == 0 && !c.panesMoving);
+
+    c.wheel(page, WheelEvent(fdy: 0.5f, precise: true, begins: true), 1);
+    foreach (i; 1 .. 6)
+        c.wheel(page, WheelEvent(fdy: 0.5f, precise: true), 1 + i * 0.01);
+    c.wheel(page, WheelEvent(fdy: 0.5f, precise: true, ends: true), 1.06);
+    const released = c.offsetV(page) + c.fracV(page);
+    cast(void) c.tickScroll(0.1f, caps);
+    assert(c.offsetV(page) + c.fracV(page) > released, "lifted fingers fling");
+
+    auto cells = pane(TargetCapabilities.init);
+    cells.wheel(page, WheelEvent(dy: 3), 0);
+    assert(cells.offsetV(page) == 3 && cells.fracV(page) == 0, "a cell target steps at once");
+    cells.nudge(page, 0, 2);
+    assert(cells.offsetV(page) == 5, "and so does a key");
 }
 
 @("ui.dock.focusTraversalIsDeterministic")

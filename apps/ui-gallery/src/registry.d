@@ -209,6 +209,15 @@ enum size_t overlaysPageIndex = () {
     assert(0, "the Overlays page left the catalog");
 }();
 
+/// The Dock page's index: its own container composes the pointer shape
+/// while the pointer is over it (`INP29`).
+enum size_t dockPageIndex = () {
+    foreach (i, ref p; pages)
+        if (p.title == "Dock")
+            return i;
+    assert(0, "the Dock page left the catalog");
+}();
+
 /// The Terminal page's index — the shell needs it by name: keyboard capture
 /// applies only while that page shows, and no other page is special.
 enum size_t terminalPageIndex = () {
@@ -228,7 +237,9 @@ bool stepPage(ref GalleryState s, int dtMs)
     componentsStep(s, dtMs);
     dockStep(s, dtMs);
     terminalStep(s, dtMs);
-    return machinesAnimating(s) || componentsAnimating(s);
+    return machinesAnimating(s) || componentsAnimating(s)
+        // `SCV14`: the Property page's tree gliding or flinging.
+        || (s.page == propertyPageIndex && s.prop.tv.scroll.vAxis.motion.active);
 }
 
 /// Claims the showing page's hit blocks (`Page.claimHits`): what the shell

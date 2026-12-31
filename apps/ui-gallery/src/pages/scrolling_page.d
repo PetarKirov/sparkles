@@ -77,7 +77,8 @@ uint view(ref Builder b, in GalleryState s)
         b.add(Widget(
             kind: WidgetKind.row,
             children: [
-                scrollView(b, document(b), viewRows, ScrollState(offset)),
+                scrollView(b, document(b), viewRows, ScrollState(offset),
+                    offsetFracY: s.demoView.fracV),
                 // The live bar: grabbable, hover-expanding, and carrying the
                 // hit id the page's own pointer handler looks its rect up by.
                 // No gap — the bar brings its own gutter, which is what keeps
@@ -177,9 +178,8 @@ private bool scrollBy(ref GalleryState s, int delta)
 {
     // Through the machine, so the thumb the page prints and the thumb it draws
     // move together. `scrolledBy` on a bare `ScrollState` beside a bar would
-    // leave the two to drift.
-    s.demoView.wheeledV(delta, ScrollExtents(geom.content, geom.viewport,
-        geom.track));
+    // leave the two to drift. Eased where the target shows fractions (`SCV14`).
+    scrollRows(s.demoView, geom, delta);
     return true;
 }
 
@@ -195,10 +195,11 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
     => driveVertical(s.demoView, s.capture, capDemoBar, p,
         rectOf(tree, frames, s.hitOf(demoBarKey)), geom, s.guiCellH, s.guiPointerY);
 
-/// Eases the specimen bar's width. Called by the shell, which owns the clock.
+/// Moves the specimen's glide and eases its bar (`SCV14`). Called by the shell,
+/// which owns the clock.
 void step(ref GalleryState s, int dtMs)
 {
-    easeVertical(s.demoView, s.caps, dtMs / 1000.0f);
+    cast(void) glideVertical(s.demoView, s.caps, geom, dtMs / 1000.0f);
 }
 
 @("ui_gallery.pages.scrollingThumbIsFlushAtBothEnds")

@@ -111,12 +111,13 @@ uint inspectorView(Key, T)(ref Builder b, in TreeData!T data,
     // the corner. The stable vertical gutter stays present when dormant; the
     // semantic op simply paints nothing while the rows fit.
     {
-        import sparkles.ui.components.chrome : hBar, scrollBox, vBar;
+        import sparkles.ui.components.chrome : scrollBox;
 
+        // While the rows glide (`SCV14`) the box paints them a fraction up.
         rows ~= scrollBox(b,
             viewSlice(b, data, state, isOpen, glyphs, hits: hits),
-            state.scrollFrame(),
-            vBar(state.scroll, state.top), hBar(state.scroll, state.hsb.offset));
+            state.scrollFrame(), state.vBarView, state.hBarView,
+            contentFracY: state.frac);
     }
 
     // The details pane, when the adapter supplied rows for the selection.

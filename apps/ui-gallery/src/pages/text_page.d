@@ -46,7 +46,7 @@ private enum noteText = "Click here, or press e, and type. The caret stands betw
     ~ "Escape leaves the note.";
 
 /// The note's hit block.
-private enum HitKey noteKey = HitKey("gallery.text-note");
+enum HitKey noteKey = HitKey("gallery.text-note");
 
 /// The page's `claimHits` hook: claims, and writes the note the first time.
 void claimHits(ref GalleryState s)

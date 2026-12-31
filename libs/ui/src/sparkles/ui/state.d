@@ -41,6 +41,7 @@ import sparkles.input : cellPointer, InputCapabilities, mousePointer,
 public import sparkles.base.geometry : Axis;
 import sparkles.base.geometry : Side;
 import sparkles.ui.geometry : Point, Rect;
+import sparkles.ui.pointer_affordance : Affordance, shapeOf;
 import sparkles.ui.overlay.arena : eachOverlay, floats;
 import sparkles.ui.paragraph : ParagraphCluster, Paragraphs;
 import sparkles.ui.layout : childClipOf, clipsX, clipsY, cullClipOf, Frame,
@@ -1719,14 +1720,13 @@ struct ScrollbarState
         int minExtent = 1) const
         => scrollbarThumb(content, viewport, offset, track, minExtent);
 
-    /// The pointer shape this bar wants while hovered or grabbed: the
-    /// resize shape along its axis; `default_` when idle. A live grab
-    /// outranks hover — hosts re-assert it every drag (terminals may reset
-    /// the pointer when a drag starts).
+    /// The pointer shape this bar wants while hovered or grabbed: its axis's
+    /// scroll affordance from the `INP29` table; `default_` when idle. A live
+    /// grab outranks hover — hosts re-assert it every drag (terminals may
+    /// reset the pointer when a drag starts).
     PointerShape shape() const
         => dragging || hovered
-            ? (axis == Axis.y
-                ? PointerShape.nsResize : PointerShape.ewResize)
+            ? shapeOf(axis == Axis.y ? Affordance.scrollY : Affordance.scrollX, dragging)
             : PointerShape.default_;
 
     /**
@@ -1807,18 +1807,20 @@ vertical keeps `ew-resize` winning ties, matching both shipped hosts).
 
 Every host consumes this ONE function: the TUI writes the result as
 OSC 22 (re-asserting mid-grab — terminals may reset the pointer when a
-drag starts), the GUI maps it to the window cursor.
+drag starts), the GUI maps it to the window cursor. Each shape comes from
+the `INP29` table (`shapeOf`): the split is a column divider (`divideX`),
+each bar its axis's scroll affordance.
 */
 PointerShape wantedPointerShape(in SplitState split, bool overDivider,
     scope const(ScrollbarState)[] bars...) @safe pure nothrow @nogc
 {
     if (split.dragging)
-        return PointerShape.ewResize;
+        return shapeOf(Affordance.divideX, true);
     foreach (ref const b; bars)
         if (b.dragging)
             return b.shape;
     if (overDivider)
-        return PointerShape.ewResize;
+        return shapeOf(Affordance.divideX, false);
     foreach (ref const b; bars)
         if (b.hovered)
             return b.shape;

@@ -156,8 +156,8 @@ uint propertyView(ref Builder b, in TreeData!PropertyNode data,
     PropertyViewOptions opt = PropertyViewOptions.init, HitBlock hits = HitBlock.init)
 {
     const first = cast(size_t)(s.top < 0 ? 0 : s.top);
-    const last = first + s.bodyRows > s.rows.length ? s.rows.length
-        : first + s.bodyRows;
+    const last = first + s.paintedRows > s.rows.length ? s.rows.length
+        : first + s.paintedRows;
     uint[] rowIds;
 
     foreach (ref const row; s.rows[first < last ? first : last .. last])
@@ -275,11 +275,12 @@ uint propertyView(ref Builder b, in TreeData!PropertyNode data,
     // the machine-driven bar sits in the gutter the state reserved — the one
     // composition every scrolling pane emits, so a property tree and a file
     // tree cannot look different while scrolling. Rows are already sliced to
-    // the window, so the box takes no child offset.
-    import sparkles.ui.components.chrome : hBar, scrollBox, vBar;
+    // the window, so the box takes no child offset; while the view glides
+    // (`SCV14`) it takes the fraction, and the slice one row more.
+    import sparkles.ui.components.chrome : scrollBox;
 
-    return scrollBox(b, rowsCol, s.scrollFrame(),
-        vBar(s.scroll, s.top), hBar(s.scroll, s.hsb.offset));
+    return scrollBox(b, rowsCol, s.scrollFrame(), s.vBarView, s.hBarView,
+        contentFracY: s.frac);
 }
 
 /// The refusal's presented text — one vocabulary for every target.

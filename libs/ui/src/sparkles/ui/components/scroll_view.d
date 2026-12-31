@@ -20,10 +20,12 @@ feeds this value only events it already routed here.
 module sparkles.ui.components.scroll_view;
 
 import sparkles.base.term_control : PointerShape;
-import sparkles.input : InputCapabilities, PointerAction, PointerButton,
+import sparkles.input : InputCapabilities, PointerAction, PointerButton, WheelEvent,
     PointerEvent;
 import sparkles.ui.geometry : Point, Rect;
+import sparkles.ui.scroll_axis : ScrollAxis;
 import sparkles.ui.state : CaptureState, Axis, ScrollbarState;
+import sparkles.ui.tokens : TargetCapabilities;
 
 @safe:
 
@@ -44,6 +46,10 @@ struct ScrollbarAnim
         if (percent > 100)
             percent = 100;
     }
+
+    /// `percent` as `Scrollbar.expandPercent`, clamped to 0–100.
+    ubyte percentByte() const pure nothrow @nogc
+        => cast(ubyte)(percent < 0 ? 0 : percent > 100 ? 100 : percent);
 
     /// Transitional/device-backend resolution of the semantic percentage.
     float extent(float idle, float expanded) const pure nothrow @nogc
@@ -418,12 +424,143 @@ per target.
 */
 struct ScrollView
 {
-    ScrollbarState v = ScrollbarState(Axis.y);
-    ScrollbarState h = ScrollbarState(Axis.x);
-    ScrollbarAnim vAnim;
-    ScrollbarAnim hAnim;
+    /**
+    Each axis as the one `SCV14` value (`SA2`): its bar's grab, its hover
+    easing and fade, and its motion. `v`/`h` and `vAnim`/`hAnim` are views of
+    them, so a consumer that drives the bars as before keeps working, and one
+    that $(LREF adopt)s its target and feeds $(LREF wheelV) glides by the
+    pixel where the target can show it.
+    */
+    ScrollAxis vAxis = ScrollAxis(Axis.y);
+    /// ditto
+    ScrollAxis hAxis = ScrollAxis(Axis.x);
 
 pure nothrow @nogc:
+
+    /// A view whose bars start as `v` and `h` (the gallery's specimens).
+    this(ScrollbarState v, ScrollbarState h = ScrollbarState(Axis.x))
+    {
+        vAxis = ScrollAxis(Axis.y);
+        hAxis = ScrollAxis(Axis.x);
+        vAxis.bar = v;
+        hAxis.bar = h;
+        vAxis.motion.jumpTo(v.offset, double.max);
+        hAxis.motion.jumpTo(h.offset, double.max);
+    }
+
+    /// The vertical bar's machine (`STM9`): the vertical axis's bar.
+    ref inout(ScrollbarState) v() inout return => vAxis.bar;
+    /// ditto, horizontal.
+    ref inout(ScrollbarState) h() inout return => hAxis.bar;
+    /// The vertical bar's hover easing (`SCV13`): the vertical axis's.
+    ref inout(ScrollbarAnim) vAnim() inout return => vAxis.anim;
+    /// ditto, horizontal.
+    ref inout(ScrollbarAnim) hAnim() inout return => hAxis.anim;
+
+    /**
+    Takes the target's capabilities for both axes (`SCV14`): a target that
+    can show a fraction glides, a cell one or one asking for reduced motion
+    jumps whole units; one without hover fades its bars when still.
+    */
+    void adopt(in TargetCapabilities target, in InputCapabilities input)
+    {
+        vAxis.adopt(target, input);
+        hAxis.adopt(target, input);
+    }
+
+    /**
+    A routed wheel event at `seconds` (the caller's monotonic clock) on the
+    vertical axis (`SCV14`): a notch eases and a precise scroll follows and
+    flings where the target shows fractions, and both jump whole units on a
+    cell target. `v.offset` reads back the whole units at once; the
+    fraction is $(LREF fracV), and $(LREF tick) moves the rest.
+    */
+    void wheelV(in WheelEvent w, double seconds, in ScrollExtents e)
+    {
+        take(vAxis, e);
+        vAxis.wheel(w, seconds);
+        mirror(vAxis);
+    }
+
+    /// ditto, horizontal.
+    void wheelH(in WheelEvent w, double seconds, in ScrollExtents e)
+    {
+        take(hAxis, e);
+        hAxis.wheel(w, seconds);
+        mirror(hAxis);
+    }
+
+    /// A key moved the vertical axis `units`: eased, or at once (`SCV14`).
+    void byV(double units, in ScrollExtents e)
+    {
+        take(vAxis, e);
+        vAxis.by(units);
+        mirror(vAxis);
+    }
+
+    /// ditto, horizontal.
+    void byH(double units, in ScrollExtents e)
+    {
+        take(hAxis, e);
+        hAxis.by(units);
+        mirror(hAxis);
+    }
+
+    /// A press while the content glides: both axes stop on a whole unit.
+    void settle()
+    {
+        settleAxis(vAxis);
+        settleAxis(hAxis);
+    }
+
+    private static void settleAxis(ref ScrollAxis a)
+    {
+        // A bar moved since by something else shows nothing of the glide.
+        if (a.offset != a.bar.offset)
+            return;
+        a.settle();
+        mirror(a);
+    }
+
+    /**
+    One frame of `dt` seconds (`SCV14`): each axis's glide or fling, coming
+    to rest on a whole unit, and its bar's hover easing (or touch fade) from
+    the capabilities $(LREF adopt) took. Something that moved `v.offset` or
+    `h.offset` since (a grab, `wheeledV`, a reveal) is where the axis takes
+    up from. True while another frame is wanted.
+    */
+    bool tick(float dt, in ScrollExtents ve, in ScrollExtents he)
+    {
+        take(vAxis, ve);
+        take(hAxis, he);
+        const vm = vAxis.tickRows(dt);
+        const hm = hAxis.tickRows(dt);
+        return vm || hm;
+    }
+
+    /// ditto, with the extents of the layout paint and hit share.
+    bool tick(float dt, in ScrollLayout layout)
+        => tick(dt, layout.vExtents, layout.hExtents);
+
+    /// The fraction past `v.offset` a pixel target paints the content and
+    /// the thumb at (`LAY7`); 0 on a cell target.
+    float fracV() const => vAxis.offset == v.offset ? vAxis.frac : 0;
+
+    /// ditto, horizontal.
+    float fracH() const => hAxis.offset == h.offset ? hAxis.frac : 0;
+
+    // The axis takes up from the bar's offset, within `e`.
+    private static void take(ref ScrollAxis a, in ScrollExtents e)
+    {
+        a.resize(e.content, e.viewport);
+        a.follow(a.bar.offset);
+    }
+
+    // The bar mirrors the axis's whole units.
+    private static void mirror(ref ScrollAxis a)
+    {
+        a.bar = a.bar.scrolledTo(a.offset);
+    }
 
     /// `offset` clamped into `[0, content − viewport]` (`SCV2`).
     static long clampOffset(long offset, long content, long viewport)
@@ -839,4 +976,78 @@ unittest
     PointerEvent beside = press;
     beside.pos = Point(at.rect.x - 1, at.rect.y + 2);
     assert(!barPointer(beside, at.rect, Axis.y, true).over);
+}
+
+version (unittest)
+{
+    private TargetCapabilities pixelTarget() pure nothrow @nogc
+    {
+        TargetCapabilities t;
+        t.subCellScroll = true;
+        return t;
+    }
+}
+
+/// `SA2`: a `ScrollView` is two `ScrollAxis` values. On a pixel target a
+/// notch glides — mid-ease a fraction for the content and the thumb — and
+/// comes to rest on a whole row; on a cell target it jumps at once; lifted
+/// fingers fling; the old machine fields still read and write the same bar.
+@("ui.scrollView.glidesThroughItsAxes")
+@safe pure nothrow @nogc
+unittest
+{
+    import sparkles.ui.components.chrome : vBar;
+
+    const e = ScrollExtents(content: 100, viewport: 10, track: 10);
+    ScrollView sv;
+    sv.adopt(pixelTarget(), InputCapabilities.init);
+    sv.wheelV(WheelEvent(dy: 3), 0, e);
+    assert(sv.tick(0.05f, e, ScrollExtents.init), "mid-glide it wants frames");
+    assert(sv.fracV > 0 && vBar(sv, sv.v.offset).offsetFrac > 0,
+        "the content and the thumb are between rows");
+    foreach (_; 0 .. 60)
+        cast(void) sv.tick(1.0f / 60, e, ScrollExtents.init);
+    assert(sv.v.offset == 3 && sv.fracV == 0, "and arrive on a whole row");
+
+    ScrollView cells;
+    cells.adopt(TargetCapabilities.init, InputCapabilities.init);
+    cells.wheelV(WheelEvent(dy: 3), 0, e);
+    assert(cells.v.offset == 3 && cells.fracV == 0, "a cell target jumps");
+    assert(vBar(cells, cells.v.offset).offsetFrac == 0);
+
+    ScrollView pad;
+    pad.adopt(pixelTarget(), InputCapabilities.init);
+    pad.wheelV(WheelEvent(fdy: 0.5f, precise: true, begins: true), 0, e);
+    foreach (i; 1 .. 6)
+        pad.wheelV(WheelEvent(fdy: 0.5f, precise: true), i * 0.01, e);
+    pad.wheelV(WheelEvent(fdy: 0.5f, precise: true, ends: true), 0.06, e);
+    const released = pad.vAxis.motion.pos;
+    assert(pad.tick(1.0f / 60, e, ScrollExtents.init) && pad.vAxis.motion.pos > released,
+        "a precise scroll that ends keeps moving");
+
+    // The machine fields are the axis's own.
+    sv.v = sv.v.scrolledTo(7);
+    cast(void) sv.tick(1.0f / 60, e, ScrollExtents.init);
+    assert(sv.v.offset == 7 && sv.vAxis.offset == 7, "a write to the bar is where it takes up");
+}
+
+/// `SA2`: with the pointer over the bar, `tick` widens and lights it through
+/// the axis, and the bar's spec carries the hover state the theme resolves.
+@("ui.scrollView.hoverWidensAndLightsThroughTheAxis")
+@safe pure nothrow @nogc
+unittest
+{
+    import sparkles.ui.components.chrome : vBar;
+
+    const e = ScrollExtents(content: 100, viewport: 10, track: 10);
+    ScrollView sv;
+    sv.adopt(pixelTarget(), InputCapabilities.init);
+    CaptureState capture;
+    capture = sv.stepV(capture, 3, true, ScrollPointer(over: true, trackPos: 5), 0, e);
+    cast(void) sv.tick(0.05f, e, ScrollExtents.init);
+    const bar = vBar(sv, sv.v.offset);
+    assert(bar.expandPercent > 0 && bar.lit && !bar.held, "hovered, it widens and lights");
+    capture = sv.stepV(capture, 3, true,
+        ScrollPointer(over: true, pressed: true, thumb: true, trackPos: 0), 0, e);
+    assert(vBar(sv, sv.v.offset).held, "held, it is pressed");
 }
