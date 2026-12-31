@@ -38,7 +38,7 @@ import sparkles.input.capability : InputCapabilities;
 import sparkles.input.events : Event, match, PointerAction, PointerButton,
     PointerEvent, WheelEvent;
 import sparkles.ui.overlay.arena : maxOverlays;
-import sparkles.ui.components.scroll_view : AutoScroll, scrollLayout, ScrollArea,
+import sparkles.ui.components.scroll_view : AutoScroll, barPointer, scrollLayout, ScrollArea,
     ScrollAreaAxis, ScrollLayout, ScrollView;
 public import sparkles.base.geometry : Axis, Side;
 import sparkles.ui.geometry : Point, Rect;
@@ -113,6 +113,22 @@ struct DockNode
     string title;
     string headerCenter;
     string headerTrailing;
+}
+
+/**
+Where a pane's container-owned bars go (`DCK14`, `SCV13`, design-system
+`D65`). A pixel target draws the bar over the content's edge, so it costs the
+content no column. A cell target keeps the reserved gutter: a bar there is a
+whole column of glyphs, and over the content it would hide the last column's
+text rather than float above it.
+*/
+enum BarPlacement : ubyte
+{
+    /// As the adopted target asks (`DockContainer.adopt`): overlaid where
+    /// it paints between cells, a gutter on a cell target or before any.
+    byTarget,
+    gutter,  /// always in the reserved gutter
+    overlay, /// always over the content's edge
 }
 
 /// The arrangement as data (`DCK1`).
@@ -594,6 +610,9 @@ struct ScrollFrame
     int gutterH;
     int minExtentV = 1;
     int minExtentH = 1;
+    /// The bars lie over the content's edges (`SCV13`): the gutters are the
+    /// tracks' widths, carved from nothing, and `content` is all of `area`.
+    bool overlay;
     alias layout this;
 }
 
@@ -622,7 +641,7 @@ checkable without a canvas. Buffers are reused — the caller keeps them
 across frames and pays no per-frame allocation after warm-up.
 */
 void dockFrames(in DockLayout l, in Rect area, ref DockFrames f,
-    PaneId focused = 0)
+    PaneId focused = 0, bool overlayBars = false)
 {
     f.panes.length = 0;
     f.dividers.length = 0;
@@ -631,7 +650,7 @@ void dockFrames(in DockLayout l, in Rect area, ref DockFrames f,
     f.toolbars.length = 0;
     f.bars.length = 0;
     if (l.nodes.length && l.root < l.nodes.length)
-        walk(l, l.root, area, f, focused);
+        walk(l, l.root, area, f, focused, overlayBars);
 }
 
 /// A flexing child's share weight, read defensively so an unset or negative
@@ -640,7 +659,7 @@ private int weightOf(in DockNode n) pure nothrow @nogc
     => n.weight > 1 ? n.weight : 1;
 
 private void walk(in DockLayout l, uint idx, in Rect area,
-    ref DockFrames f, PaneId focused)
+    ref DockFrames f, PaneId focused, bool overlay)
 {
     const n = l.nodes[idx];
     if (!n.visible)
@@ -676,17 +695,18 @@ private void walk(in DockLayout l, uint idx, in Rect area,
                 gutter: n.scrollGutterV, minExtent: n.scrollMinExtentV),
             h: ScrollAreaAxis(viewport: content.width,
                 gutter: n.scrollGutterH, minExtent: n.scrollMinExtentH),
+            overlay: overlay,
         ));
         if (n.scrollGutterV > 0 || n.scrollGutterH > 0)
             f.bars ~= ScrollFrame(n.pane, content, base,
                 n.scrollGutterV, n.scrollGutterH,
-                n.scrollMinExtentV, n.scrollMinExtentH);
+                n.scrollMinExtentV, n.scrollMinExtentH, overlay);
         f.panes ~= PaneFrame(n.pane, base.content);
         return;
     }
     if (n.kind == DockKind.tabs)
     {
-        walkTabs(l, idx, area, f, focused);
+        walkTabs(l, idx, area, f, focused, overlay);
         return;
     }
 
@@ -769,7 +789,7 @@ private void walk(in DockLayout l, uint idx, in Rect area,
         const childArea = horiz
             ? Rect(pos, area.y, ext[i], area.height)
             : Rect(area.x, pos, area.width, ext[i]);
-        walk(l, c, childArea, f, focused);
+        walk(l, c, childArea, f, focused, overlay);
         const start = pos;
         pos += ext[i];
         if (i + 1 < vis.length)
@@ -799,7 +819,7 @@ private void walk(in DockLayout l, uint idx, in Rect area,
 // Only the active child is walked, so an inactive pane has no frame at all
 // — it cannot be hit, scrolled or painted by accident.
 private void walkTabs(in DockLayout l, uint idx, in Rect area,
-    ref DockFrames f, PaneId focused)
+    ref DockFrames f, PaneId focused, bool overlay)
 {
     const n = l.nodes[idx];
     const strip = l.tabStripExtent;
@@ -856,7 +876,7 @@ private void walkTabs(in DockLayout l, uint idx, in Rect area,
     if (activeChild == uint.max)
         return;
     walk(l, activeChild, Rect(area.x, area.y + strip, area.width,
-        area.height - strip > 0 ? area.height - strip : 0), f, focused);
+        area.height - strip > 0 ? area.height - strip : 0), f, focused, overlay);
 }
 
 /// Where a dragged pane would land relative to a target pane (`DCK5`).
@@ -1113,6 +1133,17 @@ struct DockContainer
     int paintedScrollbarMinExtent;
     /// Near-edge selection autoscroll policy (`SCV8`).
     AutoScroll autoScroll;
+    /// Where the pane bars go (`SCV13`): by default as the adopted target
+    /// asks — over the content's edge where it paints between cells, in the
+    /// reserved gutter on a cell target.
+    BarPlacement barPlacement;
+    /**
+    How wide, in layout cells, the band along an overlaid bar's outer edge is
+    in which a press takes it (`SCV13`). One cell — the track's own — under a
+    mouse; a touch host widens it to its 44 dp (`TOK11`). Never narrower than
+    the track.
+    */
+    int overlayGrab = 1;
 
     private Rect area;
     private FocusState focus;
@@ -1176,7 +1207,7 @@ struct DockContainer
             if (n.maxExtent > 0 && n.extent > n.maxExtent)
                 n.extent = n.maxExtent;
         }
-        dockFrames(layout, area, frames, focused);
+        dockFrames(layout, area, frames, focused, overlayBars);
         resolveScrollFrames();
     }
 
@@ -1247,15 +1278,33 @@ struct DockContainer
     reduced motion a pane steps whole cells at once, and without hover its
     bars fade when still. Until a host adopts one, panes scroll as before:
     whole units, at once.
+
+    The target also places the bars ($(LREF barPlacement), `SCV13`): on one
+    that paints between cells they overlay the content's edge. True when that
+    placement changed, so the host arranges again before it paints.
     */
-    void adopt(in TargetCapabilities target, in InputCapabilities input) pure nothrow @nogc
+    bool adopt(in TargetCapabilities target, in InputCapabilities input) pure nothrow @nogc
     {
+        const was = overlayBars;
         scrollTarget = target;
         scrollInput = input;
         scrollAdopted = true;
         foreach (ref s; paneScrolls)
             s.view.adopt(target, input);
+        return overlayBars != was;
     }
+
+    /**
+    Whether the pane bars overlay the content this arrangement (`SCV13`,
+    `D65`): $(LREF barPlacement) as the adopted target resolves it. An
+    overlaid bar is drawn over its pane's edge, thin at rest and widening
+    under the pointer; the pane keeps its whole area, and a press within
+    $(LREF overlayGrab) cells of the edge takes the bar.
+    */
+    bool overlayBars() const pure nothrow @nogc
+        => barPlacement == BarPlacement.overlay
+            || barPlacement == BarPlacement.byTarget && scrollAdopted
+                && scrollTarget.subCellScroll;
 
     /**
     A wheel event the composition routed to `pane` (`DCK7`), at `seconds` on
@@ -1487,6 +1536,7 @@ struct DockContainer
                 minExtent: b.minExtentV),
             h: ScrollAreaAxis(content: cols, gutter: b.gutterH,
                 minExtent: b.minExtentH),
+            overlay: b.overlay,
         ));
         b.layout = scrollLayout(ScrollArea(
             rect: b.area,
@@ -1496,6 +1546,7 @@ struct DockContainer
             h: ScrollAreaAxis(content: cols,
                 viewport: base.content.width, gutter: b.gutterH,
                 minExtent: b.minExtentH),
+            overlay: b.overlay,
         ));
         if (si < paneScrolls.length)
         {
@@ -2129,8 +2180,12 @@ struct DockContainer
             const frame = deviceLayout(b);
             const hWas = view.h.dragging;
             const vWas = view.v.dragging;
-            auto hp = frame.hPointer(p);
-            auto vp = frame.vPointer(p);
+            // An overlaid bar is taken in a band along its outer edge
+            // (`SCV13`): the track's travel, the band's breadth.
+            auto hp = b.overlay ? barPointer(p, grabBand(frame.hTrack, Axis.x),
+                Axis.x, frame.hLive) : frame.hPointer(p);
+            auto vp = b.overlay ? barPointer(p, grabBand(frame.vTrack, Axis.y),
+                Axis.y, frame.vLive) : frame.vPointer(p);
             if (p.action == PointerAction.press
                 && p.button == PointerButton.left
                 && cellW == 1 && cellH == 1
@@ -2182,6 +2237,21 @@ struct DockContainer
             r.hExtents.minExtent = paintedScrollbarMinExtent;
         }
         return r;
+    }
+
+    // An overlaid track's grab band, in device units: `overlayGrab` cells
+    // across, inward from the track's outer edge, along its whole travel.
+    private Rect grabBand(in Rect track, Axis axis) const pure nothrow @nogc
+    {
+        if (axis == Axis.y)
+        {
+            const cw = cellW > 0 ? cellW : 1;
+            const across = overlayGrab * cw > track.width ? overlayGrab * cw : track.width;
+            return Rect(track.right - across, track.y, across, track.height);
+        }
+        const ch = cellH > 0 ? cellH : 1;
+        const across = overlayGrab * ch > track.height ? overlayGrab * ch : track.height;
+        return Rect(track.x, track.bottom - across, track.width, across);
     }
 
     private static Rect scaleRect(in Rect r, int cw, int ch)
@@ -2521,6 +2591,74 @@ version (unittest)
     assert(cells.offsetV(page) == 3 && cells.fracV(page) == 0, "a cell target steps at once");
     cells.nudge(page, 0, 2);
     assert(cells.offsetV(page) == 5, "and so does a key");
+}
+
+/// `SCV13`: on a target that paints between cells a pane's bar overlays the
+/// content's edge — the pane keeps its whole width, a press in the grab band
+/// takes the thumb, one beside it reaches the content, and under the pointer
+/// the bar widens and lights. A cell target keeps the reserved column.
+@("ui.dock.theBarOverlaysWhereFractionsShow")
+@safe unittest
+{
+    enum PaneId page = 1;
+    TargetCapabilities pixels;
+    pixels.subCellScroll = true;
+    const caps = InputCapabilities.init;
+    DockContainer pane(in TargetCapabilities target)
+    {
+        DockContainer c;
+        const n = c.layout.addLeaf(page);
+        c.layout.nodes[n].scrollGutterV = 1;
+        c.layout.root = n;
+        c.focused = page;
+        if (c.adopt(target, caps))
+            assert(target.subCellScroll, "only a pixel target moves the bars");
+        c.arrange(Rect(0, 0, 20, 10));
+        c.contentExtent(page, 10, 400);
+        return c;
+    }
+
+    auto cells = pane(TargetCapabilities.init);
+    assert(!cells.overlayBars && cells.paneFrames[0].rect.width == 19,
+        "a cell target keeps the gutter column");
+
+    auto c = pane(pixels);
+    assert(c.overlayBars && c.paneFrames[0].rect.width == 20,
+        "the bar costs the content no column");
+    assert(c.bars[0].vLive && c.bars[0].vTrack == Rect(19, 0, 1, 10),
+        "it lies over the content's last column");
+    assert(c.bars[0].vExtents.viewport == 10);
+
+    // Under the pointer the bar widens and lights, through its axis.
+    cast(void) c.handle(Event(PointerEvent(action: PointerAction.move, pos: Point(19, 5))));
+    cast(void) c.tickScroll(0.05f, caps);
+    const sv = c.scrollOf(page);
+    assert(sv.v.hovered && sv.vAnim.percent > 0, "hovered, it widens");
+
+    // A press beside the band is the content's: a selection starts there.
+    const beside = c.handle(Event(PointerEvent(action: PointerAction.press,
+        button: PointerButton.left, pos: Point(18, 0))));
+    assert(beside.kind == RouteKind.pane && beside.pane == page);
+    cast(void) c.handle(Event(PointerEvent(action: PointerAction.release,
+        button: PointerButton.left, pos: Point(18, 0))));
+
+    // A press on the thumb, in the band, takes the bar.
+    const grab = c.handle(Event(PointerEvent(action: PointerAction.press,
+        button: PointerButton.left, pos: Point(19, 0))));
+    assert(grab.kind == RouteKind.container && c.scrollOf(page).v.dragging,
+        "the band grabs the thumb");
+    cast(void) c.handle(Event(PointerEvent(action: PointerAction.drag,
+        button: PointerButton.left, pos: Point(5, 5))));
+    assert(c.offsetV(page) > 0, "held, the pointer's travel moves the pane");
+    cast(void) c.handle(Event(PointerEvent(action: PointerAction.release,
+        button: PointerButton.left, pos: Point(5, 5))));
+
+    // A touch host widens the band: four cells take the bar.
+    auto touch = pane(pixels);
+    touch.overlayGrab = 4;
+    const far = touch.handle(Event(PointerEvent(action: PointerAction.press,
+        button: PointerButton.left, pos: Point(16, 0))));
+    assert(far.kind == RouteKind.container && touch.scrollOf(page).v.dragging);
 }
 
 @("ui.dock.focusTraversalIsDeterministic")
