@@ -28,7 +28,8 @@ import page_kit : adoptContext, barSpec, hitBlock, PageClipboard, presentBar, Qu
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.editor.keys : editorBinds, windowTarget;
 import keymap : Binding, Chord, KeyCommand, TermCommand, TermContext;
-import surfaces : Pasteable, Placement, Scrollable, Surface, SurfaceContext;
+import surfaces : Pasteable, Placement, PointerAffordances, Scrollable, Surface, SurfaceContext;
+import sparkles.ui.pointer_affordance : Affordance;
 
 /// The guide's own controls, by their index in its `"terminal.guide"` block.
 private enum GuideControl : ubyte
@@ -54,7 +55,7 @@ private enum HitKey resultsKey = HitKey("terminal.guide.results");
 private KeyCommand[] recent;
 
 /// The touch key guide.
-final class TouchGuide : Surface, Scrollable, Pasteable
+final class TouchGuide : Surface, Scrollable, Pasteable, PointerAffordances
 {
     private immutable(Binding)[] table;
     private TermContext ctx;
@@ -153,6 +154,11 @@ final class TouchGuide : Surface, Scrollable, Pasteable
     }
 
     Placement placement() const @safe => Placement.sheet;
+
+    /// `PointerAffordances` (`INP29`): the search row is text to type in;
+    /// the rows, chips and crumbs are controls.
+    Affordance affordanceOf(size_t id) const @safe
+        => id != 0 && id == controls[GuideControl.search] ? Affordance.text : Affordance.activate;
 
     /// `Scrollable`: a drag follows, the wheel eases (`SCV12`).
     void scroll(in WheelEvent w) @system

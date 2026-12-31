@@ -47,7 +47,7 @@ import links : canOpen, LinkConfirm, openUri, schemeOf;
 import surfaces : pixelTarget, SurfaceContext, Surfaces;
 import sparkles.ui.components.scroll_body : ScrollBody;
 import sparkles.ui.components.scroll_view : OverlayBar;
-import sparkles.input : InputCapabilities;
+import sparkles.input : InputCapabilities, PointerShape;
 import sparkles.ui.pointer_affordance : Affordance, PointerShapes, shapeOf;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.style : Slot;
@@ -230,7 +230,8 @@ struct WorkspaceHost
     // At a junction, the divider across `dragging`'s axis, moved with it.
     private ptrdiff_t draggingCross = -1;
     private int dragCrossPos;
-    private DividerHover shownHover; // the pointer shape last asked for
+    private PointerShapes shapes;    // the held press's pointer shape (`INP29`)
+    private PointerShape shownShape; // the shape last written
     private Rect panesArea;
     private Layer openerLayer;
     private Layer[] paneChromeLayers;
@@ -865,23 +866,27 @@ struct WorkspaceHost
                 repaint = true;
             }
         }
+        // What a press lands on, before the bar, a divider or the chrome take
+        // it: its shape stays until the release (`INP29`).
+        const pressedOn = pressed ? affordanceAt(mx, my) : Affordance.inert;
         // The overlay bar under the pointer takes it first (`SCV13`).
         const onBar = barPointer(mx, my, leftDown, pressed, cellW, touch: false);
         if (!onBar)
             dragDivider(mx, my, leftDown, pressed);
-        // Over a divider the pointer says which way it resizes: across,
-        // down, or — at a junction — either way.
-        const hover = dividerHover(mx, my);
-        if (hover != shownHover)
+        // The frame's one pointer shape (`INP29`): a held press's, else the
+        // topmost element's under the pointer — a divider resizes across or
+        // down (at a junction either way, a grab), a bar its axis, the text
+        // an I-beam, a link and the chrome's controls the hand.
+        if (pressed)
+            shapes.pressed(pressedOn);
+        if (!leftDown)
+            shapes.released();
+        const want = shapes.wanted(pointerInside ? affordanceAt(mx, my) : Affordance.inert);
+        if (want != shownShape || shapes.held)
         {
-            import sparkles.base.term_control : PointerShape;
-
-            shownHover = hover;
-            static immutable PointerShape[DividerHover.max + 1] shapes = [
-                PointerShape.default_, PointerShape.ewResize, PointerShape.nsResize,
-                PointerShape.grab];
-            static if (__traits(compiles, h.pointerShape(PointerShape.default_)))
-                h.pointerShape(shapes[hover]);
+            shownShape = want;
+            static if (__traits(compiles, h.pointerShape(want)))
+                h.pointerShape(want); // re-asserted while held (`INP30`)
         }
         if (dragging >= 0)
             under = pointerOwner = 0;
@@ -913,6 +918,59 @@ struct WorkspaceHost
                 return true;
         }
         return false;
+    }
+
+    /**
+    What kind of element is topmost at window pixel (`x`, `y`) (`INP29`), in
+    paint order reversed: the top surface (its bar, its targets; the scrim
+    is inert), the chrome over the panes — the opener, a revealed toolbar,
+    an exit prompt — whose targets are controls, a pane's overlay bar, a
+    divider, then the pane itself: a terminal says what its grid is under
+    the pointer (`TerminalView.pointerAffordance`), a document viewer is read
+    and scrolled, not selected, so it is inert.
+    */
+    Affordance affordanceAt(int x, int y) @system
+    {
+        // A bar's band, with a cell of slack before it: where it hovers.
+        bool onBar(PaneId pane)
+        {
+            BarTarget t;
+            return barTarget(pane, t) && contains(Rect(t.band.x - cellW, t.band.y,
+                t.band.width + cellW, t.band.height), x, y);
+        }
+
+        if (surfaces.modal)
+            return onBar(PaneId.init) ? Affordance.scrollY : surfaces.affordanceAt(x, y);
+        static Affordance control(ref const Layer l, int x, int y) @safe
+            => l.hitAt(x, y) ? Affordance.activate : Affordance.inert;
+        if (openerLayer.contains(x, y))
+            return control(openerLayer, x, y);
+        if (revealed && toolbarLayer.contains(x, y))
+            return control(toolbarLayer, x, y);
+        foreach (ref l; banners)
+        {
+            const r = l.backdrop.width > 0 ? l.backdrop : l.pixelBounds;
+            if (contains(r, x, y) || contains(l.panel, x, y))
+                return control(l, x, y);
+        }
+        const pane = paneUnder(x, y);
+        if (pane && onBar(pane))
+            return Affordance.scrollY;
+        final switch (dividerHover(x, y))
+        {
+            case DividerHover.across: return Affordance.divideX;
+            case DividerHover.down: return Affordance.divideY;
+            case DividerHover.both: return Affordance.drag;
+            case DividerHover.none: break;
+        }
+        foreach (ref b; boxes)
+            if (contains(b.content, x, y))
+            {
+                if (auto tv = pool.byId(b.id))
+                    return tv.pointerAffordance;
+                return Affordance.inert;
+            }
+        return Affordance.inert;
     }
 
     void notePointer(in PointerEvent p)
@@ -2775,4 +2833,87 @@ version (unittest)
     assert(pb.touch && !pb.motion.instant, "a phone: bars fade, the window still glides");
     pb.hover(true);
     assert(!pb.lit && !WorkspaceHost.paneScrollbar(*pb, h.theme, 100, 10, 5).trackLit);
+}
+
+version (unittest)
+{
+    // A host that keeps every shape it is asked to show.
+    private struct ShapeHost
+    {
+        PointerShape[] shapes;
+        void pointerShape(PointerShape s) @safe pure nothrow { shapes ~= s; }
+        PointerShape shown() const @safe pure nothrow @nogc
+            => shapes.length ? shapes[$ - 1] : PointerShape.default_;
+    }
+}
+
+/// `INP29`, `INP31`: the frame's one shape, element by element — a page's
+/// bar its resize arrows, its Back the hand, its blank space nothing, its
+/// search field the I-beam; a divider across, down or at a junction; and a
+/// press on the bar keeps the arrows off it until the release, after which
+/// what is under the pointer decides again, and gone from the window,
+/// nothing.
+@("workspace_host.applyPointer.oneShapePerFrameAPressFirst")
+@system unittest
+{
+    import sparkles.input.events : Point, PointerAction;
+    import sparkles.ui.components.dock : DividerFrame;
+
+    Rows page;
+    auto h = pageHost(page);
+    ShapeHost s;
+    void at(int x, int y, bool down = false, bool pressed = false)
+    {
+        h.notePointer(PointerEvent(action: down ? PointerAction.drag : PointerAction.move,
+            pos: Point(x, y)));
+        cast(void) h.applyPointer(s, x, y, down, pressed);
+        h.placeSurfaces(h.panesArea);
+    }
+
+    WorkspaceHost.BarTarget t;
+    assert(h.barTarget(PaneId.init, t));
+    const bx = t.band.x + t.band.width / 2, by = t.band.y + t.band.height / 2;
+    at(bx, by);
+    assert(s.shown == PointerShape.nsResize, "over the bar");
+    // Back: the page's one control, wherever a wide screen centres the page.
+    int kx = -1, ky = -1;
+    foreach (y; 0 .. 3)
+        foreach (x; 0 .. 80)
+            if (kx < 0 && h.affordanceAt(x * 10 + 5, y * 20 + 5) == Affordance.activate)
+            {
+                kx = x * 10 + 5;
+                ky = y * 20 + 5;
+            }
+    assert(kx >= 0, "Back is somewhere on the header");
+    at(kx, ky);
+    assert(s.shown == PointerShape.pointer, "over Back");
+    at(200, by);
+    assert(s.shown == PointerShape.default_, "over a label: nothing to do");
+    assert(page.affordanceOf(page.searchHit) == Affordance.text, "a search field");
+
+    at(bx, by, down: true, pressed: true);
+    assert(page.scrollBody.held && s.shown == PointerShape.nsResize, "held");
+    at(kx, ky, down: true);
+    assert(s.shown == PointerShape.nsResize, "held, off the bar: the press decides");
+    at(kx, ky);
+    assert(s.shown == PointerShape.pointer, "released, what is under it");
+    h.notePointer(PointerEvent(action: PointerAction.leave, pos: Point(kx, ky)));
+    cast(void) h.applyPointer(s, kx, ky, false, false);
+    assert(s.shown == PointerShape.default_, "gone from the window, nothing stays");
+
+    // The panes' dividers, with no surface over them: ├ at x = 100, y = 200.
+    h.surfaces.stack = null;
+    h.placeSurfaces(h.panesArea);
+    DividerFrame down = {axis: Axis.x};
+    DividerFrame across = {axis: Axis.y};
+    h.dividers = [down, across];
+    h.dividerRects = [Rect(100, 0, 0, 400), Rect(100, 200, 700, 0)];
+    at(102, 100);
+    assert(s.shown == PointerShape.ewResize, "a divider down the screen");
+    at(300, 201);
+    assert(s.shown == PointerShape.nsResize, "one across it");
+    at(102, 201);
+    assert(s.shown == PointerShape.grab, "at a junction, either way");
+    at(50, 300);
+    assert(s.shown == PointerShape.default_, "no pane, nothing");
 }

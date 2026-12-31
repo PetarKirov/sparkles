@@ -58,7 +58,9 @@ import page_kit : adoptContext, barSpec, header, hitBlock, presentBar, ScrollBod
 import sparkles.ui.components.chrome : fracByte, scrollbar;
 import settings : TerminalConfig;
 import settings_store : TerminalApply, TerminalSettingsPane, TerminalSettingsStore;
-import surfaces : Placement, PointerSurface, Scrollable, Surface, SurfaceContext;
+import surfaces : Placement, PointerAffordances, PointerSurface, Scrollable, Surface,
+    SurfaceContext;
+import sparkles.ui.pointer_affordance : Affordance;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 
 /// The page's own targets, by their index in its `"terminal.settings"` block.
@@ -206,7 +208,7 @@ KeysConfig rebind(KeysConfig keys, in BindingRow row, in Chord[] path,
 }
 
 /// The page.
-final class SettingsPage : Surface, PointerSurface, Scrollable
+final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordances
 {
     /// The store the page edits; the embedder applies what it says.
     TerminalSettingsStore* store;
@@ -301,6 +303,16 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
     // ── Surface ─────────────────────────────────────────────────────────────
 
     Placement placement() const @safe => Placement.page;
+
+    /// `PointerAffordances` (`INP29`): the filter is text to type in, the
+    /// panel's background and the scrim only take a tap; the rest are controls.
+    Affordance affordanceOf(size_t id) const @safe
+    {
+        if (id == 0 || id == controls[SettingsControl.panel]
+            || id == controls[SettingsControl.scrim])
+            return Affordance.inert;
+        return id == controls[SettingsControl.filter] ? Affordance.text : Affordance.activate;
+    }
 
     WidgetTree build(in SurfaceContext ctx, int cols, ref HitRegistry hits) @trusted
     {

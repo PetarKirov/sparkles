@@ -181,6 +181,53 @@ private Event release(int x, int y, Mods m = Mods.init)
 
 private Event move(int x, int y, Mods m = Mods.init)
     => Event(PointerEvent(action: PointerAction.move, pos: Point(x, y), mods: m));
+private Event leave()
+    => Event(PointerEvent(action: PointerAction.leave));
+
+/// `INP29`: over the grid the pointer is an I-beam — over text, a blank
+/// row, past a line's end — over a link the hand, and gone from the pane
+/// nothing; a press keeps the shape it started with until it is released.
+@("terminal_view.pointer.theShapeFollowsWhatIsUnderIt")
+@system unittest
+{
+    import sparkles.input : PointerShape;
+
+    auto r = pane("plain text\r\n\x1b]8;;https://ex.org/\x1b\\a link\x1b]8;;\x1b\\\r\n");
+    scope (exit) r.close();
+    run(r, [move(15, 5)]);
+    assert(r.tv.pointerShape == PointerShape.text, "over text");
+    run(r, [move(15, 25)]);
+    assert(r.tv.pointerShape == PointerShape.pointer, "over an OSC 8 link");
+    run(r, [move(250, 5)]);
+    assert(r.tv.pointerShape == PointerShape.text, "past the line's end");
+    run(r, [move(15, 85)]);
+    assert(r.tv.pointerShape == PointerShape.text, "on a blank row");
+    run(r, [leave()]);
+    assert(r.tv.pointerShape == PointerShape.default_, "gone, nothing stays");
+
+    // Held: a press on text keeps the I-beam over the link, until released.
+    run(r, [press(15, 5), drag(15, 25)]);
+    assert(r.tv.pointerShape == PointerShape.text, "the press decides");
+    run(r, [release(15, 25)]);
+    assert(r.tv.pointerShape == PointerShape.pointer, "released, the link's again");
+}
+
+/// `INP29`: a program that reads the mouse owns the grid — the arrow, not
+/// an I-beam promising a selection the press would not make — and Shift,
+/// which takes the mouse back for a selection, brings the I-beam back.
+@("terminal_view.pointer.aTrackingProgramsGridIsNotText")
+@system unittest
+{
+    import sparkles.input : PointerShape;
+
+    auto r = pane("hello world\x1b[?1000h\x1b[?1006h");
+    scope (exit) r.close();
+    run(r, [move(15, 5)]);
+    assert(r.tv.pointerShape == PointerShape.default_);
+    run(r, [move(15, 5, Mods(shift: true))]);
+    assert(r.tv.pointerShape == PointerShape.text);
+}
+
 /// `SEL12` on the grid: a press anywhere in the pane starts a selection — on
 /// a blank row, past a line's end, below the last line of output — and a
 /// drag from there selects what it crosses.

@@ -38,7 +38,9 @@ import sparkles.ui.wrap : TextWrap;
 
 import chrome : button, cachedChromeLayout, chromeLayout, prepareScrolledPage, squareCols;
 import settings : ButtonLabels;
-import surfaces : Pasteable, Placement, Scrollable, Surface, SurfaceContext, TextInputSurface;
+import surfaces : Pasteable, Placement, PointerAffordances, Scrollable, Surface, SurfaceContext,
+    TextInputSurface;
+import sparkles.ui.pointer_affordance : Affordance;
 
 /// What a page may ask of the application. Every member may be null: the
 /// page then leaves the action out.
@@ -200,7 +202,7 @@ The base of every page: header, scrolling, search editing. A page builds its
 body in `buildPage`, answers its own hits in `onHit` and its own keys in
 `onKey`.
 */
-abstract class Page : Surface, Scrollable, Pasteable, TextInputSurface
+abstract class Page : Surface, Scrollable, Pasteable, TextInputSurface, PointerAffordances
 {
     protected PageServices services;
     /// The body's scroll: its position, motion and bar ($(LREF finishPage)).
@@ -268,6 +270,11 @@ abstract class Page : Surface, Scrollable, Pasteable, TextInputSurface
     final size_t searchHit() const @safe pure nothrow @nogc => chromeHits[PageControl.search];
 
     Placement placement() const @safe => Placement.page;
+
+    /// `PointerAffordances` (`INP29`): the search field is text to type in;
+    /// every other target is a control a click activates.
+    Affordance affordanceOf(size_t id) const @safe
+        => id != 0 && id == searchHit ? Affordance.text : Affordance.activate;
 
     final bool activate(size_t id) @system
     {

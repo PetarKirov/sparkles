@@ -39,7 +39,8 @@ import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 import chrome : band, uiLabel;
 import page_kit : adoptContext, fitCells, hitBlock, PageClipboard, QueryField, ScrollBody, scrollSeconds, scrollViewport, searchRow, settleViewport;
 import sparkles.ui.editor.keys : editorBinds, windowTarget;
-import surfaces : Pasteable, Placement, Scrollable, Surface, SurfaceContext;
+import surfaces : Pasteable, Placement, PointerAffordances, Scrollable, Surface, SurfaceContext;
+import sparkles.ui.pointer_affordance : Affordance;
 
 /// One pane, as the tree shows it.
 struct TreePane
@@ -97,7 +98,7 @@ private ulong tabKey(in TreeTab tab, size_t index) @safe pure nothrow @nogc
     => (tab.panes.length ? 1UL << 32 : 2UL << 32) | (tab.panes.length ? tab.panes[0].id : index);
 
 /// The tree of tabs and panes.
-final class TabTree : Surface, Scrollable, Pasteable
+final class TabTree : Surface, Scrollable, Pasteable, PointerAffordances
 {
     private TreeTab[] delegate() snapshot;
     private void delegate(size_t tab, PaneId pane) pick;
@@ -304,6 +305,11 @@ final class TabTree : Surface, Scrollable, Pasteable
     }
 
     Placement placement() const @safe => Placement.panel;
+
+    /// `PointerAffordances` (`INP29`): the search field is text to type in;
+    /// the rows and New tab are controls.
+    Affordance affordanceOf(size_t id) const @safe
+        => id != 0 && id == controls[TreeControl.search] ? Affordance.text : Affordance.activate;
 
     /// `Scrollable`: a wheel notch eases, a drag follows (`SCV12`).
     void scroll(in WheelEvent w) @system => body.scroll(w, scrollSeconds());

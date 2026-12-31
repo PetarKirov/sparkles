@@ -44,7 +44,8 @@ version (TerminalViewRaylib)
 import sparkles.base.term_color : RgbColor;
 import sparkles.ghostty;
 import sparkles.input : EndOfInput, Event, FocusEvent, Key, KeyAction, PasteEvent,
-    InputCapabilities, KeyEvent, match, Mods, mousePointer, PointerAction, PointerEvent,
+    InputCapabilities, KeyEvent, match, Mods, mousePointer, PointerAction, PointerButton,
+    PointerEvent, PointerShape,
     WheelEvent;
 import sparkles.ui.scroll_motion : ScrollMomentum, ScrollMotion;
 import sparkles.ui.pointer_affordance : Affordance, PointerShapes;
@@ -1208,10 +1209,10 @@ struct TerminalView
                 openWithPlatform(uri);
         }
 
-        import sparkles.base.term_control : PointerShape;
-
-        h.pointerShape(s.hoverState.isHoveringUrl
-            ? PointerShape.pointer : PointerShape.default_);
+        // The pane's pointer shape (`INP29`); one pane of several leaves the
+        // frame's one shape to its embedder, which composes them all.
+        if (!opts.embedded)
+            h.pointerShape(pointerShape);
 
         // Snapshot, then decide: clean content + no live overlay = skip the
         // whole draw (the arms keep the last frame up and skip our paint too).
@@ -1370,6 +1371,7 @@ struct TerminalView
     private MonoTime scrolledAt;  // the last animated frame, while moving
     private float wheelRows = 0;  // the wheel's rows since the last frame
     private PointerTrack pointer;  // the buttons held and where (`pointer.d`)
+    private PointerShapes shapes;  // the held press's shape (`INP29`)
     private PaneGeometry pane;     // the pane's pixel extent, as last laid out
     private bool scrollMoving;    // the motion wants the next frame
 
@@ -1527,7 +1529,39 @@ struct TerminalView
             return;
         ensurePane();
         pointerEvent(s, pointer, p, pane);
+        // The shape a press starts with stays until its release (`INP29`).
+        if (p.button == PointerButton.left && p.action == PointerAction.press)
+            shapes.pressed(pointerAffordance);
+        else if (p.button == PointerButton.left && p.action == PointerAction.release)
+            shapes.released();
     }
+
+    /**
+    What the pointer is over in the pane (`INP29`): the grid is selectable
+    text everywhere — a blank row, past a line's end, below the last line
+    (`SEL12`) — and a link (OSC 8, or a URL in the text) is a control a click
+    opens. A program that reads the mouse owns the grid, so it is inert:
+    the arrow, not an I-beam that promises a selection the press would not
+    make; Shift, which takes the mouse back for a selection, brings the
+    I-beam back. The view's own bar wants its resize arrows. Gone from the
+    pane, nothing.
+    */
+    Affordance pointerAffordance() @system nothrow @nogc
+    {
+        if (!opened || !pointer.known)
+            return Affordance.inert;
+        const bar = s.sbState.view.v;
+        if (pane.ownBar && (bar.hovered || bar.dragging))
+            return Affordance.scrollY;
+        if (mouseTracking && !pointer.mods.shift)
+            return Affordance.inert;
+        return s.hoverState.isHoveringUrl ? Affordance.activate : Affordance.text;
+    }
+
+    /// The shape the pane wants this frame (`INP29`): a held press's, else
+    /// what is under the pointer. An embedder composing one shape over many
+    /// panes asks `pointerAffordance` instead and writes it itself.
+    PointerShape pointerShape() @system nothrow @nogc => shapes.wanted(pointerAffordance);
 
     /// The wheel, likewise: reports to a tracking program, else the
     /// scrollback walks between rows (`SCV12`) — the event itself, so a
