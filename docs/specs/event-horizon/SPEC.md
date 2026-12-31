@@ -197,7 +197,7 @@ future extraction into a standalone `sparkles:effects` package is mechanical.
 | `errors`           | effects-side | re-exports `sparkles.base.io.errors` (`IoError`, `ErrorKind`, `OpKind`, `IoErrorStage`, `NoGcHook`, `IoResult`, `ioOk`/`ioErr`) and adds `fromRes` (§9.1) — leaf                                         |
 | `cause`            | effects-side | `Cause`, `Interrupt`, `Outcome`, `widen`; `FiberContext`, `CancelContext`, `CancelFn`, `cancelTree` (§8, §9.2)                                                                                           |
 | `capability`       | effects-side | `isCapability`, `Ctx`, `hasCaps`, `CtxOf`; the `isWaker`, `isTimedWaker` and `isFiberExecutor` seams (§10)                                                                                               |
-| `scope_`           | effects-side | `Scope`, `withScope`, `withDeadline`, `protect`, `checkCancellation`, `JoinHandle` (§8)                                                                                                                  |
+| `scope_`           | effects-side | `Scope`, `withScope`, `withDeadline`, `withGrace`, `protect`, `checkCancellation`, `JoinHandle` (§8)                                                                                                     |
 | `schedule`         | effects-side | `Schedule` values + `retry`/`repeat`/`timeout`/`race` drivers (§10.4)                                                                                                                                    |
 | `clock`            | effects-side | `isClock` + `TestClock` (§10.3)                                                                                                                                                                          |
 | `address`          | effects-side | `SockAddr`: parsing, text, layout and reachability of IP addresses ([networking](./networking.md#_2-addresses))                                                                                          |
@@ -1133,6 +1133,12 @@ catches every `Throwable` it can raise; an escaping defect fails the scope
 through the ordinary sweep, which does not reach the shielded siblings, so the
 owner's failure guard must end them. Every exiting child unlinks from the node
 it actually ran under, the scope's own or a shield.
+
+`withGrace(exec, limit, fn)` is for a last message to a peer. It runs `fn` in a
+protected scope with a deadline: neither a cancellation from outside nor one that
+the fiber already carries ends its operations, but the limit does. The
+cancellation is delivered at the first checkpoint after the return. A deadline
+inside `protect` does not work for that, because `protect` holds it back too.
 
 ### 8.3 Deadlines
 
@@ -2942,7 +2948,7 @@ Re-exported from `sparkles.event_horizon` (`package.d`):
 | Subprocesses      | `StdioMode`, `StdioSpec`, `ProcessConfig`, `ExitStatus`, `isProc`, `SimProc`, `ChildProcess`, `spawnProcess`, `spawnPty`, `resizePty`, `wait`, `RingProc`                                                                                                                                                                       |
 | Supervision (M19) | `EnvironmentChange`, `ProcessStream`, `ProcessLine`, `ProcessEventKind`, `ProcessEvent`, `ProcessEnd`, `ProcessResourceUsage`, `SampleSource`, `MetricSource`, `MetricQuality`, `ResidualPolicy`, `ReapOutcome`, `KillOutcome`, `KillResult`, `SupervisedProcessConfig`, `SupervisedProcessResult`, `supervise`, `BlockingPool` |
 | Channels          | `Channel`                                                                                                                                                                                                                                                                                                                       |
-| Scopes            | `Scope`, `isScope`, `withScope`, `withDeadline`, `protect`, `checkCancellation`, `JoinHandle`, `ScopeOptions`, `OnChildFailure`                                                                                                                                                                                                 |
+| Scopes            | `Scope`, `isScope`, `withScope`, `withDeadline`, `withGrace`, `protect`, `checkCancellation`, `JoinHandle`, `ScopeOptions`, `OnChildFailure`                                                                                                                                                                                    |
 | Capabilities      | `isCapability`, `Ctx`, `ctx`, `CtxOf`, `hasCaps`, `isWaker`, `isTimedWaker`, `isFiberExecutor`, `isClock`, `TestClock`, `isNet`, `isListener`, `isByteStream`, `RingNet`, `SimNet`, `TestSched`, `advanceAndSettle`, `ipv4`, `ipv6`, `unixSocket`, `isVfs`, `RingVfs`, `Env`                                                    |
 | Schedules         | `recurs`, `spaced`, `exponential`, `jittered`, `upTo`, `retry`, `repeat`, `timeout`, `race`                                                                                                                                                                                                                                     |
 | Topology          | `LoopGroup`, `LoopGroupConfig`, `Topology`, `RawJob`, `RawCompletion`, `RawPoolResult`, `RawCpuPool`                                                                                                                                                                                                                            |
