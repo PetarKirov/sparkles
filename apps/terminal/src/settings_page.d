@@ -1476,6 +1476,7 @@ void applyToWorkspace(H)(ref H host, TerminalConfig c) @system
     import cli : protocolPolicyFrom;
 
     host.onExit = c.behaviour.onExit;
+    host.rexCloseConfirm = c.rex.workspace.closeConfirm;
     host.labels = c.ui.buttonLabels;
     host.overlayStyle = c.ui.overlayStyle;
     host.tabsOpener = c.ui.tabsOpener;

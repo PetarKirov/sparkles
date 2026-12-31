@@ -1,0 +1,536 @@
+/**
+A small in-process mock Rex control/data server for tests (`TRX`). It speaks
+the control handshake, bootstrap and request/response subset and a terminal
+data connection with snapshot/resume/reject behaviour.
+ */
+module sparkles.rex.mock_server;
+
+import core.atomic : atomicLoad, atomicStore;
+import core.thread : Thread;
+import core.time : MonoTime, msecs;
+import std.base64 : Base64URLNoPadding;
+import std.conv : to;
+import std.json : JSONValue, parseJSON;
+import std.socket : InternetAddress, Socket, SocketOption, SocketOptionLevel, SocketSet,
+    SocketShutdown, TcpSocket;
+import std.string : indexOf, strip, toLower;
+
+import sparkles.base.sync.mutex : Mutex;
+import sparkles.rex.json : jsonField, jsonString;
+import sparkles.rex.websocket : WebSocket;
+
+/// A mock Rex server on an ephemeral loopback TCP port.
+final class MockRexServer
+{
+    /// `tcp://127.0.0.1:<port>` endpoint for a `RexEndpoint.parse`.
+    string endpoint;
+    /// Whether the bootstrap view contains a terminal block (`block:1`).
+    bool withBlock;
+    /// Whether a data RESUME is accepted; false rejects it so a fresh ticket is used.
+    bool resumeAccepted = true;
+
+    private TcpSocket listener;
+    private Thread acceptThread;
+    private shared int stopping;
+    private Mutex lock;
+    private Socket[] sockets;
+    private Socket controlSocket;
+    private Socket[] dataSockets;
+    private string[] records;
+    private int controlCount, dataCount, resumes, rejects;
+
+    this(bool withBlock = false) @system
+    {
+        this.withBlock = withBlock;
+        listener = new TcpSocket;
+        listener.setOption(SocketOptionLevel.SOCKET, SocketOption.REUSEADDR, true);
+        listener.bind(new InternetAddress("127.0.0.1", InternetAddress.PORT_ANY));
+        listener.listen(16);
+        const port = (cast(InternetAddress) listener.localAddress).port;
+        endpoint = "tcp://127.0.0.1:" ~ port.to!string;
+        acceptThread = new Thread(&acceptLoop);
+        acceptThread.isDaemon = true;
+        acceptThread.start();
+    }
+
+    /// Stops accepting and closes every client connection.
+    void stop() @system
+    {
+        if (atomicLoad(stopping) != 0)
+            return;
+        atomicStore(stopping, 1);
+        try { listener.close(); } catch (Exception) {}
+        Socket[] all;
+        {
+            auto g = lock.guard();
+            all = sockets.dup;
+            sockets = null;
+            controlSocket = null;
+            dataSockets = null;
+        }
+        foreach (s; all)
+            closeSocket(s);
+        if (acceptThread !is null)
+        {
+            acceptThread.join(false);
+            acceptThread = null;
+        }
+    }
+
+    /// Drops the current control connection so the client reconnects.
+    void dropControl() @system
+    {
+        Socket s;
+        {
+            auto g = lock.guard();
+            s = controlSocket;
+            controlSocket = null;
+        }
+        if (s !is null)
+            closeSocket(s);
+    }
+
+    /// Drops every live data connection, leaving control healthy.
+    void dropDataConnections() @system
+    {
+        Socket[] ds;
+        {
+            auto g = lock.guard();
+            ds = dataSockets.dup;
+            dataSockets = null;
+        }
+        foreach (s; ds)
+            closeSocket(s);
+    }
+
+    /// Request records as `method payload` strings.
+    string[] requestRecords() @system
+    {
+        auto g = lock.guard();
+        return records.dup;
+    }
+
+    void clearRequests() @system
+    {
+        auto g = lock.guard();
+        records = null;
+    }
+
+    int controlConnectionCount() @system
+    {
+        auto g = lock.guard();
+        return controlCount;
+    }
+
+    int dataConnectionCount() @system
+    {
+        auto g = lock.guard();
+        return dataCount;
+    }
+
+    int resumeCount() @system
+    {
+        auto g = lock.guard();
+        return resumes;
+    }
+
+    int rejectCount() @system
+    {
+        auto g = lock.guard();
+        return rejects;
+    }
+
+    bool waitForControl(int count, int timeoutMs = 2000) @system
+    {
+        const deadline = MonoTime.currTime + timeoutMs.msecs;
+        while (MonoTime.currTime < deadline)
+        {
+            if (controlConnectionCount() >= count)
+                return true;
+            Thread.sleep(10.msecs);
+        }
+        return controlConnectionCount() >= count;
+    }
+
+    bool waitForData(int count, int timeoutMs = 2000) @system
+    {
+        const deadline = MonoTime.currTime + timeoutMs.msecs;
+        while (MonoTime.currTime < deadline)
+        {
+            if (dataConnectionCount() >= count)
+                return true;
+            Thread.sleep(10.msecs);
+        }
+        return dataConnectionCount() >= count;
+    }
+
+    private void acceptLoop() @system
+    {
+        while (atomicLoad(stopping) == 0)
+        {
+            try
+            {
+                auto set = new SocketSet;
+                set.add(listener);
+                if (Socket.select(set, null, null, 50.msecs) <= 0)
+                    continue;
+                if (atomicLoad(stopping) != 0)
+                    break;
+                auto conn = listener.accept();
+                {
+                    auto g = lock.guard();
+                    sockets ~= conn;
+                }
+                auto t = new Thread(() { handleConnection(conn); });
+                t.isDaemon = true;
+                t.start();
+            }
+            catch (Exception)
+            {
+                if (atomicLoad(stopping) != 0)
+                    break;
+            }
+        }
+    }
+
+    private void handleConnection(Socket conn) @system
+    {
+        scope (exit) closeSocket(conn);
+        try
+        {
+            const head = readHttpHead(conn);
+            string path;
+            string[string] headers;
+            parseHttpHead(head, path, headers);
+            string key, proto;
+            if (auto p = "sec-websocket-key" in headers)
+                key = *p;
+            if (auto p = "sec-websocket-protocol" in headers)
+                proto = *p;
+            string response = "HTTP/1.1 101 Switching Protocols\r\n"
+                ~ "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                ~ "Sec-WebSocket-Accept: " ~ WebSocket.acceptKey(key) ~ "\r\n";
+            if (proto.length)
+                response ~= "Sec-WebSocket-Protocol: " ~ proto ~ "\r\n";
+            response ~= "\r\n";
+            sendAll(conn, cast(const(ubyte)[]) response);
+            if (path == "/api/control")
+                handleControl(conn);
+            else if (path == "/api/data")
+                handleData(conn);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void handleControl(Socket conn) @system
+    {
+        {
+            auto g = lock.guard();
+            controlCount++;
+            controlSocket = conn;
+        }
+        sendText(conn, `{"type":"welcome","protocol":"rex.control.v1","api_revision":64,"api_server_revision":64,"api_min_revision":0,"limits":{"max_message_bytes":1048576},"client":{"id":"client:1","reconnect_token":"reconnect","resumed":false},"features":[]}`);
+        WsFrame frame;
+        while (readFrame(conn, frame))
+        {
+            if (frame.opcode == 0x8)
+                break;
+            if (frame.opcode == 0x9)
+            {
+                sendFrame(conn, 0xa, frame.payload);
+                continue;
+            }
+            if (frame.opcode != 0x1)
+                continue;
+            handleControlText(conn, cast(string) frame.payload);
+        }
+        {
+            auto g = lock.guard();
+            if (controlSocket is conn)
+                controlSocket = null;
+        }
+    }
+
+    private void handleControlText(Socket conn, string text) @system
+    {
+        JSONValue root;
+        try
+            root = parseJSON(text);
+        catch (Exception)
+            return;
+        if (jsonString(root, "type") != "request")
+            return;
+        const id = jsonString(root, "id");
+        const method = jsonString(root, "method");
+        auto payload = jsonField(root, "payload");
+        {
+            auto g = lock.guard();
+            records ~= method ~ " " ~ payload.toString();
+        }
+        JSONValue reply = JSONValue.emptyObject;
+        reply["type"] = JSONValue("response");
+        reply["id"] = JSONValue(id);
+        reply["seq"] = JSONValue(0);
+        reply["payload"] = methodReply(method, payload);
+        sendText(conn, reply.toString());
+    }
+
+    private JSONValue methodReply(string method, JSONValue payload) @system
+    {
+        switch (method)
+        {
+            case "session.bootstrap":
+                return parseJSON(`{"client_id":"client:1","attach_all":{"sessions":[{"session_id":"s1","label":"one"}]},"selected_session":{"session":{"session_id":"s1","label":"one"},"view":` ~ viewJson() ~ `}}`);
+            case "session.view":
+                return parseJSON(viewJson());
+            case "session.list":
+                return parseJSON(`{"sessions":[{"session_id":"s1","label":"one"}]}`);
+            case "session.attach":
+                return parseJSON(`{"client_id":"client:1","view":` ~ viewJson() ~ `}`);
+            case "session.create":
+                return parseJSON(`{"session_id":"s1"}`);
+            case "data.connect":
+            {
+                ubyte[16] ticket;
+                foreach (ref b; ticket)
+                    b = 0x11;
+                const encoded = Base64URLNoPadding.encode(ticket[]).idup;
+                return parseJSON(`{"ticket":"` ~ encoded ~ `"}`);
+            }
+            default:
+                return JSONValue.emptyObject;
+        }
+    }
+
+    private string viewJson() const @system
+    {
+        if (!withBlock)
+            return `{"revision":1,"session_id":"s1","label":"one","active_window_id":"w1","windows":[]}`;
+        return `{"revision":1,"session_id":"s1","label":"one","active_window_id":"w1","windows":[{"window_id":"w1","label":"shell","focused_block_id":"block:1","layers":[{"layer_id":"l1","kind":"tiled","bounds":[0,0,1,1],"layout":{"rect":[0,0,1,1],"block_id":"block:1"},"blocks":[{"block_id":"block:1","label":"zsh","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","ui":["terminal"]}]}]}]}`;
+    }
+
+    private void handleData(Socket conn) @system
+    {
+        {
+            auto g = lock.guard();
+            dataCount++;
+            dataSockets ~= conn;
+        }
+        WsFrame frame;
+        if (!readFrame(conn, frame) || frame.payload.length == 0)
+            return;
+        const kind = frame.payload[0];
+        if (kind == 1)
+        {
+            sendDataWelcome(conn, dataNonce);
+            sendDataChunk(conn, snapshotChunk());
+        }
+        else if (kind == 2)
+        {
+            bool accepted = resumeAccepted;
+            {
+                auto g = lock.guard();
+                if (accepted)
+                    resumes++;
+                else
+                    rejects++;
+            }
+            if (!accepted)
+            {
+                ubyte[2] reject = [0x82, 0x01];
+                sendFrame(conn, 0x2, reject[]);
+                return;
+            }
+            sendDataWelcome(conn, dataNonce);
+            sendDataChunk(conn, cast(const(ubyte)[]) "after-resume");
+        }
+        else
+            return;
+        while (readFrame(conn, frame))
+        {
+            if (frame.opcode == 0x8)
+                break;
+            if (frame.opcode == 0x9)
+                sendFrame(conn, 0xa, frame.payload);
+        }
+    }
+
+    private enum ulong dataNonce = 0x0102030405060708UL;
+
+    private void sendDataWelcome(Socket conn, ulong nonce) @system
+    {
+        ubyte[32] w;
+        w[0] = 0x81;
+        foreach (i; 0 .. 16)
+            w[1 + i] = cast(ubyte)(0xa0 + i);
+        w[17 .. 20] = 0;
+        uint retention = 60000;
+        foreach (i; 0 .. 4)
+            w[20 + i] = cast(ubyte)(retention >> (8 * i));
+        foreach (i; 0 .. 8)
+            w[24 + i] = cast(ubyte)(nonce >> (8 * i));
+        sendFrame(conn, 0x2, w[]);
+    }
+
+    private void sendDataChunk(Socket conn, const(ubyte)[] data) @system
+    {
+        sendFrame(conn, 0x2, data);
+    }
+
+    private static ubyte[] snapshotChunk() @system
+    {
+        ubyte[] chunk;
+        chunk ~= cast(const(ubyte)[]) "GHOSTSNP\x01\x00";
+        chunk ~= [6, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        return chunk;
+    }
+
+    private void sendText(Socket conn, string text) @system
+    {
+        sendFrame(conn, 0x1, cast(const(ubyte)[]) text);
+    }
+
+    private static void sendFrame(Socket conn, ubyte opcode, const(ubyte)[] payload,
+        bool fin = true) @system
+    {
+        ubyte[] frame;
+        frame ~= cast(ubyte)((fin ? 0x80 : 0) | opcode);
+        if (payload.length <= 125)
+            frame ~= cast(ubyte) payload.length;
+        else if (payload.length <= 65535)
+        {
+            frame ~= 126;
+            frame ~= cast(ubyte)(payload.length >> 8);
+            frame ~= cast(ubyte) payload.length;
+        }
+        else
+        {
+            frame ~= 127;
+            foreach (shift; [56, 48, 40, 32, 24, 16, 8, 0])
+                frame ~= cast(ubyte)(payload.length >> shift);
+        }
+        frame ~= payload;
+        sendAll(conn, frame);
+    }
+
+    private struct WsFrame
+    {
+        ubyte opcode;
+        bool fin;
+        ubyte[] payload;
+    }
+
+    private static bool readFrame(Socket conn, out WsFrame frame) @system
+    {
+        ubyte[2] hdr;
+        if (!recvExact(conn, hdr[]))
+            return false;
+        frame.fin = (hdr[0] & 0x80) != 0;
+        frame.opcode = hdr[0] & 0x0f;
+        const masked = (hdr[1] & 0x80) != 0;
+        ulong len = hdr[1] & 0x7f;
+        if (len == 126)
+        {
+            ubyte[2] b;
+            if (!recvExact(conn, b[]))
+                return false;
+            len = (cast(ulong) b[0] << 8) | b[1];
+        }
+        else if (len == 127)
+        {
+            ubyte[8] b;
+            if (!recvExact(conn, b[]))
+                return false;
+            len = 0;
+            foreach (i; 0 .. 8)
+                len = (len << 8) | b[i];
+        }
+        ubyte[4] mask;
+        if (masked && !recvExact(conn, mask[]))
+            return false;
+        frame.payload = new ubyte[cast(size_t) len];
+        if (len && !recvExact(conn, frame.payload))
+            return false;
+        if (masked)
+            foreach (i; 0 .. frame.payload.length)
+                frame.payload[i] ^= mask[i & 3];
+        return true;
+    }
+
+    private static bool recvExact(Socket conn, ubyte[] buf) @system
+    {
+        size_t got;
+        while (got < buf.length)
+        {
+            ptrdiff_t n;
+            try
+                n = conn.receive(buf[got .. $]);
+            catch (Exception)
+                return false;
+            if (n <= 0)
+                return false;
+            got += cast(size_t) n;
+        }
+        return true;
+    }
+
+    private static void sendAll(Socket conn, const(ubyte)[] data) @system
+    {
+        size_t sent;
+        while (sent < data.length)
+        {
+            const n = conn.send(data[sent .. $]);
+            if (n <= 0)
+                throw new Exception("socket closed");
+            sent += cast(size_t) n;
+        }
+    }
+
+    private static string readHttpHead(Socket conn) @system
+    {
+        string head;
+        while (head.indexOf("\r\n\r\n") == -1)
+        {
+            ubyte[1024] buf;
+            const n = conn.receive(buf[]);
+            if (n <= 0)
+                throw new Exception("closed before the HTTP head");
+            head ~= cast(string) buf[0 .. cast(size_t) n];
+        }
+        return head;
+    }
+
+    private static void parseHttpHead(string head, out string path, out string[string] headers) @system
+    {
+        headers = null;
+        const endLine = head.indexOf("\r\n");
+        const first = endLine >= 0 ? head[0 .. endLine] : head;
+        const sp1 = first.indexOf(' ');
+        if (sp1 >= 0)
+        {
+            const rest = first[sp1 + 1 .. $];
+            const sp2 = rest.indexOf(' ');
+            path = sp2 >= 0 ? rest[0 .. sp2] : rest;
+        }
+        size_t at = endLine >= 0 ? cast(size_t)(endLine + 2) : head.length;
+        while (at < head.length)
+        {
+            const next = head[at .. $].indexOf("\r\n");
+            const line = next >= 0 ? head[at .. at + next] : head[at .. $];
+            if (line.length == 0)
+                break;
+            const colon = line.indexOf(':');
+            if (colon > 0)
+                headers[line[0 .. colon].strip.toLower] = line[colon + 1 .. $].strip;
+            at = next >= 0 ? at + cast(size_t) next + 2 : head.length;
+        }
+    }
+
+    private static void closeSocket(Socket s) @system
+    {
+        try { s.shutdown(SocketShutdown.BOTH); } catch (Exception) {}
+        try { s.close(); } catch (Exception) {}
+    }
+}

@@ -140,6 +140,14 @@ class RexPaneBridge
         return out_;
     }
 
+    /// Drops input queued before a disconnect (`TRX4`).
+    void discard() @system
+    {
+        auto g = lock.guard();
+        len = 0;
+        overflow = false;
+    }
+
     /// Called from `TerminalView.remoteResize` on the loop thread.
     void requestResize(ushort cols, ushort rows, int cellW, int cellH) nothrow @nogc
     {
@@ -174,6 +182,7 @@ class RexDataWorker
     private RexEndpoint endpoint;
     private string ticket;
     private shared int stopFlag;
+    private shared int finishedFlag;
     private Thread thread;
 
     this(RexController ctrl, string blockId, RexEndpoint endpoint, string ticket)
@@ -196,30 +205,55 @@ class RexDataWorker
         atomicStore(stopFlag, 1);
     }
 
+    bool finished() @system
+    {
+        return atomicLoad(finishedFlag) != 0;
+    }
     private void run()
     {
-        scope (exit) rexThreadCleanup();
-        auto ds = RexDataStream.connect(endpoint, ticket, rexTerminalSubprotocol, 8000);
-        if (ds.hasError)
+        RexDataStream ds;
+        scope (exit)
         {
-            ctrl.push(RexUpdate(RexUpdateKind.failed, blockId, ds.error.toString));
+            rexThreadCleanup();
+            if (ds !is null)
+                ds.close();
+            atomicStore(finishedFlag, 1);
+            if (atomicLoad(stopFlag) == 0)
+                ctrl.requestDataRefresh();
+        }
+        auto opened = RexDataStream.connect(endpoint, ticket, rexTerminalSubprotocol, 8000);
+        if (opened.hasError)
+        {
+            ctrl.push(RexUpdate(RexUpdateKind.failed, blockId, opened.error.toString));
             return;
         }
-        scope (exit) ds.value.close();
+        ds = opened.value;
         auto snap = new SnapshotBuffer;
-        auto apc = new RexApcParser(ds.value.nonce);
+        auto apc = new RexApcParser(ds.nonce);
         bool gotSnapshot;
 
         while (atomicLoad(stopFlag) == 0)
         {
-            auto chunk = ds.value.readChunk();
+            auto chunk = ds.readChunk();
             if (chunk.hasError)
             {
                 if (chunk.error.kind == RexErrorKind.timeout)
                     continue;
-                if (chunk.error.kind != RexErrorKind.closed)
-                    ctrl.push(RexUpdate(RexUpdateKind.failed, blockId, chunk.error.toString));
-                break;
+                if (atomicLoad(stopFlag) != 0)
+                    return;
+                const lastError = chunk.error.toString;
+                auto resume = ds.disconnect();
+                ds = null;
+                auto resumed = RexDataStream.resume(endpoint, resume.token, resume.offset,
+                    resume.nonce, rexTerminalSubprotocol, 8000);
+                if (resumed.hasValue)
+                {
+                    ds = resumed.value;
+                    continue;
+                }
+                ctrl.push(RexUpdate(RexUpdateKind.failed, blockId,
+                    lastError ~ " (resume: " ~ resumed.error.toString ~ ")"));
+                return;
             }
             if (!gotSnapshot)
             {
@@ -227,7 +261,7 @@ class RexDataWorker
                 if (pushed.hasError)
                 {
                     ctrl.push(RexUpdate(RexUpdateKind.failed, blockId, pushed.error.toString));
-                    break;
+                    return;
                 }
                 if (!pushed.value.finished)
                     continue;
@@ -306,12 +340,15 @@ class RexController
 
     private Thread thread;
     private shared int stopFlag;
+    private shared int online;
     private Mutex cmdLock;
     private RexCommand[] commands;
     private Mutex updateLock;
     private RexUpdate[] updates;
     private Mutex bridgeLock;
     private RexPaneBridge[string] bridges;
+    private Mutex dataLock;
+    private bool dataRefresh;
     private RexControl control;
     private RexDataWorker[string] dataWorkers;
     private string sessionId;
@@ -349,6 +386,8 @@ class RexController
     void stop()
     {
         atomicStore(stopFlag, 1);
+        atomicStore(online, 0);
+        clearPendingInput();
         if (thread !is null)
         {
             thread.join(false);
@@ -375,18 +414,32 @@ class RexController
         return b;
     }
 
-    /// Queues raw encoded input from a remote pane.
-    void sendInput(string blockId, scope const(ubyte)[] bytes)
+    /// Queues raw encoded input from a remote pane while connected.
+    void sendInput(string blockId, scope const(ubyte)[] bytes) @system
     {
-        auto b = bridge(blockId);
+        auto g = bridgeLock.guard();
+        if (atomicLoad(online) == 0)
+            return;
+        RexPaneBridge b;
+        if (auto p = blockId in bridges)
+            b = *p;
+        else
+        {
+            b = new RexPaneBridge;
+            b.ctrl = this;
+            b.blockId = blockId;
+            bridges[blockId] = b;
+        }
         b.send(bytes);
     }
 
-    /// Queues a paste event for a remote pane.
-    void paste(string blockId, scope const(char)[] text)
+    /// Queues a paste event for a remote pane while connected.
+    void paste(string blockId, scope const(char)[] text) @system
     {
-        auto cmd = RexCommand(RexCmdKind.paste, blockId, text: text.idup);
-        queue(cmd);
+        auto g = cmdLock.guard();
+        if (atomicLoad(online) == 0)
+            return;
+        commands ~= RexCommand(RexCmdKind.paste, blockId, text: text.idup);
     }
 
     /// Queues a resize request for a remote pane.
@@ -463,6 +516,40 @@ class RexController
         updates ~= u;
     }
 
+    /// Marks a finished data worker for a fresh ticket on the control worker.
+    private void requestDataRefresh() @system
+    {
+        auto g = dataLock.guard();
+        dataRefresh = true;
+    }
+
+    private bool takeDataRefresh() @system
+    {
+        auto g = dataLock.guard();
+        if (!dataRefresh)
+            return false;
+        dataRefresh = false;
+        return true;
+    }
+
+    /// Drops queued input and pastes so nothing crosses a disconnect (`TRX4`).
+    private void clearPendingInput() @system
+    {
+        {
+            auto g = cmdLock.guard();
+            RexCommand[] kept;
+            foreach (cmd; commands)
+                if (cmd.kind != RexCmdKind.input && cmd.kind != RexCmdKind.paste)
+                    kept ~= cmd;
+            commands = kept;
+        }
+        {
+            auto g = bridgeLock.guard();
+            foreach (ref p; bridges)
+                p.discard();
+        }
+    }
+
     private void run()
     {
         scope (exit) rexThreadCleanup();
@@ -477,10 +564,13 @@ class RexController
             }
             control = ctl;
             control.timeoutMs = requestTimeoutMs;
+            atomicStore(online, 1);
             push(RexUpdate(RexUpdateKind.connected));
 
             while (atomicLoad(stopFlag) == 0)
             {
+                if (takeDataRefresh())
+                    syncDataWorkers(control);
                 processCommands();
                 processBridges();
                 auto ev = control.pollEvents();
@@ -496,6 +586,8 @@ class RexController
                 foreach (e; control.takeEvents())
                     handleEvent(e);
             }
+            atomicStore(online, 0);
+            clearPendingInput();
             stopDataWorkers();
             if (control !is null)
             {
@@ -508,6 +600,8 @@ class RexController
             if (!reconnect || !sleepUntilRetry())
                 break;
         }
+        atomicStore(online, 0);
+        clearPendingInput();
         stopDataWorkers();
     }
 
@@ -906,8 +1000,12 @@ class RexController
             if (!block.isTerminal || !block.available || block.blockId.length == 0)
                 continue;
             needed[block.blockId] = true;
-            if (block.blockId in dataWorkers)
-                continue;
+            if (auto w = block.blockId in dataWorkers)
+            {
+                if (!(*w).finished())
+                    continue;
+                dataWorkers.remove(block.blockId);
+            }
             JSONValue payload = JSONValue.emptyObject;
             payload["session_id"] = JSONValue(sessionId);
             payload["block_id"] = JSONValue(block.blockId);
@@ -973,4 +1071,180 @@ private ulong jsonULongLocal(JSONValue v, string key)
     if (p.type == JSONType.integer && p.integer >= 0)
         return cast(ulong) p.integer;
     return 0;
+}
+
+@("rex_host.input.discardedAcrossReconnect")
+@system unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import std.algorithm.searching : canFind;
+    import sparkles.rex.endpoint : RexEndpoint;
+    import sparkles.rex.mock_server : MockRexServer;
+
+    auto server = new MockRexServer(false);
+    scope (exit) server.stop();
+    auto ep = RexEndpoint.parse(server.endpoint);
+    assert(ep.hasValue);
+    auto ctrl = new RexController(ep.value, "host", null, "dev", null,
+        1000, 1000, true, 50, false);
+    scope (exit) ctrl.stop();
+    ctrl.start();
+
+    bool connected, bootstrap;
+    for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
+    {
+        foreach (u; ctrl.pollUpdates())
+        {
+            if (u.kind == RexUpdateKind.connected)
+                connected = true;
+            if (u.kind == RexUpdateKind.bootstrap)
+                bootstrap = true;
+        }
+        if (connected && bootstrap)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(connected && bootstrap && server.controlConnectionCount() == 1);
+
+    server.dropControl();
+    bool disconnected;
+    for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
+    {
+        foreach (u; ctrl.pollUpdates())
+            if (u.kind == RexUpdateKind.disconnected)
+                disconnected = true;
+        if (disconnected)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(disconnected);
+
+    // Entered while offline: neither must reach the reconnected shell.
+    ctrl.sendInput("block:1", cast(const(ubyte)[]) "stale-bytes");
+    ctrl.paste("block:1", "stale-paste");
+
+    bool reconnected;
+    for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
+    {
+        foreach (u; ctrl.pollUpdates())
+            if (u.kind == RexUpdateKind.connected)
+                reconnected = true;
+        if (reconnected && server.controlConnectionCount() >= 2)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(reconnected && server.controlConnectionCount() >= 2);
+
+    ctrl.sendInput("block:1", cast(const(ubyte)[]) "fresh-bytes");
+    ctrl.paste("block:1", "fresh-paste");
+    bool freshBytes, freshPaste;
+    for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
+    {
+        foreach (r; server.requestRecords())
+        {
+            if (r.canFind("fresh-bytes"))
+                freshBytes = true;
+            if (r.canFind("fresh-paste"))
+                freshPaste = true;
+        }
+        if (freshBytes && freshPaste)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(freshBytes && freshPaste);
+    foreach (r; server.requestRecords())
+        assert(!r.canFind("stale-bytes") && !r.canFind("stale-paste"), r);
+}
+
+@("rex_host.data.resumesAfterDataDisconnect")
+@system unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import sparkles.rex.endpoint : RexEndpoint;
+    import sparkles.rex.mock_server : MockRexServer;
+
+    auto server = new MockRexServer(true);
+    scope (exit) server.stop();
+    auto ep = RexEndpoint.parse(server.endpoint);
+    assert(ep.hasValue);
+    auto ctrl = new RexController(ep.value, "host", null, "dev", null,
+        1000, 1000, true, 50, false);
+    scope (exit) ctrl.stop();
+    ctrl.start();
+
+    bool snapshot;
+    for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
+    {
+        foreach (u; ctrl.pollUpdates())
+            if (u.kind == RexUpdateKind.snapshot && u.blockId == "block:1")
+                snapshot = true;
+        if (snapshot && server.dataConnectionCount() >= 1)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(snapshot && server.dataConnectionCount() >= 1);
+    assert(server.controlConnectionCount() == 1);
+
+    server.dropDataConnections();
+    bool vt;
+    for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
+    {
+        foreach (u; ctrl.pollUpdates())
+            if (u.kind == RexUpdateKind.vt && u.blockId == "block:1"
+                && cast(const(char)[]) u.bytes == "after-resume")
+                vt = true;
+        if (vt && server.resumeCount() >= 1)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(vt && server.resumeCount() >= 1, "the worker resumes the data stream");
+    assert(server.dataConnectionCount() >= 2);
+    assert(server.controlConnectionCount() == 1, "control stayed healthy");
+}
+
+@("rex_host.data.fallsBackToFreshTicketAndSnapshot")
+@system unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import sparkles.rex.endpoint : RexEndpoint;
+    import sparkles.rex.mock_server : MockRexServer;
+
+    auto server = new MockRexServer(true);
+    server.resumeAccepted = false;
+    scope (exit) server.stop();
+    auto ep = RexEndpoint.parse(server.endpoint);
+    assert(ep.hasValue);
+    auto ctrl = new RexController(ep.value, "host", null, "dev", null,
+        1000, 1000, true, 50, false);
+    scope (exit) ctrl.stop();
+    ctrl.start();
+
+    int snapshots;
+    for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
+    {
+        foreach (u; ctrl.pollUpdates())
+            if (u.kind == RexUpdateKind.snapshot && u.blockId == "block:1")
+                snapshots++;
+        if (snapshots >= 1 && server.dataConnectionCount() >= 1)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(snapshots >= 1);
+
+    server.dropDataConnections();
+    for (const deadline = MonoTime.currTime + 4.seconds; MonoTime.currTime < deadline;)
+    {
+        foreach (u; ctrl.pollUpdates())
+            if (u.kind == RexUpdateKind.snapshot && u.blockId == "block:1")
+                snapshots++;
+        if (snapshots >= 2 && server.dataConnectionCount() >= 3)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(snapshots >= 2, "a fresh snapshot replaced the failed stream");
+    assert(server.rejectCount() >= 1 && server.dataConnectionCount() >= 3);
+    assert(server.controlConnectionCount() == 1, "control stayed healthy");
 }

@@ -134,6 +134,7 @@ int launchDesktop(ref CommandNode!TerminalCli node)
         app.desktop.start(lc.effective, lc.warnings);
         auto base = viewOptionsFrom(lc.effective, systemDark: app.desktop.systemDark, lc.warnings);
         app.host.onExit = lc.effective.behaviour.onExit;
+        app.host.rexCloseConfirm = lc.effective.rex.workspace.closeConfirm;
         app.host.labels = lc.effective.ui.buttonLabels;
         app.host.overlayStyle = lc.effective.ui.overlayStyle;
         app.host.notificationsConfig = lc.effective.notifications;
