@@ -22,9 +22,14 @@ void main()
     int b = 0;
     int doneCount = 0;
 
+    // A kiss timer repeats, and a late loop delivers every tick it missed, even
+    // after `stop`, so each task counts its first tick only.
+
     // Slow task (30 ms)
     Timer slowTimer = new Timer(loop, 30.msecs);
     slowTimer.onTick((Object) {
+        if (a)
+            return;
         slowTimer.stop();
         a = 1;
         ++doneCount;
@@ -36,6 +41,8 @@ void main()
     // Fast task (5 ms)
     Timer fastTimer = new Timer(loop, 5.msecs);
     fastTimer.onTick((Object) {
+        if (b)
+            return;
         fastTimer.stop();
         b = 2;
         ++doneCount;
