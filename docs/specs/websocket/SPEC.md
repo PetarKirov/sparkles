@@ -286,8 +286,8 @@ a close frame, and with the codes 5000 and 65535. The replay leaves out the case
 than 1 KiB, which are the same frames with longer contents. On the same day the client on the event
 loop, `libs/websocket-event-horizon/tools/autobahn.d`, gave the same result.
 
-The terminal's Rex client has a WebSocket client of its own for blocking sockets, which this
-library replaces.
+The terminal's [Rex client](../terminal/rex.md#8-transports-and-android-trx10) is the first
+program on this library.
 
 ## 8. Decisions
 

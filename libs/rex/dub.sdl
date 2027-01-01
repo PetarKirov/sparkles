@@ -1,5 +1,5 @@
 name "rex"
-description "The Rex control/data client: endpoint parsing, WebSocket framing, sessions and terminal streams"
+description "The Rex control/data client: endpoint parsing, sessions and terminal streams on one event loop"
 authors "Petar Kirov"
 copyright "Copyright © 2026, Petar Kirov"
 license "BSL-1.0"
@@ -11,31 +11,22 @@ sourcePaths "src"
 
 dflags "-preview=in" "-preview=dip1000"
 
-// Android reaches TLS through the framework's SSLSocket (sparkles.android.net);
-// the desktop links OpenSSL through pkg-config.
-configuration "android" {
-    platforms "android"
-    targetType "sourceLibrary"
-    dependency "sparkles:base" path="../.."
-    dependency "sparkles:wired" path="../.."
-    dependency "sparkles:android" path="../.."
-}
+dependency "sparkles:base" path="../.."
+dependency "sparkles:event-horizon" path="../.."
+dependency "sparkles:http" path="../.."
+dependency "sparkles:http-event-horizon" path="../.."
+dependency "sparkles:websocket" path="../.."
+dependency "sparkles:websocket-event-horizon" path="../.."
+dependency "sparkles:wired" path="../.."
 
+// A source library because `sparkles:tls`, below the HTTP client, is one.
 configuration "library" {
     targetType "sourceLibrary"
-    dependency "sparkles:tls-event-horizon" path="../.."
-    dependency "sparkles:base" path="../.."
-    dependency "sparkles:wired" path="../.."
-    dependency "sparkles:android" path="../.."
 }
 
 configuration "unittest" {
-    dependency "sparkles:tls-event-horizon" path="../.."
     dependency "sparkles:test-runner" path="../.."
     dependency "sparkles:test-utils" path="../.."
-    dependency "sparkles:base" path="../.."
-    dependency "sparkles:wired" path="../.."
-    dependency "sparkles:android" path="../.."
 
     dflags "-checkaction=context" "-allinst"
 }

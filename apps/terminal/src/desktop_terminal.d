@@ -10,7 +10,7 @@ focused pane's program unchanged.
 */
 module desktop_terminal;
 
-import core.time : Duration, msecs;
+import core.time : Duration, msecs, seconds;
 
 import sparkles.base.term_color : RgbColor;
 import sparkles.input : Event, KeyEvent, match;
@@ -24,6 +24,7 @@ import desktop_integration : DesktopIntegration;
 import key_router : KeyRouter, paintGuide, Route;
 import settings_load : LoadedConfig;
 import settings_store : TerminalSettingsStore;
+import sparkles.rex : RexLoop;
 import keymap : KeyCommand, TermCommand, TermContext;
 import selection_menu : SelectionUi;
 import workspace_host : WorkspaceHost;
@@ -93,6 +94,8 @@ struct DesktopTerminal
         if (host.rex !is null)
             host.rex.stop();
         host.pool.closeAll();
+        // The servers learn that the client left, and do not wait for it.
+        cast(void) RexLoop.finish(1.seconds);
     }
 
     /// Advances the guide's clock, then every pane's frame.

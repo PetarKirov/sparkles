@@ -31,7 +31,6 @@ module settings_page;
 
 import sparkles.ui.glyphs : ActionIcon, iconText;
 import core.time : MonoTime, seconds;
-import core.thread : Thread;
 
 import std.conv : text;
 
@@ -52,7 +51,7 @@ import sparkles.ui.property_tree : LeafKind, PropertyNode;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle, TypeStep;
 import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
 import sparkles.base.sync.mutex : Mutex;
-import sparkles.rex : RexControl, RexEndpoint, runRexWorker;
+import sparkles.rex : RexClient, RexControl, RexEndpoint, RexError, RexLoop;
 
 import chrome : cachedChromeLayout, chromeFaceKey, prepareScrolledPage;
 import keymap : Binding, isReserved, KeysConfig, leaderChord, leaderMark, TermCommand,
@@ -1026,9 +1025,7 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
         job.endpointText = ep.value.toString;
         job.label = hosts[index].label;
         job.versionText = rexVersionText;
-        auto t = new Thread(&job.run);
-        t.isDaemon = true;
-        t.start();
+        cast(void) RexLoop.common.start(&job.run, (RexError e) => job.report("✗ " ~ e.toString));
         showToast("Testing " ~ (job.label.length ? job.label : endpointText) ~ "…", false, false);
         stale = true;
     }
@@ -1444,21 +1441,17 @@ private final class RexTestJob
     string label;
     string versionText;
 
-    void run() @system
+    void run(ref RexClient client) @system
     {
-        string message;
-        auto ran = runRexWorker(() {
-            auto r = RexControl.connect(endpoint, label, versionText, null, 3000);
-            if (r.hasError)
-                message = "✗ " ~ r.error.toString;
-            else
-            {
-                r.value.close();
-                message = "✓ Connected to " ~ endpointText;
-            }
-        });
-        if (ran.hasError)
-            message = "✗ " ~ ran.error.toString;
+        auto r = RexControl.connect(client, endpoint, label, versionText, null, 3000);
+        if (r.hasError)
+            return report("✗ " ~ r.error.toString);
+        r.value.close();
+        report("✓ Connected to " ~ endpointText);
+    }
+
+    void report(string message) @system
+    {
         auto g = page.rexTestLock.guard();
         page.rexTestSeq++;
         page.rexTestMessage = message;

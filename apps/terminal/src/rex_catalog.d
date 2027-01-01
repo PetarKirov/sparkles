@@ -5,18 +5,17 @@ opening data streams or taking ownership of blocks.
 */
 module rex_catalog;
 
-import core.atomic : atomicLoad, atomicStore;
-import core.thread : Thread;
-import core.time : msecs;
+import core.time : MonoTime, msecs;
 import std.typecons : Nullable;
 
-import sparkles.base.sync.mutex : Mutex;
-import sparkles.rex : RexBootstrapRequest, RexControl, RexEndpoint, RexErrorKind, RexEvent,
-    RexSessionInfo, RexSessionView, RexSessionViewChangedPayload, parseBootstrap,
-    runRexWorker;
+import sparkles.base.sync : AutoResetEvent, Mutex;
+import sparkles.event_horizon.scope_ : checkCancellation;
+import sparkles.rex : RexBootstrapRequest, RexClient, RexControl, RexEndpoint, RexError, RexErrorKind,
+    RexEvent, RexLoop, RexSessionInfo, RexSessionView, RexSessionViewChangedPayload, RexTask,
+    parseBootstrap;
 import sparkles.rex.json : decodeWire;
 
-/// What a catalog worker sends the frame loop.
+/// What a catalog sends the frame loop.
 enum RexCatalogUpdateKind : ubyte
 {
     connected,
@@ -26,7 +25,7 @@ enum RexCatalogUpdateKind : ubyte
     view,
 }
 
-/// One update from a catalog worker.
+/// One update from a catalog.
 struct RexCatalogUpdate
 {
     RexCatalogUpdateKind kind;
@@ -49,12 +48,11 @@ struct RexCatalogSpec
     bool takeControl = true;
 }
 
-/// One host's read-only session catalog worker.
+/// One host's read-only session catalog, kept by a task on Rex's loop.
 class RexCatalog
 {
     RexCatalogSpec spec;
-    private Thread thread;
-    private shared int stopFlag;
+    private RexTask task;
     private Mutex updateLock;
     private RexCatalogUpdate[] updates;
 
@@ -63,23 +61,19 @@ class RexCatalog
         this.spec = spec;
     }
 
-    /// Starts the control worker.
+    /// Starts to connect.
     void start() @system
     {
-        thread = new Thread(&run);
-        thread.isDaemon = true;
-        thread.start();
+        task = RexLoop.common.start(&browse,
+            (RexError e) => pushKind(RexCatalogUpdateKind.failed, e.toString));
     }
 
-    /// Stops the worker and closes the connection.
+    /// Ends the connection, which says goodbye after this has returned.
     void stop() @system
     {
-        atomicStore(stopFlag, 1);
-        if (thread !is null)
-        {
-            thread.join(false);
-            thread = null;
-        }
+        if (task !is null)
+            task.cancel();
+        task = null;
     }
 
     /// Drains the updates collected since the last call.
@@ -105,125 +99,87 @@ class RexCatalog
         push(u);
     }
 
-    private void run() @system
-    {
-        auto ran = runRexWorker(&browse);
-        if (ran.hasError)
-            pushKind(RexCatalogUpdateKind.failed, ran.error.toString);
-    }
-
-    private void browse() @system
+    private void browse(ref RexClient client) @system
     {
         string reconnectToken;
         string lastError;
-        while (atomicLoad(stopFlag) == 0)
+        bool isCancelled() => checkCancellation(client.executor).hasError;
+
+        // Each error is reported once until something else happens.
+        void report(string message)
         {
-            auto ctl = RexControl.connect(spec.endpoint, spec.label, spec.versionText,
+            if (isCancelled || message == lastError)
+                return;
+            lastError = message;
+            pushKind(RexCatalogUpdateKind.failed, message);
+        }
+
+        for (;;)
+        {
+            auto made = RexControl.connect(client, spec.endpoint, spec.label, spec.versionText,
                 reconnectToken, spec.timeoutMs);
-            if (ctl.hasError)
+            if (made.hasError)
+                report(made.error.toString);
+            else
             {
-                const msg = ctl.error.toString;
-                if (msg != lastError)
-                {
-                    lastError = msg;
-                    pushKind(RexCatalogUpdateKind.failed, msg);
-                }
-                if (!spec.reconnect || !sleepUntilRetry())
-                    break;
-                continue;
+                auto c = made.value;
+                scope (exit)
+                    c.close();
+                c.timeoutMs = spec.requestTimeoutMs;
+                reconnectToken = c.reconnectToken;
+                bool isListed;
+                if (const why = follow(c, lastError, isListed))
+                    report(why);
+                if (isListed && !isCancelled)
+                    pushKind(RexCatalogUpdateKind.disconnected);
             }
-            auto c = ctl.value;
-            c.timeoutMs = spec.requestTimeoutMs;
-            reconnectToken = c.reconnectToken;
-
-            RexBootstrapRequest args;
-            args.eventScope = "session";
-            args.attachSessionIds = Nullable!(string[])([]);
-            auto reply = c.request("session.bootstrap", args);
-            if (reply.hasError)
-            {
-                const msg = reply.error.toString;
-                if (msg != lastError)
-                {
-                    lastError = msg;
-                    pushKind(RexCatalogUpdateKind.failed, msg);
-                }
-                c.close();
-                if (!spec.reconnect || !sleepUntilRetry())
-                    break;
-                continue;
-            }
-            auto boot = parseBootstrap(reply.value.payload);
-            if (boot.hasError)
-            {
-                const msg = boot.error.toString;
-                if (msg != lastError)
-                {
-                    lastError = msg;
-                    pushKind(RexCatalogUpdateKind.failed, msg);
-                }
-                c.close();
-                if (!spec.reconnect || !sleepUntilRetry())
-                    break;
-                continue;
-            }
-
-            lastError = null;
-            pushKind(RexCatalogUpdateKind.connected);
-            auto sessions = boot.value.sessions;
-            RexCatalogUpdate listed;
-            listed.kind = RexCatalogUpdateKind.sessions;
-            listed.sessions = sessions;
-            push(listed);
-
-            ulong[string] revisions;
-            foreach (s; sessions)
-            {
-                if (atomicLoad(stopFlag) != 0)
-                    break;
-                fetchView(c, s.sessionId, revisions);
-            }
-
-            while (atomicLoad(stopFlag) == 0)
-            {
-                foreach (e; c.takeEvents())
-                    handleEvent(c, e, revisions);
-                auto ev = c.pollEvents();
-                if (ev.hasError)
-                {
-                    if (ev.error.kind != RexErrorKind.closed
-                        && ev.error.kind != RexErrorKind.transport)
-                    {
-                        const msg = ev.error.toString;
-                        if (msg != lastError)
-                        {
-                            lastError = msg;
-                            pushKind(RexCatalogUpdateKind.failed, msg);
-                        }
-                    }
-                    break;
-                }
-                foreach (e; ev.value)
-                    handleEvent(c, e, revisions);
-            }
-            c.close();
-            if (atomicLoad(stopFlag) != 0)
-                break;
-            pushKind(RexCatalogUpdateKind.disconnected);
-            if (!spec.reconnect || !sleepUntilRetry())
-                break;
+            if (isCancelled || !spec.reconnect)
+                return;
+            AutoResetEvent never;
+            cast(void) never.waitUntil(MonoTime.currTime + spec.retryDelayMs.msecs, true);
+            if (isCancelled)
+                return;
         }
     }
 
-    private bool sleepUntilRetry() @system
+    // Lists what the server has and follows its events until the connection ends.
+    // Returns what went wrong, or null if it only ended.
+    private string follow(RexControl c, ref string lastError, out bool isListed) @system
     {
-        int waited;
-        while (waited < spec.retryDelayMs && atomicLoad(stopFlag) == 0)
+        RexBootstrapRequest args;
+        args.eventScope = "session";
+        args.attachSessionIds = Nullable!(string[])([]);
+        auto reply = c.request("session.bootstrap", args);
+        if (reply.hasError)
+            return reply.error.toString;
+        auto boot = parseBootstrap(reply.value.payload);
+        if (boot.hasError)
+            return boot.error.toString;
+
+        lastError = null;
+        isListed = true;
+        pushKind(RexCatalogUpdateKind.connected);
+        auto sessions = boot.value.sessions;
+        RexCatalogUpdate listed;
+        listed.kind = RexCatalogUpdateKind.sessions;
+        listed.sessions = sessions;
+        push(listed);
+
+        ulong[string] revisions;
+        foreach (s; sessions)
+            fetchView(c, s.sessionId, revisions);
+        for (;;)
         {
-            Thread.sleep(50.msecs);
-            waited += 50;
+            auto events = c.nextEvents;
+            if (events.hasError)
+            {
+                const kind = events.error.kind;
+                return kind == RexErrorKind.closed || kind == RexErrorKind.transport
+                    || kind == RexErrorKind.cancelled ? null : events.error.toString;
+            }
+            foreach (e; events.value)
+                handleEvent(c, e, revisions);
         }
-        return atomicLoad(stopFlag) == 0;
     }
 
     private void handleEvent(RexControl c, RexEvent e, ref ulong[string] revisions) @system
@@ -297,7 +253,7 @@ class RexCatalog
     }
 }
 
-@("rex_catalog.workerReportsConnectionFailure")
+@("rex_catalog.reportsConnectionFailure")
 @system unittest
 {
     import core.thread : Thread;

@@ -1,7 +1,7 @@
 ---
 status: accepted
 owner: sparkles:terminal
-reviewed: 2026-12-29
+reviewed: 2027-01-01
 ---
 
 # Rex remote terminals (`TRX`)
@@ -154,10 +154,20 @@ and focus the saved window and block on connect. Local tab and pane focus change
 
 ## 7. Input, ownership, clipboard and status (`TRX9`)
 
-**TRX9: Input and events.** Input **must** route to the focused remote pane
-through `com.superlogical.terminal.write` for encoded bytes (with
-`client.key`/`block.event` available for structured keys, paste, mouse, wheel
-and focus), and resize through `com.superlogical.terminal.resize`. Ownership
+**TRX9: Input and events.** Input **must** reach the focused remote pane in the
+order the user made it. Encoded bytes **must** go as `block.event` with a `key`
+event whose `text` is the bytes, because the server carries out the block
+events of one control connection in the order they arrive.
+`com.superlogical.terminal.write` **must not** be used for typing: the server
+may reorder calls of it that overlap
+([observed by another client](https://github.com/shulhi/rexling/blob/fa9d21fb3a428763a6f0aa2af4cb905f24219b10/rexling-android/PROTOCOL.md)). A
+paste **must** go as a `paste` event of the same method. A key **must** leave as
+soon as it is typed, without waiting for the server's answer to the one before
+it. At most 64 input requests may be unanswered; further input waits in the
+pane's buffer. When the oldest stays unanswered for the request timeout while
+64 are waiting, the connection **must** end, also when no further input comes.
+
+Resize goes through `com.superlogical.terminal.resize`. Ownership
 **must** use `session.own_block` and `session.disown_block`; size and theme
 changes apply when the client owns the block or no client does. Server
 `block_event`s update pane title, directory, process, activity, notifications
@@ -171,16 +181,23 @@ command a later Enter would submit.
 
 ## 8. Transports and Android (`TRX10`)
 
-**TRX10: Transports.** The desktop **must** provide Unix sockets, TCP and TLS
-with certificate and hostname verification through `sparkles:tls` and system
-trust, with no insecure bypass. Android **must** provide the same endpoints
-through the framework's socket and TLS stack over JNI, with no DEX and no TLS
-library in the APK; plain sockets may use POSIX. The WebSocket client **must**
-be shared across platforms and **must** request and verify the negotiated
-subprotocol, mask client frames, handle fragmentation, ping/pong and close, and
-respect the server's maximum message size. A network worker **must** work on
-both the native host (no `spawnDaemon`) and the raylib host; VT mutation stays
-on the frame loop.
+**TRX10: Transports.** Every platform **must** provide Unix sockets, TCP and TLS
+through one client: the [WebSocket client](../websocket/SPEC.md) over the
+[HTTP client](../http/client.md), with [TLS](../tls/SPEC.md) that checks the
+certificate against the system's trust and the name of the host, with no
+insecure bypass. Android uses the same client, so the APK contains the TLS
+library and still no DEX. The client **must** request its subprotocol and
+refuse a server that chose another, and **must** respect the server's maximum
+message size.
+
+Every connection of the process **must** run on one thread with one event loop:
+the attached host's, its data streams, the catalogs' and the host editor's
+test. Nothing may run on a timer to look for work: an arriving message, a typed
+key or a command wakes its own fiber. A server that stops reading or answering
+**must not** delay another connection, and **must not** make a message arrive
+in part. The loop **must** work on both the native host (no `spawnDaemon`) and
+the raylib host; VT mutation stays on the frame loop. Detaching **must** return
+at once, and the goodbye to the server **must** take at most 300 ms.
 
 ## 9. Configuration and host editor (`TRX11`)
 
@@ -207,13 +224,13 @@ Picking a local entry **must** return to the local workspace and focus its tab
 or pane; picking a Rex entry **must** switch to that host and session when
 needed and focus its window and block.
 
-Hosts **must** be browsed through read-only catalog workers that use only the
+Hosts **must** be browsed through read-only catalogs that use only the
 control connection, open no data streams and take no ownership. A catalog
-worker **must** list sessions, fetch each session's view, refresh on
+**must** list sessions, fetch each session's view, refresh on
 `session_view_changed` and session list events, and retain the last known
 catalog when a host disconnects or fails. Catalog updates **must** be applied
-on the frame loop, and catalog workers **must** stop when the app shuts down
-or a host leaves the configuration.
+on the frame loop, and a catalog **must** stop when the app shuts down
+or its host leaves the configuration.
 
 ## Status (`TRX`)
 
@@ -222,13 +239,13 @@ or a host leaves the configuration.
 | `TRX1`  | full                                                                                                                                                                                                    | `RexEndpoint`, `RexEndpoint.parse`, `RexEndpoint.discover`, `RexEndpoint.wsUrl`                                                                                            |
 | `TRX2`  | partial: `rex.hosts` schema, CLI endpoint/session flags, saved-host auto-connect and the host editor (add, remove, reorder, test) exist; SSH secrets and platform runtime state follow                  | `RexConfig`, `RexHostConfig`, `TerminalConfig`                                                                                                                             |
 | `TRX3`  | full                                                                                                                                                                                                    | `RexControlCore.hello`, `RexControlCore.accept`, `RexControl.connect`                                                                                                      |
-| `TRX4`  | partial: request/response/event core, 100 ms worker polling and the app reconnect loop exist; event-seq skipping follows                                                                                | `RexControlCore.receive`, `RexControlCore.takeEvents`, `RexControl.request`                                                                                                |
+| `TRX4`  | partial: request/response/event core and the app reconnect loop exist; event-seq skipping follows                                                                                                       | `RexControlCore.receive`, `RexControl.nextEvents`, `RexControl.request`                                                                                                    |
 | `TRX5`  | full                                                                                                                                                                                                    | `parseView`, `parseBootstrap`, `parseSessionList`, `RexSessionView`                                                                                                        |
-| `TRX6`  | full                                                                                                                                                                                                    | `RexDataStream`, `RexDataStream.resume`, `RexDataWorker`, `SnapshotBuffer`, `RexApcParser`, `parseResizeApc`, `parseThemeApc`, `parseChildExitApc`                         |
+| `TRX6`  | full                                                                                                                                                                                                    | `RexDataStream`, `RexDataStream.resume`, `RexPaneStream`, `SnapshotBuffer`, `RexApcParser`, `parseResizeApc`, `parseThemeApc`, `parseChildExitApc`                         |
 | `TRX7`  | full                                                                                                                                                                                                    | `TerminalView`, `TerminalView.openRemote`, `feedRemoteSnapshot`, `feedRemoteVt`, `applyRemoteResize`, `markRemoteExit`                                                     |
 | `TRX8`  | partial: window/tab and block/pane mapping, focus, zoom, split, close, new-tab and session switcher (list, attach, new) commands exist; divider resize, rename, move, float and workspace limits follow | `Workspace.mintRemote`, `WorkspaceHost.applyRexView`, `WorkspaceHost.rememberRexTarget`, `WorkspaceHost.run`, `applySavedRexSession`, `SessionPicker`                      |
-| `TRX9`  | partial: encoded input, paste, resize, ownership toggle and take-control default on connect, focus/zoom and title/pwd events route; notifications, activity and clipboard events follow                 | `RexPaneBridge`, `RexControl.request`, `RexEvent`, `ToolAction`, `RexHostConfig`                                                                                           |
-| `TRX10` | full: desktop Unix/TCP/TLS and shared WebSocket, Android JNI socket/TLS transport, Android build and phone smoke pass                                                                                   | `WebSocket`, `runRexWorker`, `connectEndpoint`, `AndroidSocketStream`                                                                                                      |
+| `TRX9`  | partial: encoded input, paste, resize, ownership toggle and take-control default on connect, focus/zoom and title/pwd events route; notifications, activity and clipboard events follow                 | `RexPaneBridge`, `RexControl.post`, `rexMaxPosted`, `RexEvent`, `ToolAction`, `RexHostConfig`                                                                              |
+| `TRX10` | full: one client for Unix sockets, TCP and TLS on every platform, on one event-loop thread; both Android apps attach, type and judge certificates in the emulator                                       | `RexLoop`, `RexTask`, `RexSocket`, `openSocket`, `closeSocket`                                                                                                             |
 | `TRX11` | partial: `rex` schema, CLI flags, saved-host auto-connect, the host editor (add, remove, reorder, test, whole-array save) and live endpoint reconnect exist; SSH secrets platform store follows         | `RexConfig`, `TerminalSettingsStore`, `RexController`                                                                                                                      |
 | `TRX12` | full: read-only per-host catalogs, global tree of local tabs/panes and Rex hosts, sessions, windows and blocks, fuzzy search, picking and host status/error                                             | `RexCatalog`, `RexCatalogSpec`, `rexCatalogSpecs`, `WorkspaceHost.syncRexCatalogs`, `WorkspaceHost.globalTree`, `WorkspaceHost.pickGlobalNode`, `GlobalTree`, `GlobalNode` |
 
