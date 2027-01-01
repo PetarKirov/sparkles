@@ -439,6 +439,54 @@ unittest
     assert(frames > 10_000 && seen.length == frames);
 }
 
+/// A message can be taken back until a byte of it has left, and what follows is whole.
+@("engine.takeBack")
+unittest
+{
+    static ubyte[] wire(ref WsServerEngine engine)
+    {
+        ubyte[] all;
+        while (engine.hasPending)
+        {
+            foreach (slice; engine.pending[])
+                all ~= slice;
+            engine.sent(engine.pending.bytes);
+        }
+        return all;
+    }
+
+    const(ubyte)[] message = cast(const(ubyte)[]) "0123456789";
+    auto engine = WsServerEngine(WsLimits(frameBytes: 4));
+    assert(!engine.holdsPiece && engine.takeBack);
+    foreach (wasAsked; [false, true])
+    {
+        assert(!engine.send(WsType.text, message).hasError && engine.holdsPiece);
+        if (wasAsked)
+            cast(void) engine.pending;
+        assert(engine.takeBack && !engine.holdsPiece && !engine.hasPending);
+        assert(!engine.send(WsType.binary, message[0 .. 1]).hasError);
+        assert(wire(engine) == "\x82\x010" && !engine.holdsPiece);
+    }
+    // A ping that is on its way stays.
+    assert(!engine.ping.hasError && engine.pending.bytes == 2);
+    engine.sent(1);
+    assert(!engine.send(WsType.text, message).hasError && engine.takeBack);
+    assert(wire(engine) == "\x00");
+    // A byte of the first frame, and the place between two frames.
+    foreach (n; [1, 6])
+    {
+        auto other = WsServerEngine(WsLimits(frameBytes: 4));
+        assert(!other.send(WsType.text, message).hasError);
+        cast(void) other.pending;
+        other.sent(n);
+        assert(!other.takeBack && other.holdsPiece);
+        // A goodbye cuts it off, and that can be seen.
+        assert(!other.close.hasError);
+        cast(void) wire(other);
+        assert(other.isCloseSent && other.holdsPiece);
+    }
+}
+
 private ubyte[] joined(ubyte[4][] parts)
 {
     ubyte[] all;

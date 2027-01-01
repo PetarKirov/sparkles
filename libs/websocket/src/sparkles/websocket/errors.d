@@ -38,6 +38,8 @@ enum WsErrorKind : ubyte
     truncated,   /// the connection ended without a goodbye
     failed,      /// the other side broke the protocol or a limit; `code` was sent to it
     outOfMemory, /// memory was refused
+    noConnection, /// there is no connection to talk on
+    cancelled,   /// the caller was cancelled
 }
 
 /// A failure. It holds nothing that the other side sent but numbers.
@@ -57,6 +59,7 @@ struct WsError
 
         static immutable string[WsErrorKind.max + 1] names = [
             "none", "invalid call", "refused", "bad answer", "closed", "truncated", "failed", "out of memory",
+            "no connection", "cancelled",
         ];
         put(w, names[kind]);
         if (rule.length)
