@@ -230,10 +230,12 @@
 
         appDir = "apps/ci";
 
-        # Every CI job waits for this program when a commit changes it (CIP30).
+        # Every CI job waits for this program when a commit changes it (CIP30),
+        # so it is not optimized: that is two thirds of the compile. Its own
+        # work then takes two to four times as long, which CPD24 measures.
+        # `plain` keeps the assertions, as `checked` does.
         parallelCompile = true;
-        splitCompile = 3;
-        separateLibraries = true;
+        dubBuildType = "plain";
 
         nativeBuildInputs = [ pkgs.pkg-config ];
 

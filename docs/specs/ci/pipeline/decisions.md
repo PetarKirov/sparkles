@@ -273,22 +273,22 @@ its compiler flags at evaluation, which only dub computes. The stand-in
 (`nix/packages/dub-builder/parallel-ldc2.d`) records the commands dub gives it
 and runs them before the link, so the flags stay dub's own.
 
-- **The program in parts.** Its own compile takes as long as a third of
-  everything else, on one core. In three parts it costs about a fifth more
-  processor time, for the templates each part instantiates again, and ends with
-  the libraries. The number of parts is fixed, so the output is the same on
-  every machine.
-- **No debug information.** The install phase strips it, and producing it took
-  14% of the program's compile.
+- **No optimization.** The compiler's time reports put three quarters of the
+  program's compile in LLVM, and no template or module stands out in the rest.
+  Without optimization the program takes 6.9 s of processor time where it took
+  23.6 s (a quarter of it, measured alone). The tool pays for that when it runs:
+  a warm plan takes 91 ms instead of 52, `ci check spec-evidence` 0.9 s instead
+  of 0.4, `ci check glossary` 5.1 s instead of 1.7, `ci test :base` 13.9 s instead of 13.4, and BLAKE3 hashes 0.8 GB/s
+  instead of 5. A run saves more than a minute on each system. Optimizing only
+  the libraries that do that work brought the warm plan to 87 ms, so it is not
+  worth their compile.
+- **No layers.** The DMD frontend, the libraries and the program were a
+  derivation each, and the program was compiled in three parts. Each layer waits
+  for the one before, 156 s from nothing in run 53184066309, so together they
+  are slower than one build that is quick enough not to need them.
 
-- **The libraries apart.** In run 53177593041 a hosted runner took 185 s for
-  what four of a workstation's cores did in 63 s: its four processors are two
-  cores. So the libraries are a derivation of their own, planned by dub from
-  the tool's recipe without its sources. The link fails when it is given an
-  archive that no compile asked for, so the two cannot drift apart unseen.
-
-**Measured** on four cores of a 16-core workstation, where dub alone took about
-340 s: 36 s for the program, 38 s for its libraries, 22 s for the DMD frontend.
+**Measured** from nothing on four cores of a 16-core workstation, the whole
+derivation: 32 s, where dub alone took about 340 s.
 
 ## Open questions
 
