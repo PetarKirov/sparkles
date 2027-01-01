@@ -1461,8 +1461,6 @@ struct RunOptions
     TestProfile[] profiles;
     /// Runner options a package's legs add, by its name (`sparkles:base`).
     string[][string] testArguments;
-    /// Short names of packages running slow tests in the parallel coverage leg (CIC11).
-    string[] slowPackages;
     /// CIC23: the packages, by name, whose legs run a narrower selection than
     /// their whole legs (a caller's `-- -i x`, `--slow --tests x`): their peaks
     /// and wall times predict nothing. Runner options that select the whole
@@ -2659,16 +2657,18 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
                     speaking[r.manifest.name] = depends;
                 }
         }
+        bool speaksProtocol(string task)
+        {
+            const parts = task.split(":");
+            const pkg = parts.length > 1 ? parts[1].replace("sparkles.", "") : null;
+            return speaking.get(pkg, true);
+        }
         foreach (ref n; nodes)
-            if (n.id.text.startsWith("test:"))
+            if (n.id.text.startsWith("test:") && speaksProtocol(n.id.text))
             {
-                const pkg = n.id.text.split(":")[1].replace("sparkles.", "");
-                if (!speaking.get(pkg, true))
-                    continue;
-                const withSlow = n.id.text.endsWith(":parallel") && o.slowPackages.canFind(pkg);
                 auto action = n.action;
                 auto leg = action.match!(
-                    (ref ProcessAction pa) => TaskAction(legAction(pa, withSlow)),
+                    (ref ProcessAction pa) => TaskAction(legAction(pa)),
                     (ref _) => action);
                 (() @trusted { n.action = leg; })();
             }

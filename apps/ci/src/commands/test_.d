@@ -450,23 +450,13 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
             writeln(total, " action(s): ", hits, " cached, ", misses, " would run");
         return ranOk();
     }
-    // CIC11: only packages whose parallel leg also runs slow tests need
-    // the extra time under coverage.
-    string[] slowPackages;
-    if (coverage && placementSlow && parallelLeg && names.length)
-    {
-        auto slow = slowTestSelection(repoRoot, names, null);
-        if (slow.hasError)
-            return failRun(slow.error.message, slow.error.exitCode);
-        slowPackages = slow.value.packages;
-    }
     auto g = runGraph(repoRoot, null, RunOptions(into: into, cache: cache, runnerCore: true,
         packages: cmd.hosts.length ? null : names.dup, hostApplications: hostApplications,
         legs: legs, coverage: coverage, buildOnly: buildOnly, failFast: failFast, echo: true, jobs: jobs,
         reporting: reporting, requireCached: cmd.requireCached.dup, announcePlan: statusLines,
         extraFlags: sanitize ? [sanitizeCompilerFlags] : null,
         runtimeEnvironment: sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null,
-        reusePlan: true, slowPackages: slowPackages,
+        reusePlan: true,
         testConfiguration: cmd.configuration, testBuildType: cmd.buildType, testArguments: runnerArguments,
         narrowed: runnerArguments.keys));
     // CIC29: what follows the run is its records and its coverage.
