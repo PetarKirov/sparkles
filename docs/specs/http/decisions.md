@@ -135,8 +135,8 @@ services as often as public ones. A program that fetches URLs given by others mu
 
 ### HTTP-D18: The old server is replaced (accepted)
 
-The package named `sparkles:http` before this specification is a small HTTP/1.1 server.
-It stays until the new server passes its checks, then its users move and it is deleted.
+`sparkles:http-legacy`, which had the name `sparkles:http` before this specification, is a
+small HTTP/1.1 server. It stays until the new server passes its checks, then its users move and it is deleted.
 There is no compatibility layer.
 
 ### HTTP-D19: A default `User-Agent` (accepted)

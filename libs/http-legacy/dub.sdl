@@ -1,5 +1,5 @@
-name "http"
-description "HTTP/1.1 building blocks over sparkles:event-horizon"
+name "http-legacy"
+description "The small HTTP/1.1 server that sparkles:http replaces"
 authors "Petar Kirov"
 copyright "Copyright © 2026, Petar Kirov"
 license "BSL-1.0"

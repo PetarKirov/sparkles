@@ -50,7 +50,7 @@ private string[] standaloneExampleGlobs()
         "libs/event-horizon/examples/*.d",
         "docs/libs/event-horizon/tutorial/snippets/*.d",
         "libs/wired/examples/*.d",
-        "libs/http/examples/*.d",
+        "libs/http-legacy/examples/*.d",
         "docs/research/async-io/io-uring/examples/*.d",
         "docs/research/async-io/gcd/examples/*.d",
         "docs/research/build-systems/examples/*.d",

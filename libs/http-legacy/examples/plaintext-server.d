@@ -1,7 +1,7 @@
 #!/usr/bin/env dub
 /+ dub.sdl:
     name "http_plaintext_server"
-    dependency "sparkles:http" path="../../.."
+    dependency "sparkles:http-legacy" path="../../.."
     platforms "linux"
     targetPath "build"
     // Optimised, assertions live, `debug {}` blocks out — the build every nix
@@ -33,7 +33,7 @@ import std.stdio : writefln, writeln;
 
 import sparkles.base.buffer : SharedBuffer;
 import sparkles.event_horizon;
-import sparkles.http;
+import sparkles.http_legacy;
 
 enum body_ = "Hello, World!";
 

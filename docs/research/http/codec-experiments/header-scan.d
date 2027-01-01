@@ -1,7 +1,7 @@
 #!/usr/bin/env dub
 /+ dub.sdl:
     name "http_header_scan"
-    dependency "sparkles:http" path="../../../.."
+    dependency "sparkles:http-legacy" path="../../../.."
     platforms "linux"
     targetPath "build"
     dflags "-preview=in"
@@ -852,7 +852,7 @@ ubyte[] againstGuardPageView(ubyte[] d, size_t len, string text)
 
 int run()
 {
-    import sparkles.http.message : ParseStatus, parseRequest;
+    import sparkles.http_legacy.message : ParseStatus, parseRequest;
 
     auto picos = loadPico();
     verify(picos);

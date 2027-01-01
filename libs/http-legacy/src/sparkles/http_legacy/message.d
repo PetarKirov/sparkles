@@ -11,7 +11,7 @@ request line, headers, and `Content-Length` bodies — enough for the M13
 plaintext showcase and the M14 benchmark; chunked transfer-encoding is a
 documented follow-up.
 */
-module sparkles.http.message;
+module sparkles.http_legacy.message;
 
 import sparkles.base.buffer : SharedBuffer;
 

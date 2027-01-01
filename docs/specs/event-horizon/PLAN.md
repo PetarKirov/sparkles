@@ -186,7 +186,7 @@ Gate: the parity suite is green; the overhead bound is documented.
 ## M13 — Showcases
 
 1. HTTP/1.1 building blocks (parser + minimal handler API) as the new
-   `sparkles:http` sub-package at `libs/http`.
+   `sparkles:http` sub-package, now `sparkles:http-legacy` at `libs/http-legacy`.
 2. `apps/terminal` ported onto the loop: PTY read, child reap, timers replace
    the per-frame non-blocking drain.
 

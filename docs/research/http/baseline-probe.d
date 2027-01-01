@@ -1,7 +1,7 @@
 #!/usr/bin/env dub
 /+ dub.sdl:
     name "http_baseline_probe"
-    dependency "sparkles:http" path="../../.."
+    dependency "sparkles:http-legacy" path="../../.."
     platforms "linux"
     targetPath "build"
     dflags "-preview=in"
@@ -38,7 +38,7 @@ import std.conv : text;
 import std.format : formattedWrite;
 import std.stdio : writefln, writeln;
 
-import sparkles.http.message : ParseResult, ParseStatus, parseRequest, Request;
+import sparkles.http_legacy.message : ParseResult, ParseStatus, parseRequest, Request;
 
 /// What the RFC leaves a server free to do with an input.
 enum Want
