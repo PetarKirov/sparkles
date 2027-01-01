@@ -607,7 +607,10 @@ the test runner's core library, never through the standalone runner or dub
   leg's outcome is the core's verdict, so `ci test` and a plain `dub test`
   agree on which tests ran and on what failed.
 - **Coverage:** a coverage leg's workers write to the leg's task directory,
-  ended one at a time with the coverage merge (CIC7).
+  ended one at a time with the coverage merge (CIC7). When a placement runs
+  a package's `@slow` tests alongside its ordinary tests under coverage, the
+  parallel leg gets two test budgets (40 minutes by default, BGA12). The
+  serial leg, plain fallback and packages without slow tests keep one each.
 
 **CIC7: Coverage attempts.** Without coverage, each package has one test node
 and one classification node. With coverage:
