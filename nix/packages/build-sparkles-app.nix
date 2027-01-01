@@ -206,9 +206,19 @@
                 inherit buildInputs;
 
                 # dub writes into the unpacked (read-only) source tree.
+                #
+                # `postFixup` gives a Mach-O another segment, whose load
+                # command goes in the gap the linker left between the headers
+                # and the first section. That gap is whatever fills `__TEXT` up
+                # to a page, so without a minimum a program of an unlucky size
+                # has no room, and llvm-objcopy writes its headers over the
+                # first section ("truncated or malformed object").
                 preBuild =
                   (args.preBuild or ''chmod -R u+w "$NIX_BUILD_TOP"'')
                   + "\n"
+                  + lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+                    export NIX_LDFLAGS="''${NIX_LDFLAGS-} -headerpad 0x1000"
+                  ''
                   + lib.optionalString (needsUiShaders srcDirs) (
                     placeUiShaders "$NIX_BUILD_TOP/${finalAttrs.src.name}"
                   )
