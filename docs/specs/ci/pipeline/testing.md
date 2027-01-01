@@ -51,7 +51,7 @@ independently of the implementation.
   encodes the same jobs as the plan; `ci check` rejects a configuration of
   an unknown version, naming it.
 
-## 5. The workflow (CIP12, CIP14 to CIP17, CIP24, CIP25)
+## 5. The workflow (CIP12, CIP14 to CIP17, CIP24, CIP25, CIP28)
 
 - **Oracle:** the provider's own record of the run, read through the jobs
   API, compared with the plan the run produced.
@@ -64,7 +64,11 @@ independently of the implementation.
     `skipped`, each fail the `CI` job;
   - `ci check` rejects a workflow with `if: github.event_name …` on a job;
   - the shader and WebAssembly comparisons pass on matching `NarHash`es and
-    fail when one fixture hash differs.
+    fail when one fixture hash differs;
+  - a test job's log shows the development shell fetched and no flake input
+    unpacked; with the artifact withheld, the job evaluates the flake and passes;
+  - the joined documentation site holds the annotated listings, and a manifest
+    that differs fails the job that joins it.
 
 ## 6. Utilization (CIP20 to CIP23)
 

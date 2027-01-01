@@ -69,6 +69,8 @@ PR — which gets no secrets — still run the pipeline.
 | `prepare-cloud-env.sh`       | One-line setup for an ephemeral agent container: Nix, reachable inputs, toolchain        |
 | `lib/r2.sh`                  | The R2 cache's credentials check, store URL, `nix copy` and S3 `PUT`                     |
 | `with-cache.sh`              | Queues each built path through a post-build hook and `nix copy`s it to the R2 bucket     |
+| `action-store.sh`            | Imports and records the build graph's compiles of a placement (build-graph BGS14)        |
+| `devshell-handoff.sh`        | Writes the evaluated devShell for the jobs after bootstrap (pipeline CIP28)              |
 | `gc-root.sh`                 | Copies a build's closure to R2 and records it as a garbage-collection root               |
 | `ci cache gc-r2` (`apps/ci`) | Garbage-collects the R2 bucket, keeping the roots of `main`'s last trees (`r2-gc.yml`)   |
 | `push-pin-set-r2.sh`         | Mirrors the pin set's toolchain outputs into the R2 bucket and roots them (`pin-cache`)  |
@@ -182,8 +184,8 @@ dub test :ci -- -i 'derivation_pin' -v
 ### GitHub test-job budgets
 
 The test matrix declares the whole-job timeout per leg: 75 minutes for x86-64
-Linux LDC, 40 for Linux DMD, 50 for Windows LDC, 90 for macOS LDC, and 120 for native
-ARM Linux LDC. These are cold-build allowances, not expected runtimes. They
+Linux LDC, 40 for Linux DMD and for each Windows LDC shard, 90 for macOS LDC,
+and 120 for native ARM Linux LDC. These are cold-build allowances, not expected runtimes. They
 include Nix setup, both test-runner modes, the enabled example sweeps, and cleanup.
 
 In run `37375104839`, x86-64 Linux LDC passed the full test sweep in about
@@ -471,7 +473,8 @@ binary cache. The roots it keeps are objects in the bucket itself:
 `gc-roots/<tree>/<label>-<system>`, one store path per line, written after a
 build by `gc-root.sh` (`all-desktop`, `all-desktop-<shard>`, `all-android`,
 `static-apps`) and by
-`push-pin-set-r2.sh` (`pin-set`). `gc-root.sh` copies the paths' closures
+`push-pin-set-r2.sh` (`pin-set`), and by `action-store.sh`
+(`actions-<placement>-<shard>`). `gc-root.sh` copies the paths' closures
 first, so a root names only what the bucket can serve.
 
 They are keyed by the git **tree**, not the commit. A pull request lands by

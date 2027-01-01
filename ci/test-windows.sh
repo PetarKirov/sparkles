@@ -5,6 +5,7 @@
 #
 #   ci/test-windows.sh              # the allowlist below
 #   ci/test-windows.sh wsi base     # just these
+#   SHARD=1/2 ci/test-windows.sh    # one half of the allowlist
 #
 # Every other leg runs `ci test`, the repo's own D helper. Its closure needs
 # tree-sitter through pkg-config (sparkles:syntax, behind ci docs fences-audit), which
@@ -48,13 +49,16 @@ set -euo pipefail
 # shellcheck source=ci/lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
-default_packages=(
+# In two halves of about equal time: base and wired take as long as the rest.
+first_half=(
   wsi
   reflection
   base
   wired
   event-horizon-sys
   event-horizon
+)
+second_half=(
   math
   input
   test-attributes
@@ -82,7 +86,14 @@ default_packages=(
 )
 
 packages=("$@")
-[ "${#packages[@]}" -gt 0 ] || packages=("${default_packages[@]}")
+if [ "${#packages[@]}" -eq 0 ]; then
+  case "${SHARD:-1/1}" in
+    1/1) packages=("${first_half[@]}" "${second_half[@]}") ;;
+    1/2) packages=("${first_half[@]}") ;;
+    2/2) packages=("${second_half[@]}") ;;
+    *) ci_die "SHARD is 1/1, 1/2 or 2/2, not $SHARD" ;;
+  esac
+fi
 compiler=${DC:-ldc2}
 
 cd "$(ci_repo_root)"
@@ -90,17 +101,32 @@ cd "$(ci_repo_root)"
 # The test runner executable, from the revision nix/test-runner-pin.json names
 # (test-runner process-model TRN1) — or, while it names none, from this tree.
 # No Nix here, so the leg builds it itself and points every test binary at it.
+# TEST_RUNNER_CACHE, a directory, keeps the pinned revision's executable from one
+# run to the next, beneath its revision and compiler.
 runner_rev=$(sed -n 's/^ *"rev": *"\([0-9a-f]*\)".*/\1/p' nix/test-runner-pin.json)
 runner_root=$PWD
-if [ -n "$runner_rev" ]; then
-  runner_root=$(mktemp -d)
-  git fetch --depth=1 origin "$runner_rev"
-  git worktree add --detach "$runner_root" "$runner_rev"
+kept=
+if [ -n "$runner_rev" ] && [ -n "${TEST_RUNNER_CACHE:-}" ]; then
+  kept="$TEST_RUNNER_CACHE/$runner_rev-$("$compiler" --version | sha256sum | cut -c1-16)/sparkles-test-runner.exe"
 fi
-ci_group "dub build :test-runner-impl (${runner_rev:-this tree})"
-dub build --root="$runner_root" :test-runner-impl --compiler="$compiler" -b checked
-ci_endgroup
-export SPARKLES_TEST_RUNNER="$runner_root/libs/test-runner-impl/build/sparkles-test-runner.exe"
+if [ -n "$kept" ] && [ -f "$kept" ]; then
+  printf 'The test runner of %s is cached.\n' "$runner_rev"
+  export SPARKLES_TEST_RUNNER="$kept"
+else
+  if [ -n "$runner_rev" ]; then
+    runner_root=$(mktemp -d)
+    git fetch --depth=1 origin "$runner_rev"
+    git worktree add --detach "$runner_root" "$runner_rev"
+  fi
+  ci_group "dub build :test-runner-impl (${runner_rev:-this tree})"
+  dub build --root="$runner_root" :test-runner-impl --compiler="$compiler" -b checked
+  ci_endgroup
+  export SPARKLES_TEST_RUNNER="$runner_root/libs/test-runner-impl/build/sparkles-test-runner.exe"
+  if [ -n "$kept" ]; then
+    mkdir -p "$(dirname "$kept")"
+    cp "$SPARKLES_TEST_RUNNER" "$kept"
+  fi
+fi
 
 # A test that runs past this fails and its worker is killed (TRP29), so a
 # hung test ends the leg with its name instead of at the job's time limit.

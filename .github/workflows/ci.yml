@@ -267,8 +267,30 @@ jobs:
       - *sampler-start
       - *setup-nix
       - name: Cache the CI tool and its development shell
+        id: bootstrap
         env: *r2-env
         run: ci/bootstrap.sh "$(nix eval --impure --raw --expr builtins.currentSystem)"
+
+      # CIP28: the shell, evaluated once and handed to the jobs after this one.
+      # Keyed by the shell's own hash, so an unchanged shell is not fetched here.
+      - name: Cache the evaluated shell
+        id: evaluated
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/devshell
+          key: devshell-env-v1-${{ steps.bootstrap.outputs.devshell }}
+
+      - name: Evaluate the shell
+        if: steps.evaluated.outputs.cache-hit != 'true'
+        env: *r2-env
+        run: ci/devshell-handoff.sh ci "$RUNNER_TEMP/devshell"
+
+      - name: Hand the shell to the jobs after this one
+        uses: actions/upload-artifact@v7
+        with:
+          name: devshell-ci-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/devshell
+          retention-days: 3
 
       - *sampler-stop
       - *sampler-upload
@@ -429,6 +451,7 @@ jobs:
           trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
           substituters: ${{ vars.SUBSTITUTERS }}
           devshell: ci
+          devshell-handoff: devshell-ci
 
       - &cache-dub
         name: Cache DUB packages
@@ -449,6 +472,7 @@ jobs:
       # it ran out of memory and lost the job twice. Any shard of the
       # placement restores the latest; each records its own on top.
       - &cache-memory-peaks
+        id: memory-peaks
         name: Cache the recorded memory peaks
         uses: actions/cache@v6
         with:
@@ -456,6 +480,16 @@ jobs:
           key: memory-peaks-${{ matrix.placement }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
           restore-keys: |
             memory-peaks-${{ matrix.placement }}-
+
+      # What earlier runs of this pull request, or of the base, compiled for the
+      # same placement (build-graph BGS14). A compile whose inputs are
+      # unchanged is then linked into this job's store, not run; every test
+      # still links and runs here.
+      - &actions-pull
+        name: Import earlier action results
+        run: ci/action-store.sh pull "$LABEL"
+        env:
+          LABEL: ${{ matrix.placement || format('platform-{0}', matrix.DC) }}
 
       - name: Test the shard's packages
         run: ci test --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "$TIP"
@@ -466,9 +500,25 @@ jobs:
           TIP: ${{ needs.plan.outputs.tip }}
 
       - name: Check a sample of the shard's builds for determinism
+        id: verify
         run: ci cache verify --rerun
         env:
           DC: ${{ matrix.compiler }}
+
+      # Also after a failing test, whose compiles are as good as any, but not
+      # after a build that did not reproduce. Nothing to do without the
+      # credentials, as in a pull request from a fork.
+      - &actions-push
+        name: Record the action results
+        if: ${{ !cancelled() && steps.verify.outcome != 'failure' }}
+        run: ci/action-store.sh push "$LABEL"
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
+          LABEL: ${{ matrix.placement || format('platform-{0}', matrix.DC) }}
+          ACTION_SHARD: ${{ matrix.shard || '1' }}
 
       - &upload-records
         name: Upload the run record
@@ -508,8 +558,9 @@ jobs:
   # AddressSanitizer + LDC stack-overflow sanitizer, Linux LDC only: nixpkgs
   # LDC has no ASan runtime on Darwin, and LDC rejects UBSan for D. Every
 
-  # package is rebuilt with ASan, one compile at a time: two ASan test-root
-  # compiles at once ran the 16 GiB runner out of memory.
+  # package is rebuilt with ASan. Two ASan test-root compiles at once ran the
+  # 16 GiB runner out of memory when nothing predicted their peaks, so a job
+  # that restored no recorded peaks (CIC23) compiles one at a time.
   sanitize:
     name: Sanitizers (ASan, stackovf) (${{ matrix.shard }})
     needs: [plan, bootstrap-x86_64-linux]
@@ -537,16 +588,19 @@ jobs:
             x86_64-linux-asan-dub-
 
       - *cache-memory-peaks
+      - *actions-pull
 
       - name: Run tests under ASan
         run: ci test --sanitize address --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "$TIP"
         env:
           DC: ldc2
-          SPARKLES_CI_JOBS: '1'
+          # Empty when no cache key matched, 'false' when a prefix did.
+          SPARKLES_CI_JOBS: ${{ steps.memory-peaks.outputs.cache-hit != '' && '2' || '1' }}
           PLACEMENT: ${{ matrix.placement }}
           SHARD: ${{ matrix.shard }}
           TIP: ${{ needs.plan.outputs.tip }}
 
+      - *actions-push
       - *upload-records
 
       - *sampler-stop
@@ -571,11 +625,13 @@ jobs:
       - *sampler-start
       - *setup-nix-ci
       - *cache-dub
+      - *actions-pull
       - name: Run --better-c and --wasm for every sub-package that uses them
         run: ci test --special-modes all --fail-fast --placement "$PLACEMENT"
         env:
           DC: ldc2
           PLACEMENT: ${{ matrix.placement }}
+      - *actions-push
       - *upload-records
 
       - *sampler-stop
@@ -612,6 +668,7 @@ jobs:
       - *sampler-start
       - *setup-nix-ci
       - *cache-dub
+      - *actions-pull
 
       - &flake-check
         name: Run flake checks
@@ -705,6 +762,7 @@ jobs:
             kill "$weston_pid"
           fi
 
+      - *actions-push
       - *sampler-stop
       - *sampler-upload
 
@@ -728,6 +786,7 @@ jobs:
       - *sampler-start
       - *setup-nix-ci
       - *cache-dub
+      - *actions-pull
       - *nix-upstream
       - *tls-aws-lc
       - *raylib-terminal
@@ -738,6 +797,7 @@ jobs:
         name: base.sync litmus tests
         run: ci run libs/base/tools/check-sync-litmus.d
 
+      - *actions-push
       - *sampler-stop
       - *sampler-upload
 
@@ -761,6 +821,7 @@ jobs:
       - *sampler-start
       - *setup-nix-ci
       - *cache-dub
+      - *actions-pull
       - *nix-upstream
       - *tls-aws-lc
       - *flake-check
@@ -775,13 +836,14 @@ jobs:
       - name: Build and run examples
         run: ci examples standalone --fail-fast
 
+      - *actions-push
       - *sampler-stop
       - *sampler-upload
 
   # Native Windows, without Nix: the toolchain from setup-dlang and the suite
   # through ci/test-windows.sh. It needs no bootstrap.
   platform-x86_64-windows:
-    name: platform (${{ matrix.system }}, ${{ matrix.DC }})
+    name: platform (${{ matrix.system }}, ${{ matrix.DC }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
@@ -790,7 +852,13 @@ jobs:
           - runner: windows-latest
             system: x86_64-windows
             DC: ldc2
-            timeout: 50
+            timeout: 40
+            shard: '1/2'
+          - runner: windows-latest
+            system: x86_64-windows
+            DC: ldc2
+            timeout: 40
+            shard: '2/2'
         # ci placements: end
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -808,42 +876,59 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/AppData/Local/dub
-          key: ${{ matrix.system }}-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
+          key: ${{ matrix.system }}-dub-${{ strategy.job-index }}-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
           restore-keys: |
+            ${{ matrix.system }}-dub-${{ strategy.job-index }}-
             ${{ matrix.system }}-dub-
 
-      # For sparkles:tls. vcpkg decides itself whether a cached build fits this
-      # image's compiler and port, so the key only has to change with the image.
+      # For sparkles:tls, which the second shard tests. vcpkg decides itself
+      # whether a cached build fits this image's compiler and port, so the key
+      # only has to change with the image.
       - name: Find the image's version
+        if: startsWith(matrix.shard, '2/')
         id: image
         shell: bash
         run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
 
       - name: Cache the OpenSSL build (Windows)
+        if: startsWith(matrix.shard, '2/')
         uses: actions/cache@v6
         with:
           path: C:/vcpkg-cache
           key: ${{ matrix.system }}-vcpkg-${{ steps.image.outputs.version }}
 
       - name: Install OpenSSL (Windows)
+        if: startsWith(matrix.shard, '2/')
         shell: bash
         run: ci/install-openssl-windows.sh
         env:
           VCPKG_DEFAULT_BINARY_CACHE: C:/vcpkg-cache
 
+      # Built from a pinned revision (nix/test-runner-pin.json), so the same
+      # pin is the same executable.
+      - name: Cache the pinned test runner
+        uses: actions/cache@v6
+        with:
+          path: ~/test-runner
+          key: ${{ matrix.system }}-test-runner-ldc-1.42.0-${{ hashFiles('nix/test-runner-pin.json') }}
+
       - name: Build and test with dub (Windows)
         shell: bash
-        run: ci/test-windows.sh
+        run: TEST_RUNNER_CACHE="$HOME/test-runner" ci/test-windows.sh
         env:
           DC: ${{ matrix.DC }}
+          SHARD: ${{ matrix.shard }}
 
+      # With the first shard, which built sparkles:base.
       - name: base.sync with the portable parker
+        if: startsWith(matrix.shard, '1/')
         shell: bash
         run: dub test :base --compiler=${{ matrix.DC }} -c unittest-portable -- -i 'sync\.' --skip-slow
 
       # The WSI conformance suite through the Win32 driver on a real User32
       # and IOCP; counts are pinned, so a driver that skipped everything fails.
       - name: Build & run the sparkles:wsi Win32 conformance driver
+        if: startsWith(matrix.shard, '2/')
         shell: bash
         run: |
           dub run --single --compiler=ldc2 libs/wsi/examples/win32-hosted-smoke.d | tee smoke.log
@@ -851,6 +936,7 @@ jobs:
           grep -q '^ok: Win32 text commit' smoke.log
 
       - name: Build & run OS-API windowing example and demos (Win32)
+        if: startsWith(matrix.shard, '2/')
         shell: bash
         env:
           WSI_AUTO_EXIT: 1
@@ -963,8 +1049,10 @@ jobs:
       - *sampler-stop
       - *sampler-upload
 
-  # The one documentation build of a pull request (CIP25): it also deploys
-  # the preview, which `docs.yml` built a second time before.
+  # The one documentation build of a pull request (CIP25), in three jobs:
+  # `docs` builds the site, and fails on a dead link, against listings without
+  # type annotations; `docs-listings` annotates them meanwhile, which takes as
+  # long as the site does; `docs-preview` joins the two and deploys.
   docs:
     name: Build documentation site
     runs-on: ubuntu-latest
@@ -973,8 +1061,6 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      deployments: write
-      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -982,26 +1068,31 @@ jobs:
 
       - *setup-nix
 
-      - name: Setup Node.js
+      - &setup-node
+        name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24
 
-      - name: Enable Corepack
+      - &enable-corepack
+        name: Enable Corepack
         run: corepack enable
 
-      - name: Get Yarn cache directory
+      - &yarn-cache-dir
+        name: Get Yarn cache directory
         id: yarn-cache
         run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Yarn
+      - &cache-yarn
+        name: Cache Yarn
         uses: actions/cache@v6
         with:
           path: ${{ steps.yarn-cache.outputs.dir }}
           key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
           restore-keys: yarn-${{ runner.os }}-
 
-      - name: Install dependencies
+      - &yarn-install
+        name: Install dependencies
         run: yarn install --immutable
 
       # At 2,101 pages the heap kept after GC reached 6.4 GB and peaked at
@@ -1009,7 +1100,99 @@ jobs:
       - name: Build VitePress site
         env:
           NODE_OPTIONS: --max-old-space-size=12288
+          DOCS_LISTINGS: plain
         run: yarn docs:build
+
+      # Without the plain listings, but with the manifest the site was built
+      # from, which the annotated listings have to match.
+      - name: Pack the site
+        run: |
+          cd docs/.vitepress/dist
+          mv src/manifest.json "$RUNNER_TEMP/manifest.json"
+          rm -rf src
+          mkdir src
+          mv "$RUNNER_TEMP/manifest.json" src/site-manifest.json
+          tar --zstd -cf "$RUNNER_TEMP/docs-site.tar.zst" .
+
+      - name: Upload the site
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-site
+          path: ${{ runner.temp }}/docs-site.tar.zst
+          compression-level: 0
+          retention-days: 3
+
+      - *sampler-stop
+      - *sampler-upload
+
+  docs-listings:
+    name: Annotate the source listings
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *sampler-start
+      - *setup-nix
+
+      - name: Render the listings with their type annotations
+        run: |
+          docs/scripts/build-source-listings.sh
+          tar --zstd -cf "$RUNNER_TEMP/docs-listings.tar.zst" -C docs/public/src .
+
+      - name: Upload the listings
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-listings
+          path: ${{ runner.temp }}/docs-listings.tar.zst
+          compression-level: 0
+          retention-days: 3
+
+      - *sampler-stop
+      - *sampler-upload
+
+  docs-preview:
+    name: Join the documentation site
+    needs: [docs, docs-listings]
+    runs-on: ubuntu-latest
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      deployments: write
+      pull-requests: write
+    steps:
+      - *checkout
+      - *sampler-start
+
+      - name: Download the site
+        uses: actions/download-artifact@v8
+        with:
+          name: docs-site
+          path: ${{ runner.temp }}/docs
+
+      - name: Download the listings
+        uses: actions/download-artifact@v8
+        with:
+          name: docs-listings
+          path: ${{ runner.temp }}/docs
+
+      # The site's links were checked against the plain listings' manifest, so
+      # the check holds for the annotated ones only if they name the same pages.
+      - name: Join them
+        run: |
+          dist=docs/.vitepress/dist
+          mkdir -p "$dist"
+          tar --zstd -xf "$RUNNER_TEMP/docs/docs-site.tar.zst" -C "$dist"
+          tar --zstd -xf "$RUNNER_TEMP/docs/docs-listings.tar.zst" -C "$dist/src"
+          cmp "$dist/src/site-manifest.json" "$dist/src/manifest.json"
+          rm "$dist/src/site-manifest.json"
+
+      - *setup-node
+      - *enable-corepack
+      - *yarn-cache-dir
+      - *cache-yarn
+      - *yarn-install
 
       # The preview of a pull request's own branch. Without the Cloudflare
       # token (a fork's pull request) the script deploys nothing.
@@ -1279,6 +1462,8 @@ jobs:
       - reproducibility
       - lint
       - docs
+      - docs-listings
+      - docs-preview
       - cloud-env
       - nix-wasm
       - sync
@@ -1380,6 +1565,8 @@ jobs:
       - reproducibility
       - lint
       - docs
+      - docs-listings
+      - docs-preview
       - cloud-env
       - nix-wasm
       - sync

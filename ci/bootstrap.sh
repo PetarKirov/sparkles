@@ -19,6 +19,11 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 system=${1:?usage: bootstrap.sh <system>}
 cache=$(jq -r '.defaultCaches[0] as $id | .caches[] | select(.id == $id) | .url' "$here/pipeline.json")
+# The shell's hash, which keys what ci/devshell-handoff.sh writes for it.
+shell_out=$(nix eval --raw --option allow-import-from-derivation false ".#devShells.$system.ci.outPath")
+shell_name=${shell_out#/nix/store/}
+[ -z "${GITHUB_OUTPUT:-}" ] || printf 'devshell=%s\n' "${shell_name:0:32}" >> "$GITHUB_OUTPUT"
+
 installables=(".#packages.$system.ci-minimal" ".#devShells.$system.ci")
 
 missing=()

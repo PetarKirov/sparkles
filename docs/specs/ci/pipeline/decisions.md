@@ -198,6 +198,26 @@ job building what it needs again: a change to a tool most outputs build
 with (`shader-compile`) joins nearly all of them, and skipped whole they
 would leave CI nothing to build. A job's `after` names only its own items.
 
+## CPD21: The evaluated shell is an artifact
+
+**Alternatives:** fetch the forked LLVM's source as a fixed-output derivation,
+which evaluation does not fetch; drop the unread flake inputs from the CI shell;
+hand the evaluated environment from the bootstrap job to the others.
+**Choice:** the last (CIP28), proposed. **Why:** the first changes the hash of
+everything the fork builds, and rebuilds the toolchain on every system; the
+second leaves the LLVM tree, which the shell does not export but its evaluation
+reads. An artifact needs no credentials, so a fork's pull request gains too.
+
+## CPD22: The documentation in three jobs
+
+**Alternatives:** the site and the annotated listings at once in one job; a
+cache of annotated listings; three jobs.
+**Choice:** the last (CIP25), proposed. **Why:** each half takes about ten
+minutes, and together they passed the whole pipeline's target. Side by side on
+one runner they compete for its four processors and 16 GB, half of which the
+site's heap takes. An annotation depends on every module its file imports, so a
+cache of them needs the build graph's keys.
+
 ## Open questions
 
 - **Q1.** Which TLS library the HTTP client uses. Decided in that effort.
