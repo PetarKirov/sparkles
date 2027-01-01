@@ -154,6 +154,7 @@ struct Http1(Role role_)
         bool _lent;      // `pending` gave slices that are not all sent
         bool _bodiless;  // what the program writes as a body is not sent
         bool _weClose, _anySent;
+        bool _offered;   // what `pending` gave may be on its way
     }
 
 @safe pure nothrow @nogc:
@@ -187,7 +188,7 @@ struct Http1(Role role_)
     {
         if (isClient)
             return _status >= 200 ? Processed.yes
-                : _anySent ? Processed.unknown : Processed.no;
+                : _anySent || _offered ? Processed.unknown : Processed.no;
         return Processed.unknown;
     }
 
@@ -227,6 +228,11 @@ struct Http1(Role role_)
     }
 
     // ── the connection ──────────────────────────────────────────────────────
+
+    /// The bytes of the peer's body that are still to come, or `ulong.max` while
+    /// only its end will tell.
+    ulong bodyLeft() const scope
+        => _theirs != SideState.body_ ? 0 : _end == BodyEnd.length ? _left : ulong.max;
 
     /// The states of the two sides (H1C1).
     SideState ours() const scope => _ours;
@@ -279,7 +285,7 @@ struct Http1(Role role_)
             case SideState.head:
                 static if (isClient)
                     // H1C4: it came before the question, so it is no answer to it.
-                    if (!_anySent && input.length)
+                    if (!_anySent && !_offered && input.length)
                         return Received(failWith(HttpError(HttpErrorKind.protocol,
                             rule: "the server sent something before the request")));
                 return receiveHead(input);
@@ -710,14 +716,15 @@ struct Http1(Role role_)
         all.add(_out[][_outSent .. $]);
         all.add(_data);
         all.add(cast(const(ubyte)[]) _tail);
-        _lent = all._length != 0;
+        _lent = _offered = all._length != 0;
         return all;
     }
 
     /// Whether there is anything to send.
     bool hasPending() const scope => _out.length > _outSent || _data.length || _tail.length;
 
-    /// The first `n` bytes of the slices have left.
+    /// The first `n` bytes of the slices have left, and nothing of the rest is on its
+    /// way. Until this is called, the peer may have received any part of them.
     void sent(size_t n)
     {
         static size_t cover(size_t length, ref size_t n)
@@ -727,6 +734,7 @@ struct Http1(Role role_)
             return covered;
         }
 
+        _offered = false;
         _anySent |= n != 0;
         _outSent += cover(_out.length - _outSent, n);
         _data = _data[cover(_data.length, n) .. $];
@@ -1050,7 +1058,7 @@ struct Http1(Role role_)
         _left = 0;
         _interims = 0;
         _headIsOld = _inTrailers = _trailersDue = false;
-        _peerCloses = _weClose = _anySent = false;
+        _peerCloses = _weClose = _anySent = _offered = false;
         _hasOffer = _expects = _continued = _bodiless = false;
     }
 
