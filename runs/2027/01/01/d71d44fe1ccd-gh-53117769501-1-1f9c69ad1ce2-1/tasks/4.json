@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-ui-app-specimen-font-benchmark","series":"9cf1e4ea12de0dfc4ad9211894978b9c80573e57dfd4d5f805693b01a5e64e85","outcome":"passed","start":516291447200,"end":766863399500,"metrics":{"task.wall":250571952300}}]}

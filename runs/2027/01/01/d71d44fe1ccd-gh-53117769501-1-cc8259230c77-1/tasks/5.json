@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:wired-sdl-select:sanitize:parallel","series":"bee697a960d4644ae452a671f3eae701056d8dd1599202caf2616a4500b00d6d","outcome":"passed","start":1199067323200,"end":1255388358900,"metrics":{"task.wall":56321035700}}]}
