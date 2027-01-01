@@ -89,15 +89,15 @@ Expected!(BuildJob, string) findBuildJob(string planJson, string id) @trusted
         found.system = job["system"].str;
         const facts = "facts" in job ? job["facts"] : JSONValue.init;
         string fact(string key) => facts.type == JSONType.object && key in facts ? facts[key].str : "";
-        if (const n = fact("maxParallelBuilds"))
-            found.maxParallelBuilds = n.to!uint;
+        // By length: an absent fact is `""`, which is not null and so is true.
+        uint number(string key, uint absent) => fact(key).length ? fact(key).to!uint : absent;
+        found.maxParallelBuilds = number("maxParallelBuilds", 1);
         const items = job["items"].array.map!(i => i.str).array;
         const installables = fact("installables").split(" ");
         if (installables.length != items.length)
             return err!BuildJob(format("build job %s names %d items and %d installables", id, items.length,
                 installables.length));
-        if (const n = fact("memoryGiB"))
-            found.memoryGiB = n.to!uint;
+        found.memoryGiB = number("memoryGiB", 0);
         const claims = fact("claimsGiB").length ? fact("claimsGiB").split(" ") : null;
         if (claims.length && claims.length != items.length)
             return err!BuildJob(format("build job %s names %d items and %d claims", id, items.length, claims.length));
@@ -129,6 +129,19 @@ unittest
     assert(job.value.memoryGiB == 14);
     assert(findBuildJob(plan, "x 2").hasError);
     assert(findBuildJob("{", "x 1").hasError);
+}
+
+///
+@("pipelineBuild.findBuildJob.factsLeftOut")
+@safe
+unittest
+{
+    // A system whose plan states no memory, as macOS's does.
+    const job = findBuildJob(`{"jobs":[{"group":"build","id":"d 1","system":"aarch64-darwin",
+        "items":["desktop/ci"],"facts":{"installables":".#d.ci"}}]}`, "d 1");
+    assert(job.hasValue, job.error);
+    assert(job.value.maxParallelBuilds == 1 && job.value.memoryGiB == 0);
+    assert(job.value.items == [BuildItem("desktop/ci", ".#d.ci")]);
 }
 
 /// The task id of the build of `item`, as the records and the plan's costs name it.
