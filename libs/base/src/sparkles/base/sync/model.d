@@ -309,6 +309,59 @@ private enum BlockKind : ubyte
     await,
 }
 
+/// A number per location of an execution, by its id; 0 for one never set.
+private struct PerLocation
+{
+    private uint[] values;
+
+    uint opIndex(uint id) const @safe pure nothrow @nogc => id < values.length ? values[id] : 0;
+
+    void opIndexAssign(uint v, uint id) @safe pure nothrow
+    {
+        if (id >= values.length)
+            values.length = id + 16;
+        values[id] = v;
+    }
+
+    /// Forgets every number, keeping the storage for the next execution.
+    void clear() @safe pure nothrow @nogc
+    {
+        values[] = 0;
+    }
+}
+
+/**
+An array that keeps its storage when it is cleared or cut: an exploration runs
+millions of executions, and appending to a cut `T[]` copies it each time.
+*/
+private struct Reused(T)
+{
+    private T[] storage;
+    size_t length;
+
+    inout(T)[] opSlice() inout return @safe pure nothrow @nogc => storage[0 .. length];
+
+    inout(T)[] opSlice(size_t from, size_t to) inout return @safe pure nothrow @nogc => storage[0 .. length][from .. to];
+
+    ref inout(T) opIndex(size_t i) inout return @safe pure nothrow @nogc => storage[0 .. length][i];
+
+    size_t opDollar() const @safe pure nothrow @nogc => length;
+
+    void opOpAssign(string op : "~")(T v) @safe pure nothrow
+    {
+        if (length == storage.length)
+            storage.length = length ? 2 * length : 16;
+        storage[length++] = v;
+    }
+
+    /// Cuts it to its first `n` elements, which keep their values.
+    void cut(size_t n) @safe pure nothrow @nogc
+    {
+        assert(n <= length);
+        length = n;
+    }
+}
+
 private final class SimThread
 {
     uint id;
@@ -322,9 +375,9 @@ private final class SimThread
     /// The memory-model clock (happens-before) and the partial-order clock.
     Clock mem, dpor;
     /// Per location: the newest store index this thread has seen (coherence).
-    uint[uint] seen;
+    PerLocation seen;
     /// Per location: consecutive stale reads, bounded so stores become visible.
-    uint[uint] staleRun;
+    PerLocation staleRun;
 
     // Blocking.
     BlockKind blockKind;
@@ -342,6 +395,28 @@ private final class SimThread
 
     /// Locked buckets (SYP10).
     int bucketsHeld;
+
+    /// As if newly made, but for its fiber and the storage it keeps.
+    void reset()
+    {
+        status = ThreadStatus.runnable;
+        pending = Op.init;
+        yielded = false;
+        mem = Clock.init;
+        dpor = Clock.init;
+        seen.clear();
+        staleRun.clear();
+        blockKind = BlockKind.none;
+        blockKey = 0;
+        blockDeadline = Deadline.init;
+        blockInterruptible = false;
+        blockEnd = BlockEnd.none;
+        tsNative = typeof(tsNative).init;
+        tsPortable = typeof(tsPortable).init;
+        testParker = TestParker.init;
+        usesTestParker = false;
+        bucketsHeld = 0;
+    }
 }
 
 private enum BlockEnd : ubyte
@@ -397,15 +472,47 @@ private final class Location
 {
     uint id;
     size_t addr;
-    StoreEntry[] stores;
+    /// The stores an execution still holds: the last `historyLength`, and one
+    /// more while a store is appended.
+    private StoreEntry[historyLength + 1] stores;
+    private uint storeCount;
     /// Absolute index of `stores[0]`.
     uint base;
     /// Partial-order clocks: of the last write and of the reads since.
     Clock dporWrite, dporReads;
 
-    uint latest() const @safe pure nothrow @nogc => base + cast(uint) stores.length - 1;
+    /// As if newly made, holding one store of `initial` from before every thread.
+    void reset(uint id, size_t addr, ulong initial) @safe pure nothrow @nogc
+    {
+        this.id = id;
+        this.addr = addr;
+        stores[0] = StoreEntry(initial, uint.max, 0);
+        storeCount = 1;
+        base = 0;
+        dporWrite = Clock.init;
+        dporReads = Clock.init;
+    }
 
-    ref StoreEntry at(uint index) return @safe pure nothrow @nogc => stores[index - base];
+    uint latest() const @safe pure nothrow @nogc => base + storeCount - 1;
+
+    ref StoreEntry at(uint index) return @safe pure nothrow @nogc
+    {
+        assert(index >= base && index - base < storeCount, "a store the location no longer holds");
+        return stores[index - base];
+    }
+
+    /// Appends a store, forgetting the oldest past `historyLength`.
+    void append(in StoreEntry e) @safe pure nothrow @nogc
+    {
+        stores[storeCount++] = e;
+        if (storeCount > historyLength)
+        {
+            foreach (i; 1 .. storeCount)
+                stores[i - 1] = stores[i];
+            --storeCount;
+            ++base;
+        }
+    }
 }
 
 private enum Rmw : ubyte
@@ -442,8 +549,8 @@ private struct Node
 private final class Execution
 {
     ModelOptions options;
-    SimThread[] threads;
-    Location[] locations;
+    Reused!SimThread threads;
+    Reused!Location locations;
     uint epoch;
     long clock;
     uint spuriousLeft, cancelsLeft;
@@ -454,19 +561,52 @@ private final class Execution
     void delegate()[] finals;
     size_t[size_t] buckets;
     // Path replay.
-    Node[] path;
+    Reused!Node path;
     size_t depth;
     bool divergent;
     // Per location the explorer has seen, the schedule nodes whose operation
     // touches it, in path order: the candidates for a race.
-    size_t[] accessLocs;
-    size_t[][] accessNodes;
+    Reused!size_t accessLocs;
+    Reused!size_t[] accessNodes;
     // PCT.
     bool pct;
     ulong rng;
     uint[maxThreads] priority;
     uint[] changePoints;
     uint pctStep;
+
+    /**
+    Prepares it for one execution of `o`, as if newly made but for the storage
+    it keeps and the first `kept` nodes of its path, the schedule to replay.
+    */
+    void begin(ModelOptions o, ulong seed, size_t kept)
+    {
+        options = o;
+        threads.cut(0);
+        locations.cut(0);
+        epoch = nextEpoch++;
+        clock = 0;
+        spuriousLeft = o.spurious;
+        cancelsLeft = o.cancels;
+        current = null;
+        steps = 0;
+        trace = null;
+        traceOn = false;
+        finals = null;
+        if (buckets.length)
+            buckets.clear();
+        path.cut(kept);
+        depth = 0;
+        divergent = false;
+        foreach (ref nodes; accessNodes[0 .. accessLocs.length])
+            nodes.cut(0);
+        accessLocs.cut(0);
+        pct = o.strategy == Strategy.pct;
+        rng = pct ? seed | 1 : 0;
+        priority[] = 0;
+        changePoints = null;
+        pctStep = 0;
+    }
 }
 
 // Per test thread: explorations on different threads are independent.
@@ -529,11 +669,12 @@ private Location location(T)(void* atomic) @trusted
     auto a = cast(ModelAtomic!T*) atomic;
     if (a.epoch != exec.epoch)
     {
-        auto l = new Location;
-        l.stores = [StoreEntry(cast(ulong) a.initial, uint.max, 0)];
+        const n = exec.locations.length;
+        if (n == locationPool.length)
+            locationPool ~= new Location;
+        auto l = locationPool[n];
         exec.locations ~= l;
-        l.id = cast(uint) exec.locations.length;
-        l.addr = cast(size_t) atomic;
+        l.reset(cast(uint) exec.locations.length, cast(size_t) atomic, cast(ulong) a.initial);
         a.epoch = exec.epoch;
         a.id = l.id;
     }
@@ -575,7 +716,7 @@ private ulong modelLoad(T)(void* atomic, Order o) @trusted
     t.mem[t.id]++;
     // Coherence: never older than a store this thread has seen, nor than a
     // store that happens before this load.
-    uint floor = t.seen.get(l.id, l.base);
+    uint floor = t.seen[l.id];
     if (floor < l.base)
         floor = l.base;
     foreach (i; floor .. l.latest + 1)
@@ -589,12 +730,12 @@ private ulong modelLoad(T)(void* atomic, Order o) @trusted
     // under-approximation of the model, as in loom).
     // Stores become visible within a bounded number of reads ("a reasonable
     // amount of time"), so a spin on a stale value terminates.
-    if (o != Order.seqCst && floor < l.latest && t.staleRun.get(l.id, 0) < maxStaleReads)
+    if (o != Order.seqCst && floor < l.latest && t.staleRun[l.id] < maxStaleReads)
         index = l.latest - chooseValue(l.latest - floor + 1);
     if (index == l.latest)
-        t.staleRun.remove(l.id);
+        t.staleRun[l.id] = 0;
     else
-        t.staleRun[l.id] = t.staleRun.get(l.id, 0) + 1;
+        t.staleRun[l.id] = t.staleRun[l.id] + 1;
     const e = l.at(index);
     t.seen[l.id] = index;
     if (acquires(o) && e.hasSync)
@@ -625,14 +766,9 @@ private void appendStore(SimThread t, Location l, ulong v, bool release, const(S
         join(e.sync, prev.sync);
         e.hasSync = true;
     }
-    l.stores ~= e;
+    l.append(e);
     // A store may satisfy a scenario thread awaiting this location.
     cast(void) wakeBlocked(BlockKind.await, l.addr, uint.max);
-    if (l.stores.length > historyLength)
-    {
-        l.stores = l.stores[1 .. $].dup;
-        ++l.base;
-    }
     t.seen[l.id] = l.latest;
     dporAccess(t, l, true);
 }
@@ -838,7 +974,7 @@ private BlockEnd block(BlockKind kind, size_t key, Deadline d, bool interruptibl
 private uint wakeBlocked(BlockKind kind, size_t key, uint count) @trusted
 {
     uint woke;
-    foreach (t; exec.threads)
+    foreach (t; exec.threads[])
         if (t.status == ThreadStatus.blocked && t.blockKind == kind && t.blockKey == key
             && t.blockEnd == BlockEnd.none)
         {
@@ -862,7 +998,7 @@ private SeamResult modelSeamWait(void* word, uint expected, Deadline d) @trusted
     const v = cast(uint) l.at(l.latest).value;
     // A read of the latest store: later loads cannot read an older one (coherence).
     t.seen[l.id] = l.latest;
-    t.staleRun.remove(l.id);
+    t.staleRun[l.id] = 0;
     dporAccess(t, l, true);
     if (v != expected)
     {
@@ -891,7 +1027,7 @@ private void modelRecordTouched(const(void)* record) @trusted
 {
     // A record is touched by an unpark only while its park is in progress or
     // its registration is live; a test parker's record knows which.
-    foreach (t; exec.threads)
+    foreach (t; exec.threads[])
         if (cast(const(void)*) &t.testParker.record is record && t.testParker.returned
             && !t.testParker.record.registered && !t.testParker.record.queued)
             fail("a delivery or unpark touched a record whose park has returned (SYK8)");
@@ -1002,7 +1138,7 @@ private void tpkDeliverThroughRecordImpl(size_t rec, size_t generation) @trusted
 {
     point(Op(OpKind.rmw, rec));
     modelRecordTouched(cast(void*) rec);
-    foreach (t; exec.threads)
+    foreach (t; exec.threads[])
         if (cast(size_t) &t.testParker.record == rec)
             cast(void) wakeBlocked(BlockKind.testParker, cast(size_t) &t.testParker, 1);
 }
@@ -1204,6 +1340,10 @@ private void takeEnvironmentEvent(SimThread t) @trusted
 // AddressSanitizer keeps poisoned, so a new body on that stack writes into
 // their redzones. Such a fiber is abandoned to the GC, with its frames.
 private Fiber[maxThreads] fiberPool;
+// Per test thread, likewise: simulated thread `i`, and the `i`th location an
+// execution touches. An execution's own storage is its exploration's.
+private SimThread[maxThreads] threadPool;
+private Location[] locationPool;
 
 private Fiber pooledFiber(uint i, void delegate() body) @trusted
 {
@@ -1223,8 +1363,15 @@ struct Scenario
     void thread(void delegate() body, bool testParker = false) @trusted
     {
         assert(e.threads.length < maxThreads, "at most maxThreads simulated threads");
-        auto t = new SimThread;
-        t.id = cast(uint) e.threads.length;
+        const id = cast(uint) e.threads.length;
+        // A thread whose fiber an execution left suspended still has frames
+        // that refer to it: it is abandoned with them.
+        auto t = threadPool[id];
+        if (t is null || fiberPool[id] is null || fiberPool[id].state != Fiber.State.TERM)
+            t = threadPool[id] = new SimThread;
+        else
+            t.reset();
+        t.id = id;
         t.usesTestParker = testParker;
         t.pending = Op(OpKind.start, 0);
         t.fiber = pooledFiber(t.id, {
@@ -1291,19 +1438,12 @@ is reached. The first failure is reported with its schedule.
 ModelReport explore(ModelOptions o, void delegate(ref Scenario) setup) @trusted
 {
     ModelReport report;
-    Node[] path;
+    size_t kept; // the nodes of the last path the next execution replays
     ulong pctSeed = o.seed;
+    exec = new Execution;
     while (true)
     {
-        exec = new Execution;
-        exec.options = o;
-        exec.epoch = nextEpoch++;
-        exec.spuriousLeft = o.spurious;
-        exec.cancelsLeft = o.cancels;
-        exec.path = path;
-        exec.pct = o.strategy == Strategy.pct;
-        if (exec.pct)
-            exec.rng = pctSeed | 1;
+        exec.begin(o, pctSeed, kept);
         resetModelTables();
 
         auto s = Scenario(exec);
@@ -1331,8 +1471,8 @@ ModelReport explore(ModelOptions o, void delegate(ref Scenario) setup) @trusted
             }
             continue;
         }
-        path = nextPath(exec.path[0 .. exec.depth]);
-        if (path is null)
+        kept = nextPath(exec.path[0 .. exec.depth]);
+        if (kept == 0)
         {
             report.complete = true;
             break;
@@ -1357,7 +1497,7 @@ private string runExecution() @trusted
             auto t = pickThread();
             if (t is null)
             {
-                foreach (th; exec.threads)
+                foreach (th; exec.threads[])
                     if (th.status != ThreadStatus.finished)
                         fail("thread " ~ itoa(th.id)
                             ~ " is blocked forever: a lost wakeup or a deadlock");
@@ -1387,7 +1527,7 @@ private string runExecution() @trusted
 private SimThread pickThread() @trusted
 {
     ubyte enabled;
-    foreach (t; exec.threads)
+    foreach (t; exec.threads[])
         if (canStep(t))
             enabled |= cast(ubyte)(1 << t.id);
     if (enabled == 0)
@@ -1560,9 +1700,9 @@ private void addAlternative(ref Node n, ubyte p) @trusted
 /// The schedule nodes so far whose operation touches `loc`, in path order.
 private const(size_t)[] accessesOf(size_t loc) @trusted
 {
-    foreach (i, l; exec.accessLocs)
+    foreach (i, l; exec.accessLocs[])
         if (l == loc)
-            return exec.accessNodes[i];
+            return exec.accessNodes[i][];
     return null;
 }
 
@@ -1582,14 +1722,16 @@ private void noteAccess(size_t k, Op op) @trusted
         if (i == exec.accessLocs.length)
         {
             exec.accessLocs ~= loc;
-            exec.accessNodes ~= null;
+            if (i == exec.accessNodes.length)
+                exec.accessNodes.length = i + 8;
         }
         exec.accessNodes[i] ~= k;
     }
 }
 
-/// The path of the next execution, or null when the search is done.
-private Node[] nextPath(Node[] path) @trusted
+/// The length of the next execution's path, a prefix of `path` with its last
+/// node's choice advanced, or 0 when the search is done.
+private size_t nextPath(Node[] path) @trusted
 {
     while (path.length)
     {
@@ -1599,7 +1741,7 @@ private Node[] nextPath(Node[] path) @trusted
             if (n.choice + 1 < n.n)
             {
                 ++n.choice;
-                return path;
+                return path.length;
             }
         }
         else
@@ -1614,12 +1756,12 @@ private Node[] nextPath(Node[] path) @trusted
                         n.chosen = cast(ubyte) q;
                         break;
                     }
-                return path;
+                return path.length;
             }
         }
         path = path[0 .. $ - 1];
     }
-    return null;
+    return 0;
 }
 
 private void initPct() @trusted
@@ -1638,7 +1780,7 @@ private ubyte pctChoose(ubyte enabled) @trusted
         if (cp == exec.pctStep)
         {
             // Lower the running thread's priority below every initial one.
-            foreach (t; exec.threads)
+            foreach (t; exec.threads[])
                 if (t.status != ThreadStatus.finished && exec.priority[t.id] == maxPriority(enabled))
                 {
                     exec.priority[t.id] = cast(uint) i + 1;
@@ -1665,15 +1807,10 @@ private uint maxPriority(ubyte enabled) @trusted
 private string replayTrace(ModelOptions o, void delegate(ref Scenario) setup, Node[] path, ulong seed) @trusted
 {
     exec = new Execution;
-    exec.options = o;
-    exec.epoch = nextEpoch++;
-    exec.spuriousLeft = o.spurious;
-    exec.cancelsLeft = o.cancels;
-    exec.path = path;
+    foreach (ref n; path)
+        exec.path ~= n;
+    exec.begin(o, seed, path.length);
     exec.traceOn = true;
-    exec.pct = o.strategy == Strategy.pct;
-    if (exec.pct)
-        exec.rng = seed | 1;
     resetModelTables();
     auto s = Scenario(exec);
     setup(s);
