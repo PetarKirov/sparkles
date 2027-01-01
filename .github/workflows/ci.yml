@@ -280,8 +280,11 @@ jobs:
           path: ${{ runner.temp }}/devshell
           key: devshell-env-v1-${{ steps.bootstrap.outputs.devshell }}
 
+      # Not fatal, nor is the upload: without the artifact each job evaluates the
+      # flake itself, only slower.
       - name: Evaluate the shell
         if: steps.evaluated.outputs.cache-hit != 'true'
+        continue-on-error: true
         env: *r2-env
         run: ci/devshell-handoff.sh ci "$RUNNER_TEMP/devshell"
 

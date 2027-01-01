@@ -25,17 +25,25 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 shell=${1:?usage: devshell-handoff.sh <devshell> <directory>}
 dir=${2:?usage: devshell-handoff.sh <devshell> <directory>}
+# Filled beside it and moved into place whole: what is there gets cached.
+final=$dir
+dir=$final.partial
+rm -rf "$dir"
 mkdir -p "$dir"
 
 nix print-dev-env ".#$shell" > "$dir/env.sh"
 nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#direnv' > "$dir/direnv"
 
 # Everything that looks like a store path, less what is not one (a path cut
-# short by a pattern in the script's text).
-grep -ohE '/nix/store/[0-9a-z]{32}-[A-Za-z0-9+._?=-]+' "$dir/env.sh" "$dir/direnv" | sort -u > "$dir/candidates"
+# short by a pattern in the script's text). Nix's base 32 has no e, o, t or u,
+# and a reference nixpkgs removed reads `eeee…`, which Nix refuses to check.
+grep -ohE '/nix/store/[0-9a-df-np-sv-z]{32}-[A-Za-z0-9+._?=-]+' "$dir/env.sh" "$dir/direnv" | sort -u > "$dir/candidates"
 xargs nix-store --check-validity --print-invalid < "$dir/candidates" | sort -u > "$dir/invalid"
 comm -23 "$dir/candidates" "$dir/invalid" > "$dir/paths"
 rm "$dir/candidates" "$dir/invalid"
 printf 'The %s shell names %s store paths.\n' "$shell" "$(wc -l < "$dir/paths" | tr -d ' ')"
 
 xargs "$here/gc-root.sh" "devshell-$shell" < "$dir/paths"
+
+rm -rf "$final"
+mv "$dir" "$final"
