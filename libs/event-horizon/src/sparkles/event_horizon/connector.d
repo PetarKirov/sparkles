@@ -45,11 +45,11 @@ struct ConnectFailure(E)
     /// The phase that failed, and what became of the addresses.
     RaceReport report;
 
-    /// The first error: of an attempt if there was one, else of a lookup, else
+    /// The first error: of the ready function, else of an attempt, else of a lookup, else
     /// the reason the race ended for. Valid unless `fromReady`.
     IoError error;
 
-    /// The first error came from the ready function; it is `readyError`.
+    /// The error came from the ready function; it is `readyError`.
     bool fromReady;
 
     /// ditto
@@ -366,7 +366,9 @@ private struct ConnectRace(X, N, R, Ready, C, E)
     private void settle(ref Attempt a)
     in (a.state == Attempt.State.failed)
     {
-        if (!attemptFailed)
+        // An address that got as far as the ready function says more than one that
+        // refused the connection.
+        if (!attemptFailed || a.fromReady && !attemptFromReady)
         {
             attemptFailed = true;
             attemptFromReady = a.fromReady;
@@ -746,6 +748,15 @@ version (unittest)
         assert(lost.error.fromReady && lost.error.readyError.code == 2);
         assert(lost.error.report.phase == RacePhase.connect && lost.error.report.tried == 1);
         assert(lost.error.report.refused == 0);
+
+        // So it is when an address before refused the connection.
+        w.names.answer("half.example", AddressFamily.ipv6, [six]);
+        w.names.answer("half.example", AddressFamily.ipv4, [otherFour]);
+        w.answers(six, SimBehaviour.Kind.refuse);
+        auto half = connectHost(w.sched, w.net, w.names, w.clock, "half.example", 443, &greet,
+            AnyAddress.init);
+        assert(half.error.fromReady && half.error.readyError.code == 2);
+        assert(half.error.report.tried == 2 && half.error.report.refused == 1);
     });
 }
 
