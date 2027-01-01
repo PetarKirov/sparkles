@@ -31,7 +31,7 @@
       "system": "x86_64-windows",
       "compiler": "ldc2",
       "runner": "windows-latest",
-      "timeoutMinutes": 40
+      "timeoutMinutes": 50
     }
   ],
   "circleciParallelism": {
