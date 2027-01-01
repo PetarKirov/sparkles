@@ -26,11 +26,17 @@ case ${1:?$usage} in
   fetch)
     # A fixed-output derivation of the same name and hash has the input's path.
     # The pins are this repository's older trees, which nix/packages/ fetches.
+    # Left out is what the CI shell does not read: whole trees of nixpkgs would
+    # compete for the disk with LLVM's 206,000 files, which start first.
     # shellcheck disable=SC2016 # Nix's interpolation, not the shell's.
     repo=$here/.. nix eval --read-only --impure --json --expr '
       let
-        read = file: builtins.fromJSON (builtins.readFile (/. + "${builtins.getEnv "repo"}/${file}"));
-        nodes = builtins.attrValues (read "flake.lock").nodes;
+        repo = /. + builtins.getEnv "repo";
+        read = file: builtins.fromJSON (builtins.readFile (repo + "/${file}"));
+        unread = (import (repo + "/nix/flake-exclusions.nix")).excludedFlakeInputs ++ [ "nixpkgs-for-bootstrap" ];
+        inputs = removeAttrs (read "flake.lock").nodes unread;
+        first = [ "llvm-sparkles" ];
+        nodes = map (name: inputs.${name}) first ++ builtins.attrValues (removeAttrs inputs first);
         hashes =
           builtins.filter (hash: hash != null) (map (node: node.locked.narHash or null) nodes)
           ++ map (pin: (read "nix/${pin}-pin.json").hash) [ "test-runner" "shader-compile" ];
@@ -41,7 +47,7 @@ case ${1:?$usage} in
         builder = "none";
         outputHashMode = "recursive";
         outputHash = hash;
-      }).outPath) hashes' | jq -r 'unique[]' > "$list"
+      }).outPath) hashes' | jq -r '.[]' | awk '!seen[$0]++' > "$list"
     # What Nix says about a path no cache serves is noise.
     # shellcheck disable=SC2016 # $0 is the inner shell's.
     absent=$(xargs -P 16 -n 1 sh -c 'nix-store --realise "$0" >/dev/null 2>&1 || echo "$0"' < "$list")

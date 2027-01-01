@@ -25,17 +25,16 @@
       # store path (a probe's log naming the fetcher's own `bash`) fails a
       # builder-made fetch's reference scan. `hash` is the tree's NAR hash,
       # exactly what `nix flake prefetch` prints.
-      src =
-        builtins.fetchTree {
-          type = "github";
-          owner = "PetarKirov";
-          repo = "sparkles";
-          inherit (pin) rev;
-          narHash = pin.hash;
-        }
-        // {
+      # Not `fetchTree`, which downloads the tree even when the store holds it:
+      # CI's bootstrap substitutes it first (ci/fetch-inputs.sh).
+      src = {
+        name = "source";
+        outPath = builtins.fetchTarball {
           name = "source";
+          url = "https://github.com/PetarKirov/sparkles/archive/${pin.rev}.tar.gz";
+          sha256 = pin.hash;
         };
+      };
     in
     {
       packages.test-runner = config.legacyPackages.buildSparklesApp (
