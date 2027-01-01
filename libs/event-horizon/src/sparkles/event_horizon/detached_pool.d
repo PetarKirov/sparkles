@@ -336,22 +336,19 @@ version (unittest)
         Sched s;
         schedOrSkip(s);
         auto r = s.run(() {
-            const before = MonoTime.currTime;
-            uint ticks;
             auto outcome = withDeadline!((ref sc) {
                 sc.spawn(() {
-                    // The loop goes on while the worker is stuck.
-                    while (!sleep(s, 5.msecs).hasError)
-                        ++ticks;
+                    // The loop goes on while the worker is stuck. Then the
+                    // caller gives up, and does not wait for the worker.
+                    foreach (_; 0 .. 5)
+                        assert(!sleep(s, 1.msecs).hasError);
+                    sc.cancel();
                 });
                 auto job = Gated(&gate, &ran, &freed);
                 assert(pool.run(job, &Gated.work).error.kind == ErrorKind.cancelled);
                 assert(job.gate is null, "the job is the worker's now");
-            })(s, 100.msecs);
-            const took = MonoTime.currTime - before;
-            assert(outcome.hasError && outcome.error.isTimeout);
-            assert(took >= 100.msecs && took < 1.seconds);
-            assert(ticks > 5);
+            })(s, 10.seconds);
+            assert(!outcome.hasError);
         });
         assert(!r.hasError);
     }

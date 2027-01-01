@@ -4,7 +4,7 @@ module sparkles.tls.stream_test;
 version (unittest)  :
 
 import core.lifetime : move;
-import core.time : Duration, MonoTime, msecs, seconds;
+import core.time : Duration, msecs, seconds;
 
 import sparkles.base.expected : Expected;
 import sparkles.base.sync : ManualResetEvent;
@@ -736,20 +736,25 @@ private TlsConnectOptions judged(Judge judge, long at) @safe
         released.reset();
         {
             auto raw = plain(sched, net);
-            const before = MonoTime.currTime;
             uint ticks;
             auto outcome = withDeadline!((ref sc) {
                 sc.spawn(() { cast(void) acceptTls(sched, move(raw.server), sides.server); });
+                // Turns of the loop while the judge thinks; then the caller gives up.
                 sc.spawn(() {
-                    while (!sleep(sched, 5.msecs).hasError)
-                        ++ticks;
+                    while (ticks < 5)
+                    {
+                        if (sleep(sched, 1.msecs).hasError)
+                            return;
+                        ticks += atomicLoad(asked);
+                    }
+                    sc.cancel();
                 });
                 auto r = connectTls(sched, move(raw.client), sides.client, peer,
                     judged(&heldVerdict, 12_345));
                 assert(r.error.ofTransport && r.error.io.kind == ErrorKind.cancelled);
-            })(sched, 100.msecs);
-            assert(outcome.error.isTimeout && MonoTime.currTime - before < 1.seconds);
-            assert(ticks > 5 && atomicLoad(asked) == 1 && atomicLoad(answered) == 0);
+            })(sched, 10.seconds);
+            assert(!outcome.hasError, "the judge was not asked, or the loop stood still");
+            assert(ticks == 5 && atomicLoad(asked) == 1 && atomicLoad(answered) == 0);
         }
         // The next one waits for its answer, which the first one's release brings.
         assert(!withScope!((ref sc) {
