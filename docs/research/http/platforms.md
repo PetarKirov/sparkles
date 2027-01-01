@@ -115,7 +115,7 @@ All are in [`backend/kqueue.d`][kq], and each is a few lines.
 | Several buffers in one send      | `sendmsg` with an `iovec` array                              | Same                                                      | `WSASend` with a `WSABUF` array                                         |
 | Half-close                       | `shutdown(SHUT_WR)`                                          | Same                                                      | `shutdown(SD_SEND)`                                                     |
 | No signal on a dead peer         | `MSG_NOSIGNAL`                                               | `MSG_NOSIGNAL` or `SO_NOSIGPIPE`                          | No signals                                                              |
-| Non-blocking                     | Not needed by `io_uring`; accepted sockets do not inherit it | **Needed**; accepted sockets inherit it from the listener | Not needed, overlapped calls                                            |
+| Non-blocking                     | Not needed by `io_uring`; accepted sockets do not inherit it | **Needed**; accepted sockets inherit it from the listener | Needed for [sends with an exact count](./kernel-io.md#other-systems)    |
 | Not inherited by children        | `SOCK_CLOEXEC`                                               | `fcntl` afterwards                                        | `WSA_FLAG_NO_HANDLE_INHERIT`                                            |
 | Keepalive: idle, interval, count | Options 4, 5, 6                                              | `0x10`, `0x101`, `0x102`                                  | 3, 17, 16; [Windows 10 1709, count 1703][ms-tcp]                        |
 
