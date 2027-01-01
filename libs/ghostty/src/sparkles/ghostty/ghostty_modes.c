@@ -1,5 +1,5 @@
-// Compile the shared mode constructor once; D imports the declarations in c.c.
-#include "c.c"
+// Compile the shared mode constructor once; D imports the declarations in ghostty_c.c.
+#include "ghostty_c.c"
 
 #pragma attribute(push, nogc, nothrow)
 GhosttyMode ghostty_mode_new(uint16_t value, bool ansi) {

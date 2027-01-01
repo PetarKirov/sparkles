@@ -27,10 +27,8 @@
           pkgs.vulkan-loader.dev
         ];
 
-        # `libs "ssl" "crypto"` in libs/rex: the desktop TLS bridge's
-        # OpenSSL headers, pkg-config files and shared libraries. Android uses
-        # the framework's TLS stack instead.
-        rex = [
+        # OpenSSL for the default configuration of sparkles:tls.
+        tls = [
           pkgs.openssl
           pkgs.openssl.dev
         ];

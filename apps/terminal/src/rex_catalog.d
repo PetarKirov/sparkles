@@ -13,7 +13,7 @@ import std.typecons : Nullable;
 import sparkles.base.sync.mutex : Mutex;
 import sparkles.rex : RexBootstrapRequest, RexControl, RexEndpoint, RexErrorKind, RexEvent,
     RexSessionInfo, RexSessionView, RexSessionViewChangedPayload, parseBootstrap,
-    rexThreadCleanup;
+    runRexWorker;
 import sparkles.rex.json : decodeWire;
 
 /// What a catalog worker sends the frame loop.
@@ -107,7 +107,13 @@ class RexCatalog
 
     private void run() @system
     {
-        scope (exit) rexThreadCleanup();
+        auto ran = runRexWorker(&browse);
+        if (ran.hasError)
+            pushKind(RexCatalogUpdateKind.failed, ran.error.toString);
+    }
+
+    private void browse() @system
+    {
         string reconnectToken;
         string lastError;
         while (atomicLoad(stopFlag) == 0)

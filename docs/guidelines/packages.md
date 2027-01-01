@@ -250,7 +250,7 @@ sparkles/
 │   │   ├── errors.d, json.d        # RexResult/RexError; JSON field readers
 │   │   └── mock_server.d           # in-process control/data server for tests
 │   ├── ghostty/src/sparkles/ghostty/
-│   │   ├── c.c                     # ImportC shim: #include <ghostty/vt.h>
+│   │   ├── ghostty_c.c, c.d        # ImportC shim for ghostty/vt.h and its public D module
 │   │   └── package.d               # public import sparkles.ghostty.c
 │   └── nix/src/sparkles/nix/
 │       ├── c.c                     # ImportC shim: #include <nix_api_*.h> (whole Nix C API)

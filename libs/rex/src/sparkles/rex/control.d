@@ -24,7 +24,7 @@ import sparkles.rex.endpoint : RexEndpoint;
 import sparkles.rex.errors : RexError, RexErrorKind, RexResult, rexFail;
 import sparkles.rex.json : decodeWire, decodeWireView, encodeWire, invalidJson,
     ownJson, wireField, wireString, wireULong;
-import sparkles.rex.transport : connectEndpoint;
+import sparkles.rex.transport : connectEndpoint, runRexWorker;
 import sparkles.rex.view;
 import sparkles.rex.websocket : WebSocket, WebSocketKind, rexControlSubprotocol;
 import sparkles.rex.stream : rexPollIntervalMs;
@@ -546,11 +546,12 @@ class RexControl
         string label = null, string versionText = "dev", string reconnectToken = null,
         int timeoutMs = 8000, string platform = null) @system
     {
+        const deadline = MonoTime.currTime + timeoutMs.msecs;
         auto stream = connectEndpoint(endpoint, timeoutMs);
         if (stream.hasError)
             return rexFail!RexControl(stream.error.kind, stream.error.message);
         auto ws = WebSocket.connect(stream.value, endpoint.hostHeader(), rexControlPath,
-            rexControlSubprotocol, 1_048_576);
+            rexControlSubprotocol, 1_048_576, deadline: deadline);
         if (ws.hasError)
             return rexFail!RexControl(ws.error.kind, ws.error.message);
 
@@ -581,12 +582,11 @@ class RexControl
             return rexFail!RexControl(sent.error.kind, sent.error.message);
 
         // The server must answer with WELCOME within the connect timeout.
-        auto deadline = MonoTime.currTime + timeoutMs.msecs;
         while (true)
         {
             if (MonoTime.currTime >= deadline)
                 return rexFail!RexControl(RexErrorKind.timeout, "the welcome timed out");
-            auto msg = ctl.ws.recv();
+            auto msg = ctl.ws.recv(deadline);
             if (msg.hasError)
             {
                 if (msg.error.kind == RexErrorKind.timeout)
@@ -603,7 +603,7 @@ class RexControl
                 return rexFail!RexControl(RexErrorKind.closed,
                     "the server closed before the welcome (" ~ msg.value.closeCode.to!string ~ ")");
             if (msg.value.kind != WebSocketKind.text)
-                continue;
+                return rexFail!RexControl(RexErrorKind.protocol, "the control welcome was not text");
             auto accepted = RexControlCore.accept(cast(const(char)[]) msg.value.data);
             if (accepted.hasError)
                 return rexFail!RexControl(accepted.error.kind, accepted.error.message);
@@ -638,15 +638,15 @@ class RexControl
 
     private RexResult!RexReply requestText(string id, string text) @system
     {
+        const deadline = MonoTime.currTime + timeoutMs.msecs;
         auto sent = ws.sendText(text);
         if (sent.hasError)
             return rexFail!RexReply(sent.error.kind, sent.error.message);
-        auto deadline = MonoTime.currTime + timeoutMs.msecs;
         while (true)
         {
             if (MonoTime.currTime >= deadline)
                 return rexFail!RexReply(RexErrorKind.timeout, "the request timed out");
-            auto msg = ws.recv();
+            auto msg = ws.recv(deadline);
             if (msg.hasError)
             {
                 if (msg.error.kind == RexErrorKind.timeout)
@@ -657,8 +657,6 @@ class RexControl
                 }
                 return rexFail!RexReply(msg.error.kind, msg.error.message);
             }
-            if (MonoTime.currTime >= deadline)
-                return rexFail!RexReply(RexErrorKind.timeout, "the request timed out");
             if (msg.value.kind == WebSocketKind.close)
                 return rexFail!RexReply(RexErrorKind.closed,
                     "the control connection closed (" ~ msg.value.closeCode.to!string ~ ")");
@@ -667,6 +665,10 @@ class RexControl
             auto in_ = core.receive(cast(const(char)[]) msg.value.data);
             if (in_.hasError)
                 return rexFail!RexReply(in_.error.kind, in_.error.message);
+            // Once consumed, an event belongs in the queue even when the
+            // request expires in the same turn. A late reply cannot win.
+            if (MonoTime.currTime >= deadline)
+                return rexFail!RexReply(RexErrorKind.timeout, "the request timed out");
             if (in_.value.kind == RexIncoming.Kind.reply && in_.value.reply.id == id)
             {
                 if (!in_.value.reply.ok)
@@ -705,7 +707,7 @@ class RexControl
     */
     RexResult!(RexEvent[]) pollEvents() @system
     {
-        auto msg = ws.recv();
+        auto msg = ws.recv(MonoTime.currTime + rexPollIntervalMs.msecs);
         if (msg.hasError)
         {
             if (msg.error.kind == RexErrorKind.timeout)
@@ -897,16 +899,19 @@ private string welcomeJson()
         scope (exit) server.stop();
         auto ep = RexEndpoint.parse(server.endpoint);
         assert(ep.hasValue);
-        foreach (_; 0 .. 12)
-        {
-            auto r = RexControl.connect(ep.value, "test", "dev", null, 1000);
-            assert(r.hasError);
-        }
-        foreach (_; 0 .. 6)
-        {
-            auto r = RexControl.connect(ep.value, new char[600].idup, "dev", null, 1000);
-            assert(r.hasError);
-        }
+        auto ran = runRexWorker(() {
+            foreach (_; 0 .. 12)
+            {
+                auto r = RexControl.connect(ep.value, "test", "dev", null, 1000);
+                assert(r.hasError);
+            }
+            foreach (_; 0 .. 6)
+            {
+                auto r = RexControl.connect(ep.value, new char[600].idup, "dev", null, 1000);
+                assert(r.hasError);
+            }
+        });
+        assert(!ran.hasError, ran.error.toString);
         server.stop();
         Thread.sleep(50.msecs);
         GC.collect();
@@ -929,13 +934,82 @@ private string welcomeJson()
         scope (exit) server.stop();
         auto ep = RexEndpoint.parse(server.endpoint);
         assert(ep.hasValue);
-        auto ctl = RexControl.connect(ep.value, "test", "dev", null, 400);
-        assert(ctl.hasValue, ctl.error.toString);
-        const started = MonoTime.currTime;
-        auto r = ctl.value.sessionList();
-        const elapsed = MonoTime.currTime - started;
-        assert(r.hasError && r.error.kind == RexErrorKind.timeout);
-        assert(elapsed < 1500.msecs,
-            "the request outlived its deadline while events arrived");
+        auto ran = runRexWorker(() {
+            auto ctl = RexControl.connect(ep.value, "test", "dev", null, 400);
+            assert(ctl.hasValue, ctl.error.toString);
+            scope (exit) ctl.value.close();
+            const started = MonoTime.currTime;
+            auto r = ctl.value.sessionList();
+            const elapsed = MonoTime.currTime - started;
+            assert(r.hasError && r.error.kind == RexErrorKind.timeout);
+            assert(elapsed < 1500.msecs,
+                "the request outlived its deadline while events arrived");
+        });
+        assert(!ran.hasError, ran.error.toString);
     }
+}
+
+@("rex.control.pingsRespectRequestDeadline")
+@serial @system unittest
+{
+    import sparkles.rex.mock_server : MockRexServer;
+
+    auto server = new MockRexServer;
+    scope (exit) server.stop();
+    auto ep = RexEndpoint.parse(server.endpoint);
+    auto ran = runRexWorker(() {
+        auto conn = RexControl.connect(ep.value);
+        assert(conn.hasValue, conn.error.toString);
+        scope (exit) conn.value.close();
+        conn.value.timeoutMs = 150;
+        const started = MonoTime.currTime;
+        auto r = conn.value.request("test.pingBurst", RexEmptyArgs());
+        assert(r.hasError && r.error.kind == RexErrorKind.timeout);
+        assert(MonoTime.currTime - started < 400.msecs, "pings extended the request deadline");
+    });
+    assert(!ran.hasError, ran.error.toString);
+}
+
+@("rex.control.eventAtTimeoutSurvivesExactlyOnce")
+@serial @system unittest
+{
+    import sparkles.rex.mock_server : MockRexServer;
+
+    auto server = new MockRexServer;
+    scope (exit) server.stop();
+    auto ep = RexEndpoint.parse(server.endpoint);
+    auto ran = runRexWorker(() {
+        auto conn = RexControl.connect(ep.value);
+        assert(conn.hasValue, conn.error.toString);
+        scope (exit) conn.value.close();
+        conn.value.timeoutMs = 30;
+        auto r = conn.value.request("test.lateEvent", RexEmptyArgs());
+        assert(r.hasError && r.error.kind == RexErrorKind.timeout);
+        auto events = conn.value.takeEvents();
+        foreach (_; 0 .. 3)
+        {
+            auto polled = conn.value.pollEvents();
+            assert(polled.hasValue, polled.error.toString);
+            events ~= polled.value;
+        }
+        assert(events.length == 1 && events[0].seq == 5);
+    });
+    assert(!ran.hasError, ran.error.toString);
+}
+
+@("rex.control.rejectBinaryBeforeWelcome")
+@serial @system unittest
+{
+    import sparkles.rex.mock_server : MockRexServer;
+
+    auto server = new MockRexServer;
+    server.binaryBeforeWelcome = true;
+    scope (exit) server.stop();
+    auto ep = RexEndpoint.parse(server.endpoint);
+    auto ran = runRexWorker(() {
+        auto conn = RexControl.connect(ep.value);
+        scope (exit) if (conn.hasValue) conn.value.close();
+        assert(conn.hasError && conn.error.kind == RexErrorKind.protocol);
+    });
+    assert(!ran.hasError, ran.error.toString);
 }

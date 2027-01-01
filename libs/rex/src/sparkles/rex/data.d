@@ -21,7 +21,7 @@ import sparkles.wired.json : parseJsonDocument;
 import sparkles.rex.endpoint : RexEndpoint;
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
 import sparkles.rex.json : decodeWireView, invalidJson, wireString;
-import sparkles.rex.transport : connectEndpoint;
+import sparkles.rex.transport : connectEndpoint, runRexWorker;
 import sparkles.rex.websocket : WebSocket, WebSocketKind, rexTerminalSubprotocol;
 import sparkles.rex.stream : rexPollIntervalMs;
 
@@ -108,11 +108,12 @@ class RexDataStream
         const(ubyte)[] hello, string subprotocol, int timeoutMs, ulong expectedNonce,
         bool isResume, ulong offset = 0) @system
     {
+        const deadline = MonoTime.currTime + timeoutMs.msecs;
         auto stream = connectEndpoint(endpoint, timeoutMs);
         if (stream.hasError)
             return rexFail!RexDataStream(stream.error.kind, stream.error.message);
         auto connected = WebSocket.connect(stream.value, endpoint.hostHeader(), "/api/data",
-            subprotocol, rexMaxDataChunk);
+            subprotocol, rexMaxDataChunk, deadline: deadline);
         if (connected.hasError)
             return rexFail!RexDataStream(connected.error.kind, connected.error.message);
         auto ws = connected.value;
@@ -124,10 +125,9 @@ class RexDataStream
         if (sent.hasError)
             return rexFail!RexDataStream(sent.error.kind, sent.error.message);
 
-        auto deadline = MonoTime.currTime + timeoutMs.msecs;
         while (true)
         {
-            auto msg = ws.recv();
+            auto msg = ws.recv(deadline);
             if (msg.hasError)
             {
                 if (msg.error.kind == RexErrorKind.timeout)
@@ -195,7 +195,7 @@ class RexDataStream
     /// Reads the next binary chunk, counting its bytes for RESUME.
     RexResult!(ubyte[]) readChunk() @system
     {
-        auto msg = ws.recv();
+        auto msg = ws.recv(MonoTime.currTime + rexPollIntervalMs.msecs);
         if (msg.hasError)
             return rexFail!(ubyte[])(msg.error.kind, msg.error.message);
         if (msg.value.kind == WebSocketKind.close)
@@ -682,11 +682,14 @@ private ubyte[] snapshotRecord(ushort tag, const(ubyte)[] payload)
         auto ep = RexEndpoint.parse(server.endpoint);
         assert(ep.hasValue);
         ubyte[16] token;
-        foreach (_; 0 .. 12)
-        {
-            auto r = RexDataStream.resume(ep.value, token, 0, 1, rexTerminalSubprotocol, 1000);
-            assert(r.hasError && r.error.kind == RexErrorKind.rejected);
-        }
+        auto ran = runRexWorker(() {
+            foreach (_; 0 .. 12)
+            {
+                auto r = RexDataStream.resume(ep.value, token, 0, 1, rexTerminalSubprotocol, 1000);
+                assert(r.hasError && r.error.kind == RexErrorKind.rejected);
+            }
+        });
+        assert(!ran.hasError, ran.error.toString);
         server.stop();
         Thread.sleep(50.msecs);
         GC.collect();

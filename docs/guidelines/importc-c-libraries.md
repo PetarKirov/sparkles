@@ -31,7 +31,7 @@ from `pkg-config`:
 
 ### 1. The ImportC shim
 
-`libs/ghostty/src/sparkles/ghostty/c.c`:
+`libs/ghostty/src/sparkles/ghostty/ghostty_c.c`
 
 ```c
 // Preload shared system types outside the D attribute scope.
@@ -48,9 +48,10 @@ GhosttyMode ghostty_mode_new(uint16_t value, bool ansi);
 #pragma attribute(pop)
 ```
 
-- **The file name becomes the D module.** `c.c` → `sparkles.ghostty.c`. Consumers
-  write `import sparkles.ghostty.c;` and externally linked declarations in the
-  header are callable D symbols (all `extern(C)` automatically).
+- **Give the shim a unique file stem.** The terminal imports both Ghostty
+  and TLS. The D module `sparkles.ghostty.c` re-exports
+  `sparkles.ghostty.ghostty_c` so clients can keep their imports when the
+  underlying file changes. The header's external declarations have C linkage.
 - ImportC parses this declaration module on import. Function bodies that need
   linking must also be explicitly compiled as sources, as below.
 - `#pragma attribute(push, …)` ([spec](https://dlang.org/spec/importc#pragma))
@@ -76,7 +77,7 @@ GhosttyMode ghostty_mode_new(uint16_t value, bool ansi);
 the imported declaration module a root source (and changing its module name):
 
 ```c
-#include "c.c"
+#include "ghostty_c.c"
 
 #pragma attribute(push, nogc, nothrow)
 GhosttyMode ghostty_mode_new(uint16_t value, bool ansi) {
@@ -109,7 +110,7 @@ Three things matter:
 - **`targetType "sourceLibrary"`** — required for the pkg-config include to reach
   ImportC. See [the gotcha](#the-sourcelibrary-gotcha-read-this).
 - **`sourceFiles "src/sparkles/ghostty/ghostty_modes.c"`** — explicitly compiles
-  the wrapper body without compiling the declaration-only `c.c` as a root.
+  the wrapper body without compiling the declaration-only `ghostty_c.c` as a root.
   The `sourceLibrary` target propagates it to consumers; keeping it under `src`
   also includes it in Nix's filtered source closure. A plain import of
   `sparkles.ghostty.c` only supplies declarations.

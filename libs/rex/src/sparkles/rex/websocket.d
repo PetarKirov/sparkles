@@ -9,6 +9,7 @@ subprotocol and carry the matching `Sec-WebSocket-Accept`.
 */
 module sparkles.rex.websocket;
 
+import core.time : MonoTime;
 import std.algorithm.searching : canFind, startsWith;
 import std.base64 : Base64;
 import std.digest.sha : sha1Of;
@@ -46,6 +47,7 @@ struct WebSocketMessage
 class WebSocket
 {
     private RexStream stream;
+    private int timeoutMs;
     private ubyte[] pending; // bytes read past the handshake response head
     private size_t maxMessage;
     private bool closeSent;
@@ -80,7 +82,8 @@ class WebSocket
     bytes. The stream is closed when the handshake fails.
     */
     static RexResult!WebSocket connect(RexStream stream, string hostHeader, string path,
-        string subprotocol, size_t maxMessage = 1_048_576, const(ubyte)[] keyOverride = null)
+        string subprotocol, size_t maxMessage = 1_048_576, const(ubyte)[] keyOverride = null,
+        MonoTime deadline = MonoTime.max)
     {
         auto ws = new WebSocket;
         ws.stream = stream;
@@ -104,6 +107,11 @@ class WebSocket
             request ~= "Sec-WebSocket-Protocol: " ~ subprotocol ~ "\r\n";
         request ~= "\r\n";
 
+        if (!ws.boundWait(deadline))
+        {
+            stream.close();
+            return rexFail!WebSocket(RexErrorKind.timeout, "the WebSocket upgrade timed out");
+        }
         auto wr = stream.writeAll(cast(const(ubyte)[]) request);
         if (wr.hasError)
         {
@@ -122,6 +130,11 @@ class WebSocket
                 return rexFail!WebSocket(RexErrorKind.protocol, "the WebSocket response head is too large");
             }
             ubyte[1024] chunk = void;
+            if (!ws.boundWait(deadline))
+            {
+                stream.close();
+                return rexFail!WebSocket(RexErrorKind.timeout, "the WebSocket upgrade timed out");
+            }
             auto rr = stream.read(chunk[]);
             if (rr.hasError)
             {
@@ -259,7 +272,7 @@ class WebSocket
             return;
         closed = true;
         closeSent = true;
-        stream.close();
+        stream.abort();
     }
 
     /// Whether the connection has been closed locally.
@@ -277,19 +290,39 @@ class WebSocket
     /// Changes the underlying transport's blocking timeout.
     void setTimeout(int ms) nothrow
     {
+        timeoutMs = ms;
         if (stream !is null)
             stream.setTimeout(ms);
     }
 
-    RexResult!WebSocketMessage recv()
+    // Never round a positive remainder down to the socket's "wait forever".
+    private bool boundWait(MonoTime deadline) @system nothrow
     {
+        if (deadline == MonoTime.max)
+            return true;
+        const now = MonoTime.currTime;
+        if (now >= deadline)
+            return false;
+        const ms = (deadline - now).total!"msecs" + 1;
+        const cap = timeoutMs > 0 ? timeoutMs : int.max;
+        stream.setTimeout(ms < cap ? cast(int) ms : cap);
+        return true;
+    }
+
+    /// One absolute budget covers control frames, fragments and short reads.
+    /// A timeout leaves the decoder ready to resume at the next byte.
+    RexResult!WebSocketMessage recv(MonoTime deadline = MonoTime.max)
+    {
+        scope (exit) if (deadline != MonoTime.max && timeoutMs > 0) stream.setTimeout(timeoutMs);
         for (;;)
         {
+            if (MonoTime.currTime >= deadline)
+                return rexFail!WebSocketMessage(RexErrorKind.timeout, "the receive timed out");
             if (stage == RecvStage.header)
             {
                 if (hdrGot < hdr.length)
                 {
-                    auto r = readInto(hdr[], hdrGot);
+                    auto r = readInto(hdr[], hdrGot, deadline);
                     if (r.hasError)
                         return rexFail!WebSocketMessage(r.error.kind, r.error.message);
                 }
@@ -332,7 +365,7 @@ class WebSocket
             {
                 if (extGot < extNeed)
                 {
-                    auto r = readInto(ext[0 .. extNeed], extGot);
+                    auto r = readInto(ext[0 .. extNeed], extGot, deadline);
                     if (r.hasError)
                         return rexFail!WebSocketMessage(r.error.kind, r.error.message);
                 }
@@ -357,7 +390,7 @@ class WebSocket
             {
                 if (maskGot < mask.length)
                 {
-                    auto r = readInto(mask[], maskGot);
+                    auto r = readInto(mask[], maskGot, deadline);
                     if (r.hasError)
                         return rexFail!WebSocketMessage(r.error.kind, r.error.message);
                 }
@@ -368,7 +401,7 @@ class WebSocket
             }
             if (payloadGot < framePayload.length)
             {
-                auto r = readInto(framePayload, payloadGot);
+                auto r = readInto(framePayload, payloadGot, deadline);
                 if (r.hasError)
                     return rexFail!WebSocketMessage(r.error.kind, r.error.message);
             }
@@ -524,7 +557,7 @@ class WebSocket
         return stream.writeAll(frame);
     }
 
-    private RexResult!void readInto(scope ubyte[] buf, ref size_t got) @system
+    private RexResult!void readInto(scope ubyte[] buf, ref size_t got, MonoTime deadline) @system
     {
         while (got < buf.length)
         {
@@ -536,6 +569,8 @@ class WebSocket
                 got += n;
                 continue;
             }
+            if (!boundWait(deadline))
+                return rexFail!void(RexErrorKind.timeout, "the receive timed out");
             auto r = stream.read(buf[got .. $]);
             if (r.hasError)
                 return rexFail!void(r.error.kind, r.error.message);

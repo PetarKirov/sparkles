@@ -161,7 +161,6 @@
       # (nix/packages/native-libs.nix).
       ++ nativeLibs.shaping
       ++ nativeLibs.vulkan
-      ++ nativeLibs.rex
       ++ [
         # `libs "sdl3"` in libs/ui-sdl3: the window, the input source, and the
         # Vulkan surface. `.dev` carries `sdl3.pc`; `.lib` is what the built

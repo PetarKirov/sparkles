@@ -1,14 +1,15 @@
 ### OpenSSL
 
-| Field          | Value                         |
-| -------------- | ----------------------------- |
-| Version source | nixpkgs `openssl`             |
-| Licence        | `Apache-2.0`                  |
-| Home           | https://www.openssl.org       |
-| Ships as       | `-lssl` `-lcrypto` on desktop |
+| Field          | Value                              |
+| -------------- | ---------------------------------- |
+| Version source | nixpkgs `openssl`                  |
+| Licence        | `Apache-2.0`                       |
+| Home           | https://github.com/openssl/openssl |
+| Ships as       | `-lopenssl` on desktop             |
 
-Linked by `sparkles:rex`'s desktop TLS transport for certificate and hostname
-verification. Android uses the framework's TLS stack and ships no OpenSSL.
+The `openssl` pkg-config entry links libssl and libcrypto for the desktop Rex
+client through `sparkles:tls`. Android uses the framework TLS stack and ships
+no OpenSSL.
 
 ::: details Licence text
 

@@ -84,7 +84,9 @@ events idempotently. A `session_view_changed` event carries only a revision, so
 the client **must** fetch `session.view` when the revision is higher than the
 held view. On reconnect the client **must** send the latest reconnect token,
 reload every session view, and resume data streams where possible. Input
-**must** not be replayed across a disconnect.
+**must** not be replayed across a disconnect. A stream of pings or fragments
+**must not** extend a request's deadline. A complete event read at expiry
+**must** reach the event queue exactly once even when the request times out.
 
 ## 3. Sessions, windows, layers and blocks (`TRX5`)
 
@@ -163,12 +165,15 @@ and clipboard copies; clipboard reads use `com.superlogical.terminal.clipboard_r
 or `blob_read` with byte offsets and an 8 MiB cap. Remote control **must** be
 on by default per host (`takeControl`), taking ownership and requesting the
 client's viewport size on connect; turning it off leaves ownership manual.
+When the pending input buffer overflows, the client **must** discard the
+whole unsent batch and notify the user once. A missing key could change the
+command a later Enter would submit.
 
 ## 8. Transports and Android (`TRX10`)
 
 **TRX10: Transports.** The desktop **must** provide Unix sockets, TCP and TLS
-with certificate and hostname verification through OpenSSL and the system trust
-store, with no insecure bypass. Android **must** provide the same endpoints
+with certificate and hostname verification through `sparkles:tls` and system
+trust, with no insecure bypass. Android **must** provide the same endpoints
 through the framework's socket and TLS stack over JNI, with no DEX and no TLS
 library in the APK; plain sockets may use POSIX. The WebSocket client **must**
 be shared across platforms and **must** request and verify the negotiated
@@ -223,7 +228,7 @@ or a host leaves the configuration.
 | `TRX7`  | full                                                                                                                                                                                                    | `TerminalView`, `TerminalView.openRemote`, `feedRemoteSnapshot`, `feedRemoteVt`, `applyRemoteResize`, `markRemoteExit`                                                     |
 | `TRX8`  | partial: window/tab and block/pane mapping, focus, zoom, split, close, new-tab and session switcher (list, attach, new) commands exist; divider resize, rename, move, float and workspace limits follow | `Workspace.mintRemote`, `WorkspaceHost.applyRexView`, `WorkspaceHost.rememberRexTarget`, `WorkspaceHost.run`, `applySavedRexSession`, `SessionPicker`                      |
 | `TRX9`  | partial: encoded input, paste, resize, ownership toggle and take-control default on connect, focus/zoom and title/pwd events route; notifications, activity and clipboard events follow                 | `RexPaneBridge`, `RexControl.request`, `RexEvent`, `ToolAction`, `RexHostConfig`                                                                                           |
-| `TRX10` | full: desktop Unix/TCP/TLS and shared WebSocket, Android JNI socket/TLS transport, Android build and phone smoke pass                                                                                   | `WebSocket`, `PosixStream`, `TlsStream`, `AndroidSocketStream`                                                                                                             |
+| `TRX10` | full: desktop Unix/TCP/TLS and shared WebSocket, Android JNI socket/TLS transport, Android build and phone smoke pass                                                                                   | `WebSocket`, `runRexWorker`, `connectEndpoint`, `AndroidSocketStream`                                                                                                      |
 | `TRX11` | partial: `rex` schema, CLI flags, saved-host auto-connect, the host editor (add, remove, reorder, test, whole-array save) and live endpoint reconnect exist; SSH secrets platform store follows         | `RexConfig`, `TerminalSettingsStore`, `RexController`                                                                                                                      |
 | `TRX12` | full: read-only per-host catalogs, global tree of local tabs/panes and Rex hosts, sessions, windows and blocks, fuzzy search, picking and host status/error                                             | `RexCatalog`, `RexCatalogSpec`, `rexCatalogSpecs`, `WorkspaceHost.syncRexCatalogs`, `WorkspaceHost.globalTree`, `WorkspaceHost.pickGlobalNode`, `GlobalTree`, `GlobalNode` |
 

@@ -52,7 +52,7 @@ import sparkles.ui.property_tree : LeafKind, PropertyNode;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle, TypeStep;
 import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
 import sparkles.base.sync.mutex : Mutex;
-import sparkles.rex : RexControl, RexEndpoint, rexThreadCleanup;
+import sparkles.rex : RexControl, RexEndpoint, runRexWorker;
 
 import chrome : cachedChromeLayout, chromeFaceKey, prepareScrolledPage;
 import keymap : Binding, isReserved, KeysConfig, leaderChord, leaderMark, TermCommand,
@@ -1446,16 +1446,19 @@ private final class RexTestJob
 
     void run() @system
     {
-        scope (exit) rexThreadCleanup();
-        auto r = RexControl.connect(endpoint, label, versionText, null, 3000);
         string message;
-        if (r.hasError)
-            message = "✗ " ~ r.error.toString;
-        else
-        {
-            r.value.close();
-            message = "✓ Connected to " ~ endpointText;
-        }
+        auto ran = runRexWorker(() {
+            auto r = RexControl.connect(endpoint, label, versionText, null, 3000);
+            if (r.hasError)
+                message = "✗ " ~ r.error.toString;
+            else
+            {
+                r.value.close();
+                message = "✓ Connected to " ~ endpointText;
+            }
+        });
+        if (ran.hasError)
+            message = "✗ " ~ ran.error.toString;
         auto g = page.rexTestLock.guard();
         page.rexTestSeq++;
         page.rexTestMessage = message;
