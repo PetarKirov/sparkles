@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-base-static-init","series":"8a5e9c9a844b18aa3e4f78a21b5fe00b23258848f08665f823d9f7e83e067fbf","outcome":"passed","start":279200,"end":56854703900,"metrics":{"task.wall":56854424700}}]}
