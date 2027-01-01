@@ -22,21 +22,24 @@ import sparkles.event_horizon.errors : IoResult, OpKind, fromRes, ioErr, ioOk;
 import sparkles.event_horizon.net : ListenOptions, SendResult, StreamOptions,
     maxSendSegments;
 import sparkles.event_horizon.op : IoSegment, KernelTimespec, OpAccept, OpConnect, OpRecv,
-    OpSendSegments, OpTimeout, ioSegment;
+    OpRecvSelect, OpSend, OpSendSegments, OpTimeout, ioSegment;
 import sparkles.event_horizon.sched : AwaitOutcome, Sched;
 import sparkles.event_horizon.socket_calls;
 import sparkles.event_horizon.sys.descriptor : BorrowedFd, NativeHandle;
 
 /**
-The one owner of a socket's descriptor. It counts the operations that run on the
+The one owner of a socket's descriptor. It knows which operations run on the
 socket, because ending the socket under a parked fiber is a programmer error
 (EHN5): the system could give the descriptor's number to another socket, and the
-operation would act on that one.
+operation would act on that one. So is a second operation in the same direction: a
+backend built on readiness has one waiter per socket and direction, and the first
+fiber would never wake.
 */
 private struct SocketOwner
 {
     private int _fd = -1;
-    private uint _running;
+    /// Whether an operation waits for the peer, and whether one sends to it.
+    private bool _receiving, _sending;
 
     @disable this(this);
 
@@ -53,28 +56,41 @@ private struct SocketOwner
     /// Called by `core.lifetime.move` on the new value.
     void opPostMove(ref const SocketOwner) const @safe pure nothrow @nogc
     {
-        assert(_running == 0, "a socket was moved while an operation runs on it");
+        assert(!running, "a socket was moved while an operation runs on it");
     }
 
     void close() @safe nothrow @nogc
     {
-        assert(_running == 0, "a socket was closed while an operation runs on it");
+        assert(!running, "a socket was closed while an operation runs on it");
         if (_fd < 0)
             return;
         closeSocket(_fd);
         _fd = -1;
     }
 
+    private bool running() const @safe pure nothrow @nogc => _receiving || _sending;
+
     /// Runs one operation of the calling fiber to its end.
     AwaitOutcome await(Op)(Op op)
     {
+        enum receives = is(Op == OpAccept) || is(Op == OpRecv) || is(Op == OpRecvSelect);
+        static assert(receives || is(Op == OpConnect) || is(Op == OpSend) || is(Op == OpSendSegments),
+            "say which direction this operation uses");
+
         auto task = Sched.tryCurrent();
         assert(task !is null, "socket operations must run on a scheduler fiber");
-        ++_running;
+        static if (is(Op == OpAccept))
+            assert(!_receiving, "two fibers accept from one listener");
+        else static if (receives)
+            assert(!_receiving, "two fibers receive from one stream");
+        else
+            assert(!_sending, "two fibers send on one stream");
+        auto busy = receives ? &_receiving : &_sending;
+        *busy = true;
         scope (exit)
         {
-            assert(_running > 0, "a socket was moved while an operation ran on it");
-            --_running;
+            assert(*busy, "a socket was moved while an operation ran on it");
+            *busy = false;
         }
         return task.owner.await(move(op));
     }

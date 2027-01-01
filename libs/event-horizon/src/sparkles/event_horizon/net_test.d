@@ -465,6 +465,48 @@ private void usableAfterCancel(X, N, C)(ref X exec, ref N net, ref C clock, Sock
     assert(pair.client.recvInto(memory).value == 4);
 }
 
+/// EHN5: one fiber at a time accepts, receives or sends. On a real socket of a
+/// readiness backend a second one would take the place of the first, which then
+/// waited for ever.
+private void oneFiberPerDirection(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr at)
+{
+    import core.exception : AssertError;
+
+    static bool refused(scope void delegate() second)
+    {
+        try
+            second();
+        catch (AssertError)
+            return true;
+        return false;
+    }
+
+    auto listener = move(net.listen(at).value);
+    const bound = listener.localAddress.value;
+    auto accepting = withScope!((ref sc) {
+        sc.spawn(() { assert(listener.accept().hasValue); });
+        assert(!clock.sleep(1.msecs).hasError);
+        assert(refused(() { cast(void) listener.accept(); }));
+        assert(net.connect(bound).hasValue, "the first fiber still accepts");
+    })(exec);
+    assert(!accepting.hasError);
+
+    listener.close();
+    auto pair = connected(exec, net, at);
+    auto receiving = withScope!((ref sc) {
+        sc.spawn(() {
+            ubyte[16] memory;
+            assert(pair.client.recvInto(memory).value == 4);
+        });
+        assert(!clock.sleep(1.msecs).hasError);
+        ubyte[16] other;
+        assert(refused(() { cast(void) pair.client.recvInto(other); }));
+        assert(!pair.client.sendAll(pattern(4)).hasError, "the other direction is free");
+        assert(!pair.server.sendAll(pattern(4)).hasError);
+    })(exec);
+    assert(!receiving.hasError);
+}
+
 @("net.sim.scenarios")
 @system unittest
 {
@@ -477,6 +519,7 @@ private void usableAfterCancel(X, N, C)(ref X exec, ref N net, ref C clock, Sock
     simulated!lending;
     simulated!usableAfterCancel;
     simulated!cancelledSend;
+    simulated!oneFiberPerDirection;
 }
 
 @("net.sim.scenarios.links")
@@ -725,6 +768,13 @@ private void raceAgainstSilence(X, N, C)(ref X exec, ref N net, ref C clock, Soc
 {
     onLoopback!handedOver;
     onUnixSocket!handedOver;
+}
+
+@("net.loopback.oneFiberPerDirection")
+@system unittest
+{
+    onLoopback!oneFiberPerDirection;
+    onUnixSocket!oneFiberPerDirection;
 }
 
 @("net.loopback.lending")

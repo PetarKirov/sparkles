@@ -129,13 +129,17 @@ _Rationale:_ A path that is cut short names another socket.
 move-only, and their destructor **must** close the descriptor. `close()` closes
 early and is idempotent. Destroying, closing or moving a socket while another
 fiber has an operation outstanding on it is a programmer error, checked by an
-assertion. A stream that a child fiber uses **must** be owned by that child
+assertion. So is a second operation in the same direction: one fiber at a time
+accepts from a listener, one receives from a stream and one sends on it, while
+receiving and sending go on side by side. A stream that a child fiber uses **must** be owned by that child
 ([EHN45](#ehn45-handing-over)) or by a frame outside the `withScope` call,
 because the frame of a scope's body ends before the scope waits for its
 children.
 
 _Rationale:_ With copyable handles, a `race` that drops the loser's value
-leaks its descriptor. Ownership turns every such path into a close.
+leaks its descriptor. Ownership turns every such path into a close. Two fibers
+that receive from one stream would get its bytes in no known order, and kqueue
+keeps one waiter per socket and direction: the first fiber would never wake.
 
 <a id="ehn45-handing-over"></a>
 **EHN45: Handing over.** `Scope.spawnWith(move(value), fn)` **must** move a
@@ -632,7 +636,7 @@ there.
 | Requirement    | Status      | Evidence                                                                                                                                                                                                                                                                           |
 | -------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | EHN1 to EHN4   | implemented | `parseIpAddress`, `writeSockAddr`, `isGloballyReachable`; tests `address.parseIpAddress.examples`, `address.layout.agreesWithThePlatform`, `address.isGloballyReachable.registryEdges`                                                                                             |
-| EHN5, EHN45    | implemented | `SocketOwner`, `spawnWith`; tests `net.sim.scenarios`, `net.loopback.handedOver`, `scope.spawnWith.ownsItsValue`                                                                                                                                                                   |
+| EHN5, EHN45    | implemented | `SocketOwner`, `spawnWith`; tests `net.sim.scenarios`, `net.loopback.handedOver`, `net.loopback.oneFiberPerDirection`, `scope.spawnWith.ownsItsValue`                                                                                                                              |
 | EHN6 to EHN9   | implemented | `openStream`, `openListener`; tests `net.loopback.notInherited`, `net.loopback.optionsReadBack`, `net.loopback.resetBeforeAccept`, `net.loopback.sharedPort`, `net.loopback.v6Only`, `net.loopback.noFamily`                                                                       |
 | EHN10 to EHN13 | implemented | `sendAll`, `shutdownSend`, `recvInto`; tests `net.loopback.gatheredSend`, `net.loopback.cancelledSendIsExact`, `net.loopback.endings`, `net.loopback.halfClose`, `net.loopback.aSendToAGonePeerRaisesNoSignal`                                                                     |
 | EHN14          | implemented | tests `sys.errorKinds.errno.network`, `sys.errorKinds.win32`, `net.loopback.refusedAndInUse`                                                                                                                                                                                       |
