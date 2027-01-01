@@ -1120,6 +1120,12 @@ discipline that makes the complete-vs-cancel race impossible by
 construction). Cancellation requests stop work; they do not report errors —
 failures travel via `Scope.fail`.
 
+The fiber that runs a scope's body is a member of the scope, so its operations
+there end too. It **must not** stay interrupted when it leaves the scope, whether
+the scope was cancelled explicitly, by a failed child or by its deadline. An
+interrupt from an enclosing scope, or one aimed at the fiber itself
+(`interruptFiber`, a shutdown), goes on.
+
 A scope can also host **shielded children** (package-internal
 `Scope.spawnShielded`): the owner places a protected node beneath the scope's
 node and spawns workers under it, so neither the scope's own sweep (`cancel`,

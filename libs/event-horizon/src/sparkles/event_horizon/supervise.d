@@ -382,7 +382,6 @@ private struct Run
     IoError operationError;
     bool hasOperationError;
     bool cancelledLatched;
-    bool internalAdmissionCancel;
     Throwable secondaryDefect;  /// a defect after the first: recorded, never rethrown
     uint secondaryDefectCount;
 
@@ -1806,7 +1805,6 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
             // A post-spawn admission failure: the scope's sweep has latched
             // on this fiber; the emergency phase is protected and owns the
             // child until its reap right is consumed or proven lost.
-            rp.internalAdmissionCancel = true;
             ctl.emergencyTeardown();
             return;
         }
@@ -1889,15 +1887,6 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
         return 0;
     })(s);
 
-    // Latch resolution: an outer cancellation keeps first-trigger
-    // precedence; the scope's own admission sweep is consumed here, and
-    // only that — a shutdown/deadline/other direct interrupt is never
-    // cleared merely because no ancestor reports cancelling.
-    if (run.internalAdmissionCancel && ctx.interrupted
-        && ctx.pendingInterrupt.kind == InterruptKind.cancelled
-        && !enclosingCancelling(ctx))
-        ctx.interrupted = false;
-
     if (primaryDefect !is null)
     {
         if (run.sinkDefect !is null && run.sinkDefect !is primaryDefect)
@@ -1940,15 +1929,6 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
     result.cgroupCleanupLeaked = run.cleanupLeaked;
     result.softSignalUndelivered = run.softSignalUndelivered;
     return ioOk(move(result));
-}
-
-/// Whether any enclosing cancel context of `f` is cancelling.
-private bool enclosingCancelling(in FiberContext* f) @trusted pure nothrow @nogc
-{
-    for (const(CancelContext)* n = f.cancelContext; n !is null; n = n.parent)
-        if (n.state == CancelContext.State.cancelling)
-            return true;
-    return false;
 }
 
 // ── workers ─────────────────────────────────────────────────────────────────

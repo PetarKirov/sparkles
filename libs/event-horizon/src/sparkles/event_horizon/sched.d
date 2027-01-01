@@ -662,6 +662,9 @@ struct Sched
             while (node.parent !is null)
                 node = node.parent;
             cancelTree(node, why);
+            // A scope that was cancelled before the shutdown keeps its interrupt
+            // to itself; the shutdown is for everything the fiber does.
+            t.ectx.interruptedBy = null;
         }
     }
 

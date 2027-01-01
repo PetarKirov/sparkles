@@ -275,6 +275,9 @@ package:
         }
         if (_childDaemons > 0)
         {
+            // For a daemon whose own scope is being cancelled just now: it is
+            // interrupted when it comes back from there.
+            node.reapingDaemons = true;
             for (auto f = node.firstFiber; f !is null; f = f.nextSibling)
                 if (f.daemon)
                     interruptFiber(f, Interrupt(InterruptKind.daemon));
@@ -492,15 +495,20 @@ template withGrace(alias fn, E = IoError)
         auto f = exec.currentContext();
         const depth = f.protectDepth, interrupted = f.interrupted;
         const reason = f.pendingInterrupt;
+        auto by = f.interruptedBy;
         f.protectDepth = 0;
         f.interrupted = false;
+        f.interruptedBy = null;
         scope (exit)
         {
             f.protectDepth = depth;
             if (interrupted)
             {
-                f.interrupted = true;
                 f.pendingInterrupt = reason; // the first one wins
+                // One that came meanwhile for the fiber itself is there to stay.
+                if (!(f.interrupted && f.interruptedBy is null))
+                    f.interruptedBy = by;
+                f.interrupted = true;
             }
         }
         return runScope!(fn, E)(exec, limit, ScopeOptions.init, true);
@@ -534,8 +542,8 @@ private template runScope(alias fn, E)
 
         // The joiner is the fiber running this frame, not a member to be
         // interrupted: it leaves the node before the join — and before a
-        // defect's own cancellation sweep, which would otherwise latch an
-        // interrupt on it and poison whatever the caller does next.
+        // defect's own cancellation sweep. An interrupt that this scope gave
+        // it, by a cancellation, a failed child or a deadline, ends here.
         void restoreMembership()
         {
             if (joiner.cancelContext is &sc.node)
@@ -574,13 +582,6 @@ private template runScope(alias fn, E)
             sweptByDeadline = sc.node.state == CancelContext.State.cancelling
                 && sc.node.cause.kind == InterruptKind.deadline;
             sc.node.state = CancelContext.State.finished;
-
-            // An expiry that swept the body latched on the joiner; consume
-            // it here, so an interrupt this scope produced never leaks past
-            // the scope that reports it.
-            if (sweptByDeadline && joiner.interrupted
-                && joiner.pendingInterrupt.kind == InterruptKind.deadline)
-                joiner.interrupted = false;
         }
 
         auto runBody()
@@ -825,6 +826,96 @@ unittest
     });
     assert(!r.hasError);
     assert(childInterrupted);
+}
+
+/// A scope's cancellation ends with it, whether it was asked for or came from a
+/// failed child, and whether the body saw it or not. One that was meant for the
+/// fiber, or for a scope outside, goes on.
+@("scope.cancel.endsWithItsScope")
+@safe
+unittest
+{
+    import core.time : minutes, msecs;
+    import sparkles.event_horizon.cause : interruptFiber;
+    import sparkles.event_horizon.io : sleep;
+
+    Sched s;
+    schedOrSkip(s);
+    auto r = s.run(() {
+        cast(void) withScope!((ref sc) {
+            sc.cancel();
+            assert(checkCancellation(s).hasError);
+        })(s);
+        assert(!checkCancellation(s).hasError, "after an explicit cancellation");
+
+        auto failed = withScope!((ref sc) {
+            sc.spawn(() { sc.fail(Cause!IoError.fromFailure(ioError(5))); });
+            assert(sleep(s, 1.minutes).hasError);
+        })(s);
+        assert(failed.hasError);
+        assert(!sleep(s, 1.msecs).hasError, "after a child failed");
+
+        cast(void) withScope!((ref sc) {
+            sc.cancel();
+            withScope!((ref inner) { assert(checkCancellation(s).hasError); })(s);
+            assert(checkCancellation(s).hasError, "the scope outside is still cancelled");
+        })(s);
+        assert(!checkCancellation(s).hasError);
+
+        foreach (first; [true, false])
+        {
+            auto outcome = withScope!((ref outer) {
+                outer.spawn(() {
+                    auto self = s.currentContext();
+                    void direct() @trusted
+                        => interruptFiber(self, Interrupt(InterruptKind.shutdown));
+                    cast(void) withScope!((ref sc) {
+                        if (first)
+                            direct();
+                        sc.cancel();
+                        if (!first)
+                            direct();
+                    })(s);
+                    assert(checkCancellation(s).hasError, "it was meant for the fiber");
+                });
+            })(s);
+            assert(!outcome.hasError);
+        }
+    });
+    assert(!r.hasError);
+}
+
+/// A daemon is asked to end while a scope of its own is being cancelled. It hears
+/// of it when it comes back from there, and does not serve for ever.
+@("scope.daemon.reapedDuringItsOwnCancellation")
+@safe
+unittest
+{
+    import core.time : minutes;
+    import sparkles.event_horizon.io : sleep;
+
+    Sched s;
+    schedOrSkip(s);
+    uint rounds;
+    auto r = s.run(() {
+        auto outcome = withScope!((ref sc) {
+            sc.spawnDaemon(() {
+                while (!checkCancellation(s).hasError)
+                {
+                    ++rounds;
+                    cast(void) withScope!((ref own) {
+                        own.cancel();
+                        // The scope around ends meanwhile and reaps its daemons.
+                        foreach (_; 0 .. 5)
+                            s.yieldNow();
+                    })(s);
+                }
+            });
+            s.yieldNow();
+        })(s);
+        assert(!outcome.hasError);
+    });
+    assert(!r.hasError && rounds == 1);
 }
 
 @("scope.deadline.timesOutAndDisarms")
