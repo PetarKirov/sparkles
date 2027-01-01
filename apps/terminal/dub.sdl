@@ -57,6 +57,10 @@ configuration "application" {
 // `dub build :terminal -c raylib`.
 configuration "raylib" {
     targetType "executable"
+    // The C files of sparkles:raylib-text and sparkles:tls are compiled together,
+    // and each has the inline functions of the system's headers. The compiler
+    // keeps one of the two and warns, which is no error here.
+    buildRequirements "allowWarnings"
     dependency "raylib-d" version="~>6.2.0"
     libs "raylib"
     subConfiguration "sparkles:ui-app" "gui"
@@ -89,6 +93,7 @@ configuration "unittest" {
 configuration "unittest-raylib" {
     targetType "library"
     excludedSourceFiles "src/app.d"
+    buildRequirements "allowWarnings" // as in `raylib`
     dependency "raylib-d" version="~>6.2.0"
     libs "raylib"
 

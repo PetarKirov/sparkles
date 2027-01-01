@@ -2,13 +2,16 @@
 #undef _FORTIFY_SOURCE
 #define _FORTIFY_SOURCE 0
 
-// Match shaping_api.h and Ghostty's unannotated system callback types.
+// System types stay outside the attribute scope, so that another ImportC unit
+// (Ghostty's, sparkles:tls's) sees the same declarations.
+#include <limits.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 #pragma attribute(push, nogc, nothrow)
-#include <stddef.h>
-#include <stdlib.h>
-#include <limits.h>
+#include <stdlib.h> // the functions below, which have the attributes, call these
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <hb.h>
