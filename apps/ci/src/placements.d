@@ -66,6 +66,7 @@ struct PlatformLeg
     string compiler;       /// the matrix's `DC`
     string runner;         /// the GitHub runner label
     uint timeoutMinutes;   ///
+    uint shards = 1;       /// the legs it is split into, each told its `shard`, K/N
 }
 
 
@@ -310,8 +311,12 @@ Expected!(Placements, string) parsePlacements(string json) @safe
             if ("timeoutMinutes" !in leg || leg["timeoutMinutes"].type != JSONType.integer
                     || leg["timeoutMinutes"].integer <= 0 || leg["timeoutMinutes"].integer > 360)
                 return err!Placements("a platform leg's timeoutMinutes must be between 1 and 360");
+            if ("shards" in leg && (leg["shards"].type != JSONType.integer
+                    || leg["shards"].integer <= 0 || leg["shards"].integer > 16))
+                return err!Placements("a platform leg's shards must be between 1 and 16");
             parsed.platforms ~= PlatformLeg(leg["system"].str, leg["compiler"].str, leg["runner"].str,
-                cast(uint) leg["timeoutMinutes"].integer);
+                cast(uint) leg["timeoutMinutes"].integer,
+                "shards" in leg ? cast(uint) leg["shards"].integer : 1);
         }
     }
     if ("circleciParallelism" in root)
