@@ -333,6 +333,18 @@ unittest
         cast(void) engine.request(RequestLine(), originOf, BodySize.none, none);
         assert(give(engine, bytes) == "failed" && engine.error.processed == Processed.no);
         assert(!engine.hasPending);
+
+        // What was offered for sending may have arrived, until `sent` says otherwise.
+        engine = client;
+        cast(void) engine.request(RequestLine(), originOf, BodySize.none, none);
+        cast(void) engine.pending;
+        assert(engine.processed == Processed.unknown);
+        assert(give(engine, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n") == "head end");
+        engine = client;
+        cast(void) engine.request(RequestLine(), originOf, BodySize.none, none);
+        cast(void) engine.pending;
+        engine.sent(0);
+        assert(engine.processed == Processed.no);
     }
     auto engine = client;
     assert(engine.transportEnded(inOrder: true) == Http1Event.closed);
