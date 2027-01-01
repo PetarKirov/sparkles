@@ -67,6 +67,10 @@ if (isFiberExecutor!X)
         return spawnImpl(body_, SpawnOptions(daemon: false));
     }
 
+    /// As `spawn`, but a refusal is the caller's to report: the scope does not fail.
+    bool trySpawn(void delegate() body_)
+        => tryAttach(&node, body_, SpawnOptions(daemon: false));
+
     /**
     Spawns a child that owns `value`: it is moved to the child before the child
     can run, `fn` gets it by reference, and it is destroyed when the child ends

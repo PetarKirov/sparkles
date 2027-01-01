@@ -459,8 +459,8 @@ the filter. An attempt that the deadline ended counts as timed out.
 
 The error is the first of these that applies: `cancelled`, when the caller was
 interrupted; `addressRefused`, when the filter refused every address; the first
-error of an attempt, of type `E` when the ready function gave it; the error of a
-lookup, any other before `notFound`; `timedOut`, when the deadline passed;
+error of the ready function, of type `E`; the first error of an attempt; the error
+of a lookup, any other before `notFound`; `timedOut`, when the deadline passed;
 `notFound`. A defect of the caller's functions is not a failure of the race: it
 **must** reach the caller as it was thrown, after every attempt has ended.
 

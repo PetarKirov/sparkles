@@ -196,7 +196,21 @@ struct TestSched
             assert(thrown is null, "the shell catches all Throwables");
             if (t.state == Fiber.State.TERM)
                 --_liveFibers;
+            else if (++_waits == _hookAt)
+                _hook();
         }
+    }
+
+    /// How often a fiber has begun to wait.
+    uint waits() const @safe pure nothrow @nogc => _waits;
+
+    /// Calls `then` when a fiber begins to wait for the `n`-th time, counted from
+    /// one. A test that repeats a scenario for every `n` and cancels it there has
+    /// cancelled it everywhere.
+    void atWait(uint n, void delegate() then) @safe nothrow @nogc
+    {
+        _hookAt = n;
+        _hook = then;
     }
 
     /// Tasks spawned and not yet finished.
@@ -328,6 +342,8 @@ private:
     }
 
     TestTask _readyHead, _readyTail;
+    uint _waits, _hookAt;
+    void delegate() _hook;
     TestTask _running;
     uint _liveFibers;
     MonoTime _now = MonoTime.zero;
@@ -587,4 +603,40 @@ unittest
     });
     advanceAndSettle(sched, clock);
     assert(slept);
+}
+
+/// A scenario cancelled at each of its waits.
+@("testing.TestSched.atWait")
+@system
+unittest
+{
+    import core.time : seconds;
+
+    import sparkles.event_horizon.scope_ : Scope, withScope;
+
+    static uint run(uint at, out uint finished)
+    {
+        TestSched sched;
+        auto clock = TestClock!(TestSched.Waker)(sched.waker());
+        uint done;
+        sched.run(() {
+            cast(void) withScope!((ref sc) {
+                sched.atWait(at, () { sc.cancel(); });
+                foreach (_; 0 .. 3)
+                    done += !clock.sleep(1.seconds).hasError;
+            })(sched);
+        });
+        advanceAndSettle(sched, clock);
+        assert(sched.liveFibers == 0);
+        finished = done;
+        return sched.waits;
+    }
+
+    uint finished;
+    assert(run(0, finished) == 3 && finished == 3);
+    foreach (at; 1 .. 4)
+    {
+        cast(void) run(at, finished);
+        assert(finished == at - 1);
+    }
 }
