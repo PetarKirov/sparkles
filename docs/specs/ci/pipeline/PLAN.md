@@ -255,9 +255,10 @@ outputs in 0.35 s instead of 2.2 s, the plan byte-identical.
 
 ## Pull request C — Nix outputs as task nodes
 
-| Milestone | Obligations  | Status |
-| --------- | ------------ | ------ |
-| P16       | CPD11, CPD20 | done   |
+| Milestone | Obligations  | Status  |
+| --------- | ------------ | ------- |
+| P16       | CPD11, CPD20 | done    |
+| P18       | CIP30, CPD24 | partial |
 
 ### P16: Nix outputs as task nodes
 
@@ -294,6 +295,11 @@ compared with what the runs did; then Nix builds moved, then Linux shards.
 **Accept:** with every other provider's capacity at zero the plan is
 byte-identical to today's; a moved job that never reports fails the run; a
 fork's pull request moves nothing.
+
+### P18: The CI tool's own build
+
+The CI tool's packages compiled in parallel (CIP30, CPD24). **Accept:** a fresh
+build takes under two minutes on a hosted four-core runner.
 
 ## Separate efforts
 

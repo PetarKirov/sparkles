@@ -230,6 +230,10 @@
 
         appDir = "apps/ci";
 
+        # Every CI job waits for this program when a commit changes it (CIP30).
+        parallelCompile = true;
+        splitCompile = 3;
+
         nativeBuildInputs = [ pkgs.pkg-config ];
 
         buildInputs = [

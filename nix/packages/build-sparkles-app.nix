@@ -24,6 +24,7 @@
     let
       inherit (config.legacyPackages)
         nativeLibs
+        parallelDub
         assertBuildInfo
         buildInfoObjcopy
         buildInfoSectionName
@@ -58,6 +59,11 @@
       # `--version` reports the unstamped `dev`. `checkBuildInfo` adds
       # app-specific assertions to `assertBuildInfo`.
       #
+      # `parallelCompile = true` compiles the packages in parallel, without the
+      # debug information the fixup would strip, and takes the DMD frontend's
+      # libraries prebuilt (nix/packages/dub-builder/parallel.nix). Where the
+      # app's own compile is the longest, `splitCompile = n` makes it n.
+      #
       # `buildSparklesAppWith { stdenv; }` is the same builder on another
       # standard environment: the WebAssembly modules build on
       # `pkgsCross.wasm32-wasip1.stdenvNoCC`, whose host platform is WASI
@@ -77,6 +83,8 @@
               "links"
               "stampBuildInfo"
               "checkBuildInfo"
+              "parallelCompile"
+              "splitCompile"
             ];
 
             extendDrvArgs =
@@ -136,6 +144,13 @@
                 disallowed = lib.subtractLists buildInputs (
                   args.disallowedReferences or (compilerPaths ++ servicePaths)
                 );
+                # What `dmd:frontend` reaches a program through.
+                linksDmd = builtins.any (dir: builtins.elem dir srcDirs) [
+                  "libs/dmd-fmt/src"
+                  "libs/dmd-lsp/src"
+                  "libs/unittest-layout/src"
+                ];
+                parallel = args.parallelCompile or false;
                 scrubFlags = lib.concatMapStringsSep " " (r: "-t ${r}") removed;
               in
               {
@@ -216,6 +231,15 @@
                 preBuild =
                   (args.preBuild or ''chmod -R u+w "$NIX_BUILD_TOP"'')
                   + "\n"
+                  + lib.optionalString parallel ''
+                    # The last one wins, and the configure phase set its own.
+                    dubFlags+=("--compiler=${lib.getExe (parallelDub.compilerFor compiler)}")
+                    mkdir "$NIX_BUILD_TOP/compiles"
+                    export PARALLEL_LDC_QUEUE="$NIX_BUILD_TOP/compiles"
+                    export PARALLEL_LDC_SPLIT=${toString (args.splitCompile or 1)}
+                    ${lib.optionalString (!(args.dontStrip or false)) "export PARALLEL_LDC_NO_DEBUG_INFO=1"}
+                    ${lib.optionalString linksDmd "export PARALLEL_LDC_PREBUILT=${parallelDub.dmdArchives}"}
+                  ''
                   + lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
                     export NIX_LDFLAGS="''${NIX_LDFLAGS-} -headerpad 0x1000"
                   ''

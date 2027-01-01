@@ -304,6 +304,7 @@
         ./nix/packages/dmd-import-paths.nix
         ./nix/packages/ldc-import-paths.nix
         ./nix/packages/dub-builder
+        ./nix/packages/dub-builder/parallel.nix
         ./nix/packages/fonts.nix
         ./nix/packages/font-test-corpus.nix
         ./nix/packages/font-unfree-corpus.nix

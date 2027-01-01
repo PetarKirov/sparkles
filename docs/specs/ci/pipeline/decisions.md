@@ -262,6 +262,28 @@ jobs, and a second place a run can fail. Its records have to reach
 **Revisit when** an account is linked. Without one there is nothing to
 schedule, so none of this is built.
 
+## CPD24: dub plans the CI tool's build, a stand-in compiler runs it
+
+**Alternatives:** build the tool with `ci build` of a pinned revision, on the
+build graph; a derivation for each package; a compiler stand-in under dub.
+**Choice:** the last (CIP30). **Why:** a pinned `ci` is one more pin to move
+whenever a recipe uses something new, and it would still compile the program in
+one invocation, which is the longest step. A derivation for each package needs
+its compiler flags at evaluation, which only dub computes. The stand-in
+(`nix/packages/dub-builder/parallel-ldc2.d`) records the commands dub gives it
+and runs them before the link, so the flags stay dub's own.
+
+- **The program in parts.** Its own compile takes as long as a third of
+  everything else, on one core. In three parts it costs about a fifth more
+  processor time, for the templates each part instantiates again, and ends with
+  the libraries. The number of parts is fixed, so the output is the same on
+  every machine.
+- **No debug information.** The install phase strips it, and producing it took
+  14% of the program's compile.
+
+**Measured:** 68 s on four cores of a 16-core workstation, where dub alone
+took about 340 s.
+
 ## Open questions
 
 - **Q1.** Which TLS library the HTTP client uses. Decided in that effort.
