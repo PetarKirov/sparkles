@@ -100,6 +100,8 @@
         ) "the Win32 runtime is LDC ${ldcWin32Runtime.version}, the host compiler ${hostLdc.version}";
         "${ldcWin32Runtime}/lib";
 
+      opensslWin32 = pkgs.callPackage ../packages/openssl-win32.nix { inherit clang winSdk; };
+
       caseShim = pkgs.runCommand "win-sdk-case-shim" { } ''
         mkdir -p $out
         ln -s ${winSdk}/sdk/lib/um/x64/bcrypt.lib $out/Bcrypt.lib
@@ -143,6 +145,11 @@
           ${d-toolchain.shellExports}
           export LDC_WINDOWS_LIBDIR=${ldcWindowsLibs}
           export WIN32_SDK=${winSdk}
+          # As on Windows, the preprocessor behind ImportC and the linker take
+          # their search paths from these: the SDK's headers, and OpenSSL for
+          # `sparkles:tls` (`libs "libssl" "libcrypto"`).
+          export INCLUDE='${winSdk}/crt/include;${winSdk}/sdk/include/ucrt;${winSdk}/sdk/include/um;${winSdk}/sdk/include/shared;${opensslWin32}/include'
+          export LIB='${opensslWin32}/lib'
         '';
       };
     in

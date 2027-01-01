@@ -1,7 +1,7 @@
 # `packages.android-pkg-config`: a pkg-config directory per ABI
 # (`<abi>/`) describing the Android builds of the C libraries the sparkles
 # packages name with `libs` — FreeType, HarfBuzz, raylib, libkqueue,
-# libghostty-vt and tree-sitter — so a
+# libghostty-vt, tree-sitter and OpenSSL — so a
 # dub cross build (`dub build --arch=aarch64-linux-android`) resolves them
 # exactly as a desktop build resolves the host's: dub asks pkg-config, which
 # hands ImportC the headers and the linker the static archives. Point
@@ -28,6 +28,7 @@ in
       kqueue = config.packages.libkqueue-android;
       ghostty = config.packages.libghostty-vt-android;
       treeSitter = config.packages.tree-sitter-android;
+      openssl = config.packages.openssl-android;
 
       pcFiles =
         abi:
@@ -87,6 +88,12 @@ in
             inherit (treeSitter) version;
             cflags = "-I${treeSitter}/include";
             libs = "${treeSitter}/lib/${abi}/libtree-sitter.a";
+          }}
+          ${pc {
+            name = "openssl";
+            inherit (openssl) version;
+            cflags = "-I${openssl}/include";
+            libs = "${openssl}/lib/${abi}/libssl.a ${openssl}/lib/${abi}/libcrypto.a";
           }}
         '';
     in
