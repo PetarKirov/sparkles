@@ -1462,7 +1462,8 @@ pass that copies them, and the action run on a view materialized from that
 storage. Hard links into the tree are not a snapshot, because an editor that
 writes in place changes the linked file. The Nix backend satisfies this
 requirement (BGN2). The local backend's store is per machine (BGS1), and any
-remote cache it gains **must** meet this requirement first.
+remote cache it gains **must** meet this requirement first. The one exception
+is a bundle written from a checkout nothing edits, as BGS14 states it.
 
 _Rationale:_ a snapshot is the only design without a timestamp window, and a
 wrong result in a shared cache reaches every machine that uses it.
@@ -1579,6 +1580,32 @@ blobs (`putBlob` / `readBlob`) alongside action results under `results/<key>/`:
 The store also reports each lookup's outcome and miss reason, and keeps a
 bounded journal of evicted keys to tell an eviction from a first build
 ([observability §4.1](../../ci/observability/SPEC.md#_4-1-the-cache-family)).
+
+**BGS14: Bundles.** `ci cache export` **may** copy results of a store into a
+bundle, a directory another machine's `ci cache import` adds to its own store.
+
+- **What it carries:** results of compiles, archives and generators, each with
+  the manifest that leads to it and the probe block that manifest names. It
+  **must not** carry a link, which holds paths of its machine, nor a test's
+  result: every test runs on the machine that reports it (BGX3).
+- **Where it may be written:** only from a checkout nothing edits while the
+  run goes on, as a CI runner's. The export **must** hash again each file in the
+  checkout that a result's manifest names, and leave the result out when one
+  differs. An edit made and undone between the two reads is not seen, which is
+  why a workstation's store **must not** be shared this way (BGS11).
+- **What an import accepts:** a result whose every output hashes to its record,
+  published as BGS2 publishes one. A bundle of another layout adds nothing. A
+  manifest list the store already has gains the manifests it lacks, behind its
+  own, so bundles that lead from one declared key to different results all
+  count.
+- **What an import does not decide:** reuse. A lookup derives its keys from the
+  requesting checkout (BGK1, BGK3), so a stale bundle misses.
+
+A bundle that travels between machines **must** be authenticated; CI's are
+store paths, which the binary cache signs.
+
+_Rationale:_ a CI job starts with an empty store, and compiled every package
+of its shard although nearly all were unchanged.
 
 ## 7. Generators
 

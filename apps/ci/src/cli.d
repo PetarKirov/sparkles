@@ -1780,6 +1780,19 @@ RunExpected!void storeCommand(string operation)
     return status == 0 ? ranOk() : failRun("ci cache: " ~ operation ~ " failed", status);
 }
 
+/// Reports a bundle's export or import. What was refused costs a rebuild, never a failure.
+private RunExpected!void bundleOutcome(R)(string verb, in R report)
+{
+    import sparkles.base.logger : info, warning;
+    import sparkles.base.text.writers : formatted, writeBytes;
+
+    const size = formatted!writeBytes(report.bytes);
+    info(i"$(verb) $(report.taken) result(s), $(size); $(report.present) already there, $(report.refused) refused");
+    foreach (note; report.notes)
+        warning(i"$(note)");
+    return ranOk();
+}
+
 @(Command("cache", shortDescription: "Dependency, toolchain and binary caches"))
 struct CacheCommand
 {
@@ -1805,6 +1818,60 @@ struct CacheCommand
     struct List
     {
         RunExpected!void run() => storeCommand("list");
+    }
+
+    @(Command("export",
+        shortDescription: "Write a run's compiles as a bundle another machine can import (BGS14)",
+        description: "Copies the results of the compiles, archives and generators used since --since, the "
+        ~ "manifest lists that lead to them and the probe blocks those name, to the directory --out. A "
+        ~ "compile whose sources changed since it read them is left out. ci/action-store.sh carries the "
+        ~ "bundle between CI jobs.",
+    ))
+    struct Export
+    {
+        @(Option(`since`, description: "Only results used since this time, in seconds since the epoch (default 0)."))
+        long since;
+
+        @(Option(`out`, description: "The directory to write."))
+        string out_;
+
+        @(Option(`base`, description: "A bundle imported beside this one: what it holds is left out. Repeatable."))
+        string[] base;
+
+        RunExpected!void run()
+        {
+            import std.file : getcwd;
+            import std.path : buildPath;
+
+            import sparkles.build_graph.execute : storeEntries;
+            import store_bundle : exportBundle, layoutDirectory;
+
+            if (!out_.length)
+                return failRun("ci cache export needs --out DIR", 2);
+            const store = layoutDirectory(buildPath(storeDirectory(), "build"));
+            return bundleOutcome("exported",
+                exportBundle(store, storeEntries(storeDirectory()), since * 1_000_000_000, getcwd, out_, base));
+        }
+    }
+
+    @(Command("import",
+        shortDescription: "Add a bundle's results to the store (BGS14)",
+        description: "Adds each result of the bundle the store lacks, once its outputs hash to its record.",
+    ))
+    struct Import
+    {
+        @(Argument("bundle", description: "The bundle's directory."))
+        string bundle;
+
+        RunExpected!void run()
+        {
+            import std.path : buildPath;
+
+            import store_bundle : importBundle, layoutDirectory;
+
+            return bundleOutcome("imported",
+                importBundle(bundle, layoutDirectory(buildPath(storeDirectory(), "build"))));
+        }
     }
 
     @(Command("gc",
