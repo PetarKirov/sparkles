@@ -21,6 +21,7 @@ enum RexErrorKind : ubyte
     timeout,         /// an operation ran out of time
     unavailable,     /// the platform cannot provide a transport
     tooLarge,        /// a message or snapshot exceeded its limit
+    cancelled,       /// the program gave the operation up
 }
 
 /// One Rex failure.
@@ -50,6 +51,7 @@ struct RexError
             case RexErrorKind.timeout:
             case RexErrorKind.unavailable:
             case RexErrorKind.tooLarge:
+            case RexErrorKind.cancelled:
                 return message;
         }
     }

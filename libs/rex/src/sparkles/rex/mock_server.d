@@ -5,7 +5,7 @@ data connection with snapshot/resume/reject behaviour.
  */
 module sparkles.rex.mock_server;
 
-import core.atomic : atomicLoad, atomicStore;
+import core.atomic : atomicOp, atomicLoad, atomicStore;
 import core.thread : Thread;
 import core.time : MonoTime, msecs;
 import std.base64 : Base64URLNoPadding;
@@ -16,7 +16,6 @@ import std.socket : InternetAddress, Socket, SocketOption, SocketOptionLevel, So
 import std.string : indexOf, strip, toLower;
 
 import sparkles.base.sync.mutex : Mutex;
-import sparkles.rex.websocket : WebSocket;
 
 // The mock server parses with std.json and keeps its own field readers, so a
 // shared Wired encoder mistake cannot make both sides of a fixture agree.
@@ -26,6 +25,14 @@ private JSONValue mockField(JSONValue v, string key) @safe
         return JSONValue.init;
     auto p = key in v;
     return p is null ? JSONValue.init : *p;
+}
+
+private string acceptKey(string key) @safe
+{
+    import std.base64 : Base64;
+    import std.digest.sha : sha1Of;
+
+    return Base64.encode(sha1Of(key ~ "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")[]).idup;
 }
 
 private string mockString(JSONValue v, string key) @safe
@@ -51,12 +58,16 @@ final class MockRexServer
     bool binaryBeforeWelcome;
     /// When true, `session.list` streams events instead of answering.
     bool stallListWithEvents;
+    /// When true, keys and pastes are recorded and not answered.
+    bool withholdInputReplies;
     /// How many upcoming fresh data handshakes are rejected after ticket issuance.
     int dataHandshakeFailures;
 
     private TcpSocket listener;
     private Thread acceptThread;
     private shared int stopping;
+    private shared bool controlStalls;
+    private shared bool connectionsHeld;
     private Mutex lock;
     private Socket[] sockets;
     private Socket controlSocket;
@@ -100,6 +111,24 @@ final class MockRexServer
             acceptThread.join(false);
             acceptThread = null;
         }
+    }
+
+    /// While `stalls`, nothing is read from the control connections.
+    void stallControl(bool stalls) @system => atomicStore(controlStalls, stalls);
+
+    /// While `held`, a new connection waits and is not accepted.
+    void holdConnections(bool held) @system => atomicStore(connectionsHeld, held);
+
+    /// Sends live output on every data connection.
+    void sendData(string bytes) @system
+    {
+        Socket[] ds;
+        {
+            auto g = lock.guard();
+            ds = dataSockets.dup;
+        }
+        foreach (s; ds)
+            sendDataChunk(s, cast(const(ubyte)[]) bytes);
     }
 
     /// Drops the current control connection so the client reconnects.
@@ -205,6 +234,8 @@ final class MockRexServer
                 set.add(listener);
                 if (Socket.select(set, null, null, 50.msecs) <= 0)
                     continue;
+                while (atomicLoad(connectionsHeld) && atomicLoad(stopping) == 0)
+                    Thread.sleep(1.msecs);
                 if (atomicLoad(stopping) != 0)
                     break;
                 auto conn = listener.accept();
@@ -212,9 +243,7 @@ final class MockRexServer
                     auto g = lock.guard();
                     sockets ~= conn;
                 }
-                auto t = new Thread(() { handleConnection(conn); });
-                t.isDaemon = true;
-                t.start();
+                serve(conn);
             }
             catch (Exception)
             {
@@ -222,6 +251,14 @@ final class MockRexServer
                     break;
             }
         }
+    }
+
+    // A function of its own, because closures in a loop would share one `conn`.
+    private void serve(Socket conn) @system
+    {
+        auto t = new Thread(() { handleConnection(conn); });
+        t.isDaemon = true;
+        t.start();
     }
 
     private void handleConnection(Socket conn) @system
@@ -240,7 +277,7 @@ final class MockRexServer
                 proto = *p;
             string response = "HTTP/1.1 101 Switching Protocols\r\n"
                 ~ "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-                ~ "Sec-WebSocket-Accept: " ~ WebSocket.acceptKey(key) ~ "\r\n";
+                ~ "Sec-WebSocket-Accept: " ~ acceptKey(key) ~ "\r\n";
             if (proto.length)
                 response ~= "Sec-WebSocket-Protocol: " ~ proto ~ "\r\n";
             response ~= "\r\n";
@@ -269,18 +306,25 @@ final class MockRexServer
             sendFrame(conn, 0x2, [cast(ubyte) 1]);
         sendText(conn, welcome);
         WsFrame frame;
-        while (readFrame(conn, frame))
+        ubyte[] message; // the pieces so far
+        for (;;)
         {
-            if (frame.opcode == 0x8)
+            while (atomicLoad(controlStalls) && atomicLoad(stopping) == 0)
+                Thread.sleep(1.msecs);
+            if (!readFrame(conn, frame) || frame.opcode == 0x8)
                 break;
             if (frame.opcode == 0x9)
             {
                 sendFrame(conn, 0xa, frame.payload);
                 continue;
             }
-            if (frame.opcode != 0x1)
+            if (frame.opcode != 0x1 && frame.opcode != 0x0)
                 continue;
-            handleControlText(conn, cast(string) frame.payload);
+            message ~= frame.payload;
+            if (!frame.fin)
+                continue;
+            handleControlText(conn, cast(string) message);
+            message = null;
         }
         {
             auto g = lock.guard();
@@ -328,6 +372,8 @@ final class MockRexServer
                 }
             }
         }
+        if (method == "block.event" && withholdInputReplies)
+            return;
         if (method == "session.list" && stallListWithEvents)
         {
             foreach (i; 0 .. 60)
@@ -626,4 +672,34 @@ final class MockRexServer
         try { s.shutdown(SocketShutdown.BOTH); } catch (Exception) {}
         try { s.close(); } catch (Exception) {}
     }
+}
+
+@("rex.mock_server.servesConnectionsThatArriveTogether")
+@system unittest
+{
+    import std.json : JSONValue;
+
+    import sparkles.rex.control : RexControl;
+    import sparkles.rex.endpoint : RexEndpoint;
+    import sparkles.rex.loop : RexLoop, RexTask;
+
+    auto server = new MockRexServer;
+    scope (exit)
+        server.stop();
+    auto endpoint = RexEndpoint.parse(server.endpoint).value;
+    shared int answered;
+    RexTask[8] tasks;
+    foreach (ref task; tasks)
+        task = RexLoop.common.start((ref client) {
+            auto control = RexControl.connect(client, endpoint);
+            if (control.hasError)
+                return;
+            scope (exit)
+                control.value.close();
+            if (!control.value.request("session.list", JSONValue.emptyObject).hasError)
+                atomicOp!"+="(answered, 1);
+        });
+    foreach (task; tasks)
+        assert(task.wait);
+    assert(atomicLoad(answered) == tasks.length, "a connection had no answer");
 }

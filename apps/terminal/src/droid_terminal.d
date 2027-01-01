@@ -21,7 +21,7 @@ module droid_terminal;
 
 version (Android):
 
-import core.time : Duration, msecs;
+import core.time : Duration, msecs, seconds;
 
 import extra_keys : ExtraKey, ExtraKeyKind, Latch;
 import sparkles.base.term_color : RgbColor;
@@ -47,6 +47,7 @@ import settings : ScrollbarWidth;
 import settings_load : LoadedConfig;
 import settings_page : SettingsPage;
 import settings_store : TerminalSettingsStore;
+import sparkles.rex : RexLoop;
 import workspace_host : WorkspaceHost;
 import rex_setup : applySavedRexSession, makeRexController, matchesRexController,
     rexCatalogSpecs, resolveRexLaunch, rexEnvironmentEndpoint;
@@ -146,6 +147,8 @@ struct DroidTerminal
         if (host.rex !is null)
             host.rex.stop();
         host.pool.closeAll();
+        // The servers learn that the client left, and do not wait for it.
+        cast(void) RexLoop.finish(1.seconds);
     }
 
     /// The frame's pre-render half: lay the panes out in the content rect,

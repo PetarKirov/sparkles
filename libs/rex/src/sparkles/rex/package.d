@@ -2,7 +2,7 @@
 `sparkles:rex` — the Rex control and terminal data client.
 
 $(LREF RexEndpoint) parses and canonicalizes a server address;
-$(LREF WebSocket) is the RFC 6455 client over a $(LREF RexStream);
+$(LREF RexLoop) is the one thread that carries every connection;
 $(LREF RexControl) speaks the control protocol (HELLO/WELCOME, requests,
 events and session views); $(LREF RexDataStream) speaks the binary terminal
 stream with $(LREF SnapshotBuffer) and $(LREF RexApcParser) framing it.
@@ -14,7 +14,6 @@ public import sparkles.rex.data;
 public import sparkles.rex.endpoint;
 public import sparkles.rex.errors;
 public import sparkles.rex.json;
-public import sparkles.rex.stream;
-public import sparkles.rex.transport;
+public import sparkles.rex.loop;
+public import sparkles.rex.socket : rexControlSubprotocol, rexTerminalSubprotocol;
 public import sparkles.rex.view;
-public import sparkles.rex.websocket;

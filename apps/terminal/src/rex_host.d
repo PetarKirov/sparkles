@@ -1,28 +1,30 @@
 /**
-The Rex host controller (`TRX`): one background worker speaks the control
-protocol for a saved host, runs one data worker per visible terminal block,
-and passes typed updates to the frame loop. The UI never blocks on a socket.
+The Rex host controller (`TRX`): a task on Rex's event loop speaks the control
+protocol for a saved host, reads one data connection per terminal block, and
+passes typed updates to the frame loop. The UI never blocks on a socket.
 */
 module rex_host;
 
 import core.atomic : atomicLoad, atomicStore;
-import core.thread : Thread;
-import core.time : MonoTime, msecs, Duration;
+import core.time : MonoTime, msecs;
 import std.conv : to;
 import std.typecons : Nullable;
 
 import sparkles.base.logger : trace, warning;
-import sparkles.base.sync.mutex : Mutex;
+import sparkles.base.sync : AutoResetEvent, Mutex, WaitStatus;
+import sparkles.event_horizon.sched : Sched;
+import sparkles.event_horizon.scope_ : checkCancellation, Scope;
 import sparkles.rex : RexApcKind, RexApcParser, RexApcPart, RexApcPartKind,
-    RexBlockClosedPayload, RexBootstrapRequest, RexBootstrapResult, RexControl,
-    RexDataConnectReply, RexDataConnectRequest, RexDataStream, RexEndpoint, RexErrorKind,
-    RexEvent, RexSessionAttachRequest, RexSessionDestroyedPayload, RexSessionInfo,
+    RexBlockClosedPayload, RexBootstrapRequest, RexBootstrapResult, RexClient, RexControl,
+    RexDataConnectReply, RexDataConnectRequest, RexDataStream, RexEndpoint, RexError, RexErrorKind,
+    RexEvent, RexLoop, RexSessionAttachRequest, RexSessionDestroyedPayload, RexSessionInfo,
     RexSessionView, RexSessionViewChangedPayload, SnapshotBuffer, parseAttach,
-    parseBootstrap, rexTerminalSubprotocol, runRexWorker;
+    parseBootstrap, RexTask, rexTerminalSubprotocol;
+import sparkles.rex.loop : inScope;
 import sparkles.rex.json : decodeWire;
 import sparkles.wired : WireName, WireOptional, WireSkip;
 
-/// What a data worker sends the frame loop.
+/// What a data connection sends the frame loop.
 enum RexChunkKind : ubyte
 {
     snapshot,
@@ -32,7 +34,7 @@ enum RexChunkKind : ubyte
     exit,
 }
 
-/// What the control worker sends the frame loop.
+/// What the controller sends the frame loop.
 enum RexUpdateKind : ubyte
 {
     connected,
@@ -50,7 +52,7 @@ enum RexUpdateKind : ubyte
     exit,
     blockClosed,
 }
-/// One update from a Rex worker to the frame loop.
+/// One update for the frame loop.
 struct RexUpdate
 {
     RexUpdateKind kind;
@@ -70,7 +72,7 @@ struct RexUpdate
     long exitCode;
 }
 
-/// What the frame loop asks the control worker to do.
+/// What the frame loop asks the controller to do.
 enum RexCmdKind : ubyte
 {
     input,
@@ -134,11 +136,38 @@ private struct RexPasteEvent
     RexPastePayload payload;
 }
 
-private struct RexBlockEventRequest
+private struct RexPasteRequest
 {
     @WireName("session_id") string sessionId;
     @WireName("block_id") string blockId;
     RexPasteEvent event;
+}
+
+// Input that is encoded already, as a key that the server only passes on. In contrast
+// to `com.superlogical.terminal.write`, whose calls may overtake each other, the server
+// executes a connection's `block.event`s in order.
+private struct RexKeyPayload
+{
+    string text;
+    string key = "unidentified";
+    string mods = "";
+    @WireName("consumed_mods") string consumedMods = "";
+    @WireName("unshifted_codepoint") uint unshiftedCodepoint;
+    bool composing;
+    string action = "press";
+}
+
+private struct RexKeyEvent
+{
+    string type = "key";
+    RexKeyPayload payload;
+}
+
+private struct RexKeyRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    RexKeyEvent event;
 }
 
 private struct RexTerminalResizeArgs
@@ -154,18 +183,6 @@ private struct RexTerminalResizeRequest
     @WireName("session_id") string sessionId;
     @WireName("block_id") string blockId;
     RexTerminalResizeArgs args;
-}
-
-private struct RexTerminalWriteArgs
-{
-    string data;
-}
-
-private struct RexTerminalWriteRequest
-{
-    @WireName("session_id") string sessionId;
-    @WireName("block_id") string blockId;
-    RexTerminalWriteArgs args;
 }
 
 private struct RexBlockIdsRequest
@@ -235,8 +252,8 @@ private struct RexBridgePaste
     string text;
 }
 
-/// A pane's input bytes and pastes, collected on the loop thread and drained by
-/// the control worker. The send hook is `nothrow @nogc`, so byte storage is inline.
+/// A pane's input bytes and pastes, collected on the window's thread and drained on
+/// Rex's loop, which each of them wakes. The send hook is `nothrow @nogc`, so byte storage is inline.
 class RexPaneBridge
 {
     RexController ctrl;
@@ -251,7 +268,7 @@ class RexPaneBridge
     int resizeCellW, resizeCellH;
     bool resizePending;
 
-    /// Called from `TerminalView.remoteSend` on the loop thread.
+    /// Called from `TerminalView.remoteSend` on the window's thread.
     void send(scope const(ubyte)[] data) nothrow @nogc
     {
         auto g = lock.guard();
@@ -264,6 +281,7 @@ class RexPaneBridge
         }
         else
             overflow = true;
+        ctrl.inputReady.set();
     }
 
     /// Records a paste at the current input position, preserving key order.
@@ -273,14 +291,13 @@ class RexPaneBridge
         if (ctrl is null || atomicLoad(ctrl.online) == 0)
             return;
         if (pasteCount == pastes.length)
-        {
             overflow = true;
-            return;
-        }
-        pastes[pasteCount++] = RexBridgePaste(len, text.idup);
+        else
+            pastes[pasteCount++] = RexBridgePaste(len, text.idup);
+        ctrl.inputReady.set();
     }
 
-    /// Drains the collected input and pastes in arrival order (on the control worker).
+    /// Drains the collected input and pastes in arrival order (on Rex's loop).
     RexBridgeInput[] take(out bool dropped) @system
     {
         auto g = lock.guard();
@@ -327,7 +344,7 @@ class RexPaneBridge
             p = RexBridgePaste.init;
     }
 
-    /// Called from `TerminalView.remoteResize` on the loop thread.
+    /// Called from `TerminalView.remoteResize` on the window's thread.
     void requestResize(ushort cols, ushort rows, int cellW, int cellH) nothrow @nogc
     {
         auto g = lock.guard();
@@ -336,9 +353,11 @@ class RexPaneBridge
         resizeCellW = cellW;
         resizeCellH = cellH;
         resizePending = true;
+        if (ctrl !is null)
+            ctrl.work.set();
     }
 
-    /// Drains the pending resize (on the control worker).
+    /// Drains the pending resize (on Rex's loop).
     bool takeResize(out ushort cols, out ushort rows, out int cellW, out int cellH)
     {
         auto g = lock.guard();
@@ -353,98 +372,89 @@ class RexPaneBridge
     }
 }
 
-/// A per-block data connection worker.
-class RexDataWorker
+/// The fiber that reads one block's data connection.
+private final class RexPaneStream
 {
     private RexController ctrl;
     private string blockId;
-    private RexEndpoint endpoint;
     private string ticket;
-    private shared int stopFlag;
-    private shared int finishedFlag;
-    private shared int establishedFlag;
-    private Thread thread;
+    private Scope!Sched* own; // while it runs
+    private bool isStopped;
+    bool finished;
+    bool established;
 
-    this(RexController ctrl, string blockId, RexEndpoint endpoint, string ticket)
+    this(RexController ctrl, string blockId, string ticket)
     {
         this.ctrl = ctrl;
         this.blockId = blockId;
-        this.endpoint = endpoint;
         this.ticket = ticket;
     }
 
-    void start()
+    /// Ends the stream; on the loop's thread.
+    void stop() @system
     {
-        thread = new Thread(&run);
-        thread.isDaemon = true;
-        thread.start();
+        isStopped = true;
+        if (own !is null)
+            own.cancel();
     }
 
-    void requestStop()
-    {
-        atomicStore(stopFlag, 1);
-    }
-
-    bool finished() @system
-    {
-        return atomicLoad(finishedFlag) != 0;
-    }
-
-    bool established() @system
-    {
-        return atomicLoad(establishedFlag) != 0;
-    }
-    private void run()
+    void run() @system
     {
         scope (exit)
         {
-            atomicStore(finishedFlag, 1);
-            if (atomicLoad(stopFlag) == 0)
+            finished = true;
+            if (!isStopped)
                 ctrl.requestDataRefresh();
         }
-        auto ran = runRexWorker(&receive);
-        if (ran.hasError)
-            ctrl.push(RexUpdate(RexUpdateKind.failed, blockId, ran.error.toString));
+        if (isStopped)
+            return;
+        inScope(ctrl.client.executor, (ref sc) {
+            own = &sc;
+            scope (exit)
+                own = null;
+            receive();
+        });
     }
 
     private void receive() @system
     {
         RexDataStream ds;
         scope (exit) if (ds !is null) ds.close();
-        auto opened = RexDataStream.connect(endpoint, ticket, rexTerminalSubprotocol, 8000);
+        auto opened = RexDataStream.connect(*ctrl.client, ctrl.endpoint, ticket, rexTerminalSubprotocol,
+            ctrl.timeoutMs);
         if (opened.hasError)
         {
-            ctrl.push(RexUpdate(RexUpdateKind.failed, blockId, opened.error.toString));
+            if (!ctrl.isCancelled)
+                ctrl.push(RexUpdate(RexUpdateKind.failed, blockId, opened.error.toString));
             return;
         }
         ds = opened.value;
-        atomicStore(establishedFlag, 1);
+        established = true;
         ctrl.requestDataRefresh();
         auto snap = new SnapshotBuffer;
         auto apc = new RexApcParser(ds.nonce);
         bool gotSnapshot;
 
-        while (atomicLoad(stopFlag) == 0)
+        for (;;)
         {
             auto chunk = ds.readChunk();
             if (chunk.hasError)
             {
-                if (chunk.error.kind == RexErrorKind.timeout)
-                    continue;
-                if (atomicLoad(stopFlag) != 0)
+                if (chunk.error.kind == RexErrorKind.cancelled)
                     return;
                 const lastError = chunk.error.toString;
                 auto resume = ds.disconnect();
                 ds = null;
-                auto resumed = RexDataStream.resume(endpoint, resume.token, resume.offset,
-                    resume.nonce, rexTerminalSubprotocol, 8000);
+                auto resumed = RexDataStream.resume(*ctrl.client, ctrl.endpoint, resume.token, resume.offset,
+                    resume.nonce, rexTerminalSubprotocol, ctrl.timeoutMs);
                 if (resumed.hasValue)
                 {
                     ds = resumed.value;
                     continue;
                 }
-                ctrl.push(RexUpdate(RexUpdateKind.failed, blockId,
-                    lastError ~ " (resume: " ~ resumed.error.toString ~ ")"));
+                if (!ctrl.isCancelled)
+                    ctrl.push(RexUpdate(RexUpdateKind.failed, blockId,
+                        lastError ~ " (resume: " ~ resumed.error.toString ~ ")"));
                 return;
             }
             if (!gotSnapshot)
@@ -523,7 +533,7 @@ class RexDataWorker
     }
 }
 
-/// One host's control and data workers.
+/// One host's connections, as a task on Rex's loop.
 class RexController
 {
     RexEndpoint endpoint;
@@ -537,8 +547,10 @@ class RexController
     int retryDelayMs = 3000;
     bool takeControl = true;
 
-    private Thread thread;
+    private RexTask task;
     private shared int stopFlag;
+    private AutoResetEvent work;       // commands, resizes, events, data connections
+    private AutoResetEvent inputReady; // keys and pastes
     private shared int online;
     private Mutex cmdLock;
     private RexCommand[] commands;
@@ -546,11 +558,13 @@ class RexController
     private RexUpdate[] updates;
     private Mutex bridgeLock;
     private RexPaneBridge[string] bridges;
-    private Mutex dataLock;
+    // From here on, what belongs to the loop's thread.
+    private RexClient* client;
+    private Scope!Sched* streamScope;
     private bool dataRefresh;
     private RexDataRetry[string] dataRetries;
     private RexControl control;
-    private RexDataWorker[string] dataWorkers;
+    private RexPaneStream[string] dataStreams;
     private string sessionId;
     private string reconnectToken;
     private RexSessionView view;
@@ -574,31 +588,23 @@ class RexController
         this.takeControl = takeControl;
     }
 
-    /// Starts the control worker.
+    /// Starts to connect.
     void start()
     {
-        thread = new Thread(&run);
-        thread.isDaemon = true;
-        thread.start();
+        task = RexLoop.common.start(&run,
+            (RexError e) { push(RexUpdate(RexUpdateKind.failed, null, e.toString)); });
     }
 
-    /// Stops the workers and closes the connection.
+    /// Ends the connections, which say goodbye after this has returned;
+    /// `RexLoop.finish` waits for that.
     void stop()
     {
         atomicStore(stopFlag, 1);
         atomicStore(online, 0);
         clearPendingInput();
-        if (thread !is null)
-        {
-            thread.join(false);
-            thread = null;
-        }
-        stopDataWorkers();
-        if (control !is null)
-        {
-            control.close();
-            control = null;
-        }
+        if (task !is null)
+            task.cancel();
+        task = null;
     }
 
     /// The bridge for `blockId`, created on first use.
@@ -705,8 +711,11 @@ class RexController
 
     private void queue(RexCommand cmd)
     {
-        auto g = cmdLock.guard();
-        commands ~= cmd;
+        {
+            auto g = cmdLock.guard();
+            commands ~= cmd;
+        }
+        work.set();
     }
 
     private void push(RexUpdate u)
@@ -715,20 +724,11 @@ class RexController
         updates ~= u;
     }
 
-    /// Marks a finished data worker for a fresh ticket on the control worker.
+    // A data connection began or ended.
     private void requestDataRefresh() @system
     {
-        auto g = dataLock.guard();
         dataRefresh = true;
-    }
-
-    private bool takeDataRefresh() @system
-    {
-        auto g = dataLock.guard();
-        if (!dataRefresh)
-            return false;
-        dataRefresh = false;
-        return true;
+        work.set();
     }
 
     /// Drops queued input and pastes so nothing crosses a disconnect (`TRX4`).
@@ -749,81 +749,107 @@ class RexController
         }
     }
 
-    private void run()
+    // The task on Rex's loop, until it is cancelled or gives up.
+    private void run(ref RexClient theClient) @system
     {
-        auto ran = runRexWorker(&runControl);
-        if (ran.hasError)
-            push(RexUpdate(RexUpdateKind.failed, null, ran.error.toString));
-    }
-
-    private void runControl() @system
-    {
-        while (atomicLoad(stopFlag) == 0)
+        client = &theClient;
+        for (;;)
         {
-            auto ctl = connectAndBootstrap();
-            if (ctl is null)
+            if (auto ctl = connectAndBootstrap())
             {
-                if (!reconnect || !sleepUntilRetry())
-                    break;
-                continue;
-            }
-            control = ctl;
-            control.timeoutMs = requestTimeoutMs;
-            atomicStore(online, 1);
-            push(RexUpdate(RexUpdateKind.connected));
-
-            while (atomicLoad(stopFlag) == 0)
-            {
-                if (takeDataRefresh() || dueDataRetry())
-                    syncDataWorkers(control);
-                processCommands();
-                processBridges();
-                auto ev = control.pollEvents();
-                if (ev.hasError)
-                {
-                    warning(i"rex: control poll: $(ev.error.toString)");
-                    if (ev.error.kind != RexErrorKind.closed && ev.error.kind != RexErrorKind.transport)
-                        push(RexUpdate(RexUpdateKind.failed, null, ev.error.toString));
-                    break;
-                }
-                foreach (e; ev.value)
-                    handleEvent(e);
-                foreach (e; control.takeEvents())
-                    handleEvent(e);
-            }
-            atomicStore(online, 0);
-            clearPendingInput();
-            stopDataWorkers();
-            if (control !is null)
-            {
-                control.close();
+                control = ctl;
+                control.timeoutMs = requestTimeoutMs;
+                atomicStore(online, atomicLoad(stopFlag) ? 0 : 1);
+                push(RexUpdate(RexUpdateKind.connected));
+                inScope(client.executor, (ref sc) {
+                    streamScope = &sc;
+                    scope (exit)
+                        streamScope = null;
+                    dataRefresh = true;
+                    if (sc.trySpawn(&sendInput))
+                        serve();
+                    atomicStore(online, 0);
+                    stopDataStreams();
+                    sc.cancel();
+                });
+                clearPendingInput();
                 control = null;
+                ctl.close();
+                if (!isCancelled)
+                    push(RexUpdate(RexUpdateKind.disconnected));
             }
-            if (atomicLoad(stopFlag) != 0)
-                break;
-            push(RexUpdate(RexUpdateKind.disconnected));
-            if (!reconnect || !sleepUntilRetry())
-                break;
+            if (isCancelled || !reconnect)
+                return;
+            AutoResetEvent never;
+            cast(void) never.waitUntil(MonoTime.currTime + retryDelayMs.msecs, true);
+            if (isCancelled)
+                return;
         }
-        atomicStore(online, 0);
-        clearPendingInput();
-        stopDataWorkers();
     }
 
-    private bool sleepUntilRetry()
+    // Everything but input and data, one after the other, until the connection ends.
+    private void serve() @system
     {
-        int waited;
-        while (waited < retryDelayMs && atomicLoad(stopFlag) == 0)
+        control.activity = &work;
+        control.onRefused = (string method, RexError e) { warning(i"rex: $(method) was refused: $(e.toString)"); };
+        for (;;)
         {
-            Thread.sleep(50.msecs);
-            waited += 50;
+            if (dataRefresh || nextDataRetry <= MonoTime.currTime)
+            {
+                dataRefresh = false;
+                syncDataStreams();
+            }
+            processResizes();
+            processCommands();
+            auto events = control.nextEvents(nextDataRetry);
+            if (events.hasError)
+            {
+                const kind = events.error.kind;
+                if (kind == RexErrorKind.cancelled)
+                    return;
+                warning(i"rex: the control connection ended: $(events.error.toString)");
+                if (kind != RexErrorKind.closed && kind != RexErrorKind.transport)
+                    push(RexUpdate(RexUpdateKind.failed, null, events.error.toString));
+                return;
+            }
+            foreach (e; events.value)
+                handleEvent(e);
         }
-        return atomicLoad(stopFlag) == 0;
     }
+
+    // The fiber that sends keys and pastes as soon as they are there. They are
+    // `block.event`s, which the server executes in the order of their arrival,
+    // so none waits for the answer to the one before (TRX9).
+    private void sendInput() @system
+    {
+        do
+        {
+            bool isBroken;
+            drainBridges((RexPaneBridge b, RexBridgeInput item) {
+                if (isBroken)
+                    return;
+                auto sent = item.paste
+                    ? control.post("block.event", RexPasteRequest(sessionId, b.blockId,
+                        RexPasteEvent("paste", RexPastePayload(item.text))))
+                    : control.post("block.event", RexKeyRequest(sessionId, b.blockId,
+                        RexKeyEvent("key", RexKeyPayload(cast(string) item.bytes))));
+                if (!sent.hasError)
+                    return;
+                isBroken = control.hasEnded || isCancelled;
+                warning(i"rex: input to $(b.blockId) was lost: $(sent.error.toString)");
+            });
+            if (isBroken)
+                return;
+        }
+        while (inputReady.waitUntil(MonoTime.max, true) == WaitStatus.ok);
+    }
+
+    private bool isCancelled() @system
+        => checkCancellation(client.executor).hasError;
 
     private RexControl connectAndBootstrap()
     {
-        auto ctl = RexControl.connect(endpoint, label, versionText, reconnectToken, timeoutMs);
+        auto ctl = RexControl.connect(*client, endpoint, label, versionText, reconnectToken, timeoutMs);
         if (ctl.hasError)
         {
             push(RexUpdate(RexUpdateKind.failed, null, ctl.error.toString));
@@ -885,49 +911,37 @@ class RexController
         if (sessionId.length)
             preferredSession = sessionId;
         push(u);
-        syncDataWorkers(ctl.value);
         return ctl.value;
     }
 
-    private void processBridges()
+    private RexPaneBridge[] allBridges() @system
     {
-        RexPaneBridge[] list;
+        auto g = bridgeLock.guard();
+        return bridges.values;
+    }
+
+    private void processResizes() @system
+    {
+        foreach (b; allBridges)
         {
-            auto g = bridgeLock.guard();
-            foreach (ref p; bridges)
-                list ~= p;
+            RexCommand cmd = {kind: RexCmdKind.resize, blockId: b.blockId};
+            if (b.takeResize(cmd.cols, cmd.rows, cmd.cellW, cmd.cellH))
+                queue(cmd);
         }
-        foreach (b; list)
+    }
+
+    // Hands over what was typed and pasted, in order.
+    private void drainBridges(scope void delegate(RexPaneBridge, RexBridgeInput) deliver) @system
+    {
+        foreach (b; allBridges)
         {
-            ushort cols, rows;
-            int cellW, cellH;
-            if (b.takeResize(cols, rows, cellW, cellH))
-                queue(RexCommand(RexCmdKind.resize, b.blockId, cols: cols, rows: rows,
-                    cellW: cellW, cellH: cellH));
             bool dropped;
             auto inputs = b.take(dropped);
             if (dropped)
                 push(RexUpdate(RexUpdateKind.inputOverflow, b.blockId,
                     "Rex input buffer full. Pending keys and pastes were discarded."));
             foreach (item; inputs)
-            {
-                if (item.paste)
-                {
-                    RexBlockEventRequest req;
-                    req.sessionId = sessionId;
-                    req.blockId = b.blockId;
-                    req.event.payload.text = item.text;
-                    request("block.event", req);
-                    continue;
-                }
-                RexTerminalWriteRequest req;
-                req.sessionId = sessionId;
-                req.blockId = b.blockId;
-                req.args.data = cast(string) item.bytes;
-                auto r = control.request("com.superlogical.terminal.write", req);
-                if (r.hasError)
-                    warning(i"rex: write to $(b.blockId) failed: $(r.error.toString)");
-            }
+                deliver(b, item);
         }
     }
 
@@ -941,8 +955,6 @@ class RexController
         }
         foreach (cmd; cmds)
         {
-            if (control is null)
-                return;
             final switch (cmd.kind)
             {
                 case RexCmdKind.input:
@@ -1079,7 +1091,7 @@ class RexController
                             auto u = RexUpdate(RexUpdateKind.view);
                             u.view = view;
                             push(u);
-                            syncDataWorkers(control);
+                            syncDataStreams();
                         }
                     }
                     break;
@@ -1097,8 +1109,6 @@ class RexController
 
     private void requestSessionList()
     {
-        if (control is null)
-            return;
         auto list = control.sessionList();
         if (list.hasError)
             return;
@@ -1123,7 +1133,7 @@ class RexController
             auto p = decodeWire!RexBlockClosedPayload(e.payload);
             if (p.hasValue && p.value.blockId.length)
             {
-                stopDataWorker(p.value.blockId);
+                stopDataStream(p.value.blockId);
                 push(RexUpdate(RexUpdateKind.blockClosed, p.value.blockId));
             }
         }
@@ -1140,7 +1150,7 @@ class RexController
 
     private void refreshView()
     {
-        if (control is null || sessionId.length == 0)
+        if (sessionId.length == 0)
             return;
         auto vr = control.sessionView(sessionId);
         if (vr.hasError)
@@ -1153,18 +1163,18 @@ class RexController
         auto u = RexUpdate(RexUpdateKind.view);
         u.view = v;
         push(u);
-        syncDataWorkers(control);
+        syncDataStreams();
     }
 
-    private bool dueDataRetry() @system
+    // When a block without a stream gets another one. A stream that is there says
+    // itself when it ends.
+    private MonoTime nextDataRetry() const @safe
     {
-        if (dataRetries.length == 0)
-            return false;
-        const now = MonoTime.currTime;
-        foreach (ref r; dataRetries)
-            if (r.next <= now)
-                return true;
-        return false;
+        auto next = MonoTime.max;
+        foreach (id, ref const r; dataRetries)
+            if (r.next < next && id !in dataStreams)
+                next = r.next;
+        return next;
     }
 
     private void scheduleDataRetry(string blockId) @system
@@ -1179,9 +1189,9 @@ class RexController
         dataRetries[blockId] = RexDataRetry(now + delay.msecs, next);
     }
 
-    private void syncDataWorkers(RexControl ctl)
+    private void syncDataStreams() @system
     {
-        if (view.sessionId.length == 0)
+        if (view.sessionId.length == 0 || streamScope is null)
             return;
         bool[string] needed;
         foreach (block; view.blocks())
@@ -1189,15 +1199,15 @@ class RexController
             if (!block.isTerminal || !block.available || block.blockId.length == 0)
                 continue;
             needed[block.blockId] = true;
-            if (auto w = block.blockId in dataWorkers)
+            if (auto w = block.blockId in dataStreams)
             {
-                if (!(*w).finished())
+                if (!(*w).finished)
                 {
-                    if ((*w).established())
+                    if ((*w).established)
                         dataRetries.remove(block.blockId);
                     continue;
                 }
-                dataWorkers.remove(block.blockId);
+                dataStreams.remove(block.blockId);
                 scheduleDataRetry(block.blockId);
             }
             if (auto retry = block.blockId in dataRetries)
@@ -1207,7 +1217,7 @@ class RexController
             req.sessionId = sessionId;
             req.blockId = block.blockId;
             req.subprotocol = rexTerminalSubprotocol;
-            auto r = ctl.request("data.connect", req);
+            auto r = control.request("data.connect", req);
             if (r.hasError)
             {
                 trace(i"rex: data.connect $(block.blockId) failed: $(r.error.toString)");
@@ -1220,16 +1230,20 @@ class RexController
                 scheduleDataRetry(block.blockId);
                 continue;
             }
-            auto w = new RexDataWorker(this, block.blockId, endpoint, reply.value.ticket);
-            dataWorkers[block.blockId] = w;
-            w.start();
+            auto w = new RexPaneStream(this, block.blockId, reply.value.ticket);
+            if (!streamScope.trySpawn(&w.run))
+            {
+                scheduleDataRetry(block.blockId);
+                continue;
+            }
+            dataStreams[block.blockId] = w;
         }
         string[] remove;
-        foreach (id, w; dataWorkers)
+        foreach (id, w; dataStreams)
             if (id !in needed)
                 remove ~= id;
         foreach (id; remove)
-            stopDataWorker(id);
+            stopDataStream(id);
         string[] dropRetries;
         foreach (id, r; dataRetries)
             if (id !in needed)
@@ -1238,20 +1252,21 @@ class RexController
             dataRetries.remove(id);
     }
 
-    private void stopDataWorker(string id)
+    private void stopDataStream(string id) @system
     {
-        if (auto w = id in dataWorkers)
+        if (auto w = id in dataStreams)
         {
-            (*w).requestStop();
-            dataWorkers.remove(id);
+            auto stream = *w;
+            dataStreams.remove(id);
+            stream.stop();
         }
     }
 
-    private void stopDataWorkers()
+    private void stopDataStreams() @system
     {
-        foreach (id, w; dataWorkers)
-            w.requestStop();
-        dataWorkers = null;
+        foreach (w; dataStreams)
+            w.stop();
+        dataStreams = null;
         dataRetries = null;
     }
 }
@@ -1266,13 +1281,13 @@ class RexController
     ubyte[4097] large;
     bridge.send(large[]);
     bridge.send(cast(const(ubyte)[]) "\r");
-    ctrl.processBridges();
-    ctrl.processBridges();
+    ctrl.drainBridges((b, item) { assert(false); });
+    ctrl.drainBridges((b, item) { assert(false); });
     auto updates = ctrl.pollUpdates();
     assert(updates.length == 1 && updates[0].kind == RexUpdateKind.inputOverflow);
     foreach (_; 0 .. 33)
         bridge.paste("text");
-    ctrl.processBridges();
+    ctrl.drainBridges((b, item) { assert(false); });
     updates = ctrl.pollUpdates();
     assert(updates.length == 1 && updates[0].blockId == "block:1");
     bridge.send(cast(const(ubyte)[]) "x");
@@ -1326,6 +1341,9 @@ class RexController
     assert(tv.openRemote(10, 3, 8, 16));
     scope (exit) tv.close();
 
+    // Nobody is accepted before the input below is entered: the controller tries
+    // again soon, and then `connected` could come along with `disconnected`.
+    server.holdConnections(true);
     server.dropControl();
     bool disconnected;
     for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
@@ -1346,6 +1364,7 @@ class RexController
     stale.text = "q";
     assert(tv.sendKey(stale));
     ctrl.paste("block:1", "stale-paste");
+    server.holdConnections(false);
 
     bool reconnected;
     for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
@@ -1370,7 +1389,7 @@ class RexController
     {
         foreach (r; server.requestRecords())
         {
-            if (r.canFind("\"data\":\"z\""))
+            if (r.canFind("\"text\":\"z\""))
                 freshBytes = true;
             if (r.canFind("fresh-paste"))
                 freshPaste = true;
@@ -1385,7 +1404,7 @@ class RexController
     auto records = server.requestRecords();
     foreach (i, r; records)
     {
-        if (writeIndex == ulong.max && r.canFind("\"data\":\"z\""))
+        if (writeIndex == ulong.max && r.canFind("\"text\":\"z\""))
             writeIndex = i;
         if (pasteIndex == ulong.max && r.canFind("fresh-paste"))
             pasteIndex = i;
@@ -1393,7 +1412,7 @@ class RexController
     assert(writeIndex != ulong.max && pasteIndex != ulong.max && writeIndex < pasteIndex,
         "typed input reached the server before the paste");
     foreach (r; server.requestRecords())
-        assert(!r.canFind("\"data\":\"q\"") && !r.canFind("stale-paste"), r);
+        assert(!r.canFind("\"text\":\"q\"") && !r.canFind("stale-paste"), r);
 }
 
 @("rex_host.data.resumesAfterDataDisconnect")
@@ -1438,7 +1457,7 @@ class RexController
             break;
         Thread.sleep(10.msecs);
     }
-    assert(vt && server.resumeCount() >= 1, "the worker resumes the data stream");
+    assert(vt && server.resumeCount() >= 1, "the data stream resumes");
     assert(server.dataConnectionCount() >= 2);
     assert(server.controlConnectionCount() == 1, "control stayed healthy");
 }
@@ -1533,4 +1552,110 @@ class RexController
     assert(snapshot, "a snapshot arrived after the rejected handshakes");
     assert(server.dataConnectCount() >= 3, "each rejected handshake got a fresh ticket");
     assert(server.controlConnectionCount() == 1);
+}
+
+version (unittest)
+{
+    import core.time : Duration;
+
+    import sparkles.rex.mock_server : MockRexServer;
+
+    // Waits until `holds`, which looks at what has come so far.
+    private bool comes(scope bool delegate() holds, Duration atMost) @system
+    {
+        import core.thread : Thread;
+
+        const deadline = MonoTime.currTime + atMost;
+        while (!holds())
+        {
+            if (MonoTime.currTime >= deadline)
+                return false;
+            Thread.sleep(1.msecs);
+        }
+        return true;
+    }
+
+    private RexController connected(MockRexServer server, RexUpdateKind until = RexUpdateKind.connected) @system
+    {
+        import core.time : seconds;
+        import std.algorithm.searching : canFind;
+
+        auto ctrl = new RexController(RexEndpoint.parse(server.endpoint).value, "host", null, "dev", null,
+            5000, 5000, true, 50, false);
+        ctrl.start();
+        assert(comes(() => ctrl.pollUpdates.canFind!(u => u.kind == until), 5.seconds));
+        return ctrl;
+    }
+}
+
+@("rex_host.input.leavesAtOnceAndWaitsForNoAnswer")
+@system unittest
+{
+    import core.time : seconds;
+    import std.algorithm.searching : canFind, count;
+    import std.algorithm.sorting : sort;
+
+    auto server = new MockRexServer(false);
+    server.withholdInputReplies = true;
+    scope (exit) server.stop();
+    auto ctrl = connected(server);
+    scope (exit) ctrl.stop();
+
+    enum keys = "abcdefghijklmnopqrst";
+    Duration[keys.length] took;
+    foreach (i; 0 .. keys.length)
+    {
+        const key = keys[i .. i + 1];
+        const typed = MonoTime.currTime;
+        ctrl.sendInput("block:1", cast(const(ubyte)[]) key);
+        assert(comes(() => server.requestRecords.canFind!(r => r.canFind(`"text":"` ~ key ~ `"`)), 5.seconds));
+        took[i] = MonoTime.currTime - typed;
+    }
+    sort(took[]);
+    // A timer of 100 ms, as the workers once had, makes this 50 ms.
+    assert(took[$ / 2] < 20.msecs, took[$ / 2].toString);
+    assert(server.requestRecords.count!(r => r.canFind("block.event ")) == keys.length);
+}
+
+@("rex_host.input.aServerThatStopsReadingDelaysNobodyElse")
+@system unittest
+{
+    import core.time : seconds;
+    import std.algorithm.iteration : filter;
+    import std.algorithm.searching : canFind;
+    import std.array : array, replicate;
+    import std.conv : text;
+
+    auto server = new MockRexServer(true), other = new MockRexServer(false);
+    scope (exit) { server.stop(); other.stop(); }
+    auto ctrl = connected(server, RexUpdateKind.snapshot);
+    scope (exit) ctrl.stop();
+
+    // More than the buffers of both systems take.
+    enum pastes = 30, size = 512 * 1024;
+    server.stallControl(true);
+    foreach (i; 0 .. pastes)
+        ctrl.paste("block:1", replicate([cast(char)('a' + i % 26)], size));
+
+    server.sendData("still here");
+    assert(comes(() => ctrl.pollUpdates.canFind!(u => u.kind == RexUpdateKind.vt
+        && cast(const(char)[]) u.bytes == "still here"), 2.seconds), "the pane's own connection went on");
+    auto second = connected(other);
+    scope (exit) second.stop();
+    second.sendInput("block:9", cast(const(ubyte)[]) "k");
+    assert(comes(() => other.requestRecords.canFind!(r => r.canFind(`"text":"k"`)), 2.seconds),
+        "the other server got its key");
+
+    server.stallControl(false);
+    string[] got;
+    string[] lost;
+    assert(comes({
+        foreach (u; ctrl.pollUpdates)
+            lost ~= u.message;
+        got = server.requestRecords.filter!(r => r.canFind(`"type":"paste"`)).array;
+        return got.length == pastes;
+    }, 20.seconds), text(got.length, " of ", pastes, " pastes arrived; ", lost));
+    foreach (i, r; got)
+        assert(r.canFind(replicate([cast(char)('a' + i % 26)], size)), "a paste arrived whole and in order");
+    assert(server.controlConnectionCount == 1);
 }

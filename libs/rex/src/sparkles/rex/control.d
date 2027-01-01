@@ -3,7 +3,7 @@ The Rex control connection: HELLO/WELCOME, correlated requests, events and
 their sequence ordering.
 
 $(LREF RexControlCore) is the pure state machine; $(LREF RexControl) adds the
-WebSocket I/O. A response carries the `seq` of the last event queued before the
+connection. A response carries the `seq` of the last event queued before the
 request started: the caller applies the response first, then skips queued
 events with `seq <= response.seq`, and applies later events. The core queues
 every event it receives so the caller can do that in order.
@@ -11,12 +11,16 @@ every event it receives so the caller can do that in order.
 module sparkles.rex.control;
 
 import core.time : MonoTime, msecs;
-import std.conv : to;
+import std.conv : text, to;
 import std.json : JSONType, JSONValue;
 import std.string : replace;
 import std.typecons : Nullable;
 
+import sparkles.base.sync : AutoResetEvent, ManualResetEvent, WaitStatus;
+import sparkles.event_horizon.sched : Sched;
+import sparkles.event_horizon.scope_ : checkCancellation, Scope;
 import sparkles.test_runner.attributes : serial;
+import sparkles.websocket.client : WsType;
 import sparkles.wired : WireInvalid, WireName, WireOptional, WireSkip;
 import sparkles.wired.json : JsonKind, JsonValue, parseJsonDocument;
 
@@ -24,10 +28,9 @@ import sparkles.rex.endpoint : RexEndpoint;
 import sparkles.rex.errors : RexError, RexErrorKind, RexResult, rexFail;
 import sparkles.rex.json : decodeWire, decodeWireView, encodeWire, invalidJson,
     ownJson, wireField, wireString, wireULong;
-import sparkles.rex.transport : connectEndpoint, runRexWorker;
+import sparkles.rex.loop : inScope, RexClient, RexLoop;
+import sparkles.rex.socket : closeSocket, openSocket, rexControlSubprotocol, rexErrorOf, RexSocket, within;
 import sparkles.rex.view;
-import sparkles.rex.websocket : WebSocket, WebSocketKind, rexControlSubprotocol;
-import sparkles.rex.stream : rexPollIntervalMs;
 
 /// The control API revision this client speaks.
 enum uint rexApiRevision = 64;
@@ -35,10 +38,10 @@ enum uint rexApiRevision = 64;
 enum uint rexMinApiRevision = 0;
 /// The control endpoint's path.
 enum string rexControlPath = "/api/control";
-/// The data endpoint's path.
-enum string rexDataPath = "/api/data";
 /// The largest hello the server accepts, in bytes.
 enum size_t rexMaxHelloBytes = 512;
+/// How many requests may be unanswered before another one that nobody waits for.
+enum size_t rexMaxPosted = 64;
 
 /// An empty request payload.
 struct RexEmptyArgs
@@ -532,37 +535,56 @@ class RexControlCore
     }
 }
 
-/// A live control connection.
+/// A live control connection. It belongs to the loop of its client: any fiber there
+/// may send requests, and the answers find their way back by id.
 class RexControl
 {
     RexControlCore core;
-    WebSocket ws;
     RexEndpoint endpoint;
     string reconnectToken;
     int timeoutMs = 8000;
 
-    /// Connects, handshakes and reads the WELCOME.
-    static RexResult!RexControl connect(const ref RexEndpoint endpoint,
+    /// Is set when events arrive and when the connection ends. Replace it to
+    /// wait for more than that; `nextEvents` consumes it.
+    AutoResetEvent* activity;
+
+    /// Learns of a `post` that the server refused.
+    void delegate(string method, RexError) onRefused;
+
+    private RexClient* client;
+    private RexSocket socket;
+    private AutoResetEvent ownActivity;
+    private bool isOver, isClosed;
+    private RexError end;
+    private Scope!Sched* reading;
+    private ManualResetEvent readerDone;
+    private Awaited* awaited;
+    private Posted[] posted;
+    private ManualResetEvent postedRoom; // is set while there is room, for who waits for it
+    private AutoResetEvent postedFull;
+
+    // A request whose fiber waits for the answer. It lives on that fiber's stack.
+    private static struct Awaited
+    {
+        string id;
+        RexReply reply;
+        bool isAnswered;
+        AutoResetEvent ready;
+        Awaited* next;
+    }
+
+    // A request that nobody waits for.
+    private static struct Posted
+    {
+        string id, method;
+        MonoTime deadline;
+    }
+
+    /// Connects, handshakes and reads the WELCOME, all within `timeoutMs`.
+    static RexResult!RexControl connect(ref RexClient client, const ref RexEndpoint endpoint,
         string label = null, string versionText = "dev", string reconnectToken = null,
         int timeoutMs = 8000, string platform = null) @system
     {
-        const deadline = MonoTime.currTime + timeoutMs.msecs;
-        auto stream = connectEndpoint(endpoint, timeoutMs);
-        if (stream.hasError)
-            return rexFail!RexControl(stream.error.kind, stream.error.message);
-        auto ws = WebSocket.connect(stream.value, endpoint.hostHeader(), rexControlPath,
-            rexControlSubprotocol, 1_048_576, deadline: deadline);
-        if (ws.hasError)
-            return rexFail!RexControl(ws.error.kind, ws.error.message);
-
-        auto ctl = new RexControl;
-        ctl.ws = ws.value;
-        bool transferred;
-        scope (exit)
-            if (!transferred && ctl.ws !is null)
-                ctl.ws.abort();
-        ctl.endpoint = endpoint;
-        ctl.timeoutMs = timeoutMs;
         if (platform.length == 0)
         {
             version (OSX) platform = "macos";
@@ -577,46 +599,133 @@ class RexControl
         auto hello = RexControlCore.hello(opts);
         if (hello.hasError)
             return rexFail!RexControl(hello.error.kind, hello.error.message);
-        auto sent = ctl.ws.sendText(hello.value);
-        if (sent.hasError)
-            return rexFail!RexControl(sent.error.kind, sent.error.message);
 
-        // The server must answer with WELCOME within the connect timeout.
-        while (true)
-        {
-            if (MonoTime.currTime >= deadline)
-                return rexFail!RexControl(RexErrorKind.timeout, "the welcome timed out");
-            auto msg = ctl.ws.recv(deadline);
-            if (msg.hasError)
-            {
-                if (msg.error.kind == RexErrorKind.timeout)
-                {
-                    if (MonoTime.currTime >= deadline)
-                        return rexFail!RexControl(RexErrorKind.timeout, "the welcome timed out");
-                    continue;
-                }
-                return rexFail!RexControl(msg.error.kind, msg.error.message);
-            }
-            if (MonoTime.currTime >= deadline)
-                return rexFail!RexControl(RexErrorKind.timeout, "the welcome timed out");
-            if (msg.value.kind == WebSocketKind.close)
-                return rexFail!RexControl(RexErrorKind.closed,
-                    "the server closed before the welcome (" ~ msg.value.closeCode.to!string ~ ")");
-            if (msg.value.kind != WebSocketKind.text)
-                return rexFail!RexControl(RexErrorKind.protocol, "the control welcome was not text");
-            auto accepted = RexControlCore.accept(cast(const(char)[]) msg.value.data);
-            if (accepted.hasError)
-                return rexFail!RexControl(accepted.error.kind, accepted.error.message);
-            ctl.core = accepted.value;
-            ctl.ws.setMaxMessage(ctl.core.welcome.maxMessageBytes);
-            ctl.reconnectToken = ctl.core.welcome.reconnectToken;
-            ctl.ws.setTimeout(rexPollIntervalMs);
-            transferred = true;
+        auto ctl = new RexControl;
+        ctl.client = &client;
+        ctl.activity = &ctl.ownActivity;
+        ctl.endpoint = endpoint;
+        ctl.timeoutMs = timeoutMs;
+        auto why = RexError(RexErrorKind.timeout, "the connection timed out");
+        const isComplete = within(client, timeoutMs.msecs, { why = ctl.open(hello.value); });
+        if (why == RexError.init && isComplete && !client.lifetime.trySpawn(&ctl.receiveAll))
+            why = RexError(RexErrorKind.unavailable, "too many Rex connections");
+        if (why == RexError.init && isComplete)
             return RexResult!RexControl(ctl);
+        destroy(ctl.socket);
+        if (why == RexError.init || why.kind == RexErrorKind.cancelled)
+            why = RexError(RexErrorKind.timeout, "the connection timed out");
+        return rexFail!RexControl(why.kind, why.message);
+    }
+
+    private RexError open(string hello) @system
+    {
+        auto failed = openSocket(*client, endpoint, rexControlPath, rexControlSubprotocol, socket);
+        if (failed != RexError.init)
+            return failed;
+        auto sent = socket.sendText(hello);
+        if (sent.hasError)
+            return rexErrorOf(sent.error);
+        auto message = socket.receiveMessage(maximum: 1_048_576);
+        if (message.hasError)
+            return rexErrorOf(message.error);
+        if (message.value.type != WsType.text)
+            return RexError(RexErrorKind.protocol, "the control welcome was not text");
+        auto accepted = RexControlCore.accept(message.value.text);
+        if (accepted.hasError)
+            return accepted.error;
+        core = accepted.value;
+        reconnectToken = core.welcome.reconnectToken;
+        return RexError.init;
+    }
+
+    // The fiber that receives, until the connection ends.
+    private void receiveAll() @system
+    {
+        scope (exit)
+            readerDone.set();
+        inScope(client.executor, (ref sc) {
+            reading = &sc;
+            scope (exit)
+                reading = null;
+            if (!sc.trySpawn(&watchPosted))
+                fail(RexError(RexErrorKind.unavailable, "too many Rex connections"));
+            while (!isOver)
+            {
+                auto message = socket.receiveMessage(maximum: core.welcome.maxMessageBytes);
+                if (message.hasError)
+                    fail(rexErrorOf(message.error));
+                else if (message.value.type == WsType.text)
+                    take(message.value.text);
+            }
+        });
+    }
+
+    // The fiber that ends the connection when no room comes back in time (TRX9).
+    // `post` cannot: it waits only when there is one request more.
+    private void watchPosted() @system
+    {
+        while (!isOver)
+        {
+            const isFull = posted.length >= rexMaxPosted;
+            if (isFull && posted[0].deadline <= MonoTime.currTime)
+                return fail(RexError(RexErrorKind.timeout, "the server stopped answering"));
+            if (postedFull.waitUntil(isFull ? posted[0].deadline : MonoTime.max, true) == WaitStatus.cancelled)
+                return;
         }
     }
 
-    /// Sends a request and waits for its response, queueing interleaved events.
+    private void take(scope const(char)[] text) @system
+    {
+        auto in_ = core.receive(text);
+        if (in_.hasError)
+            return fail(in_.error);
+        if (in_.value.kind == RexIncoming.Kind.event)
+            activity.set();
+        else if (in_.value.kind == RexIncoming.Kind.reply)
+            answer(in_.value.reply);
+    }
+
+    private void answer(RexReply reply) @system
+    {
+        for (auto a = awaited; a !is null; a = a.next)
+            if (a.id == reply.id)
+            {
+                a.reply = reply;
+                a.isAnswered = true;
+                return a.ready.set();
+            }
+        foreach (i, p; posted)
+            if (p.id == reply.id)
+            {
+                posted = posted[0 .. i] ~ posted[i + 1 .. $];
+                postedRoom.set();
+                if (!reply.ok && onRefused !is null)
+                    onRefused(p.method, reply.error);
+                return;
+            }
+        // The answer to a request that timed out.
+    }
+
+    // Ends the connection for everyone who uses it.
+    private void fail(RexError why) @system
+    {
+        if (isOver)
+            return;
+        isOver = true;
+        end = why;
+        for (auto a = awaited; a !is null; a = a.next)
+            a.ready.set();
+        postedRoom.set();
+        activity.set();
+        if (reading !is null)
+            reading.cancel();
+    }
+
+    /// Whether the connection has ended.
+    bool hasEnded() const @safe pure nothrow @nogc
+        => isOver;
+
+    /// Sends a request and waits for its response. Events that come meanwhile queue up.
     RexResult!RexReply request(string method, JSONValue payload = JSONValue.init) @system
     {
         string id;
@@ -638,46 +747,95 @@ class RexControl
 
     private RexResult!RexReply requestText(string id, string text) @system
     {
+        if (isOver)
+            return rexFail!RexReply(end.kind, end.message);
         const deadline = MonoTime.currTime + timeoutMs.msecs;
-        auto sent = ws.sendText(text);
-        if (sent.hasError)
-            return rexFail!RexReply(sent.error.kind, sent.error.message);
-        while (true)
+        Awaited mine;
+        mine.id = id;
+        mine.next = awaited;
+        awaited = &mine;
+        scope (exit)
+            forget(&mine);
+        const why = sendBy(deadline, text);
+        if (why != RexError.init)
+            return rexFail!RexReply(why.kind, why.message);
+        const status = mine.ready.waitUntil(deadline, true);
+        if (!mine.isAnswered)
         {
-            if (MonoTime.currTime >= deadline)
-                return rexFail!RexReply(RexErrorKind.timeout, "the request timed out");
-            auto msg = ws.recv(deadline);
-            if (msg.hasError)
-            {
-                if (msg.error.kind == RexErrorKind.timeout)
-                {
-                    if (MonoTime.currTime >= deadline)
-                        return rexFail!RexReply(RexErrorKind.timeout, "the request timed out");
-                    continue;
-                }
-                return rexFail!RexReply(msg.error.kind, msg.error.message);
-            }
-            if (msg.value.kind == WebSocketKind.close)
-                return rexFail!RexReply(RexErrorKind.closed,
-                    "the control connection closed (" ~ msg.value.closeCode.to!string ~ ")");
-            if (msg.value.kind != WebSocketKind.text)
-                continue;
-            auto in_ = core.receive(cast(const(char)[]) msg.value.data);
-            if (in_.hasError)
-                return rexFail!RexReply(in_.error.kind, in_.error.message);
-            // Once consumed, an event belongs in the queue even when the
-            // request expires in the same turn. A late reply cannot win.
-            if (MonoTime.currTime >= deadline)
-                return rexFail!RexReply(RexErrorKind.timeout, "the request timed out");
-            if (in_.value.kind == RexIncoming.Kind.reply && in_.value.reply.id == id)
-            {
-                if (!in_.value.reply.ok)
-                    return rexFail!RexReply(in_.value.reply.error.kind,
-                        in_.value.reply.error.message, in_.value.reply.error.code,
-                        in_.value.reply.error.status);
-                return RexResult!RexReply(in_.value.reply);
-            }
+            if (isOver)
+                return rexFail!RexReply(end.kind, end.message);
+            return status == WaitStatus.cancelled
+                ? rexFail!RexReply(RexErrorKind.cancelled, "the request was given up")
+                : rexFail!RexReply(RexErrorKind.timeout, "the request timed out");
         }
+        if (!mine.reply.ok)
+            return rexFail!RexReply(mine.reply.error.kind, mine.reply.error.message,
+                mine.reply.error.code, mine.reply.error.status);
+        return RexResult!RexReply(mine.reply);
+    }
+
+    private void forget(Awaited* a) @system
+    {
+        auto place = &awaited;
+        while (*place !is a)
+            place = &(*place).next;
+        *place = a.next;
+    }
+
+    private RexError sendBy(MonoTime deadline, string text) @system
+    {
+        auto why = RexError(RexErrorKind.timeout, "the request timed out");
+        const now = MonoTime.currTime;
+        const isComplete = deadline > now && within(*client, deadline - now, {
+            auto sent = socket.sendText(text);
+            why = sent.hasError ? rexErrorOf(sent.error) : RexError.init;
+        });
+        if (why.kind == RexErrorKind.cancelled && !isCancelled)
+            return RexError(RexErrorKind.timeout, "the request timed out");
+        return why;
+    }
+
+    private bool isCancelled() @system
+        => checkCancellation(client.executor).hasError;
+
+    /**
+    Sends a request and does not wait for its answer, unless $(LREF rexMaxPosted)
+    others are unanswered. The server receives requests in the order of the calls; it
+    also $(I executes) `block.event` and `client.key` in that order (TRX9).
+
+    When the oldest one is unanswered for `timeoutMs` and $(LREF rexMaxPosted) are,
+    the connection ends, also if nobody sends another one.
+    */
+    RexResult!void post(Payload)(string method, Payload payload) @system
+    {
+        string id;
+        auto text = core.makeRequest(method, payload, id);
+        if (text.hasError)
+            return rexFail!void(text.error.kind, text.error.message);
+        while (!isOver && posted.length >= rexMaxPosted)
+        {
+            postedRoom.reset();
+            if (postedRoom.waitUntil(MonoTime.max, true) == WaitStatus.cancelled)
+                return rexFail!void(RexErrorKind.cancelled, "the request was given up");
+        }
+        if (isOver)
+            return rexFail!void(end.kind, end.message);
+        const deadline = MonoTime.currTime + timeoutMs.msecs;
+        posted ~= Posted(id, method, deadline);
+        if (posted.length == rexMaxPosted)
+            postedFull.set();
+        auto sent = socket.sendText(text.value);
+        if (!sent.hasError)
+            return RexResult!void();
+        const why = rexErrorOf(sent.error);
+        foreach (i, p; posted)
+            if (p.id == id)
+            {
+                posted = posted[0 .. i] ~ posted[i + 1 .. $];
+                postedRoom.set();
+                break;
+            }
+        return rexFail!void(why.kind, why.message);
     }
 
     /// Requests the server's session list.
@@ -701,40 +859,40 @@ class RexControl
     }
 
     /**
-    Reads control traffic for one socket timeout period, queueing any events.
-    Returns the events received, or a closed/transport error. A timeout with no
-    traffic is success with no events.
+    Waits until events have arrived and takes them. It returns none when `until` has
+    passed or someone else set $(LREF activity), and fails once the connection has
+    ended and every event is taken.
     */
-    RexResult!(RexEvent[]) pollEvents() @system
+    RexResult!(RexEvent[]) nextEvents(MonoTime until = MonoTime.max) @system
     {
-        auto msg = ws.recv(MonoTime.currTime + rexPollIntervalMs.msecs);
-        if (msg.hasError)
-        {
-            if (msg.error.kind == RexErrorKind.timeout)
-                return RexResult!(RexEvent[])(null);
-            return rexFail!(RexEvent[])(msg.error.kind, msg.error.message);
-        }
-        if (msg.value.kind == WebSocketKind.close)
-            return rexFail!(RexEvent[])(RexErrorKind.closed,
-                "the control connection closed (" ~ msg.value.closeCode.to!string ~ ")");
-        if (msg.value.kind == WebSocketKind.text)
-        {
-            auto in_ = core.receive(cast(const(char)[]) msg.value.data);
-            if (in_.hasError)
-                return rexFail!(RexEvent[])(in_.error.kind, in_.error.message);
-        }
-        return RexResult!(RexEvent[])(core.takeEvents());
+        auto status = WaitStatus.ok;
+        if (core.queued.length == 0 && !isOver)
+            status = activity.waitUntil(until, true);
+        if (core.queued.length)
+            return RexResult!(RexEvent[])(core.takeEvents());
+        if (isOver)
+            return rexFail!(RexEvent[])(end.kind, end.message);
+        if (status == WaitStatus.cancelled)
+            return rexFail!(RexEvent[])(RexErrorKind.cancelled, "the wait was given up");
+        return RexResult!(RexEvent[])(null);
     }
 
-    /// Takes the queued events (without reading the socket).
+    /// Takes the queued events without waiting.
     RexEvent[] takeEvents() @system
         => core.takeEvents();
 
-    /// Sends a close frame and closes the transport.
-    void close() nothrow
+    /// Says goodbye and drops the connection, also for a cancelled fiber. No other
+    /// fiber may use it any more.
+    void close() @system
     {
-        if (ws !is null)
-            ws.close();
+        if (isClosed)
+            return;
+        isClosed = true;
+        if (!isOver)
+            closeSocket(*client, socket);
+        fail(RexError(RexErrorKind.closed, "the control connection is closed"));
+        readerDone.wait();
+        destroy(socket);
     }
 
     /// The server's limits and negotiated API revision.
@@ -893,30 +1051,30 @@ private string welcomeJson()
         ulong openFds() @system
             => dirEntries("/proc/self/fd", SpanMode.shallow).walkLength;
 
+        RexLoop.common.run((ref client) {}); // the loop's own descriptors stay
         const before = openFds();
         auto server = new MockRexServer(false);
         server.badControlWelcome = true;
         scope (exit) server.stop();
         auto ep = RexEndpoint.parse(server.endpoint);
         assert(ep.hasValue);
-        auto ran = runRexWorker(() {
+        RexLoop.common.run((ref client) {
             foreach (_; 0 .. 12)
             {
-                auto r = RexControl.connect(ep.value, "test", "dev", null, 1000);
+                auto r = RexControl.connect(client, ep.value, "test", "dev", null, 1000);
                 assert(r.hasError);
             }
             foreach (_; 0 .. 6)
             {
-                auto r = RexControl.connect(ep.value, new char[600].idup, "dev", null, 1000);
+                auto r = RexControl.connect(client, ep.value, new char[600].idup, "dev", null, 1000);
                 assert(r.hasError);
             }
         });
-        assert(!ran.hasError, ran.error.toString);
         server.stop();
         Thread.sleep(50.msecs);
         GC.collect();
         const after = openFds();
-        assert(after <= before + 2, "rejected control handshakes leaked sockets");
+        assert(after <= before + 2, text("rejected control handshakes leaked sockets: ", before, " before, ", after, " after"));
     }
 }
 
@@ -934,8 +1092,8 @@ private string welcomeJson()
         scope (exit) server.stop();
         auto ep = RexEndpoint.parse(server.endpoint);
         assert(ep.hasValue);
-        auto ran = runRexWorker(() {
-            auto ctl = RexControl.connect(ep.value, "test", "dev", null, 400);
+        RexLoop.common.run((ref client) {
+            auto ctl = RexControl.connect(client, ep.value, "test", "dev", null, 400);
             assert(ctl.hasValue, ctl.error.toString);
             scope (exit) ctl.value.close();
             const started = MonoTime.currTime;
@@ -945,7 +1103,6 @@ private string welcomeJson()
             assert(elapsed < 1500.msecs,
                 "the request outlived its deadline while events arrived");
         });
-        assert(!ran.hasError, ran.error.toString);
     }
 }
 
@@ -957,8 +1114,8 @@ private string welcomeJson()
     auto server = new MockRexServer;
     scope (exit) server.stop();
     auto ep = RexEndpoint.parse(server.endpoint);
-    auto ran = runRexWorker(() {
-        auto conn = RexControl.connect(ep.value);
+    RexLoop.common.run((ref client) {
+        auto conn = RexControl.connect(client, ep.value);
         assert(conn.hasValue, conn.error.toString);
         scope (exit) conn.value.close();
         conn.value.timeoutMs = 150;
@@ -967,7 +1124,6 @@ private string welcomeJson()
         assert(r.hasError && r.error.kind == RexErrorKind.timeout);
         assert(MonoTime.currTime - started < 400.msecs, "pings extended the request deadline");
     });
-    assert(!ran.hasError, ran.error.toString);
 }
 
 @("rex.control.eventAtTimeoutSurvivesExactlyOnce")
@@ -978,8 +1134,8 @@ private string welcomeJson()
     auto server = new MockRexServer;
     scope (exit) server.stop();
     auto ep = RexEndpoint.parse(server.endpoint);
-    auto ran = runRexWorker(() {
-        auto conn = RexControl.connect(ep.value);
+    RexLoop.common.run((ref client) {
+        auto conn = RexControl.connect(client, ep.value);
         assert(conn.hasValue, conn.error.toString);
         scope (exit) conn.value.close();
         conn.value.timeoutMs = 30;
@@ -988,13 +1144,66 @@ private string welcomeJson()
         auto events = conn.value.takeEvents();
         foreach (_; 0 .. 3)
         {
-            auto polled = conn.value.pollEvents();
+            auto polled = conn.value.nextEvents(MonoTime.currTime + 100.msecs);
             assert(polled.hasValue, polled.error.toString);
             events ~= polled.value;
         }
         assert(events.length == 1 && events[0].seq == 5);
     });
-    assert(!ran.hasError, ran.error.toString);
+}
+
+/// TRX9: the limit and the time end the connection, with and without another
+/// request that waits for room.
+@("rex.control.endsWhenTheLastRoomStaysTaken")
+@serial @system unittest
+{
+    import sparkles.rex.mock_server : MockRexServer;
+
+    auto server = new MockRexServer;
+    server.withholdInputReplies = true;
+    scope (exit) server.stop();
+    auto ep = RexEndpoint.parse(server.endpoint);
+    foreach (extra; 0 .. 2)
+        RexLoop.common.run((ref client) {
+            auto conn = RexControl.connect(client, ep.value);
+            assert(conn.hasValue, conn.error.toString);
+            scope (exit) conn.value.close();
+            conn.value.timeoutMs = 150;
+            // Not asserted: on a slow machine the time may be over before the last one.
+            foreach (_; 0 .. rexMaxPosted)
+                cast(void) conn.value.post("block.event", RexEmptyArgs());
+            foreach (_; 0 .. extra)
+                assert(conn.value.post("block.event", RexEmptyArgs()).hasError, "there was no room");
+            auto ended = conn.value.nextEvents(MonoTime.currTime + 3000.msecs);
+            assert(ended.hasError && ended.error.kind == RexErrorKind.timeout, "the connection stayed open");
+            assert(conn.value.hasEnded);
+        });
+}
+
+/// TRX9: with room for another one, an unanswered request ends nothing.
+@("rex.control.staysWhenRoomComesBack")
+@serial @system unittest
+{
+    import sparkles.rex.mock_server : MockRexServer;
+
+    auto server = new MockRexServer;
+    server.withholdInputReplies = true;
+    scope (exit) server.stop();
+    auto ep = RexEndpoint.parse(server.endpoint);
+    RexLoop.common.run((ref client) {
+        auto conn = RexControl.connect(client, ep.value);
+        assert(conn.hasValue, conn.error.toString);
+        scope (exit) conn.value.close();
+        conn.value.timeoutMs = 1500;
+        foreach (_; 0 .. rexMaxPosted - 1)
+            assert(!conn.value.post("block.event", RexEmptyArgs()).hasError);
+        // The mock answers the last one, whatever its method is.
+        assert(!conn.value.post("test.answered", RexEmptyArgs()).hasError);
+        const last = MonoTime.currTime;
+        while (MonoTime.currTime < last + 1700.msecs)
+            assert(!conn.value.nextEvents(last + 1700.msecs).hasError, "the connection ended");
+        assert(!conn.value.hasEnded);
+    });
 }
 
 @("rex.control.rejectBinaryBeforeWelcome")
@@ -1006,10 +1215,9 @@ private string welcomeJson()
     server.binaryBeforeWelcome = true;
     scope (exit) server.stop();
     auto ep = RexEndpoint.parse(server.endpoint);
-    auto ran = runRexWorker(() {
-        auto conn = RexControl.connect(ep.value);
+    RexLoop.common.run((ref client) {
+        auto conn = RexControl.connect(client, ep.value);
         scope (exit) if (conn.hasValue) conn.value.close();
         assert(conn.hasError && conn.error.kind == RexErrorKind.protocol);
     });
-    assert(!ran.hasError, ran.error.toString);
 }

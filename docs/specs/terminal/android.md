@@ -58,8 +58,9 @@ selection and sessions, is specified once for every platform on the
 [overview](./index.md)'s pages.
 
 Rex remote terminals ([`TRX10`](./rex.md#8-transports-and-android-trx10)) use the
-framework's `SSLSocket` and `Socket` through JNI, with no DEX and no TLS library
-in the APK; plain Unix sockets use the POSIX layer.
+same client as on the desktop, over POSIX sockets and the OpenSSL libraries in
+the APK. The system's trust manager judges the server's certificate, through
+JNI and with no DEX.
 
 **Non-goals** (each with its reason):
 

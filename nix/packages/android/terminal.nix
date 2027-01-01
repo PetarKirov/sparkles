@@ -42,12 +42,21 @@ in
         libName = "terminal";
         mainFile = "apps/terminal/src/app.d";
         srcDirs = sources.srcClosure "apps/terminal" ++ [ "libs/android/c" ];
-        inherit (config.legacyPackages.androidAppNative)
-          cFiles
-          cIncludes
-          staticLibs
-          dubDeps
-          ;
+        inherit (config.legacyPackages.androidAppNative) dubDeps;
+        # The Rex client's TLS, beside what hue links too.
+        cFiles = config.legacyPackages.androidAppNative.cFiles ++ [
+          "libs/tls/src/sparkles/tls/bridge.c"
+        ];
+        cIncludes = config.legacyPackages.androidAppNative.cIncludes ++ [
+          "${config.packages.openssl-android}/include"
+        ];
+        staticLibs =
+          abi:
+          config.legacyPackages.androidAppNative.staticLibs abi
+          ++ [
+            "${config.packages.openssl-android}/lib/${abi}/libssl.a"
+            "${config.packages.openssl-android}/lib/${abi}/libcrypto.a"
+          ];
         # dub's version set for `:terminal`'s `raylib` configuration
         # (`dub describe :terminal --data=versions`), plus sparkles:android.
         versions = [
@@ -63,18 +72,26 @@ in
           "Have_sparkles_base"
           "Have_sparkles_core_cli"
           "Have_sparkles_event_horizon"
+          "Have_sparkles_event_horizon_sys"
           "Have_sparkles_fuzzy"
           "Have_sparkles_ghostty"
+          "Have_sparkles_http"
+          "Have_sparkles_http_event_horizon"
           "Have_sparkles_input"
           "Have_sparkles_metadata"
           "Have_sparkles_raylib_text"
           "Have_sparkles_reflection"
+          "Have_sparkles_rex"
           "Have_sparkles_shader"
           "Have_sparkles_terminal"
           "Have_sparkles_terminal_view"
+          "Have_sparkles_tls"
+          "Have_sparkles_tls_event_horizon"
           "Have_sparkles_ui"
           "Have_sparkles_ui_app"
           "Have_sparkles_ui_raylib"
+          "Have_sparkles_websocket"
+          "Have_sparkles_websocket_event_horizon"
           "Have_sparkles_wired"
         ];
         stringImportDirs = [
@@ -87,12 +104,24 @@ in
       };
       libterminal = mkLibterminal;
 
+      # What the build-info document names: hue's set, and the Rex client's TLS.
+      nativeComponents =
+        abi:
+        config.legacyPackages.androidNativeComponents abi
+        // {
+          openssl = {
+            inherit (config.packages.openssl-android) version;
+            storePath = config.packages.openssl-android.outPath;
+          };
+        };
+
       # Patched per ABI. The unstamped library stays shared.
       libterminalStamped = config.legacyPackages.stampAndroidLib {
         unstamped = libterminal;
         libName = "terminal";
         app = "terminal";
         links = config.legacyPackages.terminalLinks;
+        inherit nativeComponents;
         check = config.legacyPackages.checkTerminalRaylibBuildInfo;
       };
 
@@ -118,8 +147,7 @@ in
           app = "terminal";
           links = config.legacyPackages.terminalLinks;
           # The native arm links no raylib.
-          nativeComponents =
-            abi: removeAttrs (config.legacyPackages.androidNativeComponents abi) [ "raylib" ];
+          nativeComponents = abi: removeAttrs (nativeComponents abi) [ "raylib" ];
           check = config.legacyPackages.checkTerminalBuildInfo;
         };
       libterminalVulkanStamped = mkStampedVulkan libterminalVulkan;

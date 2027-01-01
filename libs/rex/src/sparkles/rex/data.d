@@ -4,27 +4,29 @@ The Rex terminal data connection and the framing inside its byte stream.
 A data connection opens `/api/data` with a one-time ticket from `data.connect`,
 performs the binary HELLO/WELCOME handshake, and then carries Ghostty binary
 snapshots followed by live VT bytes and Rex APCs. $(LREF RexDataStream) owns
-the WebSocket and the resume bookkeeping; $(LREF SnapshotBuffer) finds the
+the connection and the resume bookkeeping; $(LREF SnapshotBuffer) finds the
 snapshot's FINISH record across chunk boundaries; $(LREF RexApcParser) splits
 nonce-matched Rex APCs out of live VT output.
 */
 module sparkles.rex.data;
 
-import core.time : MonoTime, msecs;
+import core.time : msecs;
 import std.base64 : Base64Exception, Base64URLNoPadding;
 import std.conv : to;
 
 import sparkles.test_runner.attributes : serial;
+import sparkles.websocket.client : WsType;
 import sparkles.wired : WireName, WireOptional, WireSkip;
 import sparkles.wired.json : parseJsonDocument;
 
 import sparkles.rex.endpoint : RexEndpoint;
-import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
+import sparkles.rex.errors : RexError, RexErrorKind, RexResult, rexFail;
 import sparkles.rex.json : decodeWireView, invalidJson, wireString;
-import sparkles.rex.transport : connectEndpoint, runRexWorker;
-import sparkles.rex.websocket : WebSocket, WebSocketKind, rexTerminalSubprotocol;
-import sparkles.rex.stream : rexPollIntervalMs;
+import sparkles.rex.loop : RexClient, RexLoop;
+import sparkles.rex.socket : closeSocket, openSocket, rexErrorOf, RexSocket, rexTerminalSubprotocol, within;
 
+/// The data endpoint's path.
+enum string rexDataPath = "/api/data";
 /// The largest binary chunk on a data connection.
 enum size_t rexMaxDataChunk = 65536;
 /// The snapshot envelope's ten-byte prefix.
@@ -52,15 +54,15 @@ struct RexDataResume
     ulong nonce;
 }
 
-/// A live terminal data connection.
+/// A live terminal data connection. One fiber of its client's loop uses it.
 class RexDataStream
 {
-    WebSocket ws;
+    private RexClient* client;
+    private RexSocket socket;
     ubyte[16] token;
     ulong nonce;
     uint retentionMs;
     ulong received; /// stream bytes delivered to the application after WELCOME
-    int timeoutMs;
 
     /// Decodes a `data.connect` ticket (base64url, no padding, 16 bytes).
     static RexResult!(ubyte[16]) decodeTicket(string ticket)
@@ -79,7 +81,7 @@ class RexDataStream
     }
 
     /// Opens a fresh data connection with `ticket`.
-    static RexResult!RexDataStream connect(const ref RexEndpoint endpoint, string ticket,
+    static RexResult!RexDataStream connect(ref RexClient client, const ref RexEndpoint endpoint, string ticket,
         string subprotocol = rexTerminalSubprotocol, int timeoutMs = 8000) @system
     {
         auto decoded = decodeTicket(ticket);
@@ -88,11 +90,11 @@ class RexDataStream
         ubyte[17] hello;
         hello[0] = 1;
         hello[1 .. 17] = decoded.value[];
-        return open(endpoint, hello[], subprotocol, timeoutMs, 0, false);
+        return open(client, endpoint, hello[], subprotocol, timeoutMs, 0, false);
     }
 
     /// Resumes a dropped connection at `offset` with the last token and nonce.
-    static RexResult!RexDataStream resume(const ref RexEndpoint endpoint, ubyte[16] token,
+    static RexResult!RexDataStream resume(ref RexClient client, const ref RexEndpoint endpoint, ubyte[16] token,
         ulong offset, ulong expectedNonce, string subprotocol = rexTerminalSubprotocol,
         int timeoutMs = 8000) @system
     {
@@ -101,64 +103,50 @@ class RexDataStream
         msg[1 .. 17] = token[];
         foreach (i; 0 .. 8)
             msg[17 + i] = cast(ubyte)(offset >> (8 * i));
-        return open(endpoint, msg[], subprotocol, timeoutMs, expectedNonce, true, offset);
+        return open(client, endpoint, msg[], subprotocol, timeoutMs, expectedNonce, true, offset);
     }
 
-    private static RexResult!RexDataStream open(const ref RexEndpoint endpoint,
+    private static RexResult!RexDataStream open(ref RexClient client, const ref RexEndpoint endpoint,
         const(ubyte)[] hello, string subprotocol, int timeoutMs, ulong expectedNonce,
         bool isResume, ulong offset = 0) @system
     {
-        const deadline = MonoTime.currTime + timeoutMs.msecs;
-        auto stream = connectEndpoint(endpoint, timeoutMs);
-        if (stream.hasError)
-            return rexFail!RexDataStream(stream.error.kind, stream.error.message);
-        auto connected = WebSocket.connect(stream.value, endpoint.hostHeader(), "/api/data",
-            subprotocol, rexMaxDataChunk, deadline: deadline);
-        if (connected.hasError)
-            return rexFail!RexDataStream(connected.error.kind, connected.error.message);
-        auto ws = connected.value;
-        bool transferred;
-        scope (exit)
-            if (!transferred && ws !is null)
-                ws.abort();
-        auto sent = ws.sendBinary(hello);
-        if (sent.hasError)
-            return rexFail!RexDataStream(sent.error.kind, sent.error.message);
-
-        while (true)
-        {
-            auto msg = ws.recv(deadline);
-            if (msg.hasError)
-            {
-                if (msg.error.kind == RexErrorKind.timeout)
-                {
-                    if (MonoTime.currTime >= deadline)
-                        return rexFail!RexDataStream(RexErrorKind.timeout, "the data welcome timed out");
-                    continue;
-                }
-                return rexFail!RexDataStream(msg.error.kind, msg.error.message);
-            }
-            if (msg.value.kind == WebSocketKind.close)
-                return rexFail!RexDataStream(RexErrorKind.closed,
-                    "the data connection closed before its welcome (" ~ msg.value.closeCode.to!string ~ ")");
-            if (msg.value.kind != WebSocketKind.binary)
-                return rexFail!RexDataStream(RexErrorKind.protocol, "the data welcome was not binary");
-            auto welcome = parseWelcome(msg.value.data);
-            if (welcome.hasError)
-                return rexFail!RexDataStream(welcome.error.kind, welcome.error.message, welcome.error.code);
-            if (isResume && welcome.value.nonce != expectedNonce)
-                return rexFail!RexDataStream(RexErrorKind.protocol, "the channel nonce changed on resume");
-            auto ds = new RexDataStream;
-            ds.ws = ws;
-            ds.token = welcome.value.token;
-            ds.nonce = welcome.value.nonce;
-            ds.retentionMs = welcome.value.retentionMs;
-            ds.received = offset;
-            ds.timeoutMs = timeoutMs;
-            ds.ws.setTimeout(rexPollIntervalMs);
-            transferred = true;
+        auto ds = new RexDataStream;
+        ds.client = &client;
+        ds.received = offset;
+        auto why = RexError(RexErrorKind.timeout, "the data connection timed out");
+        const isComplete = within(client, timeoutMs.msecs, {
+            why = ds.greet(endpoint, hello, subprotocol);
+            if (why == RexError.init && isResume && ds.nonce != expectedNonce)
+                why = RexError(RexErrorKind.protocol, "the channel nonce changed on resume");
+        });
+        if (why == RexError.init && isComplete)
             return RexResult!RexDataStream(ds);
-        }
+        destroy(ds.socket);
+        if (why == RexError.init || why.kind == RexErrorKind.cancelled)
+            why = RexError(RexErrorKind.timeout, "the data connection timed out");
+        return rexFail!RexDataStream(why.kind, why.message, why.code);
+    }
+
+    private RexError greet(const ref RexEndpoint endpoint, const(ubyte)[] hello, string subprotocol) @system
+    {
+        auto failed = openSocket(*client, endpoint, rexDataPath, subprotocol, socket);
+        if (failed != RexError.init)
+            return failed;
+        auto sent = socket.sendBinary(hello);
+        if (sent.hasError)
+            return rexErrorOf(sent.error);
+        auto message = socket.receiveMessage(maximum: rexMaxDataChunk);
+        if (message.hasError)
+            return rexErrorOf(message.error);
+        if (message.value.type != WsType.binary)
+            return RexError(RexErrorKind.protocol, "the data welcome was not binary");
+        auto welcome = parseWelcome(message.value.data);
+        if (welcome.hasError)
+            return welcome.error;
+        token = welcome.value.token;
+        nonce = welcome.value.nonce;
+        retentionMs = welcome.value.retentionMs;
+        return RexError.init;
     }
 
     private static RexResult!RexDataWelcome parseWelcome(const(ubyte)[] bytes)
@@ -192,44 +180,37 @@ class RexDataStream
         return out_[].idup;
     }
 
-    /// Reads the next binary chunk, counting its bytes for RESUME.
-    RexResult!(ubyte[]) readChunk() @system
+    /// Waits for the next binary chunk and counts its bytes for RESUME. The chunk is
+    /// valid until the next call. Only a cancelled fiber gets `cancelled`, and it has
+    /// lost nothing.
+    RexResult!(const(ubyte)[]) readChunk() @system
     {
-        auto msg = ws.recv(MonoTime.currTime + rexPollIntervalMs.msecs);
-        if (msg.hasError)
-            return rexFail!(ubyte[])(msg.error.kind, msg.error.message);
-        if (msg.value.kind == WebSocketKind.close)
-            return rexFail!(ubyte[])(RexErrorKind.closed,
-                "the data connection closed (" ~ msg.value.closeCode.to!string ~ ")");
-        if (msg.value.kind != WebSocketKind.binary)
-            return rexFail!(ubyte[])(RexErrorKind.protocol, "a data chunk was not binary");
-        if (msg.value.data.length == 0 || msg.value.data.length > rexMaxDataChunk)
-            return rexFail!(ubyte[])(RexErrorKind.protocol, "invalid data chunk size");
-        received += msg.value.data.length;
-        return RexResult!(ubyte[])(msg.value.data);
+        auto message = socket.receiveMessage(maximum: rexMaxDataChunk);
+        if (message.hasError)
+        {
+            const why = rexErrorOf(message.error);
+            return rexFail!(const(ubyte)[])(why.kind, why.message);
+        }
+        if (message.value.type != WsType.binary)
+            return rexFail!(const(ubyte)[])(RexErrorKind.protocol, "a data chunk was not binary");
+        if (message.value.data.length == 0)
+            return rexFail!(const(ubyte)[])(RexErrorKind.protocol, "an empty data chunk");
+        received += message.value.data.length;
+        return RexResult!(const(ubyte)[])(message.value.data);
     }
 
-    /// Sends a WebSocket ping (keepalive).
-    RexResult!void ping() @system
-        => ws.sendPing();
-
-    /// Sends a normal close frame (the server ends the stream).
-    void close() nothrow
+    /// Says goodbye, which ends the stream on the server, and drops the connection.
+    void close() @system
     {
-        if (ws !is null)
-            ws.close();
+        closeSocket(*client, socket);
+        destroy(socket);
     }
 
-    /// Drops the connection without a close frame, keeping what a RESUME needs.
-    RexDataResume disconnect() nothrow
+    /// Drops the connection without a goodbye, keeping what a RESUME needs.
+    RexDataResume disconnect() @system
     {
-        RexDataResume r;
-        r.token = token;
-        r.offset = received;
-        r.nonce = nonce;
-        if (ws !is null)
-            ws.abort();
-        return r;
+        destroy(socket);
+        return RexDataResume(token, received, nonce);
     }
 }
 
@@ -675,6 +656,7 @@ private ubyte[] snapshotRecord(ushort tag, const(ubyte)[] payload)
         ulong openFds() @system
             => dirEntries("/proc/self/fd", SpanMode.shallow).walkLength;
 
+        cast(void) RexLoop.common; // whose descriptors stay
         const before = openFds();
         auto server = new MockRexServer(false);
         server.resumeAccepted = false;
@@ -682,14 +664,13 @@ private ubyte[] snapshotRecord(ushort tag, const(ubyte)[] payload)
         auto ep = RexEndpoint.parse(server.endpoint);
         assert(ep.hasValue);
         ubyte[16] token;
-        auto ran = runRexWorker(() {
+        RexLoop.common.run((ref client) {
             foreach (_; 0 .. 12)
             {
-                auto r = RexDataStream.resume(ep.value, token, 0, 1, rexTerminalSubprotocol, 1000);
+                auto r = RexDataStream.resume(client, ep.value, token, 0, 1, rexTerminalSubprotocol, 1000);
                 assert(r.hasError && r.error.kind == RexErrorKind.rejected);
             }
         });
-        assert(!ran.hasError, ran.error.toString);
         server.stop();
         Thread.sleep(50.msecs);
         GC.collect();

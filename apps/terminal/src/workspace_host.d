@@ -550,7 +550,7 @@ struct WorkspaceHost
         rexCatalogs = next;
     }
 
-    /// Stops every catalog worker.
+    /// Stops every catalog.
     void stopRexCatalogs() @system
     {
         foreach (ref h; rexCatalogs)
