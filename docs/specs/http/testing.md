@@ -161,6 +161,5 @@ requirements and not evidence that they are met.
 | HC1 to HC40              | not started | —                                                                                                        |
 | HV1 to HV15, HF1 to HF16 | not started | feasibility: [static files](../../research/http/static-files.md)                                         |
 
-The package that carries the name `sparkles:http` in the tree is the server that this
-specification replaces. Its behaviour against these rules is recorded in the
+`sparkles:http-legacy` is the server that this specification replaces. Its behaviour against these rules is recorded in the
 [baseline](../../research/http/sparkles-baseline.md) and does not count here.

@@ -72,7 +72,7 @@ default_packages=(
   twoslash-protocol
   ui
   tui
-  http
+  http-legacy
   tls
   tls-event-horizon
 )

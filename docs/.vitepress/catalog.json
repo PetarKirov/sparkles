@@ -503,15 +503,15 @@
   },
   {
     "category": "foundation",
-    "id": "libs/http",
+    "id": "libs/http-legacy",
     "kind": "library",
     "links": {
       "docs": "/libs/event-horizon/"
     },
     "status": "active",
-    "summary": "HTTP/1.1 request parser and minimal server API over sparkles:event-horizon.",
+    "summary": "The small HTTP/1.1 server over sparkles:event-horizon that sparkles:http will replace.",
     "tags": ["@nogc", "HTTP/1.1"],
-    "title": "sparkles:http"
+    "title": "sparkles:http-legacy"
   },
   {
     "category": "ui",

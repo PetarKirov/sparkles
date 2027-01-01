@@ -518,4 +518,4 @@ Combined, the proposal for `sparkles:http` is the receive half of rustls, the se
 [dbus-len]: ../../../libs/dbus/src/sparkles/dbus/message.d
 [dbus-reader]: ../../../libs/dbus/src/sparkles/dbus/wire.d
 [dbus-take]: ../../../libs/dbus/src/sparkles/dbus/connection.d
-[http-msg]: ../../../libs/http/src/sparkles/http/message.d
+[http-msg]: https://github.com/PetarKirov/sparkles/blob/64eedfcde24b5b8d1ca72808f6a1b2758e138241/libs/http/src/sparkles/http/message.d

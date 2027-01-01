@@ -1,7 +1,7 @@
 #!/usr/bin/env dub
 /+ dub.sdl:
     name "httpbench_sparkles"
-    dependency "sparkles:http" path="../../../../.."
+    dependency "sparkles:http-legacy" path="../../../../.."
     platforms "linux"
     targetPath "build"
     buildType "checked" {
@@ -9,7 +9,7 @@
     }
 +/
 /**
- * The server of `libs/http/examples/plaintext-server.d` on a fixed port, with
+ * The server of `libs/http-legacy/examples/plaintext-server.d` on a fixed port, with
  * the bodies of the other servers here. HTTP/1.1 over cleartext only.
  *
  * `serve` sends head and body as two segments and sets no socket option, so
@@ -26,7 +26,7 @@ import std.stdio : writeln;
 import std.typecons : No;
 
 import sparkles.event_horizon;
-import sparkles.http;
+import sparkles.http_legacy;
 
 void main(string[] args)
 {

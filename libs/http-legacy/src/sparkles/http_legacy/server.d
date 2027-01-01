@@ -2,12 +2,12 @@
 A minimal HTTP/1.1 server over `sparkles:event-horizon` (SPEC-adjacent, the
 M13 showcase): `serve` accepts connections on the live net capability,
 spawns one fiber per connection under the caller's scope, parses each
-request head with `sparkles.http.message`, invokes the handler, and writes
+request head with `sparkles.http_legacy.message`, invokes the handler, and writes
 the response — keep-alive by default, one connection = one fiber.
 
 Loop-side module (rides the tier-B `Sched` verbs).
 */
-module sparkles.http.server;
+module sparkles.http_legacy.server;
 
 version (linux)  :  // rides the linux event-horizon Sched
 
@@ -18,7 +18,7 @@ import sparkles.event_horizon.errors : IoResult, ioErr;
 import sparkles.event_horizon.io : Listener, Stream, recv;
 import sparkles.event_horizon.scope_ : Scope;
 
-import sparkles.http.message;
+import sparkles.http_legacy.message;
 
 /// A response to write back. `body_`/`contentType` slices must stay valid
 /// until the write completes (string literals and handler-frame buffers do).

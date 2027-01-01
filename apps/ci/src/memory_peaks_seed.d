@@ -118,9 +118,9 @@ enum string memoryPeaksSeed = q"EOS
 379932672 compile:sparkles.fuzzy:test-root:ldc
 60219392 compile:sparkles.ghostty:test-root:dmd
 101380096 compile:sparkles.ghostty:test-root:ldc
-151425024 compile:sparkles.http:library:ldc
-116330496 compile:sparkles.http:test-root:dmd
-185253888 compile:sparkles.http:test-root:ldc
+151425024 compile:sparkles.http-legacy:library:ldc
+116330496 compile:sparkles.http-legacy:test-root:dmd
+185253888 compile:sparkles.http-legacy:test-root:ldc
 8237805568 compile:sparkles.hue:application:ldc
 7923961856 compile:sparkles.hue:test-root:dmd
 9159634944 compile:sparkles.hue:test-root:ldc
@@ -361,8 +361,8 @@ enum string memoryPeaksSeed = q"EOS
 182239232 link:sparkles.fuzzy:test-root:ldc
 25911296 link:sparkles.ghostty:test-root:dmd
 110784512 link:sparkles.ghostty:test-root:ldc
-62021632 link:sparkles.http:test-root:dmd
-73805824 link:sparkles.http:test-root:ldc
+62021632 link:sparkles.http-legacy:test-root:dmd
+73805824 link:sparkles.http-legacy:test-root:ldc
 607133696 link:sparkles.hue:application:ldc
 855719936 link:sparkles.hue:test-root:dmd
 540041216 link:sparkles.hue:test-root:ldc
