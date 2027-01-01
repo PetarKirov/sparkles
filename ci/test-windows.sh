@@ -74,6 +74,7 @@ default_packages=(
   tui
   http
   http-legacy
+  websocket
   tls
   tls-event-horizon
 )

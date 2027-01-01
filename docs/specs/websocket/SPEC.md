@@ -252,7 +252,7 @@ talking to each other prove nothing about the protocol, and count only for the a
 | Requirement  | Check that falsifies it                                                                                                                                                                                           |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | WSP1, WSP2   | `dub describe` names `sparkles:base` alone; a compile test calls each operation from an attributed function; an allocator that counts sees nothing in the second of two equal runs                                |
-| WSP3         | every Autobahn case recorded and replayed whole, one byte at a time, and at each two-part split, with the same events; the fuzzer                                                                                 |
+| WSP3         | every Autobahn case of at most 1 KiB, recorded and replayed whole, one byte at a time, and at each two-part split, with the same events; the fuzzer                                                               |
 | WSH1, WSH2   | the RFC's own key and answer; answers that lack, repeat or change each field; two attempts have different keys; the first frame in the same segment as the 101                                                    |
 | WSH3, WSH4   | versions 8 and 14; keys of 15 and 17 bytes; an origin that differs in scheme, host or port, `null`, and none; a compile test: accepting without a function for origins does not compile                           |
 | WSF1, WSF2   | Autobahn sections 1 to 5; each row of WSF1 alone, for both roles; lengths 125, 126, 65,535 and 65,536 in every form                                                                                               |
@@ -264,8 +264,25 @@ talking to each other prove nothing about the protocol, and count only for the a
 | WSA1 to WSA4 | a proxy, a private address that the filter refuses, TLS; two senders and a receiver over links with segments of 1 to 17 bytes; the shared scenarios on loopback                                                   |
 | WSA5, WSA6   | virtual time: silence, one byte every 29 s, a pong only; [the cancellation sweep](../http/testing.md#_2-the-cancellation-sweep) over a conversation, after which the next receive gets the next byte or an ending |
 
-Nothing of this specification is implemented. The terminal's Rex client has a WebSocket client
-of its own for blocking sockets, which this library replaces.
+The engine and the rules of the handshake are implemented, and the adapter is not.
+
+| Requirements | Status                                                                                               | Evidence                                                                                                                                                                      |
+| ------------ | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WSP1 to WSP3 | implemented for `sparkles:websocket`                                                                 | `engine.attributes`, `engine.fuzz`, `autobahn.replay` with 239 cases in `libs/websocket/test/vectors/autobahn.txt`                                                            |
+| WSH1, WSH2   | the rules are implemented; the random key and the connection are the adapter's                       | `handshake.acceptFor.rfc6455`, `handshake.checkAnswer`                                                                                                                        |
+| WSH3, WSH4   | the rules are implemented; the answers are the adapter's                                             | `handshake.checkRequest`, `handshake.origins`                                                                                                                                 |
+| WSF1 to WSF6 | implemented, except for the row WSL1, the minute of WSL3, and WSL4 and WSL6, which are the adapter's | `engine.receive.rfc6455`, `engine.receive.refused`, `engine.receive.lengths`, `engine.receive.text`, `engine.pings`, `engine.limits`, `engine.send.masks`, `engine.bothRoles` |
+| WSC1 to WSC3 | implemented; the second of waiting and the end of the transport are the adapter's                    | `engine.close`, `engine.receive.close`, `engine.transportEnded.everywhere`                                                                                                    |
+| WSA1 to WSA6 | not started                                                                                          | —                                                                                                                                                                             |
+
+`libs/websocket/tools/autobahn.d` is the program that the Autobahn suite tests. On January 1, 2027
+version 25.10.1 of the suite ran its 301 cases without compression against each role. It found 298
+right in each, and three are for information only: what a side does with a large message after
+a close frame, and with the codes 5000 and 65535. The replay leaves out the cases of more
+than 1 KiB, which are the same frames with longer contents.
+
+The terminal's Rex client has a WebSocket client of its own for blocking sockets, which this
+library replaces.
 
 ## 8. Decisions
 

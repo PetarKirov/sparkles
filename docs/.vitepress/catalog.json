@@ -542,6 +542,19 @@
   },
   {
     "category": "foundation",
+    "id": "libs/websocket",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/websocket/SPEC"
+    },
+    "specs": ["specs/websocket"],
+    "status": "active",
+    "summary": "WebSocket as a protocol without I/O: the rules of the handshake and an engine for clients and servers.",
+    "tags": ["@nogc", "WebSocket"],
+    "title": "sparkles:websocket"
+  },
+  {
+    "category": "foundation",
     "id": "libs/http-legacy",
     "kind": "library",
     "links": {
