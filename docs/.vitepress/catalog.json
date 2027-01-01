@@ -568,6 +568,19 @@
   },
   {
     "category": "foundation",
+    "id": "libs/websocket-event-horizon",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/websocket/SPEC"
+    },
+    "specs": ["specs/websocket"],
+    "status": "active",
+    "summary": "A WebSocket client on sparkles:event-horizon.",
+    "tags": ["@nogc", "WebSocket"],
+    "title": "sparkles:websocket-event-horizon"
+  },
+  {
+    "category": "foundation",
     "id": "libs/http-legacy",
     "kind": "library",
     "links": {

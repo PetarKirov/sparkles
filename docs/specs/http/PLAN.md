@@ -190,5 +190,6 @@ other connection and loses no part of a message.
 | S3a        | done        | the one that finishes S2b                                        |
 | S12a       | done        | the same                                                         |
 | S3b        | done        | the same                                                         |
-| S12b, S12c | not started | the same                                                         |
+| S12b       | done        | the same                                                         |
+| S12c       | not started | the same                                                         |
 | all others | not started | —                                                                |
