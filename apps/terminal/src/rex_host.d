@@ -18,7 +18,7 @@ import sparkles.rex : RexApcKind, RexApcParser, RexApcPart, RexApcPartKind,
     RexDataConnectReply, RexDataConnectRequest, RexDataStream, RexEndpoint, RexErrorKind,
     RexEvent, RexSessionAttachRequest, RexSessionDestroyedPayload, RexSessionInfo,
     RexSessionView, RexSessionViewChangedPayload, SnapshotBuffer, parseAttach,
-    parseBootstrap, rexTerminalSubprotocol, rexThreadCleanup;
+    parseBootstrap, rexTerminalSubprotocol, runRexWorker;
 import sparkles.rex.json : decodeWire;
 import sparkles.wired : WireName, WireOptional, WireSkip;
 
@@ -38,6 +38,7 @@ enum RexUpdateKind : ubyte
     connected,
     disconnected,
     failed,
+    inputOverflow,
     bootstrap,
     sessions,
     view,
@@ -256,7 +257,7 @@ class RexPaneBridge
         auto g = lock.guard();
         if (ctrl is null || atomicLoad(ctrl.online) == 0)
             return;
-        if (len + data.length <= bytes.length)
+        if (data.length <= bytes.length - len)
         {
             bytes[len .. len + data.length] = data[];
             len += data.length;
@@ -280,9 +281,17 @@ class RexPaneBridge
     }
 
     /// Drains the collected input and pastes in arrival order (on the control worker).
-    RexBridgeInput[] take() @system
+    RexBridgeInput[] take(out bool dropped) @system
     {
         auto g = lock.guard();
+        dropped = overflow;
+        if (overflow)
+        {
+            // A missing key could change the command sent by a later Enter.
+            // Reject the whole unsent batch and tell the frame loop once.
+            resetInput();
+            return null;
+        }
         if (len == 0 && pasteCount == 0)
             return null;
         RexBridgeInput[] out_;
@@ -298,11 +307,7 @@ class RexPaneBridge
         }
         if (from < len)
             out_ ~= RexBridgeInput(false, bytes[from .. len].dup, null);
-        len = 0;
-        pasteCount = 0;
-        overflow = false;
-        foreach (ref p; pastes)
-            p = RexBridgePaste.init;
+        resetInput();
         return out_;
     }
 
@@ -310,6 +315,11 @@ class RexPaneBridge
     void discard() @system
     {
         auto g = lock.guard();
+        resetInput();
+    }
+
+    private void resetInput() @safe pure nothrow @nogc
+    {
         len = 0;
         pasteCount = 0;
         overflow = false;
@@ -386,16 +396,21 @@ class RexDataWorker
     }
     private void run()
     {
-        RexDataStream ds;
         scope (exit)
         {
-            rexThreadCleanup();
-            if (ds !is null)
-                ds.close();
             atomicStore(finishedFlag, 1);
             if (atomicLoad(stopFlag) == 0)
                 ctrl.requestDataRefresh();
         }
+        auto ran = runRexWorker(&receive);
+        if (ran.hasError)
+            ctrl.push(RexUpdate(RexUpdateKind.failed, blockId, ran.error.toString));
+    }
+
+    private void receive() @system
+    {
+        RexDataStream ds;
+        scope (exit) if (ds !is null) ds.close();
         auto opened = RexDataStream.connect(endpoint, ticket, rexTerminalSubprotocol, 8000);
         if (opened.hasError)
         {
@@ -736,7 +751,13 @@ class RexController
 
     private void run()
     {
-        scope (exit) rexThreadCleanup();
+        auto ran = runRexWorker(&runControl);
+        if (ran.hasError)
+            push(RexUpdate(RexUpdateKind.failed, null, ran.error.toString));
+    }
+
+    private void runControl() @system
+    {
         while (atomicLoad(stopFlag) == 0)
         {
             auto ctl = connectAndBootstrap();
@@ -883,7 +904,11 @@ class RexController
             if (b.takeResize(cols, rows, cellW, cellH))
                 queue(RexCommand(RexCmdKind.resize, b.blockId, cols: cols, rows: rows,
                     cellW: cellW, cellH: cellH));
-            auto inputs = b.take();
+            bool dropped;
+            auto inputs = b.take(dropped);
+            if (dropped)
+                push(RexUpdate(RexUpdateKind.inputOverflow, b.blockId,
+                    "Rex input buffer full. Pending keys and pastes were discarded."));
             foreach (item; inputs)
             {
                 if (item.paste)
@@ -1231,6 +1256,30 @@ class RexController
     }
 }
 
+
+@("rex_host.input.overflowRejectsWholeBatchAndReportsOnce")
+@system unittest
+{
+    auto ctrl = new RexController(RexEndpoint.init, "host");
+    atomicStore(ctrl.online, 1);
+    auto bridge = ctrl.bridge("block:1");
+    ubyte[4097] large;
+    bridge.send(large[]);
+    bridge.send(cast(const(ubyte)[]) "\r");
+    ctrl.processBridges();
+    ctrl.processBridges();
+    auto updates = ctrl.pollUpdates();
+    assert(updates.length == 1 && updates[0].kind == RexUpdateKind.inputOverflow);
+    foreach (_; 0 .. 33)
+        bridge.paste("text");
+    ctrl.processBridges();
+    updates = ctrl.pollUpdates();
+    assert(updates.length == 1 && updates[0].blockId == "block:1");
+    bridge.send(cast(const(ubyte)[]) "x");
+    bool dropped;
+    auto next = bridge.take(dropped);
+    assert(!dropped && next.length == 1 && next[0].bytes == [cast(ubyte) 'x']);
+}
 
 @("rex_host.input.discardedAcrossReconnect")
 @system unittest

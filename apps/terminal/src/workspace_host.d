@@ -1146,6 +1146,11 @@ struct WorkspaceHost
                 else
                     warning(i"rex: disconnected from $(where)");
                 break;
+            case RexUpdateKind.inputOverflow:
+                warning(i"rex: $(where) block $(u.blockId): $(u.message)");
+                notice = u.message;
+                surfaces.toast(u.message);
+                break;
             case RexUpdateKind.failed:
                 if (u.blockId.length)
                 {

@@ -16,7 +16,7 @@ import sparkles.ui.geometry : SizeSpec;
 import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import chrome : band, uiLabel;
-import page_kit : fitCells, hitBlock, PageClipboard, QueryField, ScrollBody, scrollSeconds,
+import page_kit : adoptContext, fitCells, hitBlock, PageClipboard, QueryField, ScrollBody, scrollSeconds,
     scrollViewport, searchRow, settleViewport;
 import sparkles.ui.editor.keys : editorBinds, windowTarget;
 import surfaces : Pasteable, Placement, Scrollable, Surface, SurfaceContext;
@@ -163,8 +163,7 @@ final class GlobalTree : Surface, Scrollable, Pasteable
         rebuild(cols);
         controls = hits.block(controlsKey, TreeControl.max + 1);
         rowHits = hitBlock(hits, rowsKey, data.nodes.length);
-        body.touch = ctx.touch;
-        body.wide = ctx.touch && ctx.wideBars;
+        adoptContext(body, ctx);
         per = ctx.targetRows > 1 ? ctx.targetRows : 1;
 
         Builder b;

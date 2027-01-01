@@ -1,6 +1,6 @@
 /**
 The byte-stream abstraction under the Rex WebSocket client. A transport is
-anything with blocking `read` and `write`: the POSIX socket/TLS stream, the
+anything with blocking `read` and `write`: the event-horizon stream, the
 Android framework stream, or an in-memory stream for tests.
 */
 module sparkles.rex.stream;
@@ -20,8 +20,11 @@ abstract class RexStream
     /// Writes all of `data`, or fails.
     abstract RexResult!void write(scope const(ubyte)[] data);
 
-    /// Releases the underlying handle; idempotent.
+    /// Releases the underlying handle. A TLS stream sends close_notify.
     abstract void close() nothrow;
+
+    /// Drops a failed connection without waiting for a peer.
+    void abort() nothrow => close();
 
     /// Changes the blocking receive/send timeout; 0 blocks forever.
     void setTimeout(int ms) nothrow {}

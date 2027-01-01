@@ -23,16 +23,14 @@ configuration "android" {
 
 configuration "library" {
     targetType "sourceLibrary"
-    libs "ssl" "crypto" platform="posix"
-    sourceFiles "src/sparkles/rex/openssl_bridge.c" platform="posix"
+    dependency "sparkles:tls-event-horizon" path="../.."
     dependency "sparkles:base" path="../.."
     dependency "sparkles:wired" path="../.."
     dependency "sparkles:android" path="../.."
 }
 
 configuration "unittest" {
-    libs "ssl" "crypto" platform="posix"
-    sourceFiles "src/sparkles/rex/openssl_bridge.c" platform="posix"
+    dependency "sparkles:tls-event-horizon" path="../.."
     dependency "sparkles:test-runner" path="../.."
     dependency "sparkles:test-utils" path="../.."
     dependency "sparkles:base" path="../.."

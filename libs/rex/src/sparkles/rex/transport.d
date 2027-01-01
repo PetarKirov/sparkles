@@ -1,64 +1,79 @@
 /**
-The desktop transports under the Rex WebSocket client: POSIX TCP and Unix
-sockets, and OpenSSL TLS. Android substitutes the framework's socket and
-TLS stack in `sparkles.android.net`, so no TLS library is shipped in the APK.
-
-The streams are blocking with a receive/send timeout; a worker thread drives
-them and checks its command queue when a read times out.
+Rex workers own their connections. On desktop they run on an event-horizon
+scheduler independent of the window host. Android keeps the framework's
+socket and trust stack, with no TLS library in the APK.
 */
 module sparkles.rex.transport;
 
-import std.conv : to;
-import std.string : toStringz;
+import std.conv : text, to;
 
 import sparkles.rex.endpoint : RexEndpoint, RexScheme;
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
 import sparkles.rex.stream : RexStream;
 
-version (Android)
-{
-    import sparkles.android.net : AndroidSocketStream;
-}
-
-/// Connects to `ep` with a timeout in milliseconds.
-RexResult!RexStream connectEndpoint(const ref RexEndpoint ep, int timeoutMs = 8000)
+/// Runs a worker on its calling thread. Open, use and close its connections
+/// inside the body, including on failure. An existing scheduler can be reused.
+RexResult!void runRexWorker(scope void delegate() body) @system
 {
     version (Android)
     {
+        import sparkles.android.net : detachCurrentThread;
+
+        scope (exit) detachCurrentThread();
+        body();
+    }
+    else
+    {
+        if (onScheduler())
+            body();
+        else
+        {
+            Sched sched;
+            // Allocate stacks as the connector starts its attempts.
+            auto made = Sched.create(sched, SchedOptions(stackSize: 512 * 1024, prefill: 1));
+            if (made.hasError)
+                return ioFailure!void("start Rex worker", made.error);
+            auto ran = sched.run(body);
+            if (ran.hasError)
+                return ioFailure!void("run Rex worker", ran.error);
+        }
+    }
+    return RexResult!void();
+}
+
+/// Connects inside a worker. One deadline covers lookup, attempts and TLS.
+RexResult!RexStream connectEndpoint(const ref RexEndpoint ep, int timeoutMs = 8000) @system
+{
+    if (ep.scheme == RexScheme.ssh)
+        return rexFail!RexStream(RexErrorKind.unavailable,
+            "ssh:// endpoints are not implemented yet; forward the socket or use a ws(s):// endpoint");
+    version (Android)
+    {
+        import sparkles.android.net : AndroidSocketStream;
+
         return AndroidSocketStream.connect(ep, timeoutMs);
     }
     else
     {
-        final switch (ep.scheme)
-        {
-            case RexScheme.unix:
-                return PosixStream.connectUnix(ep.socketPath, timeoutMs);
-            case RexScheme.tcp:
-                return PosixStream.connectTcp(ep.host, ep.port, timeoutMs);
-            case RexScheme.tls:
-            {
-                auto tcp = PosixStream.connectTcp(ep.host, ep.port, timeoutMs);
-                if (tcp.hasError)
-                    return rexFail!RexStream(tcp.error.kind, tcp.error.message);
-                return TlsStream.wrap(tcp.value, ep.host, timeoutMs);
-            }
-            case RexScheme.ssh:
-                return rexFail!RexStream(RexErrorKind.unavailable,
-                    "ssh:// endpoints are not implemented yet; forward the socket or use a ws(s):// endpoint");
-        }
+        if (!onScheduler())
+            return rexFail!RexStream(RexErrorKind.unavailable, "connect inside runRexWorker");
+        auto result = rexFail!RexStream(RexErrorKind.timeout, "the connection timed out");
+        auto ran = withDeadline!((ref sc) {
+            result = dial(ep, timeoutMs);
+        })(currentScheduler(), limit(timeoutMs));
+        if (ran.hasError && result.hasError)
+            return rexFail!RexStream(RexErrorKind.timeout, "the connection timed out");
+        return result;
     }
 }
 
-version (Posix)
+version (Android)
 {
-    import core.stdc.errno : EAGAIN, EINPROGRESS, EINTR, EWOULDBLOCK, errno;
+    import core.stdc.errno : EAGAIN, EINTR, EWOULDBLOCK, errno;
     import core.stdc.string : memcpy, strerror;
-    import core.sys.posix.fcntl : fcntl, F_GETFL, F_SETFL, O_NONBLOCK;
-    import core.sys.posix.netdb : addrinfo, freeaddrinfo, gai_strerror, getaddrinfo;
-    import core.sys.posix.poll : poll, pollfd, POLLERR, POLLHUP, POLLIN, POLLOUT;
-    import core.sys.posix.sys.socket : AF_UNIX, AF_UNSPEC, connect, getsockopt,
-        setsockopt, sockaddr, sockaddr_storage, socket, socklen_t, SOL_SOCKET,
-        SO_ERROR, SO_KEEPALIVE, SO_RCVTIMEO, SO_SNDTIMEO, SOCK_STREAM;
+    import core.sys.posix.sys.socket : AF_UNIX, connect,
+        setsockopt, sockaddr, socket, socklen_t, SOL_SOCKET,
+        SO_RCVTIMEO, SO_SNDTIMEO, SOCK_STREAM;
     import core.sys.posix.sys.time : timeval;
     import core.sys.posix.sys.un : sockaddr_un;
     import unistd = core.sys.posix.unistd;
@@ -104,81 +119,6 @@ version (Posix)
                 return rexFail!RexStream(RexErrorKind.transport, "connect Unix socket: " ~ why);
             }
             return RexResult!RexStream(new PosixStream(fd, timeoutMs));
-        }
-
-        /// Opens a TCP connection to `host:port`.
-        static RexResult!RexStream connectTcp(string host, ushort port, int timeoutMs)
-        {
-            addrinfo hints;
-            hints.ai_family = AF_UNSPEC;
-            hints.ai_socktype = SOCK_STREAM;
-            addrinfo* res;
-            auto hostZ = host.toStringz;
-            auto portStr = port.to!string;
-            auto portZ = portStr.toStringz;
-            const rc = getaddrinfo(hostZ, portZ, &hints, &res);
-            if (rc != 0)
-            {
-                const why = gai_strerror(rc);
-                const whyText = why is null ? "unknown error" : why[0 .. cstrlen(why)].idup;
-                return rexFail!RexStream(RexErrorKind.transport,
-                    "resolve " ~ host ~ ": " ~ whyText);
-            }
-            scope (exit) freeaddrinfo(res);
-
-            string last = "no address";
-            for (auto p = res; p !is null; p = p.ai_next)
-            {
-                const fd = socket(p.ai_family, p.ai_socktype, p.ai_protocol);
-                if (fd < 0)
-                {
-                    last = "socket: " ~ errnoText(errno);
-                    continue;
-                }
-                // Connect with a deadline: non-blocking connect, then poll.
-                const flags = fcntl(fd, F_GETFL, 0);
-                fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-                int cr = connect(fd, p.ai_addr, p.ai_addrlen);
-                if (cr != 0 && errno == EINPROGRESS)
-                {
-                    pollfd pfd = pollfd(fd, POLLOUT);
-                    const pr = poll(&pfd, 1, timeoutMs > 0 ? timeoutMs : -1);
-                    if (pr == 0)
-                    {
-                        unistd.close(fd);
-                        last = "connection timed out";
-                        continue;
-                    }
-                    if (pr < 0)
-                    {
-                        const why = errnoText(errno);
-                        unistd.close(fd);
-                        last = "poll: " ~ why;
-                        continue;
-                    }
-                    int soErr = 0;
-                    socklen_t soLen = cast(socklen_t) soErr.sizeof;
-                    getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &soLen);
-                    if (soErr != 0)
-                    {
-                        unistd.close(fd);
-                        last = "connect: " ~ errnoText(soErr);
-                        continue;
-                    }
-                }
-                else if (cr != 0)
-                {
-                    const why = errnoText(errno);
-                    unistd.close(fd);
-                    last = "connect: " ~ why;
-                    continue;
-                }
-                fcntl(fd, F_SETFL, flags);
-                int one = 1;
-                setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, cast(socklen_t) one.sizeof);
-                return RexResult!RexStream(new PosixStream(fd, timeoutMs));
-            }
-            return rexFail!RexStream(RexErrorKind.transport, "connect " ~ host ~ ":" ~ port.to!string ~ ": " ~ last);
         }
 
         private void applyTimeouts() nothrow
@@ -255,117 +195,197 @@ version (Posix)
         return n;
     }
 }
-
-version (Posix)
+else
 {
-    version (Android) {} else {
-    import sparkles.rex.openssl_bridge;
+    import core.lifetime : move;
+    import core.time : Duration, msecs, seconds;
 
-    /// TLS over a connected POSIX stream, using OpenSSL and the system trust store.
-    class TlsStream : RexStream
+    import sparkles.event_horizon.address : unixSocket;
+    import sparkles.event_horizon.connector : AnyAddress, ConnectOptions, connectHost;
+    import sparkles.event_horizon.errors : ErrorKind, IoError;
+    import sparkles.event_horizon.live : RingClock;
+    import sparkles.event_horizon.sched : currentScheduler, onScheduler, Sched, SchedOptions;
+    import sparkles.event_horizon.scope_ : withDeadline;
+    import sparkles.event_horizon.socket : RingNet;
+    import sparkles.event_horizon.system_resolver : SystemResolver;
+    import sparkles.tls : PeerName, TlsClientConfig;
+    import sparkles.tls.stream : awaitSystemTrust, connectTls, TlsStreamResult;
+
+    private Duration limit(int ms) @safe pure nothrow @nogc
+        => ms > 0 ? ms.msecs : Duration.max;
+
+    private RexResult!T ioFailure(T)(string operation, IoError error)
+        => rexFail!T(error.kind == ErrorKind.timedOut ? RexErrorKind.timeout : RexErrorKind.transport,
+            text(operation, ": ", error.kind, " (", error.code, ") ", error.context));
+
+    // An address only wins the race once it has completed the TLS handshake.
+    private struct Handshake
     {
-        private PosixStream base;
-        private void* tls;
-        private string host;
+        TlsClientConfig config;
+        PeerName name;
+
+        TlsStreamResult!(RingNet.Stream, Sched) opCall(RingNet.Stream stream) @system
+            => connectTls(currentScheduler(), move(stream), config, name);
+    }
+
+    private RexResult!RexStream dial(const ref RexEndpoint ep, int timeoutMs) @system
+    {
+        ref Sched sched = currentScheduler();
+        auto net = RingNet(&sched);
+        if (ep.scheme == RexScheme.unix)
+        {
+            auto address = unixSocket(ep.socketPath);
+            if (address.hasError)
+                return rexFail!RexStream(RexErrorKind.invalidEndpoint, "invalid Unix socket path");
+            auto made = net.connect(address.value);
+            if (made.hasError)
+                return ioFailure!RexStream(ep.socketPath, made.error);
+            return wrap(made.value, timeoutMs);
+        }
+
+        auto clock = RingClock(&sched);
+        SystemResolver resolver;
+        ConnectOptions options;
+        if (timeoutMs > 0)
+            options.race.deadline = timeoutMs.msecs;
+        options.stream.keepAlive = 60.seconds;
+        if (ep.scheme == RexScheme.tcp)
+        {
+            auto made = connectHost(sched, net, resolver, clock, ep.host, ep.port, options);
+            if (made.hasError)
+                return ioFailure!RexStream(ep.host, made.error.error);
+            return wrap(made.value, timeoutMs);
+        }
+
+        auto name = PeerName.parse(ep.host);
+        if (name.hasError)
+            return rexFail!RexStream(RexErrorKind.invalidEndpoint, name.error.text.idup);
+        auto trust = awaitSystemTrust();
+        if (trust.hasError)
+            return rexFail!RexStream(RexErrorKind.transport,
+                text("cannot load system trust: ", trust.error.tried.text));
+        auto config = TlsClientConfig.create(trust.value, ["http/1.1"]);
+        if (config.hasError)
+            return rexFail!RexStream(RexErrorKind.transport, config.error.text.idup);
+        auto handshake = Handshake(config.value, name.value);
+        auto made = connectHost(sched, net, resolver, clock, ep.host, ep.port,
+            handshake, AnyAddress.init, options);
+        if (made.hasError)
+        {
+            if (made.error.fromReady)
+                return rexFail!RexStream(RexErrorKind.transport,
+                    text("TLS with ", ep.host, ": ", made.error.readyError));
+            return ioFailure!RexStream(ep.host, made.error.error);
+        }
+        return wrap(made.value, timeoutMs);
+    }
+
+    private RexResult!RexStream wrap(S)(ref S stream, int timeoutMs)
+        => RexResult!RexStream(new WorkerStream!S(move(stream), timeoutMs));
+
+    // Keep ownership of the move-only stream here until the shared WebSocket
+    // client takes over the HTTP upgrade and framing.
+    private final class WorkerStream(S) : RexStream
+    {
+        private S stream;
         private int timeoutMs;
+        private bool closed;
+
+        this(S stream, int timeoutMs)
+        {
+            this.stream = move(stream);
+            this.timeoutMs = timeoutMs;
+        }
 
         override void setTimeout(int ms) nothrow
         {
             timeoutMs = ms;
-            if (base !is null)
-                base.setTimeout(ms);
-        }
-
-        private this(PosixStream base, void* tls, string host, int timeoutMs)
-        {
-            this.base = base;
-            this.tls = tls;
-            this.host = host;
-            this.timeoutMs = timeoutMs;
-        }
-
-        /// Wraps an already-connected TCP stream in TLS for `host`.
-        static RexResult!RexStream wrap(RexStream stream, string host, int timeoutMs)
-        {
-            auto base = cast(PosixStream) stream;
-            if (base is null)
-                return rexFail!RexStream(RexErrorKind.transport, "TLS needs a POSIX stream");
-            auto hostZ = host.toStringz;
-            auto tls = sparkles_rex_tls_new(base.fd, hostZ);
-            if (tls is null)
-            {
-                const why = tlsError();
-                base.close();
-                return rexFail!RexStream(RexErrorKind.transport, "TLS with " ~ host ~ ": " ~ why);
-            }
-            if (sparkles_rex_tls_connect(tls) != 1)
-            {
-                const why = tlsError();
-                sparkles_rex_tls_free(tls);
-                base.close();
-                return rexFail!RexStream(RexErrorKind.transport, "TLS handshake with " ~ host ~ ": " ~ why);
-            }
-            return RexResult!RexStream(new TlsStream(base, tls, host, timeoutMs));
         }
 
         override RexResult!ptrdiff_t read(scope ubyte[] buf)
         {
-            int errkind;
-            const n = sparkles_rex_tls_read(tls, buf.ptr, buf.length, &errkind);
-            if (n > 0)
-                return RexResult!ptrdiff_t(cast(ptrdiff_t) n);
-            if (n == 0)
+            if (closed)
+                return rexFail!ptrdiff_t(RexErrorKind.closed, "the socket is closed");
+            if (!buf.length)
                 return RexResult!ptrdiff_t(0);
-            if (errkind == 1)
-                return rexFail!ptrdiff_t(RexErrorKind.timeout, tlsError());
-            return rexFail!ptrdiff_t(RexErrorKind.transport, "TLS read: " ~ tlsError());
+            auto result = rexFail!ptrdiff_t(RexErrorKind.timeout, "the socket read timed out");
+            auto ran = withDeadline!((ref sc) {
+                auto got = stream.recvInto(buf);
+                result = got.hasError ? ioFailure!ptrdiff_t("read", got.error)
+                    : RexResult!ptrdiff_t(cast(ptrdiff_t) got.value);
+            })(currentScheduler(), limit(timeoutMs));
+            // Completion can coincide with expiry. Never discard received bytes.
+            if (ran.hasError && result.hasError)
+                return rexFail!ptrdiff_t(RexErrorKind.timeout, "the socket read timed out");
+            return result;
         }
 
         override RexResult!void write(scope const(ubyte)[] data)
         {
-            int errkind;
-            const n = sparkles_rex_tls_write(tls, data.ptr, data.length, &errkind);
-            if (n < 0)
-            {
-                if (errkind == 1)
-                    return rexFail!void(RexErrorKind.timeout, tlsError());
-                return rexFail!void(RexErrorKind.transport, "TLS write: " ~ tlsError());
-            }
-            return RexResult!void();
+            if (closed)
+                return rexFail!void(RexErrorKind.closed, "the socket is closed");
+            auto result = withDeadline!((ref sc) => stream.sendAll(data))(
+                currentScheduler(), limit(timeoutMs));
+            if (result.hasValue && !result.value.hasError)
+                return RexResult!void();
+            // The peer may have a prefix of a frame. Never send another on it.
+            abort();
+            if (result.hasError)
+                return rexFail!void(RexErrorKind.timeout, "the socket write timed out");
+            return ioFailure!void("write", result.value.status.error);
         }
 
         override void close() nothrow
         {
-            if (tls !is null)
-            {
-                sparkles_rex_tls_free(tls);
-                tls = null;
-            }
-            if (base !is null)
-            {
-                base.close();
-                base = null;
-            }
+            if (closed)
+                return;
+            closed = true;
+            stream.close();
         }
 
-        private static string tlsError()
+        override void abort() nothrow
         {
-            const p = sparkles_rex_tls_error();
-            return p is null ? "TLS error" : p[0 .. cstrlen(p)].idup;
+            if (closed)
+                return;
+            closed = true;
+            destroy(stream);
         }
     }
-    }
 }
 
-/// Releases a Rex worker thread's platform attachment when it exits.
-void rexThreadCleanup() nothrow @nogc
+version (Android) {} else version (Posix)
 {
-    version (Android)
+    @("rex.transport.unixSocketResumesAfterReadTimeout")
+    @system unittest
     {
-        import sparkles.android.net : detachCurrentThread;
-        detachCurrentThread();
+        import std.file : tempDir;
+        import std.path : buildPath;
+        import std.process : thisProcessID;
+
+        const path = buildPath(tempDir, text("rex-", thisProcessID, ".sock"));
+        auto ran = runRexWorker(() {
+            auto net = RingNet(&currentScheduler());
+            auto listener = net.listen(unixSocket(path).value);
+            assert(listener.hasValue);
+            auto endpoint = RexEndpoint.parse(path);
+            assert(endpoint.hasValue);
+            auto client = connectEndpoint(endpoint.value);
+            assert(client.hasValue, client.error.toString);
+            scope (exit) client.value.close();
+            auto peer = listener.value.accept();
+            assert(peer.hasValue);
+            ubyte[1] byteIn;
+            client.value.setTimeout(10);
+            auto idle = client.value.read(byteIn[]);
+            assert(idle.hasError && idle.error.kind == RexErrorKind.timeout);
+            client.value.setTimeout(1000);
+            assert(!peer.value.sendAll(cast(const(ubyte)[]) "x").hasError);
+            assert(client.value.read(byteIn[]).value == 1 && byteIn[0] == 'x');
+            assert(!client.value.write(byteIn[]).hasError);
+            assert(peer.value.recvInto(byteIn[]).value == 1 && byteIn[0] == 'x');
+            client.value.close();
+            assert(peer.value.recvInto(byteIn[]).value == 0);
+        });
+        assert(!ran.hasError, ran.error.toString);
     }
 }
-
-// Tests: endpoint parsing is in endpoint.d; the socket transports are
-// exercised by the mock server in tests/mock_server.d when linked.

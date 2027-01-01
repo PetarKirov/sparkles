@@ -52,10 +52,16 @@ older servers' `com.superlogical.terminal` creator.
 
 ## WebSocket and transports
 
+Call `runRexWorker` on a background thread. Open, use and close the control
+or data connection inside its delegate. On desktop the worker reuses the
+current event-horizon scheduler or creates one for the duration of the call.
+On Android it releases the thread's JNI attachment when the delegate returns.
+Check the worker result for loop errors and the individual calls for Rex errors.
+
 | Module                     | Symbols                                                                                                                                   |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `sparkles.rex.websocket`   | `WebSocket.connect`, `sendText`, `sendBinary`, `recv`, `close`; `rexControlSubprotocol`, `rexTerminalSubprotocol`                         |
-| `sparkles.rex.transport`   | `connectEndpoint`; desktop `PosixStream` and `TlsStream`; Android `AndroidSocketStream`; `rexThreadCleanup`                               |
+| `sparkles.rex.transport`   | `runRexWorker`, `connectEndpoint`, Android `AndroidSocketStream`                                                                          |
 | `sparkles.rex.stream`      | `RexStream`, `MemoryStream`, `rexPollIntervalMs`                                                                                          |
 | `sparkles.rex.errors`      | `RexResult`, `RexError`, `RexErrorKind`, `rexFail`                                                                                        |
 | `sparkles.rex.json`        | `decodeWire`, `decodeWireView`, `encodeWire`, `ownJson`, `wireField`, `wireString`, `wireULong` over `sparkles:wired`                     |

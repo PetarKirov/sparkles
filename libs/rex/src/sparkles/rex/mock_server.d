@@ -47,6 +47,8 @@ final class MockRexServer
     int dataConnectFailures;
     /// When true, the control handshake answers with a wrong protocol.
     bool badControlWelcome;
+    /// Sends a binary message ahead of the normal text WELCOME.
+    bool binaryBeforeWelcome;
     /// When true, `session.list` streams events instead of answering.
     bool stallListWithEvents;
     /// How many upcoming fresh data handshakes are rejected after ticket issuance.
@@ -263,6 +265,8 @@ final class MockRexServer
         const welcome = badControlWelcome
             ? `{"type":"welcome","protocol":"wrong","api_revision":64,"api_server_revision":64,"api_min_revision":0,"limits":{"max_message_bytes":1048576},"client":{"id":"client:1","reconnect_token":"reconnect","resumed":false},"features":[]}`
             : `{"type":"welcome","protocol":"rex.control.v1","api_revision":64,"api_server_revision":64,"api_min_revision":0,"limits":{"max_message_bytes":1048576},"client":{"id":"client:1","reconnect_token":"reconnect","resumed":false},"features":[]}`;
+        if (binaryBeforeWelcome)
+            sendFrame(conn, 0x2, [cast(ubyte) 1]);
         sendText(conn, welcome);
         WsFrame frame;
         while (readFrame(conn, frame))
@@ -296,6 +300,19 @@ final class MockRexServer
             return;
         const id = mockString(root, "id");
         const method = mockString(root, "method");
+        if (method == "test.pingBurst")
+        {
+            foreach (i; 0 .. 24)
+            {
+                sendFrame(conn, 0x9, null);
+                Thread.sleep(25.msecs);
+            }
+        }
+        if (method == "test.lateEvent")
+        {
+            Thread.sleep(60.msecs);
+            sendText(conn, `{"type":"event","seq":5,"payload":{"type":"session_view_changed","payload":{"session_id":"s1","revision":2}}}`);
+        }
         auto payload = mockField(root, "payload");
         bool failConnect = false;
         {

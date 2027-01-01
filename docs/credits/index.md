@@ -48,6 +48,8 @@ names something nothing ships.
 
 <!-- @include: ./parts/windows-imm32.md -->
 
+<!-- @include: ./parts/windows-crypt32.md -->
+
 <!-- @include: ./parts/tree-sitter.md -->
 
 <!-- @include: ./parts/tree-sitter-grammars.md -->
