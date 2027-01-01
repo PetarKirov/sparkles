@@ -134,7 +134,7 @@ struct WsEngine(WsRole role_)
         ubyte _closeLength, _pongLength, _pingLength;
 
         const(ubyte)[] _piece; // lent by the program
-        bool _hasPiece, _pieceEnds;
+        bool _hasPiece, _pieceEnds, _isCut;
         bool _sendsMessage, _sentBegin;
         WsType _sendType;
         Utf8Reader _sendText;
@@ -478,6 +478,31 @@ struct WsEngine(WsRole role_)
         return wsOk();
     }
 
+    /// Whether a piece that was handed in is not sent completely.
+    bool holdsPiece() const scope => _hasPiece || _isCut;
+
+    /**
+    Takes a message back that was handed in whole, for a caller that gives up. False
+    if a part of it has left: nothing that the other side understands can follow
+    then, and the connection is of no use.
+    */
+    bool takeBack()
+    {
+        if (!_hasPiece)
+            return true;
+        const isFirst = _hasFrame && (_frameOpcode == Opcode.text || _frameOpcode == Opcode.binary);
+        if (_sentBegin && !(isFirst && _frameSent == 0))
+            return false;
+        if (isFirst)
+        {
+            _hasFrame = false;
+            _framePayload = null;
+        }
+        _piece = null;
+        _hasPiece = _sendsMessage = _sentBegin = false;
+        return true;
+    }
+
     /// Asks the other side for a sign of life. One question can wait at a time.
     WsResult!void ping(scope const(ubyte)[] payload = null)
     {
@@ -545,8 +570,10 @@ struct WsEngine(WsRole role_)
         _hasFrame = false;
         _framePayload = null;
         _closeSent |= _frameOpcode == Opcode.close;
-        if (isClosing || _piece.length == 0 && _frameOpcode < Opcode.close)
+        if (_piece.length == 0 && _frameOpcode < Opcode.close)
             _hasPiece = false;
+        else if (isClosing && _hasPiece)
+            giveUpPiece();
     }
 
     /// Whether everything that this side has to say was sent, its goodbye included.
@@ -665,9 +692,17 @@ struct WsEngine(WsRole role_)
         _closeLength = cast(ubyte)(2 + reason.length);
     }
 
+    private void giveUpPiece()
+    {
+        _isCut |= _hasPiece;
+        _hasPiece = false;
+        _piece = null;
+    }
+
     private void dropOutput()
     {
-        _closeDue = _pongDue = _pingDue = _hasPiece = _hasFrame = false;
+        giveUpPiece();
+        _closeDue = _pongDue = _pingDue = _hasFrame = false;
         _framePayload = null;
     }
 }
