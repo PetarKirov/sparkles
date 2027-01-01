@@ -237,8 +237,10 @@ write a message and wait, which is the case Nagle's algorithm delays.
 slices in order as if they were one, continue after a short write, and return
 only when every byte was accepted by the system or the stream failed. It returns
 `SendResult { size_t accepted; IoResult!void status; }`, and `accepted` **must**
-be exact after a failure and after a cancellation too. The slices are borrowed
-for the call and free when it returns.
+be exact after a failure and after a cancellation too. A peer that does not read
+**must** hold the sender back: the system is given no more than the send buffer
+of the socket and one bounded piece. The slices are borrowed for the call and
+free when it returns.
 
 <a id="ehn11-half-close"></a>
 **EHN11: Half-close.** `shutdownSend` **must** end the sending direction after
@@ -629,9 +631,14 @@ Further rows for the racer, with the delays of the research table:
 ### Evidence ledger
 
 The checks of implemented requirements ran on Linux with io_uring, and on macOS
-with `kqueue`. On Windows they ran under Wine only, which says nothing about the
-exact count that [EHN10](#ehn10-gathering-send) demands of a cancelled send
-there.
+with `kqueue`, and the socket scenarios on Windows as well.
+
+An overlapped send on Windows cannot satisfy [EHN10](#ehn10-gathering-send). The
+system accepted 32 MiB in one such call although the peer read nothing. A send
+that waited for room reported zero bytes when it was cancelled, and the peer
+received all of them. The Windows backend therefore sends pieces of at most
+64 KiB with a call that does not block, and waits for room with a poll of the
+socket.
 
 | Requirement    | Status      | Evidence                                                                                                                                                                                                                                                                           |
 | -------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

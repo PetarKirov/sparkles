@@ -23,6 +23,14 @@ wakes the port through a high-resolution waitable timer and a wait completion
 packet, falling back to the rounded-up port-wait timeout where either is
 missing; `sleep`, deadlines, `timeout`, and schedules work on Windows too.
 
+A send is the one operation that is not overlapped. Windows accepts an
+overlapped send of any size whole, so nothing would hold a sender back whose
+peer does not read; and one that waits reports no bytes when it is cancelled,
+although the peer receives them all. A send is therefore a non-blocking call for
+a bounded piece, whose count is exact, and what waits on the port when the
+socket has no room is a poll of the socket (`IOCTL_AFD_POLL`, on which libuv,
+mio and wepoll rest too), which moves no bytes.
+
 Native file/pipe reads and writes require overlapped handles; synchronous
 handles are rejected with `-EINVAL` before I/O is issued. Regular files also
 require explicit offsets: the POSIX current-position sentinel (`ulong.max`)
@@ -89,6 +97,7 @@ extern (Windows) @trusted nothrow @nogc
     ushort htons(ushort hostshort);
     uint htonl(uint hostlong);
     ushort ntohs(ushort netshort);
+    int ioctlsocket(SOCKET s, uint command, ref uint argument);
 }
 
 extern (Windows) nothrow @nogc
@@ -193,6 +202,39 @@ struct sockaddr_in
 }
 
 enum int WSA_IO_PENDING = 997;
+enum int WSAEWOULDBLOCK = 10_035;
+enum uint FIONBIO = 0x8004_667E;
+
+/// The most bytes one send hands to the system. Windows takes a single call
+/// whole whatever its size, so this bounds what it holds beyond the socket's
+/// send buffer.
+enum uint sendPiece = 64 * 1024;
+
+// The poll of one socket that the socket driver offers below Winsock.
+enum uint IOCTL_AFD_POLL = 0x0001_2024;
+enum uint AFD_POLL_SEND = 0x04, AFD_POLL_ABORT = 0x10, AFD_POLL_LOCAL_CLOSE = 0x20,
+    AFD_POLL_CONNECT_FAIL = 0x100;
+
+struct AFD_POLL_HANDLE_INFO
+{
+    HANDLE Handle;
+    uint Events;
+    int Status;
+}
+
+struct AFD_POLL_INFO
+{
+    long Timeout;
+    uint NumberOfHandles;
+    uint Exclusive;
+    AFD_POLL_HANDLE_INFO[1] Handles;
+}
+
+static assert(AFD_POLL_INFO.Handles.offsetof == 16);
+
+extern (Windows) int NtDeviceIoControlFile(HANDLE file, HANDLE event, void* apcRoutine,
+    void* apcContext, void* ioStatus, uint code, void* input, uint inputLength,
+    void* output, uint outputLength) @system nothrow @nogc;
 enum int SOCKET_ERROR = -1;
 enum uint ERROR_INVALID_PARAMETER = 87;
 
@@ -263,6 +305,8 @@ struct Associations
 {
     /// Facts a file operation reads once per associated handle.
     enum ubyte known = 1, synchronous = 2, pipe = 4;
+    /// The socket is non-blocking, which its first send makes it.
+    enum ubyte nonBlocking = 8;
 
     private static struct Entry
     {
@@ -376,7 +420,8 @@ struct Associations
 
 enum IoKind : ubyte
 {
-    data,     // recv/send: res is the byte count
+    data,     // recv: res is the byte count
+    sendRoom, // the poll of a send that found no room: the send goes on
     read,     // ReadFile: a broken pipe / end-of-file status is EOF
     accept,   // AcceptEx: res is the new socket fd
     connect,  // ConnectEx: res is 0 / -errno
@@ -391,6 +436,10 @@ struct IocpOp
     OVERLAPPED ov;
     ulong token;        // the op's user_data
     WSABUF buf;         // recv/send buffer descriptor
+    const(IoSegment)* segments; // send: what to send, `segmentCount` of them
+    uint segmentCount;
+    bool cancelRequested; // sendRoom: nothing more may be sent
+    AFD_POLL_INFO poll; // sendRoom: the kernel's until the packet
     IoKind kind;
     SOCKET sock;        // accept: the new socket; connect: the fd (for SO_UPDATE_*)
     SOCKET listenSock;  // accept: the listener (for SO_UPDATE_ACCEPT_CONTEXT)
@@ -682,7 +731,7 @@ struct IocpBackend
         return true;
     }
 
-    /// A socket send of the pinned buffer's valid bytes (`WSASend`).
+    /// A socket send of the pinned buffer's valid bytes.
     bool trySubmit(in OpSend o, OpToken token, ref OpSlot slot) @safe nothrow @nogc
     {
         if (_readyCount == _ready.length)
@@ -690,23 +739,18 @@ struct IocpBackend
         auto op = acquire();
         if (op is null)
             return false;
-        op.token = token.raw;
         auto bytes = slot.pinned[];
-        op.handle = asHandle(cast(SOCKET) o.fd);
-        if (const failed = ensureAssociated(op.handle))
-            return reject(op, failed);
-        DWORD sent;
-        const rc = (() @trusted {
+        // The op stays where it is in the slab until the send has ended.
+        (() @trusted {
             op.buf = WSABUF(transferLength(bytes.length), cast(char*) bytes.ptr);
-            return WSASend(cast(SOCKET) o.fd, &op.buf, 1, &sent, 0, &op.ov, null);
+            op.segments = cast(const(IoSegment)*) &op.buf;
         })();
-        if (rc == SOCKET_ERROR && WSAGetLastError() != WSA_IO_PENDING)
-            return reject(op, -winErrno(WSAGetLastError()));
-        return true;
+        op.segmentCount = 1;
+        return startSend(op, o.fd, token);
     }
 
-    /// A gathering socket send: `WSASend` reads the caller's segments during
-    /// the call and the memory they name until the packet.
+    /// A gathering socket send. The caller keeps the segments and the memory
+    /// they name until the completion.
     bool trySubmit(in OpSendSegments o, OpToken token, ref OpSlot) @safe nothrow @nogc
     {
         if (_readyCount == _ready.length)
@@ -714,16 +758,70 @@ struct IocpBackend
         auto op = acquire();
         if (op is null)
             return false;
+        op.segments = (() @trusted => cast(const(IoSegment)*) cast(size_t) o.segments)();
+        op.segmentCount = o.count;
+        return startSend(op, o.fd, token);
+    }
+
+    private bool startSend(IocpOp* op, int fd, OpToken token) @safe nothrow @nogc
+    {
         op.token = token.raw;
-        op.handle = asHandle(cast(SOCKET) o.fd);
+        op.kind = IoKind.sendRoom;
+        op.sock = cast(SOCKET) fd;
+        op.handle = asHandle(op.sock);
         if (const failed = ensureAssociated(op.handle))
             return reject(op, failed);
-        DWORD sent;
-        const rc = (() @trusted => WSASend(cast(SOCKET) o.fd,
-            cast(WSABUF*) o.segments, o.count, &sent, 0, &op.ov, null))();
-        if (rc == SOCKET_ERROR && WSAGetLastError() != WSA_IO_PENDING)
-            return reject(op, -winErrno(WSAGetLastError()));
+        const facts = _associated.facts(op.handle);
+        if (!(facts & Associations.nonBlocking))
+        {
+            uint on = 1;
+            if (ioctlsocket(op.sock, FIONBIO, on) != 0)
+                return reject(op, -winErrno(WSAGetLastError()));
+            _associated.setFacts(op.handle, cast(ubyte)(facts | Associations.nonBlocking));
+        }
+        continueSend(op);
         return true;
+    }
+
+    /// Sends one piece and completes the operation, or waits for room. It adds
+    /// at most one completion, for which the caller has made sure of the space.
+    private void continueSend(IocpOp* op) @safe nothrow @nogc
+    {
+        WSABUF[16] piece;
+        uint count, room = sendPiece;
+        foreach (i; 0 .. op.segmentCount)
+        {
+            if (room == 0 || count == piece.length)
+                break;
+            const segment = (() @trusted => op.segments[i])();
+            const length = segment.length < room ? segment.length : room;
+            piece[count++] = WSABUF(length,
+                (() @trusted => cast(char*) cast(size_t) segment.base)());
+            room -= length;
+        }
+        DWORD sent;
+        if ((() @trusted => WSASend(op.sock, piece.ptr, count, &sent, 0, null, null))() == 0)
+        {
+            finish(op, cast(int) sent);
+            return;
+        }
+        const error = WSAGetLastError();
+        if (error != WSAEWOULDBLOCK)
+        {
+            finish(op, -winErrno(error));
+            return;
+        }
+
+        op.ov = OVERLAPPED.init;
+        op.poll = AFD_POLL_INFO(long.max, 1, 0, [AFD_POLL_HANDLE_INFO(op.handle,
+            AFD_POLL_SEND | AFD_POLL_ABORT | AFD_POLL_LOCAL_CLOSE | AFD_POLL_CONNECT_FAIL)]);
+        // An OVERLAPPED begins with the status block, and as the APC context it
+        // is what the packet carries. Both it and `poll` live in the slab.
+        const status = (() @trusted => NtDeviceIoControlFile(op.handle, null, null,
+            &op.ov, &op.ov, IOCTL_AFD_POLL, &op.poll, AFD_POLL_INFO.sizeof,
+            &op.poll, AFD_POLL_INFO.sizeof))();
+        if (status < 0)
+            finish(op, -ntErrno(status));
     }
 
     /// Reads an overlapped native pipe or a file at an explicit offset.
@@ -1124,7 +1222,11 @@ struct IocpBackend
             }
             if (op.handle !is null)
             {
-                if ((() @trusted => CancelIoEx(op.handle, &op.ov))())
+                // A send's poll may have ended already. Its packet then finds
+                // this, and the send does not go on.
+                op.cancelRequested = true;
+                if ((() @trusted => CancelIoEx(op.handle, &op.ov))()
+                    || op.kind == IoKind.sendRoom)
                     res = 0;
                 else
                     res = GetLastError() == 1168 ? -ENOENT : -winErrno(GetLastError());
@@ -1146,11 +1248,17 @@ private:
         ++_readyCount;
     }
 
-    /// Kernel rejection is a terminal result, never submission backpressure.
-    private bool reject(IocpOp* op, int res) @safe nothrow @nogc
+    /// Completes `op` with a result that came without a packet of its own.
+    private void finish(IocpOp* op, int res) @safe nothrow @nogc
     {
         enqueue(RawCompletion(op.token, res, 0));
         release(op);
+    }
+
+    /// Kernel rejection is a terminal result, never submission backpressure.
+    private bool reject(IocpOp* op, int res) @safe nothrow @nogc
+    {
+        finish(op, res);
         return true;
     }
 
@@ -1177,6 +1285,19 @@ private:
             {
                 _timerAssociated = false;
                 _timerArmedFor = MonoTime.max;
+                continue;
+            }
+            auto op = opOf(entry.ov);
+            if (op.kind == IoKind.sendRoom)
+            {
+                // Nothing has been sent if the wait was cancelled. Otherwise the
+                // next attempt reports whatever ended it, a broken connection too.
+                if (op.cancelRequested)
+                    finish(op, -ECANCELED);
+                else if (cast(int) entry.status < 0)
+                    finish(op, -ntErrno(cast(uint) entry.status));
+                else
+                    continueSend(op);
                 continue;
             }
             enqueue(ovToCompletion(entry.ov, entry.bytes, cast(uint) entry.status));
@@ -1239,9 +1360,8 @@ private:
         final switch (op.kind)
         {
             case IoKind.data:
-                // A send that was cancelled midway reports the bytes it moved,
-                // which the caller must learn of; the next operation reports
-                // the failure.
+                // Bytes that arrived are never dropped for a failure: the next
+                // operation reports it.
                 res = ok || bytes > 0 ? cast(int) bytes : failure;
                 break;
             case IoKind.read:
@@ -1278,7 +1398,8 @@ private:
                 // target for every future wake — never released here.
                 return RawCompletion(token, 0, 0);
             case IoKind.timerTick:
-                assert(0, "the timer packet is consumed by the dequeue");
+            case IoKind.sendRoom:
+                assert(0, "the dequeue handles these packets itself");
             case IoKind.waitHandle:
                 // Picked up: the association is over and the packet unused.
                 CloseHandle(op.waitPacket);
@@ -2155,7 +2276,7 @@ unittest
     assert(recvBytes == 5, "server received the 5-byte greeting via IOCP");
     assert(rxSlot.pinned[][0 .. 5] == cast(const(ubyte)[]) "hello");
 
-    // Server: echo it back with WSASend through the port.
+    // Server: echo it back.
     ubyte[5] txStore = cast(ubyte[5]) "hello";
     auto txBuf = Buf.fromForeign(txStore[], null);
     txBuf.length = 5;
@@ -2163,8 +2284,8 @@ unittest
     txSlot.pinned = () @trusted { import core.lifetime : move; return move(txBuf); }();
     assert(b.trySubmit(OpSend(cast(int) server), OpToken.pack(2, 1, OpClass.user), txSlot));
     uint sentBytes;
-    assert(WaitForSingleObject(cast(HANDLE) b.nativeHostWaitHandle(), 2_000) == 0,
-        "WSASend signalled the native-host wait handle");
+    // The system takes five bytes at once, so there is no packet to wait for.
+    assert(b.nativeHostWaitTimeout(uint.max) == 0, "a finished send keeps the host awake");
     b.prepareNativeHostDrain();
     b.reap((ref const RawCompletion c) { sentBytes = cast(uint) c.res; });
     assert(sentBytes == 5, "server echoed 5 bytes via IOCP");
