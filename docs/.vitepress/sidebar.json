@@ -370,6 +370,25 @@
         ]
       },
       {
+        "text": "tls",
+        "link": "/libs/tls/",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Encrypt a stream",
+            "link": "/libs/tls/how-to/encrypt-a-stream"
+          },
+          {
+            "text": "Build for each system",
+            "link": "/libs/tls/how-to/build-for-each-system"
+          },
+          {
+            "text": "Who decides about trust",
+            "link": "/libs/tls/explanation/trust"
+          }
+        ]
+      },
+      {
         "text": "base",
         "link": "/libs/base/",
         "collapsed": true,

@@ -76,7 +76,9 @@ encryption and copying as the limit.
 
 ## TLS-D7: The stream adapter is a separate package (accepted)
 
-`sparkles:tls` depends on the TLS library and `sparkles:base` only.
+`sparkles:tls` depends on the TLS library and `sparkles:base`, and on Android also on
+`sparkles:android`, which holds the call into the platform's trust manager and is empty
+elsewhere.
 `sparkles:tls-event-horizon` holds `TlsStream`, the verdict jobs and the
 handshake verbs. QUIC engines and other users of the engine then do not link the
 event loop.
