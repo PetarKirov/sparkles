@@ -295,6 +295,18 @@ it in parallel with its system's bootstrap job.
 **CIP17: The CI tool is compiled once.** The CI tool with its toolchain on
 `PATH` **must** wrap the API-only CI tool's binary, not compile it again.
 
+**CIP30: The CI tool compiles in parallel.** The build of the API-only CI tool
+**must** compile its packages at the same time, as many at once as the builder
+has cores, and only its link may wait for them all. Its output **must not**
+depend on how many run at once. Dependencies whose source no commit of this
+repository changes (the DMD frontend) **must** be built, and cached, on their
+own.
+
+_Rationale:_ every job of a system waits for this build when a commit changes
+the tool. dub compiles one package after the other, which took 303 s of a
+four-core runner in run 53169145405, although a D package compiles from its
+dependencies' sources.
+
 **CIP18: Planning misses.** A job that finds a planned-as-cached output
 missing **must** build it locally, push nothing, and report the miss as a
 degradation in its run record

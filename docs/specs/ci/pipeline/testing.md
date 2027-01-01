@@ -53,7 +53,7 @@ independently of the implementation.
   encodes the same jobs as the plan; `ci check` rejects a configuration of
   an unknown version, naming it.
 
-## 5. The workflow (CIP12, CIP14 to CIP17, CIP24, CIP25, CIP28)
+## 5. The workflow (CIP12, CIP14 to CIP17, CIP24, CIP25, CIP28, CIP30)
 
 - **Oracle:** the provider's own record of the run, read through the jobs
   API, compared with the plan the run produced.
@@ -61,7 +61,8 @@ independently of the implementation.
   - a commit that touches only Markdown schedules no build job, and the
     bootstrap jobs substitute nothing;
   - a commit that changes `apps/ci` builds `ci-minimal` at most twice in the
-    run, and no test job builds it;
+    run, and no test job builds it; rebuilt with another number of cores, it is
+    the same file;
   - a deliberately failing planned job, and a planned job forced to
     `skipped`, each fail the `CI` job;
   - `ci check` rejects a workflow with `if: github.event_name …` on a job;
