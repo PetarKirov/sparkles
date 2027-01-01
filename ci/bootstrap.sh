@@ -30,7 +30,10 @@ missing=()
 for installable in "${installables[@]}"; do
   out=$(nix eval --raw --option allow-import-from-derivation false "$installable.outPath")
   name=${out#/nix/store/}
-  if curl -fsSI --retry 3 --retry-all-errors "$cache/${name:0:32}.narinfo" >/dev/null; then
+  # Not `--retry-all-errors`: it asks again for a 404, the answer of a cache
+  # that lacks the path. An answer that never comes only costs the build below,
+  # which substitutes what the cache holds.
+  if curl -fsSI --retry 3 --retry-connrefused "$cache/${name:0:32}.narinfo" >/dev/null; then
     printf '%s is cached: %s\n' "$installable" "$out"
   else
     missing+=("$installable")

@@ -6,9 +6,10 @@
 #
 # Snix is not in nixpkgs, and its repository is not a flake: this builds the
 # one CLI from the `snix-src` input with our nixpkgs' Rust. Its few git
-# dependencies are pinned by revision in Snix's Cargo.lock, so the builtin
-# git fetcher needs no hashes for them. Linux only: that is where the
-# oracle runs.
+# dependencies are named by hash, one crate for each repository: without the
+# hashes the builtin git fetcher clones the repositories whenever anything that
+# refers to this package is evaluated, the CI shell included. Linux only: that
+# is where the oracle runs.
 { inputs, lib, ... }:
 {
   perSystem =
@@ -20,7 +21,11 @@
         src = "${inputs.snix-src}/snix";
         cargoLock = {
           lockFile = "${inputs.snix-src}/snix/Cargo.lock";
-          allowBuiltinFetchGit = true;
+          outputHashes = {
+            "hyper-1.10.1" = "sha256-5Jwxx+cafnawCBV+6VS461uL2TGht8k6xPBf2tAhcO0=";
+            "tonic-0.14.6" = "sha256-tl2Zqbt26+PfNE5TO/7ITH3VXhf3KUpr26rgennfhj4=";
+            "wu-manber-0.1.0" = "sha256-7YIttaQLfFC/32utojh2DyOHVsZiw8ul/z0lvOhAE/4=";
+          };
         };
         cargoBuildFlags = [
           "-p"
