@@ -2048,3 +2048,35 @@ alone do not verify a flag's class (`-mdcompute-targets` satisfied them under
 `lastWins` despite being cumulative in LDC); real-compiler differential tests
 establish each flag's class. Because BGA6's normalized argument vector changes,
 `formatVersion` in `BGK1` is bumped.
+
+## D65: CI jobs share compiles through bundles (proposed)
+
+**Question.** BGS11 lets a result leave its machine only when its action read a
+content-addressed snapshot of its inputs. The local backend has none, so every
+CI job began with an empty store: the x86_64 test shards spent 18 to 23 minutes
+of work compiling, the macOS ones 10 to 12, mostly what the run before had
+compiled. May a CI job publish results of the local backend?
+
+**Alternatives.**
+
+- **Snapshot first:** compile from a view materialized out of content-addressed
+  storage. It closes every window, and is a change to how each action runs.
+- **The Nix backend:** its inputs are snapshots already, and it is not
+  delivered for test binaries.
+- **Hash again at the export:** a result leaves only when each source its
+  manifest names still holds the recorded bytes.
+
+**Choice.** The last, for checkouts nothing edits (BGS14). BGS11 guards
+against an edit that lands while the compiler reads. On a CI runner no editor
+runs, BGK7's check still holds, and the second hash catches a file a test or a
+generator rewrote. What remains is a file changed and changed back within one
+compile. BGS11 is unchanged for every other store.
+
+**Trade-offs.** A wrong result would reach each later run of its placement
+until its inputs change. `ci cache verify --rerun` re-executes a sample of each
+shard's actions, imported ones included, and a job in which one did not
+reproduce records nothing. Links and tests are never carried, so each job still
+links and runs every test itself.
+
+**Revisit when** the local backend can compile from a snapshot: the exception
+then goes.

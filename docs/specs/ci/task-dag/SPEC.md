@@ -96,6 +96,8 @@ ci cache verify [--rerun [--determinism-sample N]] [--key KEY...] [--task TASK..
 ci cache remove --key KEY... | --task TASK... | --package NAME... | --toolchain ID
 ci cache replace TASK...
 ci cache explain TASK
+ci cache export --out DIR [--since SECONDS] [--base BUNDLE...]
+ci cache import BUNDLE
 ci host probe
 ci slow-tests list
 ci gc-report RECORDING [--baseline RECORDING] [--top N]

@@ -455,7 +455,7 @@ import sparkles.event_horizon.sched : Sched;
 import sparkles.build_graph.probes : eachAbsent, isImmutableRoot, parseProbes, Probes, under, unresolved;
 import sparkles.d_source.bodies : BodyKind, BodyParses, BodySpan, MaskedSpan, maskableSpans, maskBodies;
 import sparkles.build_graph.listings : DirectoryListings;
-import sparkles.build_graph.store : Manifest, ManifestEntry, OutputRecord, ResultRecord, Store,
+import sparkles.build_graph.store : Manifest, ManifestEntry, OutputRecord, ResultRecord, Store, StoreEntry,
     preimageDifferences, differences, spansText,
     cacheDirTag, declaredKeyOf, formatVersion, hexOf, layoutDir, layoutVersion, parseHex, readAll, readBytes,
     identityMask, resultKey, statPath, resolvedPath;
@@ -8493,6 +8493,28 @@ private string usedAt(long ns) @safe
     import std.datetime.timezone : UTC;
 
     return SysTime(unixTimeToStdTime(ns / 1_000_000_000), UTC()).toISOExtString;
+}
+
+/// The results of the store beneath the cache directory `cache` (BGS7); none
+/// when there is no store there.
+StoreEntry[] storeEntries(string cache)
+{
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, Rights, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+
+    auto vfs = new BlockingVfs;
+    auto top = openRoot!(Rights.all)(vfs, cache, ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    if (top.hasError)
+        return null;
+    auto build = top.value.walkAll("build");
+    Store!(typeof(build.value)) store;
+    if (build.hasError || !Store!(typeof(build.value)).open(build.value, leaseHolder(), store))
+        return null;
+    scope (exit)
+        store.close();
+    return store.entries;
 }
 
 /**
