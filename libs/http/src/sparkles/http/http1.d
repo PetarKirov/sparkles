@@ -15,7 +15,7 @@ import sparkles.http.fields : Fields, isDroppedFromTrailers, Span;
 import sparkles.http.framing : bodyLength, BodyEnd, RequestKind, Role;
 import sparkles.http.limits : ClientLimits, ServerLimits;
 import sparkles.http.lines : LineReader, LineResult, LineRules, nextLine, readFields;
-import sparkles.http.memory : HttpMemory, Room;
+import sparkles.base.memory_source : MemorySource, SourcedArray;
 import sparkles.http.states : SideEvent, SideState, step;
 import sparkles.http.syntax : equalsIgnoringCase, isBlank, isDigit, isText, isToken, ListElements;
 import sparkles.http.url : Host, HostKind, Origin, readAuthority;
@@ -147,7 +147,7 @@ struct Http1(Role role_)
         // What this side sends.
         SideState _ours;
         BodySize _size;
-        Room!ubyte _out; // heads and chunk lines
+        SourcedArray!ubyte _out; // heads and chunk lines
         const(ubyte)[] _data;
         string _tail;
         size_t _outSent;
@@ -160,12 +160,12 @@ struct Http1(Role role_)
     @disable this(this);
 
     ///
-    this(Limits limits, HttpMemory memory = HttpMemory.init)
+    this(Limits limits, return scope MemorySource memory = MemorySource.init)
     {
         _limits = limits;
         _fields = Fields(memory);
         _trailers = Fields(memory);
-        _out = Room!ubyte(memory);
+        _out = SourcedArray!ubyte(memory);
     }
 
     // ── what was received ───────────────────────────────────────────────────

@@ -4,7 +4,7 @@ module sparkles.http.lines;
 
 import sparkles.http.errors : HttpLimit;
 import sparkles.http.fields : Fields, Span;
-import sparkles.http.memory : Room;
+import sparkles.base.memory_source : SourcedArray;
 import sparkles.http.syntax : findLineFeed, isBlank, isText, isToken;
 
 @safe pure nothrow @nogc:
@@ -41,7 +41,7 @@ package struct LineReader
     size_t examined; /// bytes looked at to find the ends of lines (HX8)
 
     /// Takes bytes up to the empty line and adds them to `text`.
-    LineResult take(ref Room!char text, scope const(ubyte)[] input, ref size_t used, in LineRules rules)
+    LineResult take(ref SourcedArray!char text, scope const(ubyte)[] input, ref size_t used, in LineRules rules)
     {
         for (;;)
         {

@@ -1,8 +1,13 @@
 /**
-Where the library's memory comes from, and a growable block whose growth can
-fail (HX11, HX14 and HX15 of `docs/specs/http/SPEC.md`).
+Memory from a source that the program names, and that may refuse.
+
+$(REF Buffer, sparkles,base,buffer) ends the program when there is no memory. A
+library that serves a network has to fail one connection instead, and a program
+may want to give it memory of its own or to bound it. Such a library takes a
+$(LREF MemorySource) and keeps its data in $(LREF SourcedArray)s, whose growth
+reports a refusal.
 */
-module sparkles.http.memory;
+module sparkles.base.memory_source;
 
 import core.memory : pureFree, pureRealloc;
 
@@ -11,7 +16,7 @@ The source of memory. `resize` acts like C's `realloc`: it allocates for a null
 block, frees for a size of 0, and returns null when it refuses, in which case
 the block stays as it was. The default is the C heap.
 */
-struct HttpMemory
+struct MemorySource
 {
     ///
     alias Resize = void* function(void* context, void* block, size_t size) @system pure nothrow @nogc;
@@ -19,7 +24,14 @@ struct HttpMemory
     Resize resize; ///
     void* context; /// the first argument of `resize`
 
-    package void* opCall(void* block, size_t size) const @system pure nothrow @nogc
+    /// A constructor, because LDC 1.42 takes a struct literal for a call of `opCall`.
+    this(Resize resize, return scope void* context) @safe pure nothrow @nogc
+    {
+        this.resize = resize;
+        this.context = context;
+    }
+
+    void* opCall(void* block, size_t size) const @system pure nothrow @nogc
     {
         if (resize !is null)
             return resize(cast(void*) context, block, size);
@@ -34,18 +46,18 @@ struct HttpMemory
 An array that grows at its end and keeps its memory when it is cleared. Growing
 moves it, so a slice of it is valid until the next operation that adds.
 */
-package struct Room(T)
+struct SourcedArray(T)
 if (__traits(isPOD, T))
 {
     private T* _items;
     private uint _length, _capacity;
-    private HttpMemory _memory;
+    private MemorySource _memory;
 
 @safe pure nothrow @nogc:
     @disable this(this);
 
     ///
-    this(return scope HttpMemory memory)
+    this(return scope MemorySource memory)
     {
         _memory = memory;
     }
@@ -110,15 +122,42 @@ if (__traits(isPOD, T))
     bool put(T item) scope @trusted => put((&item)[0 .. 1]);
 }
 
+/// Counts what is held, and refuses from a chosen request on: for tests of what a
+/// library does without memory.
+struct CountingSource
+{
+    size_t requests; /// how often memory was asked for
+    size_t blocks;   /// what is held now
+    size_t refuseFrom = size_t.max; /// the first request that is refused
+
+    /// The source. This value has to stay where it is.
+    MemorySource source() return @trusted pure nothrow @nogc
+        => MemorySource(&resize, &this);
+
+    private static void* resize(void* context, void* block, size_t size) @system pure nothrow @nogc
+    {
+        auto self = cast(CountingSource*) context;
+        if (size == 0)
+        {
+            self.blocks -= block !is null;
+            pureFree(block);
+            return null;
+        }
+        if (self.requests++ >= self.refuseFrom)
+            return null;
+        auto made = pureRealloc(block, size);
+        self.blocks += block is null && made !is null;
+        return made;
+    }
+}
+
 /// Growth keeps the items, and a refusal changes nothing.
-@("memory.Room.growsAndRefuses")
+@("memory_source.SourcedArray.growsAndRefuses")
 @safe pure nothrow @nogc unittest
 {
-    import sparkles.http.counted_memory : CountedMemory;
-
-    CountedMemory counted;
+    CountingSource counted;
     {
-        auto room = Room!char(counted.source);
+        auto room = SourcedArray!char(counted.source);
         foreach (_; 0 .. 100)
             assert(room.put("0123456789"));
         assert(room.length == 1000 && room[][990 .. 1000] == "0123456789");

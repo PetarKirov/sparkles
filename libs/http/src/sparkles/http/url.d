@@ -5,7 +5,7 @@ once; everything that decides where a request goes reads its $(LREF Origin).
 module sparkles.http.url;
 
 import sparkles.http.errors : callerErr, httpErr, HttpError, HttpErrorKind, httpOk, HttpPhase, HttpResult, Processed;
-import sparkles.http.memory : HttpMemory, Room;
+import sparkles.base.memory_source : MemorySource, SourcedArray;
 import sparkles.http.syntax : equalsIgnoringCase, isAlpha, isDigit, isHexDigit, toLower;
 
 ///
@@ -326,7 +326,7 @@ struct Origin
 struct Url
 {
     Origin origin; ///
-    private Room!char _target;
+    private SourcedArray!char _target;
     private uint _pathLength;
 
 @safe pure nothrow @nogc:
@@ -354,12 +354,12 @@ Parses a URL and repairs nothing (HU1, HU2): spaces, backslashes and bytes from
 0x80 up are errors, and so are user names and passwords. The segments `.` and
 `..` are resolved.
 */
-HttpResult!Url parseUrl(scope const(char)[] text, HttpMemory memory = HttpMemory.init) @safe pure nothrow @nogc
+HttpResult!Url parseUrl(scope const(char)[] text, MemorySource memory = MemorySource.init) @safe pure nothrow @nogc
 {
     import std.algorithm.mutation : move;
 
     Url url;
-    url._target = Room!char(memory);
+    url._target = SourcedArray!char(memory);
     size_t at = schemeLength(text);
     if (at == 0)
         return refused("the URL has no scheme");
@@ -403,12 +403,12 @@ Resolves a reference, such as the `Location` of a redirect, against the URL of
 the request that it answers (HU5).
 */
 HttpResult!Url resolveReference(ref const Url base, scope const(char)[] reference,
-    HttpMemory memory = HttpMemory.init) @safe pure nothrow @nogc
+    MemorySource memory = MemorySource.init) @safe pure nothrow @nogc
 {
     if (schemeLength(reference) != 0)
         return parseUrl(reference, memory);
 
-    auto whole = Room!char(memory);
+    auto whole = SourcedArray!char(memory);
     bool fits = whole.put(nameOf(base.origin.scheme)) && whole.put(":");
     if (reference.length < 2 || reference[0 .. 2] != "//")
     {
@@ -439,7 +439,7 @@ Params:
     query = names and values in turn
 */
 HttpResult!Url buildUrl(in Origin origin, scope const(char[])[] segments,
-    scope const(char[])[] query = null, HttpMemory memory = HttpMemory.init) @safe pure nothrow @nogc
+    scope const(char[])[] query = null, MemorySource memory = MemorySource.init) @safe pure nothrow @nogc
 in (query.length % 2 == 0, "a query has a value for each name")
 {
     import std.algorithm.mutation : move;
@@ -447,7 +447,7 @@ in (query.length % 2 == 0, "a query has a value for each name")
 
     Url url;
     url.origin = origin;
-    url._target = Room!char(memory);
+    url._target = SourcedArray!char(memory);
     if (!origin.isSet)
         return refused("the origin names no host");
 
@@ -530,7 +530,7 @@ bool isSpelled(scope const(char)[] part, string more)
 }
 
 // RFC 3986 §5.2.4, for a path that is empty or begins with a slash.
-bool putNormalized(ref Room!char into, scope const(char)[] path)
+bool putNormalized(ref SourcedArray!char into, scope const(char)[] path)
 {
     while (path.length)
     {

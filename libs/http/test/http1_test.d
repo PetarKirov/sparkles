@@ -695,13 +695,13 @@ unittest
 @("http1.noMemory")
 @trusted unittest
 {
-    import sparkles.http.counted_memory : CountedMemory;
+    import sparkles.base.memory_source : CountingSource;
 
     Fields none;
     size_t refusals;
     foreach (from; 0 .. 40)
     {
-        CountedMemory counted;
+        CountingSource counted;
         counted.refuseFrom = from;
         {
             auto asking = Http1Client(ClientLimits.init, counted.source);

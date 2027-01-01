@@ -205,11 +205,11 @@ private string decoded(scope const(char)[] part) pure
 @("url.noMemory")
 @trusted pure nothrow @nogc unittest
 {
-    import sparkles.http.counted_memory : CountedMemory;
+    import sparkles.base.memory_source : CountingSource;
 
     foreach (from; 0 .. 4)
     {
-        CountedMemory counted;
+        CountingSource counted;
         counted.refuseFrom = from;
         {
             auto url = parseUrl("http://h/a/b?c", counted.source);
