@@ -1,0 +1,722 @@
+# What a client receives in the cases of the Autobahn test suite, recorded with
+# `tools/autobahn.d client <port> <folder>` from crossbario/autobahn-testsuite
+# 25.10.1 (Apache-2.0) in a run in which the suite found every answer right. The
+# cases of more than 1 KiB are left out. Each case has its number, the bytes in
+# hexadecimal, and below them the events; bytes outside of printable ASCII are \xx.
+
+1.1.1 8100880203e8
+begin:text end closed[1000 ]
+
+1.1.2 817d2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a880203e8
+begin:text 125 bytes end closed[1000 ]
+
+1.1.3 817e007e2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a880203e8
+begin:text 126 bytes end closed[1000 ]
+
+1.1.4 817e007f2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a880203e8
+begin:text 127 bytes end closed[1000 ]
+
+1.1.5 817e00802a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a880203e8
+begin:text 128 bytes end closed[1000 ]
+
+1.2.1 8200880203e8
+begin:binary end closed[1000 ]
+
+1.2.2 827dfefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefe880203e8
+begin:binary 125 bytes end closed[1000 ]
+
+1.2.3 827e007efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefe880203e8
+begin:binary 126 bytes end closed[1000 ]
+
+1.2.4 827e007ffefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefe880203e8
+begin:binary 127 bytes end closed[1000 ]
+
+1.2.5 827e0080fefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefe880203e8
+begin:binary 128 bytes end closed[1000 ]
+
+2.1 8900880203e8
+ping[] closed[1000 ]
+
+2.2 890d48656c6c6f2c20776f726c6421880203e8
+ping[Hello, world!] closed[1000 ]
+
+2.3 890800fffefdfcfb00ff880203e8
+ping[\x00\xff\xfe\xfd\xfc\xfb\x00\xff] closed[1000 ]
+
+2.4 897dfefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefe880203e8
+ping[\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe] closed[1000 ]
+
+2.5 897e007efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefe
+failed[1002]
+
+2.6 897dfefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefe880203e8
+ping[\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe\xfe] closed[1000 ]
+
+2.7 8a00880203e8
+pong[] closed[1000 ]
+
+2.8 8a18756e736f6c69636974656420706f6e67207061796c6f6164880203e8
+pong[unsolicited pong payload] closed[1000 ]
+
+2.9 8a18756e736f6c69636974656420706f6e67207061796c6f6164890c70696e67207061796c6f6164880203e8
+pong[unsolicited pong payload] ping[ping payload] closed[1000 ]
+
+2.10 89097061796c6f61642d3089097061796c6f61642d3189097061796c6f61642d3289097061796c6f61642d3389097061796c6f61642d3489097061796c6f61642d3589097061796c6f61642d3689097061796c6f61642d3789097061796c6f61642d3889097061796c6f61642d39880203e8
+ping[payload-0] ping[payload-1] ping[payload-2] ping[payload-3] ping[payload-4] ping[payload-5] ping[payload-6] ping[payload-7] ping[payload-8] ping[payload-9] closed[1000 ]
+
+2.11 89097061796c6f61642d3089097061796c6f61642d3189097061796c6f61642d3289097061796c6f61642d3389097061796c6f61642d3489097061796c6f61642d3589097061796c6f61642d3689097061796c6f61642d3789097061796c6f61642d3889097061796c6f61642d39880203e8
+ping[payload-0] ping[payload-1] ping[payload-2] ping[payload-3] ping[payload-4] ping[payload-5] ping[payload-6] ping[payload-7] ping[payload-8] ping[payload-9] closed[1000 ]
+
+3.1 910d48656c6c6f2c20776f726c6421
+failed[1002]
+
+3.2 810d48656c6c6f2c20776f726c6421a10d48656c6c6f2c20776f726c64218900
+begin:text Hello, world! end failed[1002]
+
+3.3 810d48656c6c6f2c20776f726c6421b10d48656c6c6f2c20776f726c6421
+begin:text Hello, world! end failed[1002]
+
+3.4 810d48656c6c6f2c20776f726c6421c1
+begin:text Hello, world! end failed[1002]
+
+3.5 d20800fffefdfcfb00ff
+failed[1002]
+
+3.6 e20d48656c6c6f2c20776f726c6421
+failed[1002]
+
+3.7 f800
+failed[1002]
+
+4.1.1 8300
+failed[1002]
+
+4.1.2 84177265736572766564206f70636f6465207061796c6f6164
+failed[1002]
+
+4.1.3 810d48656c6c6f2c20776f726c642185008900
+begin:text Hello, world! end failed[1002]
+
+4.1.4 810d48656c6c6f2c20776f726c6421860d48656c6c6f2c20776f726c64218900
+begin:text Hello, world! end failed[1002]
+
+4.1.5 810d48656c6c6f2c20776f726c642187
+begin:text Hello, world! end failed[1002]
+
+4.2.1 8b00
+failed[1002]
+
+4.2.2 8c177265736572766564206f70636f6465207061796c6f6164
+failed[1002]
+
+4.2.3 810d48656c6c6f2c20776f726c64218d008900
+begin:text Hello, world! end failed[1002]
+
+4.2.4 810d48656c6c6f2c20776f726c64218e0d48656c6c6f2c20776f726c64218900
+begin:text Hello, world! end failed[1002]
+
+4.2.5 810d48656c6c6f2c20776f726c64218f
+begin:text Hello, world! end failed[1002]
+
+5.1 0909667261676d656e74318009667261676d656e7432
+failed[1002]
+
+5.2 0a09667261676d656e74318009667261676d656e7432
+failed[1002]
+
+5.3 0109667261676d656e74318009667261676d656e7432880203e8
+begin:text fragment1fragment2 end closed[1000 ]
+
+5.4 0109667261676d656e74318009667261676d656e7432880203e8
+begin:text fragment1fragment2 end closed[1000 ]
+
+5.5 0109667261676d656e74318009667261676d656e7432880203e8
+begin:text fragment1fragment2 end closed[1000 ]
+
+5.6 0109667261676d656e7431890c70696e67207061796c6f61648009667261676d656e7432880203e8
+begin:text fragment1 ping[ping payload] fragment2 end closed[1000 ]
+
+5.7 0109667261676d656e7431890c70696e67207061796c6f61648009667261676d656e7432880203e8
+begin:text fragment1 ping[ping payload] fragment2 end closed[1000 ]
+
+5.8 0109667261676d656e7431890c70696e67207061796c6f61648009667261676d656e7432880203e8
+begin:text fragment1 ping[ping payload] fragment2 end closed[1000 ]
+
+5.9 80186e6f6e2d636f6e74696e756174696f6e207061796c6f6164810d48656c6c6f2c20776f726c6421
+failed[1002]
+
+5.10 80186e6f6e2d636f6e74696e756174696f6e207061796c6f6164810d48656c6c6f2c20776f726c6421
+failed[1002]
+
+5.11 8018
+failed[1002]
+
+5.12 00186e6f6e2d636f6e74696e756174696f6e207061796c6f6164810d48656c6c6f2c20776f726c6421
+failed[1002]
+
+5.13 00186e6f6e2d636f6e74696e756174696f6e207061796c6f6164810d48656c6c6f2c20776f726c6421
+failed[1002]
+
+5.14 0018
+failed[1002]
+
+5.15 0109667261676d656e74318009667261676d656e74320009667261676d656e74338109667261676d656e7434
+begin:text fragment1fragment2 end failed[1002]
+
+5.16 0009667261676d656e74310109667261676d656e74328009667261676d656e74330009667261676d656e74310109667261676d656e74328009667261676d656e7433
+failed[1002]
+
+5.17 8009667261676d656e74310109667261676d656e74328009667261676d656e74338009667261676d656e74310109667261676d656e74328009667261676d656e7433
+failed[1002]
+
+5.18 0109667261676d656e74318109667261676d656e7432
+begin:text fragment1 failed[1002]
+
+5.19 0109667261676d656e74310009667261676d656e74328909706f6e676d652031210009667261676d656e74330009667261676d656e74348909706f6e676d652032218009667261676d656e7435880203e8
+begin:text fragment1fragment2 ping[pongme 1!] fragment3fragment4 ping[pongme 2!] fragment5 end closed[1000 ]
+
+5.20 0109667261676d656e74310009667261676d656e74328909706f6e676d652031210009667261676d656e74330009667261676d656e74348909706f6e676d652032218009667261676d656e7435880203e8
+begin:text fragment1fragment2 ping[pongme 1!] fragment3fragment4 ping[pongme 2!] fragment5 end closed[1000 ]
+
+6.1.1 8100880203e8
+begin:text end closed[1000 ]
+
+6.1.2 010000008000880203e8
+begin:text end closed[1000 ]
+
+6.1.3 010000146d6964646c65206672616d65207061796c6f61648000880203e8
+begin:text middle frame payload end closed[1000 ]
+
+6.2.1 811d48656c6c6f2dc2b540c39fc3b6c3a4c3bcc3a0c3a12d5554462d382121880203e8
+begin:text Hello-\xc2\xb5@\xc3\x9f\xc3\xb6\xc3\xa4\xc3\xbc\xc3\xa0\xc3\xa1-UTF-8!! end closed[1000 ]
+
+6.2.2 010f48656c6c6f2dc2b540c39fc3b6c3a4800ec3bcc3a0c3a12d5554462d382121880203e8
+begin:text Hello-\xc2\xb5@\xc3\x9f\xc3\xb6\xc3\xa4\xc3\xbc\xc3\xa0\xc3\xa1-UTF-8!! end closed[1000 ]
+
+6.2.3 01014800016500016c00016c00016f00012d0001c20001b50001400001c300019f0001c30001b60001c30001a40001c30001bc0001c30001a00001c30001a100012d00015500015400014600012d0001380001210001218000880203e8
+begin:text Hello-\xc2\xb5@\xc3\x9f\xc3\xb6\xc3\xa4\xc3\xbc\xc3\xa0\xc3\xa1-UTF-8!! end closed[1000 ]
+
+6.2.4 0101ce0001ba0001e10001bd0001b90001cf0001830001ce0001bc0001ce0001b58000880203e8
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc\xce\xb5 end closed[1000 ]
+
+6.3.1 8114cebae1bdb9cf83cebcceb5eda080656469746564
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc\xce\xb5\xed failed[1007]
+
+6.3.2 0101ce0001ba0001e10001bd0001b90001cf0001830001ce0001bc0001ce0001b50001ed0001a00001800001650001640001690001740001650001648000
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc\xce\xb5\xed failed[1007]
+
+6.4.1 010bcebae1bdb9cf83cebcceb50004f4908080
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc\xce\xb5\xf4 failed[1007]
+
+6.4.2 010ccebae1bdb9cf83cebcceb5f4000190
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc\xce\xb5\xf4 failed[1007]
+
+6.4.3 0115cebae1bdb9cf83cebcceb5f4908080
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc\xce\xb5\xf4 failed[1007]
+
+6.4.4 0115cebae1bdb9cf83cebcceb5f490
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc\xce\xb5\xf4 failed[1007]
+
+6.5.1 810b68656c6c6f24776f726c64880203e8
+begin:text hello$world end closed[1000 ]
+
+6.5.2 810c68656c6c6fc2a2776f726c64880203e8
+begin:text hello\xc2\xa2world end closed[1000 ]
+
+6.5.3 810d68656c6c6fe282ac776f726c64880203e8
+begin:text hello\xe2\x82\xacworld end closed[1000 ]
+
+6.5.4 810e68656c6c6ff0a4ada2776f726c64880203e8
+begin:text hello\xf0\xa4\xad\xa2world end closed[1000 ]
+
+6.5.5 810bcebae1bdb9cf83cebcceb5880203e8
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc\xce\xb5 end closed[1000 ]
+
+6.6.1 8101ce
+begin:text \xce failed[1007]
+
+6.6.2 8102ceba880203e8
+begin:text \xce\xba end closed[1000 ]
+
+6.6.3 8103cebae1
+begin:text \xce\xba\xe1 failed[1007]
+
+6.6.4 8104cebae1bd
+begin:text \xce\xba\xe1\xbd failed[1007]
+
+6.6.5 8105cebae1bdb9880203e8
+begin:text \xce\xba\xe1\xbd\xb9 end closed[1000 ]
+
+6.6.6 8106cebae1bdb9cf
+begin:text \xce\xba\xe1\xbd\xb9\xcf failed[1007]
+
+6.6.7 8107cebae1bdb9cf83880203e8
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83 end closed[1000 ]
+
+6.6.8 8108cebae1bdb9cf83ce
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce failed[1007]
+
+6.6.9 8109cebae1bdb9cf83cebc880203e8
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc end closed[1000 ]
+
+6.6.10 810acebae1bdb9cf83cebcce
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc\xce failed[1007]
+
+6.6.11 810bcebae1bdb9cf83cebcceb5880203e8
+begin:text \xce\xba\xe1\xbd\xb9\xcf\x83\xce\xbc\xce\xb5 end closed[1000 ]
+
+6.7.1 810100880203e8
+begin:text \x00 end closed[1000 ]
+
+6.7.2 8102c280880203e8
+begin:text \xc2\x80 end closed[1000 ]
+
+6.7.3 8103e0a080880203e8
+begin:text \xe0\xa0\x80 end closed[1000 ]
+
+6.7.4 8104f0908080880203e8
+begin:text \xf0\x90\x80\x80 end closed[1000 ]
+
+6.8.1 8105f888808080
+begin:text failed[1007]
+
+6.8.2 8106fc8480808080
+begin:text failed[1007]
+
+6.9.1 81017f880203e8
+begin:text \x7f end closed[1000 ]
+
+6.9.2 8102dfbf880203e8
+begin:text \xdf\xbf end closed[1000 ]
+
+6.9.3 8103efbfbf880203e8
+begin:text \xef\xbf\xbf end closed[1000 ]
+
+6.9.4 8104f48fbfbf880203e8
+begin:text \xf4\x8f\xbf\xbf end closed[1000 ]
+
+6.10.1 8104f7bfbfbf
+begin:text failed[1007]
+
+6.10.2 8105fbbfbfbfbf
+begin:text failed[1007]
+
+6.10.3 8106fdbfbfbfbfbf
+begin:text failed[1007]
+
+6.11.1 8103ed9fbf880203e8
+begin:text \xed\x9f\xbf end closed[1000 ]
+
+6.11.2 8103ee8080880203e8
+begin:text \xee\x80\x80 end closed[1000 ]
+
+6.11.3 8103efbfbd880203e8
+begin:text \xef\xbf\xbd end closed[1000 ]
+
+6.11.4 8104f48fbfbf880203e8
+begin:text \xf4\x8f\xbf\xbf end closed[1000 ]
+
+6.11.5 8104f4908080
+begin:text \xf4 failed[1007]
+
+6.12.1 810180
+begin:text failed[1007]
+
+6.12.2 8101bf
+begin:text failed[1007]
+
+6.12.3 810280bf
+begin:text failed[1007]
+
+6.12.4 810380bf80
+begin:text failed[1007]
+
+6.12.5 810480bf80bf
+begin:text failed[1007]
+
+6.12.6 810580bf80bf80
+begin:text failed[1007]
+
+6.12.7 810680bf80bf80bf
+begin:text failed[1007]
+
+6.12.8 813f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbe
+begin:text failed[1007]
+
+6.13.1 813ec020c120c220c320c420c520c620c720c820c920ca20cb20cc20cd20ce20cf20d020d120d220d320d420d520d620d720d820d920da20db20dc20dd20de20
+begin:text failed[1007]
+
+6.13.2 811ee020e120e220e320e420e520e620e720e820e920ea20eb20ec20ed20ee20
+begin:text \xe0 failed[1007]
+
+6.13.3 810ef020f120f220f320f420f520f620
+begin:text \xf0 failed[1007]
+
+6.13.4 8106f820f920fa20
+begin:text failed[1007]
+
+6.13.5 8102fc20
+begin:text failed[1007]
+
+6.14.1 8101c0
+begin:text failed[1007]
+
+6.14.2 8102e080
+begin:text \xe0 failed[1007]
+
+6.14.3 8103f08080
+begin:text \xf0 failed[1007]
+
+6.14.4 8104f8808080
+begin:text failed[1007]
+
+6.14.5 8105fc80808080
+begin:text failed[1007]
+
+6.14.6 8101df
+begin:text \xdf failed[1007]
+
+6.14.7 8102efbf
+begin:text \xef\xbf failed[1007]
+
+6.14.8 8103f7bfbf
+begin:text failed[1007]
+
+6.14.9 8104fbbfbfbf
+begin:text failed[1007]
+
+6.14.10 8105fdbfbfbfbf
+begin:text failed[1007]
+
+6.15.1 811ec0e080f08080f8808080fc80808080dfefbff7bfbffbbfbfbffdbfbfbfbf
+begin:text failed[1007]
+
+6.16.1 8101fe
+begin:text failed[1007]
+
+6.16.2 8101ff
+begin:text failed[1007]
+
+6.16.3 8104fefeffff
+begin:text failed[1007]
+
+6.17.1 8102c0af
+begin:text failed[1007]
+
+6.17.2 8103e080af
+begin:text \xe0 failed[1007]
+
+6.17.3 8104f08080af
+begin:text \xf0 failed[1007]
+
+6.17.4 8105f8808080af
+begin:text failed[1007]
+
+6.17.5 8106fc80808080af
+begin:text failed[1007]
+
+6.18.1 8102c1bf
+begin:text failed[1007]
+
+6.18.2 8103e09fbf
+begin:text \xe0 failed[1007]
+
+6.18.3 8104f08fbfbf
+begin:text \xf0 failed[1007]
+
+6.18.4 8105f887bfbfbf
+begin:text failed[1007]
+
+6.18.5 8106fc83bfbfbfbf
+begin:text failed[1007]
+
+6.19.1 8102c080
+begin:text failed[1007]
+
+6.19.2 8103e08080
+begin:text \xe0 failed[1007]
+
+6.19.3 8104f0808080
+begin:text \xf0 failed[1007]
+
+6.19.4 8105f880808080
+begin:text failed[1007]
+
+6.19.5 8106fc8080808080
+begin:text failed[1007]
+
+6.20.1 8103eda080
+begin:text \xed failed[1007]
+
+6.20.2 8103edadbf
+begin:text \xed failed[1007]
+
+6.20.3 8103edae80
+begin:text \xed failed[1007]
+
+6.20.4 8103edafbf
+begin:text \xed failed[1007]
+
+6.20.5 8103edb080
+begin:text \xed failed[1007]
+
+6.20.6 8103edbe80
+begin:text \xed failed[1007]
+
+6.20.7 8103edbfbf
+begin:text \xed failed[1007]
+
+6.21.1 8106eda080edb080
+begin:text \xed failed[1007]
+
+6.21.2 8106eda080edbfbf
+begin:text \xed failed[1007]
+
+6.21.3 8106edadbfedb080
+begin:text \xed failed[1007]
+
+6.21.4 8106edadbfedbfbf
+begin:text \xed failed[1007]
+
+6.21.5 8106edae80edb080
+begin:text \xed failed[1007]
+
+6.21.6 8106edae80edbfbf
+begin:text \xed failed[1007]
+
+6.21.7 8106edafbfedb080
+begin:text \xed failed[1007]
+
+6.21.8 8106edafbfedbfbf
+begin:text \xed failed[1007]
+
+6.22.1 8103efbfbe880203e8
+begin:text \xef\xbf\xbe end closed[1000 ]
+
+6.22.2 8103efbfbf880203e8
+begin:text \xef\xbf\xbf end closed[1000 ]
+
+6.22.3 8104f09fbfbe880203e8
+begin:text \xf0\x9f\xbf\xbe end closed[1000 ]
+
+6.22.4 8104f09fbfbf880203e8
+begin:text \xf0\x9f\xbf\xbf end closed[1000 ]
+
+6.22.5 8104f0afbfbe880203e8
+begin:text \xf0\xaf\xbf\xbe end closed[1000 ]
+
+6.22.6 8104f0afbfbf880203e8
+begin:text \xf0\xaf\xbf\xbf end closed[1000 ]
+
+6.22.7 8104f0bfbfbe880203e8
+begin:text \xf0\xbf\xbf\xbe end closed[1000 ]
+
+6.22.8 8104f0bfbfbf880203e8
+begin:text \xf0\xbf\xbf\xbf end closed[1000 ]
+
+6.22.9 8104f18fbfbe880203e8
+begin:text \xf1\x8f\xbf\xbe end closed[1000 ]
+
+6.22.10 8104f18fbfbf880203e8
+begin:text \xf1\x8f\xbf\xbf end closed[1000 ]
+
+6.22.11 8104f19fbfbe880203e8
+begin:text \xf1\x9f\xbf\xbe end closed[1000 ]
+
+6.22.12 8104f19fbfbf880203e8
+begin:text \xf1\x9f\xbf\xbf end closed[1000 ]
+
+6.22.13 8104f1afbfbe880203e8
+begin:text \xf1\xaf\xbf\xbe end closed[1000 ]
+
+6.22.14 8104f1afbfbf880203e8
+begin:text \xf1\xaf\xbf\xbf end closed[1000 ]
+
+6.22.15 8104f1bfbfbe880203e8
+begin:text \xf1\xbf\xbf\xbe end closed[1000 ]
+
+6.22.16 8104f1bfbfbf880203e8
+begin:text \xf1\xbf\xbf\xbf end closed[1000 ]
+
+6.22.17 8104f28fbfbe880203e8
+begin:text \xf2\x8f\xbf\xbe end closed[1000 ]
+
+6.22.18 8104f28fbfbf880203e8
+begin:text \xf2\x8f\xbf\xbf end closed[1000 ]
+
+6.22.19 8104f29fbfbe880203e8
+begin:text \xf2\x9f\xbf\xbe end closed[1000 ]
+
+6.22.20 8104f29fbfbf880203e8
+begin:text \xf2\x9f\xbf\xbf end closed[1000 ]
+
+6.22.21 8104f2afbfbe880203e8
+begin:text \xf2\xaf\xbf\xbe end closed[1000 ]
+
+6.22.22 8104f2afbfbf880203e8
+begin:text \xf2\xaf\xbf\xbf end closed[1000 ]
+
+6.22.23 8104f2bfbfbe880203e8
+begin:text \xf2\xbf\xbf\xbe end closed[1000 ]
+
+6.22.24 8104f2bfbfbf880203e8
+begin:text \xf2\xbf\xbf\xbf end closed[1000 ]
+
+6.22.25 8104f38fbfbe880203e8
+begin:text \xf3\x8f\xbf\xbe end closed[1000 ]
+
+6.22.26 8104f38fbfbf880203e8
+begin:text \xf3\x8f\xbf\xbf end closed[1000 ]
+
+6.22.27 8104f39fbfbe880203e8
+begin:text \xf3\x9f\xbf\xbe end closed[1000 ]
+
+6.22.28 8104f39fbfbf880203e8
+begin:text \xf3\x9f\xbf\xbf end closed[1000 ]
+
+6.22.29 8104f3afbfbe880203e8
+begin:text \xf3\xaf\xbf\xbe end closed[1000 ]
+
+6.22.30 8104f3afbfbf880203e8
+begin:text \xf3\xaf\xbf\xbf end closed[1000 ]
+
+6.22.31 8104f3bfbfbe880203e8
+begin:text \xf3\xbf\xbf\xbe end closed[1000 ]
+
+6.22.32 8104f3bfbfbf880203e8
+begin:text \xf3\xbf\xbf\xbf end closed[1000 ]
+
+6.22.33 8104f48fbfbe880203e8
+begin:text \xf4\x8f\xbf\xbe end closed[1000 ]
+
+6.22.34 8104f48fbfbf880203e8
+begin:text \xf4\x8f\xbf\xbf end closed[1000 ]
+
+6.23.1 8103efbfb9880203e8
+begin:text \xef\xbf\xb9 end closed[1000 ]
+
+6.23.2 8103efbfba880203e8
+begin:text \xef\xbf\xba end closed[1000 ]
+
+6.23.3 8103efbfbb880203e8
+begin:text \xef\xbf\xbb end closed[1000 ]
+
+6.23.4 8103efbfbc880203e8
+begin:text \xef\xbf\xbc end closed[1000 ]
+
+6.23.5 8103efbfbd880203e8
+begin:text \xef\xbf\xbd end closed[1000 ]
+
+6.23.6 8103efbfbe880203e8
+begin:text \xef\xbf\xbe end closed[1000 ]
+
+6.23.7 8103efbfbf880203e8
+begin:text \xef\xbf\xbf end closed[1000 ]
+
+7.1.1 810c48656c6c6f20576f726c6421880203e8
+begin:text Hello World! end closed[1000 ]
+
+7.1.2 880203e88800
+closed[1000 ]
+
+7.1.3 880203e88900
+closed[1000 ]
+
+7.1.4 880203e8810c48656c6c6f20576f726c6421
+closed[1000 ]
+
+7.1.5 0109667261676d656e7431880203e88009667261676d656e7432
+begin:text fragment1 closed[1000 ]
+
+7.3.1 8800
+closed[0 ]
+
+7.3.2 880161
+failed[1002]
+
+7.3.3 880203e8
+closed[1000 ]
+
+7.3.4 880e03e848656c6c6f20576f726c6421
+closed[1000 Hello World!]
+
+7.3.5 887d03e82a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a
+closed[1000 ***************************************************************************************************************************]
+
+7.3.6 887e007e03e82a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a
+failed[1002]
+
+7.5.1 881603e8cebae1bdb9cf83cebcceb5eda080656469746564
+failed[1007]
+
+7.7.1 880203e8
+closed[1000 ]
+
+7.7.2 880203e9
+closed[1001 ]
+
+7.7.3 880203ea
+closed[1002 ]
+
+7.7.4 880203eb
+closed[1003 ]
+
+7.7.5 880203ef
+closed[1007 ]
+
+7.7.6 880203f0
+closed[1008 ]
+
+7.7.7 880203f1
+closed[1009 ]
+
+7.7.8 880203f2
+closed[1010 ]
+
+7.7.9 880203f3
+closed[1011 ]
+
+7.7.10 88020bb8
+closed[3000 ]
+
+7.7.11 88020f9f
+closed[3999 ]
+
+7.7.12 88020fa0
+closed[4000 ]
+
+7.7.13 88021387
+closed[4999 ]
+
+7.9.1 88020000
+failed[1002]
+
+7.9.2 880203e7
+failed[1002]
+
+7.9.3 880203ec
+failed[1002]
+
+7.9.4 880203ed
+failed[1002]
+
+7.9.5 880203ee
+failed[1002]
+
+7.9.6 880203f8
+failed[1002]
+
+7.9.7 8802044c
+failed[1002]
+
+7.9.8 880207d0
+failed[1002]
+
+7.9.9 88020bb7
+failed[1002]
+
+7.13.1 88021388
+failed[1002]
+
+7.13.2 8802ffff
+failed[1002]
