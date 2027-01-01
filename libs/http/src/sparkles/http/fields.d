@@ -3,7 +3,7 @@
 module sparkles.http.fields;
 
 import sparkles.http.errors : callerErr, httpErr, HttpError, HttpErrorKind, httpOk, HttpPhase, HttpResult, Processed;
-import sparkles.http.memory : HttpMemory, Room;
+import sparkles.base.memory_source : MemorySource, SourcedArray;
 import sparkles.http.syntax : equalsIgnoringCase, isFieldValue, isToken;
 
 /// A part of a text, by its place in it: it stays right when the text moves.
@@ -47,17 +47,17 @@ struct Fields
     }
 
     /// The names and values. In a received head also its first line.
-    package Room!char text;
-    private Room!Entry _entries;
+    package SourcedArray!char text;
+    private SourcedArray!Entry _entries;
 
 @safe pure nothrow @nogc:
     @disable this(this);
 
     ///
-    this(return scope HttpMemory memory)
+    this(return scope MemorySource memory)
     {
-        text = Room!char(memory);
-        _entries = Room!Entry(memory);
+        text = SourcedArray!char(memory);
+        _entries = SourcedArray!Entry(memory);
     }
 
     /**
@@ -262,11 +262,11 @@ package bool isDroppedFromTrailers(scope const(char)[] name) @safe pure nothrow 
 @("fields.Fields.noMemory")
 @safe pure nothrow @nogc unittest
 {
-    import sparkles.http.counted_memory : CountedMemory;
+    import sparkles.base.memory_source : CountingSource;
 
     foreach (refused; 0 .. 2)
     {
-        CountedMemory counted;
+        CountingSource counted;
         counted.refuseFrom = refused;
         auto fields = Fields(counted.source);
         assert(fields.add("Name", "value").error.kind == HttpErrorKind.outOfMemory);

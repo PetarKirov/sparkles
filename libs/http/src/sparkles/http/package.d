@@ -9,7 +9,7 @@ public import sparkles.http.fields;
 public import sparkles.http.framing;
 public import sparkles.http.http1;
 public import sparkles.http.limits;
-public import sparkles.http.memory;
+public import sparkles.base.memory_source : MemorySource;
 public import sparkles.http.states;
 public import sparkles.http.syntax;
 public import sparkles.http.url;

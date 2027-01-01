@@ -7,6 +7,7 @@ styling, styled-IES, and logging primitives.
 module sparkles.base;
 
 public import sparkles.base.lifetime;
+public import sparkles.base.memory_source;
 public import sparkles.base.logger;
 public import sparkles.base.log_sinks;
 public import sparkles.base.assert_handler;
