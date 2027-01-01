@@ -159,7 +159,8 @@
         "github": "ubuntu-latest"
       },
       "maxBuildJobs": 6,
-      "maxParallelBuilds": 1,
+      "maxParallelBuilds": 3,
+      "memoryGiB": 14,
       "timeoutMinutes": 90
     },
     {
@@ -168,7 +169,8 @@
         "github": "ubuntu-24.04-arm"
       },
       "maxBuildJobs": 2,
-      "maxParallelBuilds": 1,
+      "maxParallelBuilds": 3,
+      "memoryGiB": 14,
       "timeoutMinutes": 90
     },
     {
@@ -177,9 +179,46 @@
         "github": "macos-latest"
       },
       "maxBuildJobs": 4,
-      "maxParallelBuilds": 2,
+      "maxParallelBuilds": 3,
       "timeoutMinutes": 90
     }
+  ],
+  "buildMemoryGiB": {
+    "android/base-android-tests": 6,
+    "android/fileset-explorer-apk": 6,
+    "android/font-android-tests": 6,
+    "android/font-engine-android-tests": 6,
+    "android/hue-aab-unsigned": 14,
+    "android/hue-apk": 11,
+    "android/hue-apk-repo": 11,
+    "android/hue-apk-unsigned": 14,
+    "android/hue-raylib-apk": 14,
+    "android/terminal-apk": 8,
+    "android/terminal-raylib-apk": 10,
+    "android/text-demos-apk": 6,
+    "android/text-lab-apk": 6,
+    "desktop/editor": 6,
+    "desktop/fileset-explorer": 6,
+    "desktop/hue": 10,
+    "desktop/hue-raylib": 9,
+    "desktop/media-hw-probe": 5,
+    "desktop/terminal": 8,
+    "desktop/terminal-raylib": 6,
+    "desktop/text-demos": 5,
+    "desktop/text-lab": 6,
+    "desktop/ui-gallery": 6,
+    "static-apps/hue-static": 10,
+    "static-apps/hue-static-tests": 11,
+    "static-apps/terminal-static": 8,
+    "static-apps/terminal-static-tests": 10
+  },
+  "buildTogether": [
+    ["android/hue-apk", "android/hue-apk-repo"],
+    [
+      "android/hue-aab-unsigned",
+      "android/hue-apk-unsigned",
+      "android/hue-raylib-apk"
+    ]
   ],
   "nixTargets": [
     {

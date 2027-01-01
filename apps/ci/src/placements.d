@@ -115,9 +115,15 @@ struct Builder
     string system; ///
     string[string] runners; /// Runner label per CI provider.
     uint maxBuildJobs = 4; /// The most build jobs a run starts for this system.
-    uint maxParallelBuilds = 1; /// Nix's `--max-jobs` in a build job.
+    uint maxParallelBuilds = 1; /// The most outputs a build job builds at once.
     uint timeoutMinutes = 90; ///
+    /// The memory a build job's outputs may claim together (CIP29); 0: unbounded.
+    uint memoryGiB;
 }
+
+/// What an output's build claims when `buildMemoryGiB` does not name it: most
+/// peak below 4.5 GiB on a runner, the system's own 1.5 included.
+enum uint defaultBuildMemoryGiB = 4;
 
 /// The per-job build budget and the weight of an unrecorded build (CIP10).
 struct Budgets
@@ -149,8 +155,20 @@ struct Placements
     string[] defaultCaches; /// The caches a target requires when it names none.
     NixTarget[] nixTargets; ///
     Builder[] builders; ///
+    /// What an output's build is measured to hold at its peak, where that is
+    /// above `defaultBuildMemoryGiB` (CIP29).
+    uint[string] buildMemoryGiB;
+    /// Outputs built in one job, for what their derivations share (CIP29).
+    string[][] buildTogether;
     Budgets budgets; ///
     Utilization utilization; ///
+
+    /// What building `item` claims, in GiB (CIP29).
+    uint buildMemoryOf(string item) const @safe pure nothrow
+    {
+        const claim = item in buildMemoryGiB;
+        return claim ? *claim : defaultBuildMemoryGiB;
+    }
 
     /// The builder of `system`, or null.
     const(Builder)* builderOf(string system) const @safe pure nothrow
@@ -343,7 +361,7 @@ private string parsePipelineSections(const JSONValue root, ref Placements parsed
 {
     static bool str(const JSONValue v, string key) => key in v && v[key].type == JSONType.string
         && v[key].str.length > 0;
-    static long count(const JSONValue v, string key, long fallback, out bool bad)
+    static long count(const JSONValue v, string key, long fallback, ref bool bad)
     {
         if (key !in v)
             return fallback;
@@ -423,11 +441,33 @@ private string parsePipelineSections(const JSONValue root, ref Placements parsed
             }
             builder.maxBuildJobs = cast(uint) count(b, "maxBuildJobs", builder.maxBuildJobs, bad);
             builder.maxParallelBuilds = cast(uint) count(b, "maxParallelBuilds", builder.maxParallelBuilds, bad);
+            builder.memoryGiB = cast(uint) count(b, "memoryGiB", builder.memoryGiB, bad);
             builder.timeoutMinutes = cast(uint) count(b, "timeoutMinutes", builder.timeoutMinutes, bad);
             if (bad || builder.timeoutMinutes > 360 || builder.maxBuildJobs > 16)
                 return "builder " ~ builder.system
                     ~ " needs positive limits: maxBuildJobs at most 16, timeoutMinutes at most 360";
             parsed.builders ~= builder;
+        }
+    }
+
+    if ("buildMemoryGiB" in root)
+    {
+        if (root["buildMemoryGiB"].type != JSONType.object)
+            return "buildMemoryGiB is not an object";
+        foreach (item, _; root["buildMemoryGiB"].object)
+            parsed.buildMemoryGiB[item] = cast(uint) count(root["buildMemoryGiB"], item, 0, bad);
+        if (bad)
+            return "buildMemoryGiB must hold positive numbers";
+    }
+    if ("buildTogether" in root)
+    {
+        if (root["buildTogether"].type != JSONType.array)
+            return "buildTogether is not an array";
+        foreach (group; root["buildTogether"].array)
+        {
+            parsed.buildTogether ~= strings(group, bad);
+            if (bad || parsed.buildTogether[$ - 1].length < 2)
+                return "buildTogether must hold lists of two outputs or more";
         }
     }
 
@@ -577,6 +617,17 @@ unittest
     assert(c.builderOf("x86_64-linux").maxBuildJobs == 3 && c.builderOf("x86_64-linux").maxParallelBuilds == 1);
     assert(c.budgets.buildJobMinutes == 40 && c.budgets.defaultBuildMinutes == 5);
     assert(c.utilization.minCpuPercent == 40 && c.utilization.minStepMinutes == 5);
+
+    // CIP29: a builder's memory, the claims and the outputs built together.
+    assert(c.builderOf("x86_64-linux").memoryGiB == 0 && c.buildMemoryOf("desktop/a") == defaultBuildMemoryGiB);
+    string with_(string keys) => base.replace(`"defaultCaches"`, keys ~ `,"defaultCaches"`)
+        .replace(`"maxBuildJobs":3`, `"maxBuildJobs":3,"memoryGiB":14`);
+    const claims = parsePlacements(with_(`"buildMemoryGiB":{"desktop/a":9},"buildTogether":[["desktop/a","desktop/b"]]`));
+    assert(claims.hasValue, claims.hasError ? claims.error : "");
+    assert(claims.value.builderOf("x86_64-linux").memoryGiB == 14 && claims.value.buildMemoryOf("desktop/a") == 9);
+    assert(claims.value.buildTogether == [["desktop/a", "desktop/b"]]);
+    assert(parsePlacements(with_(`"buildMemoryGiB":{"desktop/a":0,"desktop/b":9}`)).hasError);
+    assert(parsePlacements(with_(`"buildTogether":[["desktop/a"]]`)).hasError);
 
     assert(parsePlacements(base.replace(`"caches":["r2","cx"]`, `"caches":["nope"]`)).hasError, "unknown cache");
     assert(parsePlacements(base.replace(`"members":"entries"`, `"members":"all"`)).hasError);

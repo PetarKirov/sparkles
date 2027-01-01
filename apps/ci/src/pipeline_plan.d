@@ -425,7 +425,18 @@ Plan planBuilds(const ref Placements config, const ref PlanInputs inputs, string
             groupOf[members[0]] = members.dup;
             groupWeights[members[0]] = recorded || members.length > 1 ? sum : unrecorded;
         }
-        foreach (members; dependencyGroups(missing, inputs.prerequisites, system))
+        // CIP29: outputs that share a costly derivation no output names build
+        // in one job too, as if each needed the group's first.
+        string[][string] joins;
+        foreach (key, needs; inputs.prerequisites)
+            joins[key] = needs.dup;
+        foreach (together; config.buildTogether)
+        {
+            const present = together.filter!(item => missing.canFind(item)).array;
+            foreach (item; present.length ? present[1 .. $] : null)
+                joins[system ~ ":" ~ item] ~= present[0];
+        }
+        foreach (members; dependencyGroups(missing, joins, system))
             addGroup(members);
         const packing = packByBudget(groups, groupWeights, budget, fallback, builder.maxBuildJobs);
         foreach (group; packing.overBudget)
@@ -458,12 +469,46 @@ Plan planBuilds(const ref Placements config, const ref PlanInputs inputs, string
                 "installables": items.map!(item => installableOf[item]).join(" "),
                 "maxParallelBuilds": builder.maxParallelBuilds.to!string,
             ];
+            if (builder.memoryGiB)
+            {
+                job.facts["memoryGiB"] = builder.memoryGiB.to!string;
+                job.facts["claimsGiB"] = items.map!(item => config.buildMemoryOf(item).to!string).join(" ");
+            }
             if (after.length)
                 job.facts["after"] = after.join(" ");
             plan.jobs ~= job;
         }
     }
     return plan;
+}
+
+/// CIP29: what a builder's memory holds travels in the job's facts, and the
+/// outputs of a `buildTogether` list pack into one job.
+@("pipelinePlan.planBuilds.memoryAndTogether")
+@safe
+unittest
+{
+    import std.algorithm.searching : startsWith;
+
+    Placements c;
+    c.builders = [Builder("x", ["github": "ubuntu-latest"], 4, 3, 90, 14)];
+    c.budgets.buildJobMinutes = 30;
+    PlanInputs inputs;
+    enum ulong minute = 60_000_000_000;
+    foreach (name; ["a", "b", "c", "d"])
+    {
+        inputs.outputs ~= NixOutput("t", "x", name, ".#" ~ name, "/o/" ~ name, "/d/" ~ name);
+        inputs.states ~= CacheState(missing: ["r2"]);
+    }
+    foreach (o; inputs.outputs)
+        inputs.buildCosts["x:" ~ o.item] = 14 * minute;
+    c.buildTogether = [[inputs.outputs[0].item, inputs.outputs[3].item, "t/absent"]];
+    c.buildMemoryGiB = [inputs.outputs[0].item: 11];
+    const plan = planBuilds(c, inputs, "github");
+    const with_ = plan.jobs.filter!(j => j.items.canFind(inputs.outputs[0].item)).array;
+    assert(with_.length == 1 && with_[0].items.canFind(inputs.outputs[3].item));
+    assert(with_[0].facts["memoryGiB"] == "14" && with_[0].facts["claimsGiB"].startsWith("11 4"),
+        with_[0].facts["claimsGiB"]);
 }
 
 version (unittest) private Placements testConfig() @safe

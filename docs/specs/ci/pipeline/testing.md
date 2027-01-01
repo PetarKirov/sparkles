@@ -30,7 +30,7 @@ independently of the implementation.
   plans a build and records a degradation; with no credentials the plan says
   so and no job reports a miss.
 
-## 3. Targets and packing (CIP8, CIP10, CIP11)
+## 3. Targets and packing (CIP8, CIP10, CIP11, CIP29)
 
 - **Oracle:** a small test flake with a `linkFarm` aggregate, a nixpkgs-style
   `recurseForDerivations` set, an attribute that throws and one that uses
@@ -40,7 +40,9 @@ independently of the implementation.
   import-from-derivation attributes fail the plan, naming each, after every
   other target was evaluated; packing places outputs longest first within
   budget; an over-budget output and one whose closure needs it are left out
-  with the command that builds them.
+  with the command that builds them; outputs of a `buildTogether` list pack
+  into one job, whose facts carry the builder's memory and each output's
+  claim, and a claim of zero or a list of one is refused.
 
 ## 4. The plan (CIP3 to CIP6, CIP13)
 

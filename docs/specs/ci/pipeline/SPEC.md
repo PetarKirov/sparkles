@@ -218,6 +218,19 @@ the budget, rounded up, at least one and at most the builder's
 placements' shards do. A build job runs at most the builder's
 `maxParallelBuilds` Nix builds at once.
 
+**CIP29: Builds fit the runner's memory.** Where a builder has a `memoryGiB`,
+a build job **must** start an output only while the claims of the outputs it
+is building and that one's add up to at most `memoryGiB`; one that claims more
+runs alone. An output claims what `buildMemoryGiB` says, its measured peak,
+or 4 GiB. Each output's `nix build` builds one derivation at a time, so the
+claim is one build's. The outputs of a `buildTogether` list that are missing
+**must** pack as one, unless their group exceeds the budget as CPD20 says,
+since each of several jobs would otherwise build the derivation they share.
+
+_Rationale:_ one output at a time kept a four-core runner under a quarter
+busy, while a few outputs need nearly all of its memory (run 53150162174: 14.5
+GiB for `hue-aab-unsigned`, under 4.5 for 96 of 122).
+
 **CIP11: Pure evaluation.** The plan **must** evaluate targets with
 import-from-derivation disabled. A target that fails to evaluate, for that or
 any other reason, **must** fail the plan's job, naming the attribute and the

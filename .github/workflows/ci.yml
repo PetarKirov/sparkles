@@ -359,7 +359,9 @@ jobs:
 
       # The job's outputs as a task graph (pipeline P16): each after the
       # outputs it needs, as the plan's `after` says, each recorded as
-      # nix-build:<item> for the next plan's packing.
+      # nix-build:<item> for the next plan's packing. The graph runs the
+      # outputs the job's memory holds at once (CIP29), so each `nix build`
+      # builds one derivation at a time.
       - name: Build & push the planned outputs
         if: ${{ !matrix.noop }}
         env:
@@ -369,11 +371,10 @@ jobs:
           NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
           INSTALLABLES: ${{ matrix.installables }}
           JOB_ID: ${{ matrix.id }}
-          MAX_JOBS: ${{ matrix.maxParallelBuilds }}
         run: |
           status=0
           nix run .#ci-minimal -- pipeline build --plan "$RUNNER_TEMP/plan/plan.json" --job "$JOB_ID" \
-            --max-jobs "$MAX_JOBS" || status=1
+            --max-jobs 1 || status=1
           read -ra installables <<< "$INSTALLABLES"
           : > "$RUNNER_TEMP/built"
           for i in "${!installables[@]}"; do

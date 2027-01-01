@@ -32,6 +32,7 @@ struct BuildItem
     string item; /// The plan's name for it: `desktop/hue`.
     string installable; /// What `nix build` takes: `.#packages.x86_64-linux.hue`.
     string[] after; /// The items of this job it is built after.
+    uint memoryGiB; /// What its build claims of the job's memory (CIP29).
 }
 
 /// A build job as the plan document names it.
@@ -40,6 +41,7 @@ struct BuildJob
     string id; ///
     string system; ///
     uint maxParallelBuilds = 1; ///
+    uint memoryGiB; /// What its items may claim together; 0: unbounded.
     BuildItem[] items; ///
 }
 
@@ -94,9 +96,15 @@ Expected!(BuildJob, string) findBuildJob(string planJson, string id) @trusted
         if (installables.length != items.length)
             return err!BuildJob(format("build job %s names %d items and %d installables", id, items.length,
                 installables.length));
+        if (const n = fact("memoryGiB"))
+            found.memoryGiB = n.to!uint;
+        const claims = fact("claimsGiB").length ? fact("claimsGiB").split(" ") : null;
+        if (claims.length && claims.length != items.length)
+            return err!BuildJob(format("build job %s names %d items and %d claims", id, items.length, claims.length));
         const after = parseAfter(fact("after"));
         foreach (k, item; items)
-            found.items ~= BuildItem(item, installables[k], after.get(item, null).dup);
+            found.items ~= BuildItem(item, installables[k], after.get(item, null).dup,
+                claims.length ? claims[k].to!uint : 0);
         return ok(found);
     }
     return err!BuildJob("the plan has no build job " ~ id);
@@ -110,13 +118,15 @@ unittest
     const plan = `{"jobs":[
         {"group":"test","id":"x 1","system":"x","items":["base"],"facts":{}},
         {"group":"build","id":"x 1","system":"x86_64-linux","items":["desktop/ci","desktop/ci-minimal"],
-            "facts":{"installables":".#x.ci .#x.min","maxParallelBuilds":"2","after":"desktop/ci=desktop/ci-minimal"}}]}`;
+            "facts":{"installables":".#x.ci .#x.min","maxParallelBuilds":"2",
+            "memoryGiB":"14","claimsGiB":"4 11","after":"desktop/ci=desktop/ci-minimal"}}]}`;
     const job = findBuildJob(plan, "x 1");
     assert(job.hasValue, job.error);
     assert(job.value.system == "x86_64-linux" && job.value.maxParallelBuilds == 2);
     assert(job.value.items.length == 2);
-    assert(job.value.items[0] == BuildItem("desktop/ci", ".#x.ci", ["desktop/ci-minimal"]));
-    assert(job.value.items[1] == BuildItem("desktop/ci-minimal", ".#x.min", null));
+    assert(job.value.items[0] == BuildItem("desktop/ci", ".#x.ci", ["desktop/ci-minimal"], 4));
+    assert(job.value.items[1] == BuildItem("desktop/ci-minimal", ".#x.min", null, 11));
+    assert(job.value.memoryGiB == 14);
     assert(findBuildJob(plan, "x 2").hasError);
     assert(findBuildJob("{", "x 1").hasError);
 }
@@ -170,7 +180,8 @@ auto runPipelineBuild(string planPath, string jobId, string maxJobs)
     TaskGraphBuilder builder;
     foreach (k, item; job.items)
         builder.add(TaskNode(id: taskId("build", item.item).value, kind: TaskKind.build, label: item.item,
-            order: PresentationKey(0, item.item, 0, cast(uint) k), resources: ResourceClaim(jobsWeight: 1),
+            order: PresentationKey(0, item.item, 0, cast(uint) k),
+            resources: ResourceClaim(jobsWeight: 1, memoryBytes: ulong(item.memoryGiB) << 30),
             action: TaskAction(ProcessAction(argv: ["ci/with-cache.sh", "nix", "build", "--no-link",
                 "--print-build-logs", "--max-jobs", maxJobs, item.installable], cwd: root))));
     foreach (item; job.items)
@@ -216,7 +227,8 @@ auto runPipelineBuild(string planPath, string jobId, string maxJobs)
                 }
             });
             outcomes = runGraph(s, clock, graph, driver, *sink,
-                ExecutorOptions(capacity: job.maxParallelBuilds)).outcomes;
+                ExecutorOptions(capacity: job.maxParallelBuilds,
+                    memoryBudget: ulong(job.memoryGiB) << 30)).outcomes;
             sink.close();
         })(s);
     });
