@@ -104,7 +104,7 @@ All are single-file D programs, and each states what it asserts. `ci examples st
 | [`zcrx.d`](./io-experiments/zcrx.d), [`lent-slices.d`](./io-experiments/lent-slices.d), [`run-in-vm.d`](./io-experiments/run-in-vm.d)         | Zero-copy receive in a virtual machine; one consumer over three kinds of memory       |
 | [`udp-offload.d`](./io-experiments/udp-offload.d), [`udp-options.d`](./io-experiments/udp-options.d)                                          | UDP batching timed, and every socket option QUIC needs                                |
 | [`loop-verbs.d`](./platform-experiments/loop-verbs.d), [`socket-semantics.d`](./platform-experiments/socket-semantics.d)                      | The event loop and the raw socket calls on three systems                              |
-| [`paused-verdict.d`](./tls-experiments/paused-verdict.d), [`system-trust.d`](../../../libs/android/examples/system-trust.d)                   | A handshake that waits for a verdict from outside; Android's verdict from native code |
+| [`paused-verdict.d`](./tls-experiments/paused-verdict.d), [`android-verdict.d`](../../../libs/tls-event-horizon/examples/android-verdict.d)   | A handshake that waits for a verdict from outside; Android's verdict from native code |
 | [`trust-store.d`](./platform-experiments/trust-store.d), [`decompress.d`](./platform-experiments/decompress.d)                                | Certificate verdicts from the system; the memory three decompressors take             |
 | [`open-cost.d`](./static-experiments/open-cost.d), [`file-changes.d`](./static-experiments/file-changes.d)                                    | Eight ways to open a path safely; which file changes a time stamp misses              |
 

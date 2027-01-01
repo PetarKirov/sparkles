@@ -31,15 +31,17 @@ What stands between `sparkles:event-horizon` plus a TLS binding as they are toda
 
 Wine is a separate implementation of Windows. It proves that code compiles, links, and calls the interfaces with acceptable arguments. It does not prove what Windows does. We found these differences:
 
-| Subject                                             | Wine 11.0                                                                      | Windows                                                                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `TCP_NODELAY` on a new socket                       | On                                                                             | _"disabled (set to FALSE) by default"_ ([Microsoft][ms-tcp]). **Wine hides the Nagle stall** |
-| `TCP_MAXRT`                                         | Error 10042, not supported                                                     | [Documented][ms-tcp], in seconds                                                             |
-| `AcceptEx` on an IPv6 listener with our IPv4 socket | Works                                                                          | Not checked. Our address lengths are below [the documented minimum][ms-acceptex]             |
-| `NtAssociateWaitCompletionPacket`                   | Not exported, which causes most of the 26 skips (child processes, some timers) | Runs in CI                                                                                   |
-| `ROOT` certificate store                            | Filled from the host's bundle                                                  | Microsoft's program, updated by the system                                                   |
-| SSL policy on an incomplete chain                   | Accepts it                                                                     | Not checked. Check the chain status as well, as [Go does][go-win-status]                     |
-| Closing with unread bytes                           | The peer never gets the answer (0 of 20)                                       | Not checked                                                                                  |
+| Subject                                               | Wine 11.0                                                                      | Windows                                                                                           |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `TCP_NODELAY` on a new socket                         | On                                                                             | _"disabled (set to FALSE) by default"_ ([Microsoft][ms-tcp]). **Wine hides the Nagle stall**      |
+| `TCP_MAXRT`                                           | Error 10042, not supported                                                     | [Documented][ms-tcp], in seconds                                                                  |
+| `AcceptEx` on an IPv6 listener with our IPv4 socket   | Works                                                                          | Not checked. Our address lengths are below [the documented minimum][ms-acceptex]                  |
+| `NtAssociateWaitCompletionPacket`                     | Not exported, which causes most of the 26 skips (child processes, some timers) | Runs in CI                                                                                        |
+| `ROOT` certificate store                              | Filled from the host's bundle                                                  | Microsoft's program, updated by the system                                                        |
+| SSL policy on an incomplete chain                     | Accepts it                                                                     | Refuses it, `0x800B0109`, seen in CI. Check the chain status as well, as [Go does][go-win-status] |
+| SSL policy when the name is an IP address             | Refuses a certificate for that address                                         | Accepts it, seen in CI                                                                            |
+| A `CERT_USAGE_MATCH` with its fields at wrong offsets | Accepts the chain                                                              | Refuses it: not valid for the usage                                                               |
+| Closing with unread bytes                             | The peer never gets the answer (0 of 20)                                       | Not checked                                                                                       |
 
 Nothing below is called working on Windows because it worked under Wine.
 
@@ -166,7 +168,7 @@ Both are a later improvement behind the same resolver interface.
 | vcpkg, on Windows                   | [3.5.10][vcpkg-ossl], both in the current port and in the revision on the CI image        | No port                                                   |
 | Preinstalled on `windows-latest`    | [3.6.5][runner-ossl], not the 3.5 long-term line                                          | No                                                        |
 
-**Recommendation: static everywhere on Windows.** A shipped program then needs no DLL beside it, and the tests cannot pick up another copy of OpenSSL from `PATH`. Use the source build in the cross shell, and vcpkg on the CI runner with its [`x64-windows-static-md`][vcpkg-triplet] triplet (static library, dynamic C runtime) and a binary cache. We did not run the vcpkg build.
+**Recommendation: static everywhere on Windows.** A shipped program then needs no DLL beside it, and the tests cannot pick up another copy of OpenSSL from `PATH`. Use the source build in the cross shell, and vcpkg on the CI runner with its [`x64-windows-static`][vcpkg-triplet] triplet and a binary cache. LDC for Windows links the static C runtime by default, and a library built for the dynamic one (`x64-windows-static-md`) fails to link there with undefined `__imp_` symbols. The cross shell's LDC links the dynamic runtime, which is why the target below differs. A release-only build of OpenSSL by vcpkg took 3.4 minutes on `windows-latest`.
 
 The configuration target for the cross build, which belongs in a Nix package:
 
@@ -262,7 +264,7 @@ The names differ, so they belong behind one function in `sparkles:tls`.
 
 ### Android's trust manager
 
-An Android app has a file directory of roots and a Java class that decides. [`system-trust.d`](../../../libs/android/examples/system-trust.d) calls the class, `X509TrustManagerExtensions`, from native code in an app without any Java of its own. On the emulator with Android 16 (API level 36), without a network:
+An Android app has a file directory of roots and a Java class that decides. [`android-verdict.d`](../../../libs/tls-event-horizon/examples/android-verdict.d) calls the class, `X509TrustManagerExtensions`, from native code in an app without any Java of its own. On the emulator with Android 16 (API level 36), without a network:
 
 | Case                                               | Verdict                                                  |
 | -------------------------------------------------- | -------------------------------------------------------- |
@@ -417,7 +419,7 @@ Our programs run on Linux and macOS with `ci run <file>`. For Windows, compile t
 [awslc-verify]: https://github.com/aws/aws-lc/blob/591e928a520dcd0a67c69c887010f83481dea6e3/include/openssl/ssl.h#L3072-L3091
 [awslc-want]: https://github.com/aws/aws-lc/blob/591e928a520dcd0a67c69c887010f83481dea6e3/include/openssl/ssl.h#L511-L516
 [vcpkg-ossl]: https://github.com/microsoft/vcpkg/blob/76722a1eb383175d39e3e55a12ed675a64d3eb41/ports/openssl/vcpkg.json#L3
-[vcpkg-triplet]: https://github.com/microsoft/vcpkg/blob/76722a1eb383175d39e3e55a12ed675a64d3eb41/triplets/x64-windows-static-md.cmake
+[vcpkg-triplet]: https://github.com/microsoft/vcpkg/blob/76722a1eb383175d39e3e55a12ed675a64d3eb41/triplets/x64-windows-static.cmake
 [runner-ossl]: https://github.com/actions/runner-images/blob/ee7766760ec4dcad9825b79ea11308b97c25c89f/images/windows/Windows2025-VS2026-Readme.md#L79
 [curl-blocklist]: https://github.com/curl/curl/blob/eae1026b77ead7f33425e03b678f4afe42a10294/lib/vtls/openssl.c#L2880-L2893
 [curl-apple]: https://github.com/curl/curl/blob/eae1026b77ead7f33425e03b678f4afe42a10294/lib/vtls/openssl.c#L4867-L4876

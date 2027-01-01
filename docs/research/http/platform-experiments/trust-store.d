@@ -158,11 +158,16 @@ else version (Windows)
             uint revocationFreshness;
         }
 
+        struct Usages
+        {
+            uint count;
+            const(char)** identifiers;
+        }
+
         struct UsageMatch
         {
             uint type;
-            uint count;
-            const(char)** identifiers;
+            Usages usages;
         }
 
         struct ChainPara
@@ -240,7 +245,7 @@ else version (Windows)
             if (engine !is null)
                 CertFreeCertificateChainEngine(engine);
         const(char)* serverAuth = "1.3.6.1.5.5.7.3.1";
-        auto para = ChainPara(ChainPara.sizeof, UsageMatch(0, 1, &serverAuth));
+        auto para = ChainPara(ChainPara.sizeof, UsageMatch(0, Usages(1, &serverAuth)));
         ulong time = (when + 11_644_473_600) * 10_000_000; // FILETIME counts 100 ns from 1601
         ChainContext* chain;
         // No revocation flag and no URL retrieval beyond the cache: this program sends nothing.
