@@ -1492,6 +1492,108 @@ Timings loadTimings(string cacheDir) @safe
         return Timings.init;
 }
 
+/// 85 % of a host's `total` memory: an unconfined run's cap (CIC23).
+ulong hostShare(ulong total) @safe pure nothrow @nogc => total / 20 * 17;
+
+///
+@("run_resources.hostShare")
+@safe pure nothrow @nogc unittest
+{
+    assert(hostShare(20 * gib) == 17 * gib);
+    assert(hostShare(0) == 0, "unknown memory, no cap");
+}
+
+/**
+The memory budget of a run on a dedicated macOS runner with `total` memory
+(CIC23), which has no cgroup to bound it and no gate to follow its free
+memory: 85 % of it, less `ci`'s reserve.
+*/
+ulong fixedBudget(ulong total) @safe pure nothrow @nogc => memoryBudget(hostShare(total), 0);
+
+///
+@("run_resources.fixedBudget")
+@safe pure nothrow @nogc unittest
+{
+    // GitHub's macOS runner: a test leg's default prediction (4 GiB) runs alone.
+    assert(fixedBudget(7 * gib) > 3 * gib && fixedBudget(7 * gib) < 4 * gib);
+    assert(fixedBudget(0) == 0, "unknown memory, no budget");
+}
+
+/**
+The peaks the repository's compiles and links measured on a developer's
+x86-64 Linux host (`memory_peaks_seed`, which
+`apps/ci/tools/memory-peaks-seed.d` writes), which a
+run predicts for an action its own host has no record of. Without them a
+fresh host's first run, a new CI placement's included, predicted every test
+root's compile at 1.5 GiB, and those that need up to 9 ran four at once and
+outgrew a 16 GiB runner. A compile's peak depends little on the host;
+recorded peaks replace these as each action runs.
+*/
+MemoryPeak[string] seedPeaks() @safe pure
+{
+    import memory_peaks_seed : memoryPeaksSeed;
+
+    return MemoryPeaks.parse(memoryPeaksSeed).peaks;
+}
+
+@("run_resources.seedPeaks")
+@safe unittest
+{
+    import std.algorithm.searching : startsWith;
+
+    const seed = seedPeaks();
+    assert(seed.length > 100, "the repository's compiles and links");
+    foreach (k, v; seed)
+        assert(!v.killed && (k.startsWith("link:") || k.startsWith("compile:")), k);
+
+    // A record of the host's own wins; the seed fills what it lacks, and
+    // charges no cold margin, but sets no limit either.
+    MemoryPeaks p;
+    p.seed = ["compile:sparkles.hue:test-root:ldc": MemoryPeak(9 * gib)];
+    import sparkles.build_primitives.task.model : taskId;
+
+    TaskNode[] nodes = [TaskNode(id: taskId("compile", "sparkles.hue", "test-root", "ldc", "0123456789ab").value)];
+    predict(nodes, p);
+    assert(nodes[0].resources.memoryBytes == 9 * gib && !nodes[0].resources.memoryMeasured);
+    assert(nodes[0].resources.coldBytes == 0);
+    p.peaks["compile:sparkles.hue:test-root:ldc"] = MemoryPeak(7 * gib);
+    predict(nodes, p);
+    assert(nodes[0].resources.memoryBytes == 7 * gib && nodes[0].resources.memoryMeasured);
+}
+
+/// Sets each node's prediction from `peaks` (CIC23).
+void predict(TaskNode[] nodes, const ref MemoryPeaks peaks) @safe
+{
+    foreach (ref n; nodes)
+    {
+        n.resources.memoryBytes = peaks.predict(n.id.text);
+        const known = memoryIdentity(n.id.text) in peaks.peaks;
+        // A scope's kill bounds the need from below, and sets no limit.
+        n.resources.memoryMeasured = known && known.bytes && !known.oom;
+        // TDM18: one with no record is charged conservatively while it
+        // runs; a seeded one is predicted at what it measured elsewhere.
+        const seeded = memoryIdentity(n.id.text) in peaks.seed;
+        n.resources.coldBytes = n.resources.memoryMeasured || seeded ? 0 : coldCharge(n.id.text);
+    }
+}
+
+/**
+What an action with no record is charged more while it runs
+(CIC23, TDM18): a test root's compile 4 GiB, above the 90th percentile
+of what they measure (3.8 GiB), a link 512 MiB, about the largest; zero for
+the rest, charged their default from the start.
+*/
+ulong coldCharge(string taskId) @safe pure nothrow
+{
+    import std.algorithm.searching : canFind, startsWith;
+
+    if (taskId.startsWith("compile:") && taskId.canFind(":test-root:"))
+        return 4 * gib;
+    if (taskId.startsWith("link:"))
+        return 512 * mib;
+    return 0;
+}
+
 version (linux):
 
 /// What a run reads to bound its memory and disks, and the gate over them.
@@ -1854,17 +1956,6 @@ MemoryLimit chainLimit(const CgroupMemory[] levels) @safe pure
     assert(chainLimit([CgroupMemory("/a", "max\n"), CgroupMemory("/b", null)]) == MemoryLimit.init);
 }
 
-/// 85 % of a host's `total` memory: an unconfined run's cap (CIC23).
-ulong hostShare(ulong total) @safe pure nothrow @nogc => total / 20 * 17;
-
-///
-@("run_resources.hostShare")
-@safe pure nothrow @nogc unittest
-{
-    assert(hostShare(20 * gib) == 17 * gib);
-    assert(hostShare(0) == 0, "unknown memory, no cap");
-}
-
 /// The log line of a run's memory budget, capped at `cap` from `limit`.
 string budgetText(ulong cap, MemoryLimit limit) @safe pure
     => !limit.bytes ? "memory budget: none, the host's memory unknown"
@@ -1925,48 +2016,6 @@ MemoryPeaks loadPeaks(string cacheDir) @safe
         p = MemoryPeaks.init;
     p.seed = seedPeaks();
     return p;
-}
-
-/**
-The peaks the repository's compiles and links measured on a developer's
-x86-64 Linux host (`memory_peaks_seed`, which
-`apps/ci/tools/memory-peaks-seed.d` writes), which a
-run predicts for an action its own host has no record of. Without them a
-fresh host's first run, a new CI placement's included, predicted every test
-root's compile at 1.5 GiB, and those that need up to 9 ran four at once and
-outgrew a 16 GiB runner. A compile's peak depends little on the host;
-recorded peaks replace these as each action runs.
-*/
-MemoryPeak[string] seedPeaks() @safe pure
-{
-    import memory_peaks_seed : memoryPeaksSeed;
-
-    return MemoryPeaks.parse(memoryPeaksSeed).peaks;
-}
-
-@("run_resources.seedPeaks")
-@safe unittest
-{
-    import std.algorithm.searching : startsWith;
-
-    const seed = seedPeaks();
-    assert(seed.length > 100, "the repository's compiles and links");
-    foreach (k, v; seed)
-        assert(!v.killed && (k.startsWith("link:") || k.startsWith("compile:")), k);
-
-    // A record of the host's own wins; the seed fills what it lacks, and
-    // charges no cold margin, but sets no limit either.
-    MemoryPeaks p;
-    p.seed = ["compile:sparkles.hue:test-root:ldc": MemoryPeak(9 * gib)];
-    import sparkles.build_primitives.task.model : taskId;
-
-    TaskNode[] nodes = [TaskNode(id: taskId("compile", "sparkles.hue", "test-root", "ldc", "0123456789ab").value)];
-    predict(nodes, p);
-    assert(nodes[0].resources.memoryBytes == 9 * gib && !nodes[0].resources.memoryMeasured);
-    assert(nodes[0].resources.coldBytes == 0);
-    p.peaks["compile:sparkles.hue:test-root:ldc"] = MemoryPeak(7 * gib);
-    predict(nodes, p);
-    assert(nodes[0].resources.memoryBytes == 7 * gib && nodes[0].resources.memoryMeasured);
 }
 
 /**
@@ -2168,38 +2217,6 @@ private void rewriteLocked(string path, string previous, scope string delegate(s
     }
 }
 
-/// Sets each node's prediction from `peaks` (CIC23).
-void predict(TaskNode[] nodes, const ref MemoryPeaks peaks) @safe
-{
-    foreach (ref n; nodes)
-    {
-        n.resources.memoryBytes = peaks.predict(n.id.text);
-        const known = memoryIdentity(n.id.text) in peaks.peaks;
-        // A scope's kill bounds the need from below, and sets no limit.
-        n.resources.memoryMeasured = known && known.bytes && !known.oom;
-        // TDM18: one with no record is charged conservatively while it
-        // runs; a seeded one is predicted at what it measured elsewhere.
-        const seeded = memoryIdentity(n.id.text) in peaks.seed;
-        n.resources.coldBytes = n.resources.memoryMeasured || seeded ? 0 : coldCharge(n.id.text);
-    }
-}
-
-/**
-What an action with no record is charged more while it runs
-(CIC23, TDM18): a test root's compile 4 GiB, above the 90th percentile
-of what they measure (3.8 GiB), a link 512 MiB, about the largest; zero for
-the rest, charged their default from the start.
-*/
-ulong coldCharge(string taskId) @safe pure nothrow
-{
-    import std.algorithm.searching : canFind, startsWith;
-
-    if (taskId.startsWith("compile:") && taskId.canFind(":test-root:"))
-        return 4 * gib;
-    if (taskId.startsWith("link:"))
-        return 512 * mib;
-    return 0;
-}
 
 ///
 @("run_resources.coldCharge")

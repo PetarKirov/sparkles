@@ -1004,7 +1004,12 @@ system, as far as the deficit, all of them if they are fewer, freeing their
 bytes (build graph BGS5) on a thread of its own, at most every 30 seconds, and
 holds unbounded; under the floor it cancels, naming the file system and its
 free space. The run reports each file system's free space at its start and its
-end. On other systems a run admits by tokens and its thread budget alone, each test leg unmeasured.
+end. On a dedicated macOS runner (`CI` or `GITHUB_ACTIONS` set to `true`) a run
+admits under a fixed budget, 85 % of the host's memory less the reserve, from
+the seeded and default predictions alone: nothing follows the host's free
+memory, and the capacity is the processors online (TDM10), not what the memory
+free at the start leaves, which the job's own setup has filled with file cache.
+On other systems a run admits by tokens and its thread budget alone, each test leg unmeasured.
 
 A heavy command that is not a `ci` run (a `nix build`, a `dub test`, a
 review agent) shares the same slice through

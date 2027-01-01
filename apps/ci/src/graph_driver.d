@@ -19,8 +19,8 @@ import std.algorithm : any, canFind, endsWith, filter, map, sort, startsWith, un
 import std.array : array, join, replace, split;
 import std.conv : octal, text, to;
 import std.file : dirEntries, readText, SpanMode;
-import sparkles.base.hw_caps : explainResourceCaps, hwAvailableMemoryBytes, hwLoadAverageCenti, hwParallelism,
-    hwSwapUsedBytes, hwWorkerBudget;
+import sparkles.base.hw_caps : explainResourceCaps, hwAvailableMemoryBytes, hwLoadAverageCenti, hwMemoryBytes,
+    hwParallelism, hwSwapUsedBytes, hwWorkerBudget;
 import std.path : absolutePath, baseName, buildNormalizedPath, buildPath, dirName;
 import std.process : environment;
 import std.string : indexOf;
@@ -2221,7 +2221,7 @@ struct PreparedRun
 /**
 A run's capacity without `--jobs` (TDM10): the host's parallelism, its CPU
 quotas, memory, load and swap folded in; for a run with a memory budget
-(`budgeted`, on Linux), its CPU count under its quotas and load, cut by its
+(`budgeted`, on Linux and a dedicated macOS runner), its CPU count under its quotas and load, cut by its
 budget's cap (`budgetCap`: a small container's, a `--memory-max`), never by
 the memory free at the start or by swap: the budget follows the host's free
 memory as the run goes (TDM18, CIC23), and a capacity cut by what was free
@@ -2239,6 +2239,9 @@ uint defaultCapacity(bool budgeted) @safe
             const cpus = (() @trusted => hwWorkerBudget().cpus)();
             return explainResourceCaps(cpus, budgetCap(), load).workers;
         }
+    version (OSX)
+        if (budgeted && dedicatedRunner())
+            return explainResourceCaps((() @trusted => hwWorkerBudget().cpus)(), budgetCap(), load).workers;
     return (() @trusted {
         const b = hwWorkerBudget();
         return explainResourceCaps(b.cpus, hwAvailableMemoryBytes(), load, hwSwapUsedBytes()).workers;
@@ -2278,8 +2281,6 @@ ulong budgetCap() @safe
     }
     else
     {
-        import sparkles.base.hw_caps : hwMemoryBytes;
-
         return (() @trusted => hwMemoryBytes())();
     }
 }
@@ -2822,6 +2823,22 @@ GraphRun runGraph(string root, string only, RunOptions o)
             info(i"disk at the start: $(watch.report())");
             foreach (d; watch.disks())
                 p.run.disks ~= DiskChange(d.name, d.size, d.free, d.free);
+        }
+    }
+    // CIC23: a dedicated macOS runner's memory is the run's: a fixed budget, no
+    // gate, and the predictions `ci` carries.
+    version (OSX)
+    {
+        import run_resources : dedicatedRunner, fixedBudget, MemoryPeaks, predict, seedPeaks;
+        import sparkles.base.logger : info;
+
+        if (o.cache.length && !p.dry && dedicatedRunner())
+        {
+            const MemoryPeaks carried = {seed: seedPeaks()};
+            predict(p.nodes, carried);
+            const budget = fixedBudget((() @trusted => hwMemoryBytes())());
+            o.reporting.resources.memoryBudget = budget;
+            info(i"memory budget: $(budget >> 20) MiB, of the runner's memory");
         }
     }
     // TDM10, CIC11: a leg's threads exceed its claim; together the running
