@@ -532,7 +532,7 @@
     "id": "libs/http",
     "kind": "library",
     "links": {
-      "docs": "/specs/http/SPEC"
+      "docs": "/libs/http/"
     },
     "specs": ["specs/http"],
     "status": "active",
@@ -545,7 +545,7 @@
     "id": "libs/http-event-horizon",
     "kind": "library",
     "links": {
-      "docs": "/specs/http/client"
+      "docs": "/libs/http/"
     },
     "specs": ["specs/http"],
     "status": "active",
@@ -558,7 +558,7 @@
     "id": "libs/websocket",
     "kind": "library",
     "links": {
-      "docs": "/specs/websocket/SPEC"
+      "docs": "/libs/websocket/"
     },
     "specs": ["specs/websocket"],
     "status": "active",
@@ -571,7 +571,7 @@
     "id": "libs/websocket-event-horizon",
     "kind": "library",
     "links": {
-      "docs": "/specs/websocket/SPEC"
+      "docs": "/libs/websocket/"
     },
     "specs": ["specs/websocket"],
     "status": "active",
@@ -704,6 +704,19 @@
     "summary": "Dependency-free structural reflection kernel (typeKindOf) and indexed field/property primitives.",
     "tags": ["Zero Deps", "CTFE"],
     "title": "sparkles:reflection"
+  },
+  {
+    "category": "terminal",
+    "id": "libs/rex",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/rex/"
+    },
+    "specs": ["specs/terminal"],
+    "status": "active",
+    "summary": "Client for Rex servers: sessions and terminal streams of other machines, on one event loop.",
+    "tags": ["WebSocket", "libghostty-vt"],
+    "title": "sparkles:rex"
   },
   {
     "category": "ui",

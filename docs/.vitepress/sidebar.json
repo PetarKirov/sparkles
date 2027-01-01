@@ -389,6 +389,28 @@
         ]
       },
       {
+        "text": "http",
+        "link": "/libs/http/",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Make requests",
+            "link": "/libs/http/how-to/make-requests"
+          }
+        ]
+      },
+      {
+        "text": "websocket",
+        "link": "/libs/websocket/",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Talk to a server",
+            "link": "/libs/websocket/how-to/talk-to-a-server"
+          }
+        ]
+      },
+      {
         "text": "base",
         "link": "/libs/base/",
         "collapsed": true,
