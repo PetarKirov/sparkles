@@ -298,8 +298,9 @@ fork's pull request moves nothing.
 
 ### P18: The CI tool's own build
 
-The CI tool's packages compiled in parallel (CIP30, CPD24). **Accept:** a fresh
-build takes under two minutes on a hosted four-core runner.
+The CI tool's packages compiled in parallel and without optimization (CIP30,
+CPD24). **Accept:** a build from nothing takes under one minute on a hosted
+four-core runner.
 
 ## Separate efforts
 

@@ -15,23 +15,7 @@ Environment:
 
 $(LIST
     * `PARALLEL_LDC_REAL` the compiler to run;
-    * `PARALLEL_LDC_QUEUE` a directory, private to one `dub build`;
-    * `PARALLEL_LDC_SPLIT` in how many parts to compile the program itself
-        (default 1). One compiler invocation uses one core, so the program's own
-        compile otherwise bounds the build. A fixed number, never the machine's
-        cores: the parts decide the program's bytes;
-    * `PARALLEL_LDC_NO_DEBUG_INFO` set to drop `-g`, where the install phase
-        strips what it produces;
-    * `PARALLEL_LDC_SAVE` a directory to keep every archive in, named by the
-        command that made it (`compileKey`);
-    * `PARALLEL_LDC_LIBRARIES_ONLY` set to compile the archives and leave the
-        program an empty file;
-    * `PARALLEL_LDC_TREE` the source tree, whose place no archive's name depends
-        on;
-    * `PARALLEL_LDC_PREBUILT` such directories, separated by colons, whose
-        archives stand for the compiles they name. The caller vouches that both builds read the same
-        sources. An archive no compile asks for fails the link, so that a
-        command that changed on one side only is an error and not a slow build.
+    * `PARALLEL_LDC_QUEUE` a directory, private to one `dub build`.
 )
 
 A single file on Phobos alone, as the tools built with it need it first.
@@ -41,12 +25,12 @@ module parallel_ldc2;
 import core.time : Duration, MonoTime;
 import std.algorithm.comparison : max;
 import std.algorithm.iteration : filter, map, splitter, sum;
-import std.algorithm.searching : canFind, endsWith, minIndex, startsWith;
+import std.algorithm.searching : canFind, endsWith, startsWith;
 import std.algorithm.sorting : sort;
 import std.array : array;
 import std.conv : text, to;
-import std.file : copy, dirEntries, exists, getcwd, getSize, mkdirRecurse, readText, remove, SpanMode, write;
-import std.path : absolutePath, baseName, buildNormalizedPath, buildPath, dirName, setExtension;
+import std.file : dirEntries, exists, getcwd, getSize, mkdirRecurse, readText, remove, SpanMode, write;
+import std.path : absolutePath, baseName, buildPath, dirName;
 import std.process : Config, environment, execv, Pid, spawnProcess, tryWait;
 import std.stdio : File, stderr, stdin;
 
@@ -146,103 +130,9 @@ unittest
     assert(parseResponse("-g\n\n-I/x\r\n\"a b.d\"\n") == ["-g", "-I/x", "a b.d"]);
 }
 
-/**
-What names an archive made by `args` in `dir`: a hash of the command without its
-output, with every path absolute, and `dubHome` and `tree` taken out, as two
-builds keep them in different places.
-*/
-string compileKey(in string[] args, string dir, string dubHome, string tree) @safe
-{
-    import std.array : replace;
-    import std.digest : toHexString, LetterCase;
-    import std.digest.sha : sha256Of;
-
-    string rooted(string path)
-    {
-        const full = path.absolutePath(dir).buildNormalizedPath;
-        const shared_ = dubHome.length ? full.replace(dubHome, "$DUB_HOME") : full;
-        return tree.length ? shared_.replace(tree, "$TREE") : shared_;
-    }
-
-    string[] named;
-    foreach (arg; args)
-    {
-        if (arg.startsWith("-of"))
-            continue;
-        if (arg.startsWith("-I") || arg.startsWith("-J"))
-            named ~= arg[0 .. 2] ~ rooted(arg[2 .. $]);
-        else
-            named ~= arg.startsWith("-") ? arg : rooted(arg);
-    }
-    return sha256Of(writeResponse(named)).toHexString!(LetterCase.lower)[0 .. 32].idup;
-}
-
-@("parallel-ldc2.compileKey")
-@safe
-unittest
-{
-    const key = compileKey(["-lib", "-I/a/.dub/p/src", "-ofx.a", "../l/m.d"], "/a/t/app", "/a/.dub", "/a/t");
-    assert(key == compileKey(["-lib", "-I/b/.dub/p/src", "-ofy.a", "../l/m.d"], "/b/s/app", "/b/.dub", "/b/s"));
-    assert(key != compileKey(["-lib", "-O3", "-I/a/.dub/p/src", "../l/m.d"], "/a/t/app", "/a/.dub", "/a/t"));
-    assert(key != compileKey(["-lib", "-I/a/.dub/p/src", "../k/m.d"], "/a/t/app", "/a/.dub", "/a/t"));
-}
-
-/// A source file among the arguments: what a part of a compile takes a share of.
+/// A source file among the arguments.
 bool isSource(string arg) @safe pure nothrow @nogc
     => arg.length > 2 && arg[0] != '-' && arg[$ - 2 .. $] == ".d";
-
-/// The name of part `index` of the object `output`.
-string partName(string output, size_t index) @safe pure
-    => output.setExtension(text("part", index, ".o"));
-
-/**
-Splits a compile to one object into `parts` compiles of a share of the sources
-each, balanced by `sizeOf`. The command is returned whole when it has fewer
-sources than that, or was not given `-linkonce-templates`: without it LDC
-leaves a template to another module of the same command, which may be in
-another part.
-*/
-string[][] splitCompile(string[] args, size_t parts, scope ulong delegate(string) sizeOf)
-{
-    auto sources = args.filter!isSource.array;
-    if (parts < 2 || sources.length < parts || args.canFind("-lib")
-        || !args.canFind("-linkonce-templates"))
-        return [args];
-
-    sources.sort!((a, b) => sizeOf(a) != sizeOf(b) ? sizeOf(a) > sizeOf(b) : a < b);
-    auto shares = new string[][parts];
-    auto loads = new ulong[parts];
-    foreach (source; sources)
-    {
-        const least = loads.minIndex;
-        shares[least] ~= source;
-        loads[least] += sizeOf(source);
-    }
-
-    const output = outputOf(args);
-    const common = args.filter!(a => !isSource(a) && !a.startsWith("-of")).array;
-    string[][] split;
-    foreach (i, share; shares)
-        split ~= common ~ text("-of=", partName(output, i)) ~ share;
-    return split;
-}
-
-@("parallel-ldc2.splitCompile")
-@system
-unittest
-{
-    ulong size(string s) => s == "big.d" ? 10 : 3;
-    const common = ["-c", "-O3", "-linkonce-templates"];
-    auto split = splitCompile(["-c", "-O3", "-linkonce-templates", "-ofout/x.o",
-        "a.d", "big.d", "b.d", "c.d"], 2, &size);
-    assert(split == [
-        common ~ ["-of=out/x.part0.o", "big.d"],
-        common ~ ["-of=out/x.part1.o", "a.d", "b.d", "c.d"],
-    ]);
-
-    auto unsplittable = ["-c", "-ofx.o", "a.d", "b.d"];
-    assert(splitCompile(unsplittable, 2, &size) == [unsplittable]);
-}
 
 /// One compiler run the link waits for.
 struct Job
@@ -251,11 +141,9 @@ struct Job
     string[] args;
     /// Where dub ran it: its paths are relative to there.
     string dir;
-    /// The program's own compiles go first: each is longer than any library's.
+    /// The program's own compile goes first: it is longer than any library's.
     bool program;
     ulong size;
-    /// Where to keep a copy of the archive, or null.
-    string save;
 }
 
 /// Runs `jobs`, at most `workers` at once; false when one failed.
@@ -308,8 +196,6 @@ bool runAll(Job[] jobs, size_t workers, string compiler, string queue)
                 run.job.name, status.status ? text(" failed with status ", status.status) : "");
             stderr.write(run.log.readText);
             failed |= status.status != 0;
-            if (status.status == 0 && run.job.save)
-                copy(outputOf(run.job.args).absolutePath(run.job.dir), run.job.save);
         }
         const ended = still.length != running.length;
         running = still;
@@ -351,8 +237,6 @@ int main(string[] argv)
         return execv(compiler, [compiler] ~ argv[1 .. $]);
 
     const queue = environment["PARALLEL_LDC_QUEUE"];
-    if (environment.get("PARALLEL_LDC_NO_DEBUG_INFO", "").length)
-        args = args.filter!(a => a != "-g").array;
     const output = outputOf(args);
 
     if (request == Request.compile)
@@ -365,17 +249,7 @@ int main(string[] argv)
         return 0;
     }
 
-    const parts = environment.get("PARALLEL_LDC_SPLIT", "1").to!size_t;
     Job[] jobs;
-    string[][string] partsOf;
-    const dubHome = environment.get("DUB_HOME", "").buildNormalizedPath;
-    const save = environment.get("PARALLEL_LDC_SAVE", "");
-    const tree = environment.get("PARALLEL_LDC_TREE", "").buildNormalizedPath;
-    const librariesOnly = environment.get("PARALLEL_LDC_LIBRARIES_ONLY", "").length != 0;
-    string[string] unused;
-    foreach (directory; environment.get("PARALLEL_LDC_PREBUILT", "").splitter(':').filter!(d => d.length))
-        foreach (entry; dirEntries(directory, "*.a", SpanMode.shallow))
-            unused[entry.name.baseName] = entry.name;
     foreach (entry; dirEntries(queue, "compile-*", SpanMode.shallow).array)
     {
         const recorded = parseResponse(entry.name.readText);
@@ -383,32 +257,9 @@ int main(string[] argv)
         auto compile = recorded[1 .. $].dup;
         // A later link of the same `dub build` must not run it again.
         entry.name.remove;
-        const target = outputOf(compile);
-        const program = !compile.canFind("-lib");
-        const archive = program ? null : compileKey(compile, dir, dubHome, tree) ~ "-" ~ target.baseName;
-        if (program && librariesOnly)
-            continue;
-        if (auto prebuilt = program ? null : archive in unused)
-        {
-            copy(*prebuilt, target.absolutePath(dir));
-            unused.remove(archive);
-            stderr.writefln("prebuilt  %s", target.baseName);
-            continue;
-        }
-        auto split = splitCompile(compile, program ? parts : 1,
-            s => sizeOrZero(s.absolutePath(dir)));
-        foreach (part; split)
-            jobs ~= Job(outputOf(part).baseName, part, dir, program,
-                part.filter!isSource.map!(s => sizeOrZero(s.absolutePath(dir))).sum,
-                save.length && !program ? buildPath(save, archive) : null);
-        if (split.length > 1)
-            partsOf[target] = split.map!(part => outputOf(part)).array;
+        jobs ~= Job(outputOf(compile).baseName, compile, dir, !compile.canFind("-lib"),
+            compile.filter!isSource.map!(s => sizeOrZero(s.absolutePath(dir))).sum);
     }
-
-    foreach (archive; unused.byKey)
-        stderr.writefln("error: no compile asks for the prebuilt %s: its command, or this one, changed", archive);
-    if (unused.length)
-        return 1;
 
     const start = MonoTime.currTime;
     const workers = workerCount;
@@ -417,16 +268,5 @@ int main(string[] argv)
     stderr.writefln("%6.1f s  for %s compiles, %s at once",
         (MonoTime.currTime - start).total!"msecs" / 1000.0, jobs.length, workers);
 
-    if (librariesOnly)
-    {
-        write(output, "");
-        return 0;
-    }
-
-    string[] link;
-    foreach (arg; args)
-        link ~= partsOf.get(arg, [arg]);
-    const response = buildPath(queue, "link.rsp");
-    write(response, writeResponse(link));
-    return execv(compiler, [compiler, "@" ~ response]);
+    return execv(compiler, [compiler] ~ argv[1 .. $]);
 }

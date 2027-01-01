@@ -220,11 +220,11 @@ buildType "checked" {
 }
 ```
 
-| Build type | `assert` | `debug { }` | Use for                                             |
-| ---------- | -------- | ----------- | --------------------------------------------------- |
-| `debug`    | live     | **on**      | `dub test`, local iteration                         |
-| `release`  | **gone** | off         | nothing                                             |
-| `checked`  | live     | off         | every nix artifact: apps, examples, the `ci` helper |
+| Build type | `assert` | `debug { }` | Use for                            |
+| ---------- | -------- | ----------- | ---------------------------------- |
+| `debug`    | live     | **on**      | `dub test`, local iteration        |
+| `release`  | **gone** | off         | nothing                            |
+| `checked`  | live     | off         | every nix artifact: apps, examples |
 
 - `-release` deletes an assert's whole _expression_, so a call inside one stops
   happening: `assert(!client.connect(addr).hasError)` never connected, and the
@@ -233,6 +233,8 @@ buildType "checked" {
 - `-debug` compiles in `debug { }` blocks — checks too expensive to ship, and
   exactly what tests want.
 - `checked` measured ~3% over `release` (`twoslash-extract`) and half of `debug`.
+- The `ci` helper alone is built `plain`: assertions live, not optimized. Every CI
+  job waits for its build ([CIP30](../specs/ci/pipeline/SPEC.md)).
 - For a hot path where assertions really cost, apply `-checkaction=halt` to that
   package, with a measurement in hand.
 
