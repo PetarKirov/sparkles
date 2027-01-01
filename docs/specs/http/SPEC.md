@@ -91,7 +91,7 @@ the operation reports as an error before any byte is sent.
 _Illustrative. The names are those of the topic pages._
 
 ```d
-withHttpClient(env, ClientConfig(), (ref client) {
+withHttpClient!((ref client) {
     auto got = client.get("https://example.org/packages.json");
     if (got.hasError)
         return report(got.error);             // what failed, where, and whether
@@ -107,7 +107,7 @@ withHttpClient(env, ClientConfig(), (ref client) {
             break;
         consume(piece.value);
     }
-});                                           // every connection is closed here
+})(exec, env);                                // every connection is closed here
 ```
 
 1. **Engines do no I/O and read no clock.** Time and bytes are arguments.
@@ -343,12 +343,14 @@ HL20, HL23 to HL25 and HL29 to HL33 are local choices, recorded in
 phase in which it happened, whether the request was
 [processed](../../glossary.md#processed), the underlying error of the transport
 or of TLS if there was one, and for a protocol violation the rule that was
-broken as a static text. It holds no URL, field or body content.
+broken as a static text. It holds no URL, field or body content. Since the core knows
+neither transport nor TLS, the client returns a `ClientError`, which is an `HttpError`
+with the two underlying errors beside it.
 
 | Kind                  | Meaning                                                                        |
 | --------------------- | ------------------------------------------------------------------------------ |
 | `invalidRequest`      | an error of the caller: URL, method, field or body length                      |
-| `resolve`, `connect`  | no address, or no address could be connected to                                |
+| `resolve`, `connect`  | no address, or no connection that could be used                                |
 | `tls`                 | the handshake or the certificate failed                                        |
 | `proxy`               | the proxy refused or answered wrongly                                          |
 | `protocol`            | the peer broke the protocol                                                    |

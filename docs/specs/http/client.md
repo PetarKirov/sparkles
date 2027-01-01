@@ -44,7 +44,7 @@ Checks are in [testing.md](./testing.md#client).
 ## 1. Exchanges
 
 <a id="hc1-scope"></a>
-**HC1: Scope.** `withHttpClient(env, config, body)` **must** create a client, run
+**HC1: Scope.** `withHttpClient!body(exec, env, config, filter)` **must** create a client, run
 `body` with it, and close every connection and end every fiber of the client
 before it returns, on success, failure and cancellation. A client is used on the
 loop that created it.
@@ -199,7 +199,8 @@ client and per request:
 | the whole exchange                           | none    | when `send` is called                                       |
 
 The time while the program itself does not read, or its body source has nothing to
-give, counts for none of them. The deadline of an enclosing scope bounds
+give, counts for none of them. Progress in sending is seen in steps of at most 32 KiB:
+a step that the transport accepts as a whole counts, and a part of one does not. The deadline of an enclosing scope bounds
 everything.
 
 <a id="hc21-cancel"></a>

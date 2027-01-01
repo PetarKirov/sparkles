@@ -43,7 +43,7 @@ struct TlsFailure
     IoError io;   /// valid if `ofTransport`; a cancellation is one, too
 
     /// Whether the transport failed and not TLS.
-    bool ofTransport() const @safe pure nothrow @nogc => tls.kind == TlsErrorKind.none;
+    bool ofTransport() const scope @safe pure nothrow @nogc => tls.kind == TlsErrorKind.none;
 
     ///
     void toString(Writer)(ref Writer w) const
