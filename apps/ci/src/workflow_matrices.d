@@ -30,13 +30,20 @@ enum platformEnd = "# ci placements: end";
 /// The marker that ends a generated CircleCI `parallelism` line.
 enum circleciMarker = "# ci placements: ";
 
-/// GitHub's `platform` matrix: `include:` and a leg per entry, at `indent`.
+/// GitHub's `platform` matrix: `include:` and a leg per entry, at `indent`, or
+/// one for each shard of an entry that is split.
 string platformMatrix(const PlatformLeg[] legs, string indent) @safe pure
 {
     string s = indent ~ "include:\n";
     foreach (ref l; legs)
-        s ~= text(indent, "  - runner: ", l.runner, "\n", indent, "    system: ", l.system, "\n", indent,
-            "    DC: ", l.compiler, "\n", indent, "    timeout: ", l.timeoutMinutes, "\n");
+        foreach (k; 1 .. l.shards + 1)
+        {
+            s ~= text(indent, "  - runner: ", l.runner, "\n", indent, "    system: ", l.system, "\n", indent,
+                "    DC: ", l.compiler, "\n", indent, "    timeout: ", l.timeoutMinutes, "\n");
+            // Quoted: YAML reads nothing else into `1/2`, but the value is a string.
+            if (l.shards > 1)
+                s ~= text(indent, "    shard: '", k, "/", l.shards, "'\n");
+        }
     return s;
 }
 
@@ -155,6 +162,15 @@ string regenerate(string yaml, const Placements p, out string error) @safe
     size_t blocks;
     string[] jobs, systems;
     return regenerate(yaml, p, error, blocks, jobs, systems);
+}
+
+@("workflow_matrices.platformMatrix.shards")
+@safe pure
+unittest
+{
+    assert(platformMatrix([PlatformLeg("x86_64-windows", "ldc2", "windows-latest", 40, 2)], "") == "include:\n"
+        ~ "  - runner: windows-latest\n    system: x86_64-windows\n    DC: ldc2\n    timeout: 40\n    shard: '1/2'\n"
+        ~ "  - runner: windows-latest\n    system: x86_64-windows\n    DC: ldc2\n    timeout: 40\n    shard: '2/2'\n");
 }
 
 @("workflow_matrices.regenerate.platformAndParallelism")
