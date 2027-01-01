@@ -71,6 +71,7 @@ PR — which gets no secrets — still run the pipeline.
 | `with-cache.sh`              | Queues each built path through a post-build hook and `nix copy`s it to the R2 bucket     |
 | `action-store.sh`            | Imports and records the build graph's compiles of a placement (build-graph BGS14)        |
 | `devshell-handoff.sh`        | Writes the evaluated devShell for the jobs after bootstrap (pipeline CIP28)              |
+| `fetch-inputs.sh`            | Substitutes all flake inputs at once before bootstrap evaluates, and caches them (CIP15) |
 | `gc-root.sh`                 | Copies a build's closure to R2 and records it as a garbage-collection root               |
 | `ci cache gc-r2` (`apps/ci`) | Garbage-collects the R2 bucket, keeping the roots of `main`'s last trees (`r2-gc.yml`)   |
 | `push-pin-set-r2.sh`         | Mirrors the pin set's toolchain outputs into the R2 bucket and roots them (`pin-cache`)  |

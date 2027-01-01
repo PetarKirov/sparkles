@@ -266,14 +266,19 @@ conclude `success`, whatever the provider reports for it. A provider's
 bootstrap job that starts with the run and needs no other job. It:
 
 1. installs Nix without activating a development shell;
-2. evaluates the out paths of the CI tool and of the system's CI development
-   shell;
+2. substitutes the flake inputs at the same time, and then evaluates the CI
+   tool and the system's CI development shell once;
 3. requests their narinfo from every required cache;
-4. when all are present, ends without substituting anything;
-5. otherwise builds them and pushes them as CIP9 requires.
+4. when all are present, ends without substituting anything more;
+5. otherwise builds them and pushes them as CIP9 requires;
+6. pushes the flake inputs that the evaluation read and the cache lacked.
 
 The other jobs of that system **must** need it, and **must** still run when it
 ends with nothing to do.
+
+_Rationale:_ Nix fetches an input when the evaluation reaches it, one after the
+other, which took 45 s of the Linux bootstrap in run 53184066309. The locked
+hash of an input gives its store path, so none has to wait for the evaluation.
 
 **CIP28: The shell is evaluated once.** A bootstrap job **must** hand the
 evaluated development shell to the jobs that need it: its environment and the
