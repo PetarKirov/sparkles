@@ -23,6 +23,7 @@ import sparkles.event_horizon.errors : ErrorKind, IoError, ioErr, IoErrorStage, 
 import sparkles.event_horizon.net : isByteStream, maxSendSegments, SendResult;
 import sparkles.event_horizon.scope_ : withGrace;
 
+import sparkles.tls.clock : secondsNow;
 import sparkles.tls.config : TlsClientConfig, TlsServerConfig;
 import sparkles.tls.engine : TlsEngine, TlsStep;
 import sparkles.tls.errors : TlsError, TlsErrorKind;
@@ -104,8 +105,6 @@ TlsStreamResult!(S, X) connectTls(X, S)(ref X exec, S stream, TlsClientConfig co
     in PeerName name, TlsConnectOptions options = TlsConnectOptions.init)
 if (isFiberExecutor!X && hasDeadlineTimer!X && isByteStream!S)
 {
-    if (options.at == long.min)
-        options.at = secondsNow;
     TlsSession resume;
     if (options.sessions !is null && config.isSet)
         resume = options.sessions.take(TlsSessionKey(name, options.service, config));
@@ -116,7 +115,8 @@ if (isFiberExecutor!X && hasDeadlineTimer!X && isByteStream!S)
     secured._sessions = options.sessions;
     secured._service = options.service;
     TlsFailure why;
-    return secured.shake(options.judge, name, options.at, why) ? ok!(TlsFailure, NoGcHook)(move(secured))
+    const at = options.at == long.min ? secondsNow : options.at;
+    return secured.shake(options.judge, name, at, why) ? ok!(TlsFailure, NoGcHook)(move(secured))
         : err!(TlsStream!(S, X), NoGcHook)(why);
 }
 
@@ -521,13 +521,6 @@ struct Pinned
     {
         assert(uses == 0, "a TLS stream was moved while a fiber sends on it");
     }
-}
-
-long secondsNow() @trusted nothrow @nogc
-{
-    import core.stdc.time : time;
-
-    return time(null);
 }
 
 /// For questions to the operating system that block. They live as long as the

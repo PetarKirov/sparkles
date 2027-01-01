@@ -14,6 +14,7 @@ import sparkles.event_horizon.socket : RingNet;
 import sparkles.event_horizon.testing : advanceAndSettle, TestSched;
 import sparkles.tls;
 import sparkles.tls.stream;
+import sparkles.tls.system_verdict : systemTakesTime;
 import sparkles.tls.testing : requestKeyUpdate, TestAuthority;
 import sparkles.tls.trust : Decider;
 
@@ -711,12 +712,14 @@ private TrustVerdict heldVerdict(ref const PeerChain chain, in PeerName name, lo
     atomicOp!"+="(asked, 1);
     released.wait();
     // What it was asked is its own, whatever became of the connection.
-    const intact = chain.length == 1 && name.text == host && at == 12_345;
+    const intact = chain.length == 1 && name.text == host && (at == someTime || !systemTakesTime);
     atomicOp!"+="(answered, 1);
     return intact ? TrustVerdict.trusted : TrustVerdict.refused;
 }
 
-private TlsConnectOptions judged(Judge judge, long at) @safe
+private enum long someTime = systemTakesTime ? 12_345 : long.min;
+
+private TlsConnectOptions judged(Judge judge, long at = long.min) @safe
 {
     auto options = TlsConnectOptions(at: at);
     options.judge = judge;
@@ -750,7 +753,7 @@ private TlsConnectOptions judged(Judge judge, long at) @safe
                     sc.cancel();
                 });
                 auto r = connectTls(sched, move(raw.client), sides.client, peer,
-                    judged(&heldVerdict, 12_345));
+                    judged(&heldVerdict, someTime));
                 assert(r.error.ofTransport && r.error.io.kind == ErrorKind.cancelled);
             })(sched, 10.seconds);
             assert(!outcome.hasError, "the judge was not asked, or the loop stood still");
@@ -762,7 +765,7 @@ private TlsConnectOptions judged(Judge judge, long at) @safe
                 cast(void) sleep(sched, 20.msecs);
                 released.set();
             });
-            auto p = secured(sched, net, sides, judged(&heldVerdict, 12_345));
+            auto p = secured(sched, net, sides, judged(&heldVerdict, someTime));
             assert(!p.server.say("trusted").hasError && p.client.hear == "trusted");
             p.client.close();
             p.server.close();
@@ -783,7 +786,7 @@ private TlsConnectOptions judged(Judge judge, long at) @safe
             sc.spawn(() { cast(void) acceptTls(sched, move(raw.server), sides.server); });
             static TrustVerdict revoked(ref const PeerChain, in PeerName, long) @safe nothrow @nogc
                 => TrustVerdict.revoked;
-            auto r = connectTls(sched, move(raw.client), sides.client, peer, judged(&revoked, 1));
+            auto r = connectTls(sched, move(raw.client), sides.client, peer, judged(&revoked));
             assert(r.error.tls.kind == TlsErrorKind.untrusted && r.error.tls.alertSent == 44);
         })(sched).hasError);
     });

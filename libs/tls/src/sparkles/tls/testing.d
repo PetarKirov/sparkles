@@ -7,9 +7,13 @@ module sparkles.tls.testing;
 import std.string : toStringz;
 
 import sparkles.tls.c;
-import sparkles.tls.config : TlsCredentials;
-import sparkles.tls.engine : TlsEngine;
-import sparkles.tls.trust : TlsTrust;
+import sparkles.tls.clock : secondsNow;
+import sparkles.tls.config : TlsClientConfig, TlsCredentials, TlsServerConfig;
+import sparkles.tls.engine : TlsEngine, TlsStep;
+import sparkles.tls.name : PeerName;
+import sparkles.tls.system_verdict : askSystem;
+import sparkles.tls.trust : Decider, TlsTrust;
+import sparkles.tls.verdict : PeerChain, TrustVerdict;
 
 /// A period around the present, in seconds since 1970.
 struct Validity
@@ -19,9 +23,7 @@ struct Validity
     /// One hour either way of now.
     static Validity aroundNow() @trusted
     {
-        import core.stdc.time : time;
-
-        const now = time(null);
+        const now = secondsNow;
         return Validity(now - 3600, now + 3600);
     }
 }
@@ -32,7 +34,7 @@ final class TestAuthority
     private EVP_PKEY* _key;
     private X509* _certificate;
     private const(char)* _name;
-    private long _serial = 1;
+    private int _serial = 1;
     private Validity _validity;
 
     ///
@@ -41,7 +43,7 @@ final class TestAuthority
         _validity = validity;
         _name = name.toStringz;
         _key = stls_new_key();
-        auto what = stls_certificate(_name, null, validity.from, validity.until, _serial, 1);
+        auto what = stls_certificate(_name, null, validity.from, validity.until, _serial, 1, null);
         _certificate = stls_issue(&what, _key, null, null);
         assert(_key !is null && _certificate !is null);
     }
@@ -81,13 +83,15 @@ final class TestAuthority
     /**
     Issues a certificate for `names`, in the form of `openssl.cnf`:
     `"DNS:example.test,IP:192.0.2.7"`; null leaves alternative names out.
+    `usages` says what the certificate may be used for.
     */
-    Issued issue(string names, Validity validity, string commonName = "common.name.test") @trusted
+    Issued issue(string names, Validity validity, string commonName = "common.name.test",
+        string usages = "serverAuth,clientAuth") @trusted
     {
         auto key = stls_new_key();
         scope (exit) EVP_PKEY_free(key);
         auto what = stls_certificate(commonName.toStringz, names is null ? null : names.toStringz,
-            validity.from, validity.until, ++_serial, 0);
+            validity.from, validity.until, ++_serial, 0, usages.toStringz);
         auto made = stls_issue(&what, key, _certificate, _key);
         assert(made !is null, names);
         scope (exit) X509_free(made);
@@ -104,6 +108,38 @@ private string pemOf(X509* certificate, EVP_PKEY* key) @system
     const n = stls_write_pem(certificate, key, text.ptr, text.length);
     assert(n != 0);
     return text[0 .. n].idup;
+}
+
+/// $(REF systemVerdict, sparkles,tls,verdict) of a system that trusts `root`, in DER
+/// form, and no other authority.
+TrustVerdict systemVerdictWithRoot(ref const PeerChain chain, in PeerName name, long at,
+    scope const(ubyte)[] root) @safe nothrow @nogc
+{
+    auto question = chain.question(name.text, at);
+    question.onlyRoot = root;
+    return askSystem(question);
+}
+
+/// The chain that a server with `credentials` presents, as a client gets it that
+/// has to ask for a verdict.
+PeerChain presentedChain(TlsCredentials credentials) @safe
+{
+    import std.algorithm.mutation : move;
+
+    ubyte[1 << 14] wire;
+    auto trust = TlsTrust.decidedBy(Decider.system);
+    auto dialled = TlsEngine.client(TlsClientConfig.create(trust).value, PeerName.parse("example.test").value);
+    auto answered = TlsEngine.server(TlsServerConfig.create([credentials]).value);
+    auto client = move(dialled.value), server = move(answered.value);
+    foreach (_; 0 .. 8)
+    {
+        if (client.handshake() == TlsStep.wantVerdict)
+            return PeerChain.of(client);
+        assert(server.feed(wire[0 .. client.drain(wire[])]) >= 0);
+        cast(void) server.handshake();
+        cast(void) client.feed(wire[0 .. server.drain(wire[])]);
+    }
+    assert(false, "no verdict was asked for");
 }
 
 /// The highest version that a connection offers or accepts, for a test of the
@@ -132,7 +168,7 @@ void renegotiate(ref TlsEngine engine) @trusted
 {
     static if (!stls_is_awslc)
     {
-        SSL_clear_options(engine.connection, SSL_OP_NO_RENEGOTIATION);
+        stls_allow_renegotiation(engine.connection);
         assert(SSL_renegotiate(engine.connection) == 1);
         SSL_do_handshake(engine.connection);
     }

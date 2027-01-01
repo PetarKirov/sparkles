@@ -38,55 +38,26 @@ struct PeerChain
     /// How many certificates there are.
     size_t length() const => _ends.length;
 
-    private ChainQuestion question(return scope const(char)[] host, long at) const return scope
+    package ChainQuestion question(return scope const(char)[] host, long at) const return scope
         => ChainQuestion(_certificates[], _ends[], host, at);
 }
 
 /**
 Asks the operating system whether it trusts `chain` for `name` at the time `at`,
 in seconds since 1970. It blocks, on macOS and Windows for as long as fetching a
-certificate from the network takes, so keep it away from the thread of a loop. On
-a system without a judgement of its own the answer is always `refused`.
+certificate from the network takes, so keep it away from the thread of a loop; on
+Android it must not be called on a fiber. Android's answer is always about the
+present. On a system without a judgement of its own the answer is always `refused`.
 */
 TrustVerdict systemVerdict(ref const PeerChain chain, in PeerName name, long at) @safe nothrow @nogc
     => chain.length == 0 || !name.isSet ? TrustVerdict.refused : askSystem(chain.question(name.text, at));
 
 version (unittest)
 {
-    import core.stdc.time : time;
-    import std.algorithm.mutation : move;
-    import sparkles.tls.config : TlsClientConfig, TlsServerConfig;
-    import sparkles.tls.engine : TlsStep;
-    import sparkles.tls.system_verdict : systemJudges;
-    import sparkles.tls.testing : TestAuthority, Validity;
-    import sparkles.tls.trust : Decider, systemTrust, TlsTrust;
-
-    // Lets a client that waits for a verdict meet a server with `issued`.
-    private PeerChain presented(TestAuthority.Issued issued) @safe
-    {
-        ubyte[1 << 14] wire;
-        auto trust = TlsTrust.decidedBy(Decider.system);
-        auto dialled = TlsEngine.client(TlsClientConfig.create(trust).value, PeerName.parse("example.test").value);
-        auto answered = TlsEngine.server(TlsServerConfig.create([issued.credentials]).value);
-        auto client = move(dialled.value), server = move(answered.value);
-        foreach (_; 0 .. 8)
-        {
-            if (client.handshake() == TlsStep.wantVerdict)
-                return PeerChain.of(client);
-            assert(server.feed(wire[0 .. client.drain(wire[])]) >= 0);
-            cast(void) server.handshake();
-            cast(void) client.feed(wire[0 .. server.drain(wire[])]);
-        }
-        assert(false, "no verdict was asked for");
-    }
-
-    private TrustVerdict ask(ref const PeerChain chain, string host, long at, const(ubyte)[] root = null) @safe
-    {
-        const name = PeerName.parse(host).value;
-        auto question = chain.question(name.text, at);
-        question.onlyRoot = root;
-        return askSystem(question);
-    }
+    import sparkles.tls.clock : secondsNow;
+    import sparkles.tls.system_verdict : systemJudges, systemTakesTime;
+    import sparkles.tls.testing : presentedChain, systemVerdictWithRoot, TestAuthority, Validity;
+    import sparkles.tls.trust : Decider, systemTrust;
 }
 
 /// TLV3, TLV6: the system judges the chain, the name and the time.
@@ -95,14 +66,18 @@ version (unittest)
 {
     import sparkles.test_runner.skip : skipTest;
 
-    static if (!systemJudges)
-        return skipTest("this system has no judgement of its own");
+    if (!systemJudges || !systemTakesTime)
+        return skipTest("this system has no judgement of its own about any time");
     else
     {
-        const now = (() @trusted => cast(long) time(null))();
+        const now = secondsNow();
         auto authority = new TestAuthority;
         const root = authority.der;
-        auto chain = presented(authority.issue("DNS:example.test,DNS:*.wild.test,IP:192.0.2.7,IP:2001:db8::7"));
+        static TrustVerdict ask(ref const PeerChain chain, string host, long at, const(ubyte)[] root)
+            => systemVerdictWithRoot(chain, PeerName.parse(host).value, at, root);
+
+        auto chain = presentedChain(
+            authority.issue("DNS:example.test,DNS:*.wild.test,IP:192.0.2.7,IP:2001:db8::7").credentials);
         assert(chain.length == 1);
 
         foreach (host; ["example.test", "a.wild.test", "192.0.2.7", "[2001:db8::7]"])
@@ -113,6 +88,10 @@ version (unittest)
         assert(ask(chain, "example.test", now - 7200, root) == TrustVerdict.expired);
         assert(ask(chain, "example.test", now, (new TestAuthority("Somebody else")).der)
             == TrustVerdict.unknownAuthority);
+
+        auto clientsOnly = presentedChain(authority.issue("DNS:example.test", Validity.aroundNow,
+            usages: "clientAuth").credentials);
+        assert(ask(clientsOnly, "example.test", now, root) == TrustVerdict.refused);
 
         // The public way: nobody trusts an authority that a test made.
         assert(systemVerdict(chain, PeerName.parse("example.test").value, now) == TrustVerdict.unknownAuthority);
@@ -126,7 +105,7 @@ version (unittest)
 {
     PeerChain none;
     assert(systemVerdict(none, PeerName.parse("example.test").value, 0) == TrustVerdict.refused);
-    auto chain = presented((new TestAuthority).issue("DNS:example.test"));
+    auto chain = presentedChain((new TestAuthority).issue("DNS:example.test").credentials);
     assert(systemVerdict(chain, PeerName.init, 0) == TrustVerdict.refused);
 
     static immutable ubyte[4] noise = [0x30, 0x02, 0xff, 0xff];

@@ -46,6 +46,7 @@ in
     ./editor.nix
     ./examples.nix
     ./terminal-nix.nix
+    ./tls-tests.nix
     ./tree-sitter.nix
     ./ts-grammars.nix
   ];
@@ -121,6 +122,11 @@ in
         # The engine configuration's tests per ABI, linked against the pinned
         # HarfBuzz built for Android.
         font-engine-android-tests = config.packages.font-engine-android-tests;
+        # sparkles:tls's tests per ABI, linked against the static OpenSSL, and
+        # the app that asks the platform's trust manager.
+        tls-android-tests = config.packages.tls-android-tests;
+        tls-example-android-verdict =
+          config.legacyPackages.androidExamples.tls-event-horizon.android-verdict;
         # The terminal's plain-shell APK, on the native arm (sparkles:wsi,
         # Vulkan); the nix-on-droid variant is the same closure with a
         # different session.conf, built in that flake.

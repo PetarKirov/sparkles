@@ -112,6 +112,8 @@ int stls_peer_matches(SSL *s, const char *name, size_t length, int is_address) {
         : X509_check_host(leaf, name, length, stls_name_rules, NULL)) == 1;
 }
 
+void stls_set_time(SSL *s, int64_t at) { X509_VERIFY_PARAM_set_time(SSL_get0_param(s), (time_t)at); }
+
 int stls_error_library(unsigned long e) { return ERR_GET_LIB(e); }
 int stls_error_reason(unsigned long e) { return ERR_GET_REASON(e); }
 const char *stls_error_text(unsigned long e) { return ERR_reason_error_string(e); }
@@ -226,7 +228,7 @@ X509 *stls_issue(const stls_certificate *what, EVP_PKEY *key, X509 *issuer, EVP_
     struct { int nid; const char *value; } ext[5] = {
         {NID_basic_constraints, what->is_authority ? "critical,CA:TRUE" : "critical,CA:FALSE"},
         {NID_key_usage, what->is_authority ? "critical,keyCertSign,cRLSign" : "critical,digitalSignature"},
-        {NID_ext_key_usage, what->is_authority ? NULL : "serverAuth,clientAuth"},
+        {NID_ext_key_usage, what->usages},
         {NID_subject_key_identifier, "hash"},
         {NID_subject_alt_name, what->alternative_names},
     };
@@ -256,6 +258,7 @@ size_t stls_write_pem(X509 *certificate, EVP_PKEY *key, char *into, size_t room)
 int stls_set_versions(SSL *s, int lowest, int highest) {
     return SSL_set_min_proto_version(s, lowest) && SSL_set_max_proto_version(s, highest);
 }
+void stls_allow_renegotiation(SSL *s) { SSL_clear_options(s, SSL_OP_NO_RENEGOTIATION); }
 X509 *stls_peer_certificate(SSL *s) { return SSL_get_peer_certificate(s); }
 
 #pragma attribute(pop)

@@ -710,6 +710,70 @@ private TlsError failureOf(ref Pair p) @safe
     half.carry();
 }
 
+/// TLL3: a program may use the same TLS library beside us. Its objects, made
+/// before ours, work after all of ours are gone.
+@("engine.library.secondUserKeepsWorking")
+@system unittest
+{
+    import sparkles.tls.c;
+    import sparkles.tls.testing : Validity;
+
+    auto key = stls_new_key();
+    const valid = Validity.aroundNow;
+    auto what = stls_certificate("second.test", "DNS:second.test", valid.from, valid.until, 1, 0);
+    auto certificate = stls_issue(&what, key, null, null);
+    auto theirClient = SSL_CTX_new(TLS_client_method()), theirServer = SSL_CTX_new(TLS_server_method());
+    assert(SSL_CTX_use_certificate(theirServer, certificate) == 1 && SSL_CTX_use_PrivateKey(theirServer, key) == 1);
+    scope (exit)
+    {
+        SSL_CTX_free(theirClient);
+        SSL_CTX_free(theirServer);
+        X509_free(certificate);
+        EVP_PKEY_free(key);
+    }
+
+    bool theyConnect()
+    {
+        auto c = SSL_new(theirClient), s = SSL_new(theirServer);
+        scope (exit)
+        {
+            SSL_free(c);
+            SSL_free(s);
+        }
+        BIO* a, b;
+        assert(BIO_new_bio_pair(&a, 0, &b, 0) == 1);
+        SSL_set_bio(c, a, a);
+        SSL_set_bio(s, b, b);
+        SSL_set_connect_state(c);
+        SSL_set_accept_state(s);
+        int client, server;
+        foreach (_; 0 .. 10)
+        {
+            client = SSL_do_handshake(c);
+            server = SSL_do_handshake(s);
+        }
+        return client == 1 && server == 1;
+    }
+
+    static if (!stls_is_awslc) // which has no such contexts
+    {
+        // Setting null changes nothing and returns the current one.
+        auto context = OSSL_LIB_CTX_set0_default(null);
+        scope (exit) assert(OSSL_LIB_CTX_set0_default(null) is context, "the default context was replaced");
+    }
+    assert(theyConnect);
+    {
+        auto f = Fixture.make;
+        auto p = f.open;
+        assertDone(p.shake(), p);
+        p.client.close();
+        p.server.close();
+        auto refused = f.open("other.test");
+        assert(refused.shake()[0] == TlsStep.failed);
+    }
+    assert(theyConnect);
+}
+
 private __gshared bool counterInstalled;
 private enum tooLateVariable = "SPARKLES_TLS_TEST_WITHOUT_COUNTER";
 
@@ -896,6 +960,23 @@ shared static this()
     assert(at(start + 1) == TlsErrorKind.none);
     assert(at(start + 2 * day) == TlsErrorKind.expired);
     assert(at(start - day) == TlsErrorKind.expired);
+}
+
+/// A certificate for clients alone does not make a server.
+@("engine.trust.usage")
+@safe unittest
+{
+    import core.lifetime : move;
+
+    auto authority = new TestAuthority;
+    TlsCredentials[1] identity = [
+        authority.issue("DNS:example.test", Validity.aroundNow, usages: "clientAuth").credentials
+    ];
+    auto c = TlsEngine.client(TlsClientConfig.create(authority.trust).value, PeerName.parse("example.test").value);
+    auto s = TlsEngine.server(TlsServerConfig.create(identity[]).value);
+    auto p = Pair(move(c.value), move(s.value));
+    p.shake();
+    assert(p.client.error.kind == TlsErrorKind.untrusted);
 }
 
 private TlsTrust systemDecides() @safe

@@ -10,15 +10,17 @@ was `done`.
 module sparkles.tls.engine;
 
 import core.memory : pureFree, pureMalloc;
+import core.stdc.config : c_long, c_ulong;
 import core.stdc.string : memcpy, memmove, strlen;
 
 import sparkles.tls.c;
+import sparkles.tls.clock : secondsNow;
 import sparkles.tls.config : ConfigBody, TlsClientConfig, TlsServerConfig;
 import sparkles.tls.errors : TlsError, TlsErrorKind, TlsResult, tlsErr, tlsOk;
 import sparkles.tls.handle : Handle;
 import sparkles.tls.name : PeerName;
 import sparkles.tls.sessions : TlsSession, TlsSessionKey;
-import sparkles.tls.system_verdict : TrustVerdict;
+import sparkles.tls.system_verdict : systemTakesTime, TrustVerdict;
 import sparkles.tls.trust : Decider;
 
 /// How an operation goes on.
@@ -115,7 +117,7 @@ nothrow @nogc:
         }
     }
 
-    TlsStep fail(ulong code)
+    TlsStep fail(c_ulong code)
     {
         const reason = stls_error_reason(code);
         const ofTls = stls_error_library(code) == ERR_LIB_SSL;
@@ -442,11 +444,11 @@ nothrow @nogc:
     static TlsResult!TlsEngine client(TlsClientConfig config, in PeerName name,
         TlsSession resume = TlsSession.init, long at = long.min) @trusted
     {
-        import core.stdc.time : time;
-
         if (!config.isSet || !name.isSet)
             return tlsErr!TlsEngine(TlsErrorKind.configuration, !config.isSet
                 ? "a client needs a configuration" : "a client needs the name of its peer");
+        if (!systemTakesTime && at != long.min && config.handle.get.trust.decider == Decider.system)
+            return tlsErr!TlsEngine(TlsErrorKind.configuration, "this system judges certificates at no other time than now");
         TlsEngine engine;
         if (!engine.open(config.handle, config.handle.get.context))
             return tlsErr!TlsEngine(TlsErrorKind.outOfMemory, "no memory for a connection");
@@ -466,7 +468,7 @@ nothrow @nogc:
             : X509_VERIFY_PARAM_set1_host(rules, name.ptr, name.text.length);
         if (named != 1)
             return tlsErr!TlsEngine(TlsErrorKind.configuration, "the TLS library refused the peer's name");
-        X509_VERIFY_PARAM_set_time(rules, at == long.min ? time(null) : cast(typeof(time(null))) at);
+        stls_set_time(b.ssl, at == long.min ? secondsNow : at);
 
         if (resume.isSet && SSL_set_session(b.ssl, resume.handle) != 1)
             return tlsErr!TlsEngine(TlsErrorKind.configuration, "the TLS library refused the session");
@@ -740,7 +742,7 @@ private extern (C) nothrow @nogc
         return -1;
     }
 
-    long onControl(BIO*, int command, long, void*) => command == BIO_CTRL_FLUSH;
+    c_long onControl(BIO*, int command, c_long, void*) => command == BIO_CTRL_FLUSH;
 
     void noteAlert(const SSL* ssl, int where, int value)
     {
