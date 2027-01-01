@@ -17,7 +17,7 @@ module test_leg;
 
 import core.time : Duration, MonoTime, msecs;
 
-import std.algorithm.searching : canFind, startsWith;
+import std.algorithm.searching : any, canFind, startsWith;
 import std.conv : text, to;
 
 import sparkles.build_primitives.task.action : InProcessAction, ProcessAction;
@@ -34,9 +34,15 @@ enum legHandler = "test:leg";
 through the core: its working directory, time limit and environment, then
 `--` and its argument vector.
 */
-InProcessAction legAction(const ProcessAction p) @safe pure
+InProcessAction legAction(const ProcessAction p, bool withSlow = false) @safe pure
 {
-    string[] arguments = ["cwd=" ~ p.cwd, text("timeout=", p.timeout.total!"msecs")];
+    // A placement can combine two runs in one worker under coverage.
+    // Give it both budgets at dispatch, keeping the cached plan and its
+    // uninstrumented fallback unchanged (CIC11, BGA12).
+    const combined = withSlow && p.argv.any!(a => a.startsWith("--DRT-covopt="))
+        && !p.argv.canFind("--skip-slow");
+    const timeout = combined ? p.timeout * 2 : p.timeout;
+    string[] arguments = ["cwd=" ~ p.cwd, text("timeout=", timeout.total!"msecs")];
     foreach (e; p.envDelta)
         arguments ~= "env=" ~ e.name ~ "=" ~ e.value;
     arguments ~= "--";
@@ -107,6 +113,21 @@ unittest
     assert(leg.environment == ["PATH=/bin", "HOME=/h"]);
     assert(leg.binary == "/r/t" && leg.druntime == ["--DRT-covopt=dstpath:/o"]);
     assert(leg.runnerArgs == ["-i", "x", "-t", "2"]);
+}
+
+@("test_leg.legAction.onlyCombinedCoverageGetsBothBudgets")
+@safe pure unittest
+{
+    import core.time : minutes;
+
+    auto p = ProcessAction(argv: ["bin", "--DRT-covopt=dstpath:/o", "-t", "8"], timeout: 20.minutes);
+    string why;
+    assert(decodeLeg(legAction(p, withSlow: true).arguments, why).timeout == 40.minutes);
+    assert(decodeLeg(legAction(p).arguments, why).timeout == 20.minutes);
+    p.argv ~= "--skip-slow";
+    assert(decodeLeg(legAction(p, withSlow: true).arguments, why).timeout == 20.minutes);
+    p.argv = ["bin", "-t", "8"];
+    assert(decodeLeg(legAction(p, withSlow: true).arguments, why).timeout == 20.minutes);
 }
 
 version (Posix):
