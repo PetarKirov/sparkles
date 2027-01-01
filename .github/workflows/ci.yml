@@ -790,7 +790,7 @@ jobs:
           - runner: windows-latest
             system: x86_64-windows
             DC: ldc2
-            timeout: 40
+            timeout: 50
         # ci placements: end
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -811,6 +811,25 @@ jobs:
           key: ${{ matrix.system }}-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
           restore-keys: |
             ${{ matrix.system }}-dub-
+
+      # For sparkles:tls. vcpkg decides itself whether a cached build fits this
+      # image's compiler and port, so the key only has to change with the image.
+      - name: Find the image's version
+        id: image
+        shell: bash
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the OpenSSL build (Windows)
+        uses: actions/cache@v6
+        with:
+          path: C:/vcpkg-cache
+          key: ${{ matrix.system }}-vcpkg-${{ steps.image.outputs.version }}
+
+      - name: Install OpenSSL (Windows)
+        shell: bash
+        run: ci/install-openssl-windows.sh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: C:/vcpkg-cache
 
       - name: Build and test with dub (Windows)
         shell: bash
