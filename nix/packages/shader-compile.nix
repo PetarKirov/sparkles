@@ -49,17 +49,14 @@
     let
       pin = lib.importJSON ../shader-compile-pin.json;
       # Fetched at evaluation, like the test runner's pinned tree.
-      pinnedSrc =
-        builtins.fetchTree {
-          type = "github";
-          owner = "PetarKirov";
-          repo = "sparkles";
-          inherit (pin) rev;
-          narHash = pin.hash;
-        }
-        // {
+      pinnedSrc = {
+        name = "source";
+        outPath = builtins.fetchTarball {
           name = "source";
+          url = "https://github.com/PetarKirov/sparkles/archive/${pin.rev}.tar.gz";
+          sha256 = pin.hash;
         };
+      };
       wrapToolchain = exe: ''
         wrapProgram ${exe} \
           --prefix PATH : ${

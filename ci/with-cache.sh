@@ -18,7 +18,7 @@
 #      restart is needed. The hook only appends, so it does not slow the build
 #      loop, and it then runs any hook it replaced.
 #   2. A background uploader `nix copy`s new queue entries, with their
-#      closures, every few seconds while the command runs, so a job that later
+#      closures, every second while the command runs, so a job that later
 #      fails or times out has still pushed what it finished. `nix copy` writes
 #      the NAR before the narinfo, so an interrupted upload never leaves a
 #      narinfo without its NAR.
@@ -91,7 +91,7 @@ upload() {
       printf 'R2: pushed %s of %s built paths (with closures) to %s.\n' "$pushed" "$sent" "$r2_bucket"
       exit 0
     else
-      sleep 5
+      sleep 1
     fi
   done
 ) &

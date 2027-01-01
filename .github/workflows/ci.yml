@@ -130,7 +130,9 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
-        run: ci/with-cache.sh nix build --no-link --print-build-logs .#ci-minimal
+        run: |
+          ci/fetch-inputs.sh fetch "$RUNNER_TEMP/inputs"
+          ci/with-cache.sh nix build --no-link --print-build-logs .#ci-minimal
 
       # P14: the in-process evaluator, unless it would compile Determinate
       # Nix's C libraries here; their pin build caches them for later runs.
