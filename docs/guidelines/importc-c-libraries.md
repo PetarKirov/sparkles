@@ -334,6 +334,14 @@ with another module c`). Give each shim a **unique stem** —
   declare just its prototype in the shim — the symbol resolves from the `.so`.
   (notcurses' `ncstrwidth` is `int(const char*, int*, int*)`, so the shim is one
   line, no `#include`.)
+- **Two C files in one compiler call must see the same system headers.** A
+  package whose type is `sourceLibrary` is compiled together with its consumer,
+  and so are the C files of both. Include `<stdio.h>` before
+  `#pragma attribute(push, …)` in all of them, or macOS reports that
+  `struct __sFILE` has an incompatible definition. The inline functions of
+  the system's headers are then defined twice. The compiler keeps one and warns,
+  and dub makes that an error unless the consumer has
+  `buildRequirements "allowWarnings"`.
 - **A shim that _defines_ functions needs `cSourcePaths`.** Declaration-only shims
   (whose symbols live in the `.so`) are pulled in via `-I` + import and link fine.
   But if the shim **defines** a wrapper (e.g. to hide a versioned/renamed symbol —
