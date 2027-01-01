@@ -18,6 +18,7 @@ import std.conv : text;
 import std.file : exists, mkdirRecurse, write;
 import std.path : baseName, buildPath;
 import std.process : Config, environment, execute;
+import std.range : iota;
 
 import sparkles.build_primitives.fileset.emit : emit, EmitOptions, Emitted, NixGlobs, Target;
 import sparkles.build_primitives.fileset.emit.nix : NixParts;
@@ -364,7 +365,13 @@ private size_t[2] check(Target t, string[] delegate(string code, string query, s
     assert(accepted >= 10 && refused >= 1, text(accepted, " ", refused));
 }
 
-/// FXE9: Bazel's `glob` in a one-package workspace is the members.
+/**
+FXE9: Bazel's `glob` in a package holding the tree is the members.
+
+Every query gets a package of its own, `q<N>`, each over its own copy of the
+tree, and one `bazel query` lists them all: a batch-mode Bazel takes seconds to
+start, and one start per query was three minutes of every CI leg.
+*/
 @("fileset.emit.oracle.bazel")
 @system unittest
 {
@@ -376,29 +383,37 @@ private size_t[2] check(Target t, string[] delegate(string code, string query, s
     const probe = execute(["bazel", "--version"]);
     if (probe.status != 0)
         return skipTest(text("bazel is on PATH but does not start: ", probe.output.splitter('\n').front));
-    size_t accepted;
+    const dir = scratchTree("emit-bazel");
+    scope (exit) removeScratchTree(dir);
+    write(buildPath(dir, "MODULE.bazel"), "");
+    string[] accepted;
     foreach (query; corpus)
     {
-        const q = parseQuery(query);
-        const e = emit(Target.bazel, q);
+        const e = emit(Target.bazel, parseQuery(query));
         if (!e.ok)
             continue;
-        ++accepted;
-        const dir = scratchTree("emit-bazel");
-        scope (exit) removeScratchTree(dir);
-        materialize(oracleTree, dir);
+        const pkg = buildPath(dir, text("q", accepted.length));
+        accepted ~= query;
+        mkdirRecurse(pkg);
+        materialize(oracleTree, pkg);
         const globCall = e.code.splitter('\n').filter!(l => !l.startsWith("#")).join("\n");
-        write(buildPath(dir, "BUILD.bazel"), "filegroup(name = \"x\", srcs = " ~ globCall ~ ")\n");
-        write(buildPath(dir, "MODULE.bazel"), "");
-        const r = execute(["bazel", "--batch", "query", "labels(srcs, //:x)", "--output=label"], null,
-            Config.none, size_t.max, dir);
-        assert(r.status == 0, text(query, ":\n", r.output));
-        // The oracle's own files are not the tree's.
-        auto got = lines(r.output).filter!(l => l.startsWith("//:")).map!(l => l[3 .. $])
-            .filter!(l => l != "BUILD.bazel" && l != "MODULE.bazel").array;
+        write(buildPath(pkg, "BUILD.bazel"), "filegroup(name = \"x\", srcs = " ~ globCall ~ ")\n");
+    }
+    assert(accepted.length >= 10, text(accepted.length));
+
+    const r = execute(["bazel", "--batch", "query",
+        iota(accepted.length).map!(i => text("labels(srcs, //q", i, ":x)")).join(" + "), "--output=label"], null,
+        Config.none, size_t.max, dir);
+    assert(r.status == 0, text(accepted, ":\n", r.output));
+    const listed = lines(r.output);
+    foreach (i, query; accepted)
+    {
+        const prefix = text("//q", i, ":");
+        // The oracle's own file is not the tree's.
+        auto got = listed.filter!(l => l.startsWith(prefix)).map!(l => l[prefix.length .. $])
+            .filter!(l => l != "BUILD.bazel").array;
         auto want = membersOf(oracleTree, query);
         sort(got);
         assert(got == want, text("bazel `", query, "`:\n  bazel lists ", got, "\n  the fileset holds ", want));
     }
-    assert(accepted >= 10, text(accepted));
 }
