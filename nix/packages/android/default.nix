@@ -38,6 +38,7 @@ in
     ./openssl.nix
     ./pkg-config.nix
     ./raylib.nix
+    ./rex-tests.nix
     ./sdk.nix
     ./shaping.nix
     ./terminal.nix
@@ -127,6 +128,8 @@ in
         tls-android-tests = config.packages.tls-android-tests;
         tls-example-android-verdict =
           config.legacyPackages.androidExamples.tls-event-horizon.android-verdict;
+        # The HTTP and WebSocket clients' and sparkles:rex's tests per ABI.
+        rex-android-tests = config.packages.rex-android-tests;
         # The terminal's plain-shell APK, on the native arm (sparkles:wsi,
         # Vulkan); the nix-on-droid variant is the same closure with a
         # different session.conf, built in that flake.
