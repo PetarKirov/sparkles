@@ -64,10 +64,8 @@ with capacities, segment sizes, latency and scripted peers, whose waits can be c
 Every user of `Stream` in the repository moves. **Acceptance:** the checks of
 [networking](../event-horizon/networking.md#_10-verification) on io_uring and kqueue. They
 also run on Windows and over libkqueue, where each failure is listed and closed by S3e at
-the latest. The shared scenarios give the same results on `SimNet` and loopback. **First:**
-a run that shows whether a cancelled send reports its exact count on Windows; if not, the
-driver copies there before it sends. **Excludes:** shared buffer rings (EHN16 to EHN18),
-datagrams.
+the latest. The shared scenarios give the same results on `SimNet` and loopback.
+**Excludes:** shared buffer rings (EHN16 to EHN18), datagrams.
 
 ### S2: Names, and TLS
 
