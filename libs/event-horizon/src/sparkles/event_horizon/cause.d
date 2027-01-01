@@ -152,6 +152,9 @@ struct FiberContext
     void* taskBacklink;           /// the executor's task object (for `wake`)
     bool interrupted;             /// latched once; observed at checkpoints
     Interrupt pendingInterrupt;   /// valid when `interrupted`
+    /// The node whose cancellation set `interrupted`: the interrupt ends when the
+    /// fiber leaves it. Null for one that was meant for the fiber itself.
+    CancelContext* interruptedBy;
     bool daemon;                  /// daemon fibers don't keep a scope alive
     uint protectDepth;            /// > 0 defers cancel-fn firing (`protect`)
     FiberContext* prevSibling;    /// intrusive membership list links
@@ -187,6 +190,7 @@ struct CancelContext
     FiberContext* firstFiber;     /// intrusive member-fiber list
     uint fiberCount;              /// live member fibers (incl. daemons)
     uint daemonCount;             /// live daemon members
+    bool reapingDaemons;          /// only daemons are left, and they are to end
 
     // The scheduler's deadline service (SPEC §8.3): a deadline IS a cancel
     // scope, so the armed state lives on the node itself. The scheduler
@@ -251,10 +255,17 @@ struct CancelContext
             ++daemonCount;
         // Same late-attachment rule as addChild.
         if (state == State.cancelling)
-            interruptFiber(f, cause);
+            interruptFiber(f, cause, &this);
+        else if (reapingDaemons && f.daemon)
+            interruptFiber(f, Interrupt(InterruptKind.daemon));
     }
 
-    /// Unlinks a member fiber.
+    /**
+    Unlinks a member fiber, and ends an interrupt that this node's cancellation
+    gave it: whoever cancels a scope cancels what runs in it, not what its fiber
+    does afterwards. One that came from an enclosing node returns when the fiber
+    joins that node again, and one that was meant for the fiber itself stays.
+    */
     void removeFiber(scope FiberContext* f) @trusted nothrow @nogc
     in (f.cancelContext is &this)
     {
@@ -269,6 +280,11 @@ struct CancelContext
         --fiberCount;
         if (f.daemon)
             --daemonCount;
+        if (f.interruptedBy is &this)
+        {
+            f.interrupted = false;
+            f.interruptedBy = null;
+        }
     }
 }
 
@@ -289,7 +305,7 @@ void cancelTree(scope CancelContext* root, Interrupt reason) @trusted nothrow @n
     for (auto f = root.firstFiber; f !is null; f = f.nextSibling)
     {
         f.sweeping = root;
-        interruptFiber(f, reason);
+        interruptFiber(f, reason, root);
         f.sweeping = null;
     }
     // Every member's interrupt is latched before the word changes (EFP10).
@@ -323,13 +339,20 @@ package uint cancelWordWakes;
 /// function (if any). A `protect`ed fiber (SPEC §8.2) only latches — the
 /// interrupt is delivered at its first checkpoint after the shield exits,
 /// and an op it is parked on is allowed to finish.
-void interruptFiber(scope FiberContext* f, Interrupt reason) @trusted nothrow @nogc
+///
+/// `by` is the node whose cancellation this is; without one the interrupt is the
+/// fiber's own, and outlasts every scope the fiber is in. The first reason wins.
+void interruptFiber(scope FiberContext* f, Interrupt reason, scope CancelContext* by = null)
+    @trusted nothrow @nogc
 {
     if (!f.interrupted)
     {
         f.interrupted = true;
         f.pendingInterrupt = reason;
+        f.interruptedBy = by;
     }
+    else if (by is null)
+        f.interruptedBy = null;
     if (f.protectDepth > 0)
         return;
     const fn = f.cancelFn;
