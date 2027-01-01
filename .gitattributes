@@ -4,3 +4,6 @@ libs/build-primitives/test/data/narinfo/** -text
 
 # Patches carried on pinned sources apply only byte for byte.
 nix/patches/** -text
+
+# Test vectors are read as they are, and blank lines separate their entries.
+libs/*/test/vectors/** -text

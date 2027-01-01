@@ -1,0 +1,1192 @@
+# The cases of llhttp (https://github.com/nodejs/llhttp, MIT license), from
+# test/request and test/response at a3fe8677cf6ce7a01df77013df69367ec3f95faa.
+# Left out are the cases for its lenient modes, its pauses and its option to skip
+# bodies, which have no counterpart here. A request of HTTP/1.1 without `Host`
+# got one at the end of its head, because every such request is refused (P14), and
+# the fragments in the targets of the cases for transfer codings are gone (HM9).
+#
+# `theirs` counts the messages that llhttp completes and gives its error, `ours`
+# is the transcript of libs/http/test/transcript.d, and `why` names the
+# requirement of docs/specs/http behind a difference.
+
+[request/connection: Setting flag]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: keep-alive\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   PUT /url at a(Connection=keep-alive, Host=a) end
+
+[request/connection: Restarting when keep-alive is explicitly]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: keep-alive\r\nHost: a\r\n\r\nPUT /url HTTP/1.1\r\nConnection: keep-alive\r\nHost: a\r\n\r\n
+theirs 2 complete
+ours   PUT /url at a(Connection=keep-alive, Host=a) end; PUT /url at a(Connection=keep-alive, Host=a) end
+
+[request/connection: No restart when keep-alive is off (1.0)]
+role   server
+bytes  PUT /url HTTP/1.0\r\n\r\nPUT /url HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete, then: Data after `Connection: close`
+ours   PUT /url() end; paused
+why    H1C2: what follows the last request is not read
+
+[request/connection: CRLF between requests, implicit `keep-alive`]
+role   server
+bytes  POST / HTTP/1.1\r\nHost: www.example.com\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\n\r\nq=42\r\n\r\nGET / HTTP/1.1
+theirs 1 complete
+ours   POST / at www.example.com(Host=www.example.com, Content-Type=application/x-www-form-urlencoded, Content-Length=4) data[q=42] end; truncated
+
+[request/connection: Not treating `\r` as `-`]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: keep\ralive\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Missing expected LF after header value
+ours   refused 400: a field's value has a control byte
+
+[request/connection: Setting flag on `close`]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: close\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   PUT /url at a(Connection=close, Host=a) end
+
+[request/connection: Setting flag on `close` followed by tab]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: close\t\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   PUT /url at a(Connection=close, Host=a) end
+
+[request/connection: Setting flag on `close` followed by whitespace and another token]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: close foo\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   PUT /url at a(Connection=close foo, Host=a) end
+
+[request/connection: Setting flag on `close` followed by tab and another token]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: close\t0\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   PUT /url at a(Connection=close\t0, Host=a) end
+
+[request/connection: Not setting `keep-alive` on malformed whitespace-separated value]
+role   server
+bytes  PUT /url HTTP/1.0\r\nConnection: keep-alive foo\r\n\r\n
+theirs 1 complete
+ours   PUT /url(Connection=keep-alive foo) end
+
+[request/connection: Not setting `close` on a token with a matching prefix]
+role   server
+bytes  PUT /url HTTP/1.0\r\nConnection: closefoo\r\n\r\n
+theirs 1 complete
+ours   PUT /url(Connection=closefoo) end
+
+[request/connection: CRLF between requests, `close` followed by whitespace and another token]
+role   server
+bytes  POST / HTTP/1.1\r\nHost: www.example.com\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\nConnection: close foo\r\n\r\nq=42\r\n\r\nGET / HTTP/1.1
+theirs 1 complete, then: Data after `Connection: close`
+ours   POST / at www.example.com(Host=www.example.com, Content-Type=application/x-www-form-urlencoded, Content-Length=4, Connection=close foo) data[q=42] end; truncated
+why    `close foo` is no option
+
+[request/connection: CRLF between requests, explicit `close`]
+role   server
+bytes  POST / HTTP/1.1\r\nHost: www.example.com\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\nConnection: close\r\n\r\nq=42\r\n\r\nGET / HTTP/1.1
+theirs 1 complete, then: Data after `Connection: close`
+ours   POST / at www.example.com(Host=www.example.com, Content-Type=application/x-www-form-urlencoded, Content-Length=4, Connection=close) data[q=42] end; paused
+why    H1C2: what follows the last request is not read
+
+[request/connection: CRLF between requests, explicit `close` followed by tab]
+role   server
+bytes  POST / HTTP/1.1\r\nHost: www.example.com\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\nConnection: close\t\r\n\r\nq=42\r\n\r\nGET / HTTP/1.1
+theirs 1 complete, then: Data after `Connection: close`
+ours   POST / at www.example.com(Host=www.example.com, Content-Type=application/x-www-form-urlencoded, Content-Length=4, Connection=close) data[q=42] end; paused
+why    H1C2: what follows the last request is not read
+
+[request/connection: Sample]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: close, token, upgrade, token, keep-alive\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   PUT /url at a(Connection=close, token, upgrade, token, keep-alive, Host=a) end
+
+[request/connection: Multiple tokens with folding and LWS]
+role   server
+bytes  GET /demo HTTP/1.1\r\nConnection: keep-alive, upgrade\r\nUpgrade: WebSocket\r\nHost: a\r\n\r\nHot diggity dogg
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   GET /demo at a offers WebSocket(Connection=keep-alive, upgrade, Upgrade=WebSocket, Host=a) end; truncated
+why    H1U3: an offer is refused by answering as if there were none
+
+[request/connection: Invalid whitespace token with `Connection` header field]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection : upgrade\r\nContent-Length: 4\r\nUpgrade: ws\r\nHost: a\r\n\r\nabcdefgh
+theirs 0 complete, then: Invalid header field char
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[request/connection: Setting a flag and pausing]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: upgrade\r\nUpgrade: ws\r\nHost: a\r\n\r\n
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   PUT /url at a(Connection=upgrade, Upgrade=ws, Host=a) end
+why    H1U3: only a GET makes an offer
+
+[request/connection: Emitting part of body and pausing]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: upgrade\r\nContent-Length: 4\r\nUpgrade: ws\r\nHost: a\r\n\r\nabcdefgh
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   PUT /url at a(Connection=upgrade, Content-Length=4, Upgrade=ws, Host=a) data[abcd] end; truncated
+why    H1U3: only a GET makes an offer
+
+[request/connection: Upgrade GET request]
+role   server
+bytes  GET /demo HTTP/1.1\r\nHost: example.com\r\nConnection: Upgrade\r\nSec-WebSocket-Key2: 12998 5 Y3 1  .P00\r\nSec-WebSocket-Protocol: sample\r\nUpgrade: WebSocket\r\nSec-WebSocket-Key1: 4 @1  46546xW%0l 1 5\r\nOrigin: http://example.com\r\n\r\nHot diggity dogg
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   GET /demo at example.com offers WebSocket(Host=example.com, Connection=Upgrade, Sec-WebSocket-Key2=12998 5 Y3 1  .P00, Sec-WebSocket-Protocol=sample, Upgrade=WebSocket, Sec-WebSocket-Key1=4 @1  46546xW%0l 1 5, Origin=http://example.com) end; truncated
+why    H1U3: an offer is refused by answering as if there were none
+
+[request/connection: Upgrade POST request]
+role   server
+bytes  POST /demo HTTP/1.1\r\nHost: example.com\r\nConnection: Upgrade\r\nUpgrade: HTTP/2.0\r\nContent-Length: 15\r\n\r\nsweet post bodyHot diggity dogg
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   POST /demo at example.com(Host=example.com, Connection=Upgrade, Upgrade=HTTP/2.0, Content-Length=15) data[sweet post body] end; truncated
+why    H1U3: a request with a body makes no offer
+
+[request/content-length: `Content-Length` with zeroes]
+role   server
+bytes  PUT /url HTTP/1.1\r\nContent-Length: 003\r\nHost: a\r\n\r\nabc
+theirs 1 complete
+ours   PUT /url at a(Content-Length=003, Host=a) data[abc] end
+
+[request/content-length: `Content-Length` with follow-up headers]
+role   server
+bytes  PUT /url HTTP/1.1\r\nContent-Length: 003\r\nOhai: world\r\nHost: a\r\n\r\nabc
+theirs 1 complete
+ours   PUT /url at a(Content-Length=003, Ohai=world, Host=a) data[abc] end
+
+[request/content-length: Error on `Content-Length` overflow]
+role   server
+bytes  PUT /url HTTP/1.1\r\nContent-Length: 1000000000000000000000\r\n
+theirs 0 complete, then: Content-Length overflow
+ours   truncated
+why    H1P1: judged when the head is complete, and it is not
+
+[request/content-length: Error on duplicate `Content-Length`]
+role   server
+bytes  PUT /url HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n
+theirs 0 complete, then: Duplicate Content-Length
+ours   truncated
+why    H1P1: judged when the head is complete, and it is not
+
+[request/content-length: Error on simultaneous `Content-Length` and `Transfer-Encoding: identity`]
+role   server
+bytes  PUT /url HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: identity\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Transfer-Encoding can't be present with Content-Length
+ours   refused 400: the transfer codings do not end in one chunked
+
+[request/content-length: Invalid whitespace token with `Content-Length` header field]
+role   server
+bytes  PUT /url HTTP/1.1\r\nConnection: upgrade\r\nContent-Length : 4\r\nUpgrade: ws\r\nHost: a\r\n\r\nabcdefgh
+theirs 0 complete, then: Invalid header field char
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[request/content-length: Funky `Content-Length` with body]
+role   server
+bytes  GET /get_funky_content_length_body_hello HTTP/1.0\r\nconTENT-Length: 5\r\n\r\nHELLO
+theirs 1 complete
+ours   GET /get_funky_content_length_body_hello(conTENT-Length=5) data[HELLO] end
+
+[request/content-length: Spaces in `Content-Length` (surrounding)]
+role   server
+bytes  POST / HTTP/1.1\r\nContent-Length:  42 \r\nHost: a\r\n\r\n
+theirs 0 complete
+ours   POST / at a(Content-Length=42, Host=a); truncated
+
+[request/content-length: Tabs in `Content-Length` (surrounding)]
+role   server
+bytes  POST / HTTP/1.1\r\nContent-Length:\t42\t  \r\nHost: a\r\n\r\n
+theirs 0 complete
+ours   POST / at a(Content-Length=42, Host=a); truncated
+
+[request/content-length: Spaces in `Content-Length` #2]
+role   server
+bytes  POST / HTTP/1.1\r\nContent-Length: 4 2\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Invalid character in Content-Length
+ours   refused 400: the content length is invalid, or there are different ones
+
+[request/content-length: Spaces in `Content-Length` #3]
+role   server
+bytes  POST / HTTP/1.1\r\nContent-Length: 13 37\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Invalid character in Content-Length
+ours   refused 400: the content length is invalid, or there are different ones
+
+[request/content-length: Empty `Content-Length`]
+role   server
+bytes  POST / HTTP/1.1\r\nContent-Length:\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Empty Content-Length
+ours   refused 400: the content length is invalid, or there are different ones
+
+[request/content-length: `Content-Length` with CR instead of dash]
+role   server
+bytes  PUT /url HTTP/1.1\r\nContent\rLength: 003\r\nHost: a\r\n\r\nabc
+theirs 0 complete, then: Invalid header token
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[request/content-length: Missing CRLF-CRLF before body]
+role   server
+bytes  PUT /url HTTP/1.1\r\nContent-Length: 3\r\n\rabc
+theirs 0 complete, then: Expected LF after headers
+ours   truncated
+why    H1P1: judged when the head is complete, and it is not
+
+[request/invalid: ICE protocol and GET method]
+role   server
+bytes  GET /music/sweet/music ICE/1.0\r\nHost: example.com\r\n\r\n
+theirs 0 complete, then: Expected SOURCE method for ICE/x.x request
+ours   refused 400: the version is not HTTP/ and two digits
+
+[request/invalid: ICE protocol, but not really]
+role   server
+bytes  GET /music/sweet/music IHTTP/1.0\r\nHost: example.com\r\n\r\n
+theirs 0 complete, then: Expected HTTP/, RTSP/ or ICE/
+ours   refused 400: the version is not HTTP/ and two digits
+
+[request/invalid: RTSP protocol and PUT method]
+role   server
+bytes  PUT /music/sweet/music RTSP/1.0\r\nHost: example.com\r\n\r\n
+theirs 0 complete, then: Invalid method for RTSP/x.x request
+ours   refused 400: the version is not HTTP/ and two digits
+
+[request/invalid: HTTP protocol and ANNOUNCE method]
+role   server
+bytes  ANNOUNCE /music/sweet/music HTTP/1.0\r\nHost: example.com\r\n\r\n
+theirs 0 complete, then: Invalid method for HTTP/x.x request
+ours   ANNOUNCE /music/sweet/music at example.com(Host=example.com) end
+why    HM3: a method is any token
+
+[request/invalid: Headers separated by CR]
+role   server
+bytes  GET / HTTP/1.1\r\nFoo: 1\rBar: 2\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Missing expected LF after header value
+ours   refused 400: a field's value has a control byte
+
+[request/invalid: Headers separated by LF]
+role   server
+bytes  POST / HTTP/1.1\r\nHost: localhost:5000\r\nx:x\nTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\n0\r\n
+theirs 0 complete, then: Missing expected CR after header value
+ours   refused 400: a line ends without a carriage return
+
+[request/invalid: Headers separated by dummy characters]
+role   server
+bytes  GET / HTTP/1.1\r\nConnection: close\r\nHost: a\r\n\rZGET /evil: HTTP/1.1\r\nHost: a\r\n
+theirs 0 complete, then: Expected LF after headers
+ours   truncated
+why    H1P1: judged when the head is complete, and it is not
+
+[request/invalid: Empty headers separated by CR]
+role   server
+bytes  POST / HTTP/1.1\r\nConnection: Close\r\nHost: localhost:5000\r\nx:\rTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\n0\r\n
+theirs 0 complete, then: Expected LF after CR
+ours   refused 400: a field's value has a control byte
+
+[request/invalid: Empty headers separated by LF]
+role   server
+bytes  POST / HTTP/1.1\r\nHost: localhost:5000\r\nx:\nTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\n0\r\n
+theirs 0 complete, then: Invalid header value char
+ours   refused 400: a line ends without a carriage return
+
+[request/invalid: Invalid header token #1]
+role   server
+bytes  GET / HTTP/1.1\r\nFo@: Failure\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Invalid header token
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[request/invalid: Invalid header token #2]
+role   server
+bytes  GET / HTTP/1.1\r\nFoo\x01\test: Bar\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Invalid header token
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[request/invalid: Invalid header token #3]
+role   server
+bytes  GET / HTTP/1.1\r\n: Bar\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Invalid header token
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[request/invalid: Invalid method]
+role   server
+bytes  MKCOLA / HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Expected space after method
+ours   MKCOLA / at a(Host=a) end
+why    HM3: a method is any token
+
+[request/invalid: Illegal header field name line folding]
+role   server
+bytes  GET / HTTP/1.1\r\nname\r\n : value\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Invalid header token
+ours   refused 400: a field line has no colon
+
+[request/invalid: Corrupted Connection header]
+role   server
+bytes  GET / HTTP/1.1\r\nHost: www.example.com\r\nConnection\r\x1b5\xd5eep-Alive\r\nAccept-Encoding: gzip\r\n\r\n
+theirs 0 complete, then: Invalid header token
+ours   refused 400: a field line has no colon
+
+[request/invalid: Corrupted header name]
+role   server
+bytes  GET / HTTP/1.1\r\nHost: www.example.com\r\nX-Some-Header\r\x1b5\xd5eep-Alive\r\nAccept-Encoding: gzip\r\n\r\n
+theirs 0 complete, then: Invalid header token
+ours   refused 400: a field line has no colon
+
+[request/invalid: Missing CR between headers]
+role   server
+bytes  GET / HTTP/5.6
+theirs 0 complete, then: Invalid HTTP version
+ours   truncated
+why    H1P1: judged when the head is complete, and it is not
+
+[request/invalid: Invalid space after start line]
+role   server
+bytes  GET / HTTP/1.1\r\n Host: foo
+theirs 0 complete, then: Unexpected space after start line
+ours   truncated
+why    H1P1: judged when the head is complete, and it is not
+
+[request/invalid: Only LFs present]
+role   server
+bytes  POST / HTTP/1.1\nTransfer-Encoding: chunked\nTrailer: Baz\r\nFoo: abc\nBar: def\n\n1\nA\n1;abc\nB\n1;def=ghi\nC\n1;jkl="mno"\nD\n0\n\nBaz: ghi\n\n\\
+theirs 0 complete, then: Expected CRLF after version
+ours   refused 400: a line ends without a carriage return
+
+[request/method: REPORT request]
+role   server
+bytes  REPORT /test HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   REPORT /test at a(Host=a) end
+
+[request/method: CONNECT request]
+role   server
+bytes  CONNECT 0-home0.netscape.com:443 HTTP/1.0\r\nUser-agent: Mozilla/1.1N\r\nProxy-authorization: basic aGVsbG86d29ybGQ=\r\n\r\nsome data\r\nand yet even more data
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   CONNECT  at 0-home0.netscape.com(User-agent=Mozilla/1.1N, Proxy-authorization=basic aGVsbG86d29ybGQ=) end; paused
+why    H1C3: a tunnel begins only when the server accepts it
+
+[request/method: CONNECT request with CAPS]
+role   server
+bytes  CONNECT HOME0.NETSCAPE.COM:443 HTTP/1.0\r\nUser-agent: Mozilla/1.1N\r\nProxy-authorization: basic aGVsbG86d29ybGQ=\r\n\r\n
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   CONNECT  at home0.netscape.com(User-agent=Mozilla/1.1N, Proxy-authorization=basic aGVsbG86d29ybGQ=) end
+why    H1C3: a tunnel begins only when the server accepts it
+
+[request/method: CONNECT with body]
+role   server
+bytes  CONNECT foo.bar.com:443 HTTP/1.0\r\nUser-agent: Mozilla/1.1N\r\nProxy-authorization: basic aGVsbG86d29ybGQ=\r\nContent-Length: 10\r\n\r\nblarfcicle"
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   CONNECT  at foo.bar.com(User-agent=Mozilla/1.1N, Proxy-authorization=basic aGVsbG86d29ybGQ=, Content-Length=10) data[blarfcicle] end; paused
+why    H1C3: a tunnel begins only when the server accepts it
+
+[request/method: M-SEARCH request]
+role   server
+bytes  M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nST: "ssdp:all"\r\n\r\n
+theirs 1 complete
+ours   refused 400: an asterisk as target of another method than OPTIONS
+why    HM9: an asterisk goes with OPTIONS only
+
+[request/method: PATCH request]
+role   server
+bytes  PATCH /file.txt HTTP/1.1\r\nHost: www.example.com\r\nContent-Type: application/example\r\nIf-Match: "e0023aa4e"\r\nContent-Length: 10\r\n\r\ncccccccccc
+theirs 1 complete
+ours   PATCH /file.txt at www.example.com(Host=www.example.com, Content-Type=application/example, If-Match="e0023aa4e", Content-Length=10) data[cccccccccc] end
+
+[request/method: PURGE request]
+role   server
+bytes  PURGE /file.txt HTTP/1.1\r\nHost: www.example.com\r\n\r\n
+theirs 1 complete
+ours   PURGE /file.txt at www.example.com(Host=www.example.com) end
+
+[request/method: SEARCH request]
+role   server
+bytes  SEARCH / HTTP/1.1\r\nHost: www.example.com\r\n\r\n
+theirs 1 complete
+ours   SEARCH / at www.example.com(Host=www.example.com) end
+
+[request/method: LINK request]
+role   server
+bytes  LINK /images/my_dog.jpg HTTP/1.1\r\nHost: example.com\r\nLink: <http://example.com/profiles/joe>; rel="tag"\r\nLink: <http://example.com/profiles/sally>; rel="tag"\r\n\r\n
+theirs 1 complete
+ours   LINK /images/my_dog.jpg at example.com(Host=example.com, Link=<http://example.com/profiles/joe>; rel="tag", Link=<http://example.com/profiles/sally>; rel="tag") end
+
+[request/method: UNLINK request]
+role   server
+bytes  UNLINK /images/my_dog.jpg HTTP/1.1\r\nHost: example.com\r\nLink: <http://example.com/profiles/sally>; rel="tag"\r\n\r\n
+theirs 1 complete
+ours   UNLINK /images/my_dog.jpg at example.com(Host=example.com, Link=<http://example.com/profiles/sally>; rel="tag") end
+
+[request/method: SOURCE request]
+role   server
+bytes  SOURCE /music/sweet/music HTTP/1.1\r\nHost: example.com\r\n\r\n
+theirs 1 complete
+ours   SOURCE /music/sweet/music at example.com(Host=example.com) end
+
+[request/method: SOURCE request with ICE]
+role   server
+bytes  SOURCE /music/sweet/music ICE/1.0\r\nHost: example.com\r\n\r\n
+theirs 1 complete
+ours   refused 400: the version is not HTTP/ and two digits
+why    P11 and P12
+
+[request/method: OPTIONS request with RTSP]
+role   server
+bytes  OPTIONS /music/sweet/music RTSP/1.0\r\nHost: example.com\r\n\r\n
+theirs 1 complete
+ours   refused 400: the version is not HTTP/ and two digits
+why    P11 and P12
+
+[request/method: ANNOUNCE request with RTSP]
+role   server
+bytes  ANNOUNCE /music/sweet/music RTSP/1.0\r\nHost: example.com\r\n\r\n
+theirs 1 complete
+ours   refused 400: the version is not HTTP/ and two digits
+why    P11 and P12
+
+[request/method: PRI request HTTP2]
+role   server
+bytes  PRI * HTTP/1.1\r\nHost: a\r\n\r\nSM\r\n\r\n
+theirs 0 complete, then: Pause on PRI/Upgrade
+ours   refused 400: an asterisk as target of another method than OPTIONS
+
+[request/method: QUERY request]
+role   server
+bytes  QUERY /contacts HTTP/1.1\r\nHost: example.org\r\nContent-Type: example/query\r\nAccept: text/csv\r\nContent-Length: 41\r\n\r\nselect surname, givenname, email limit 10
+theirs 1 complete
+ours   QUERY /contacts at example.org(Host=example.org, Content-Type=example/query, Accept=text/csv, Content-Length=41) data[select surname, givenname, email limit 10] end
+
+[request/pipelining: Should parse multiple events]
+role   server
+bytes  POST /aaa HTTP/1.1\r\nContent-Length: 3\r\nHost: a\r\n\r\nAAA\r\nPUT /bbb HTTP/1.1\r\nContent-Length: 4\r\nHost: a\r\n\r\nBBBB\r\nPATCH /ccc HTTP/1.1\r\nContent-Length: 5\r\nHost: a\r\n\r\nCCCC
+theirs 2 complete
+ours   POST /aaa at a(Content-Length=3, Host=a) data[AAA] end; PUT /bbb at a(Content-Length=4, Host=a) data[BBBB] end; PATCH /ccc at a(Content-Length=5, Host=a) data[CCCC]; truncated
+
+[request/sample: Simple request]
+role   server
+bytes  OPTIONS /url HTTP/1.1\r\nHeader1: Value1\r\nHeader2:\t Value2\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   OPTIONS /url at a(Header1=Value1, Header2=Value2, Host=a) end
+
+[request/sample: Request with method starting with `H`]
+role   server
+bytes  HEAD /url HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   HEAD /url at a(Host=a) end
+
+[request/sample: curl GET]
+role   server
+bytes  GET /test HTTP/1.1\r\nUser-Agent: curl/7.18.0 (i486-pc-linux-gnu) libcurl/7.18.0 OpenSSL/0.9.8g zlib/1.2.3.3 libidn/1.1\r\nHost: 0.0.0.0=5000\r\nAccept: */*\r\n\r\n
+theirs 1 complete
+ours   refused 400: the host has a byte that names cannot have
+why    P14: `Host` is not a host
+
+[request/sample: Firefox GET]
+role   server
+bytes  GET /favicon.ico HTTP/1.1\r\nHost: 0.0.0.0=5000\r\nUser-Agent: Mozilla/5.0 (X11; U; Linux i686; en-US; rv:1.9) Gecko/2008061015 Firefox/3.0\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: en-us,en;q=0.5\r\nAccept-Encoding: gzip,deflate\r\nAccept-Charset: ISO-8859-1,utf-8;q=0.7,*;q=0.7\r\nKeep-Alive: 300\r\nConnection: keep-alive\r\n\r\n
+theirs 1 complete
+ours   refused 400: the host has a byte that names cannot have
+why    P14: `Host` is not a host
+
+[request/sample: DUMBPACK]
+role   server
+bytes  GET /dumbpack HTTP/1.1\r\naaaaaaaaaaaaa:++++++++++\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET /dumbpack at a(aaaaaaaaaaaaa=++++++++++, Host=a) end
+
+[request/sample: No headers and no body]
+role   server
+bytes  GET /get_no_headers_no_body/world HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET /get_no_headers_no_body/world at a(Host=a) end
+
+[request/sample: One header and no body]
+role   server
+bytes  GET /get_one_header_no_body HTTP/1.1\r\nAccept: */*\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET /get_one_header_no_body at a(Accept=*/*, Host=a) end
+
+[request/sample: Apache bench GET]
+role   server
+bytes  GET /test HTTP/1.0\r\nHost: 0.0.0.0:5000\r\nUser-Agent: ApacheBench/2.3\r\nAccept: */*\r\n\r\n
+theirs 1 complete
+ours   GET /test at 0.0.0.0(Host=0.0.0.0:5000, User-Agent=ApacheBench/2.3, Accept=*/*) end
+
+[request/sample: Prefix newline]
+role   server
+bytes  \r\nGET /test HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET /test at a(Host=a) end
+
+[request/sample: No HTTP version]
+role   server
+bytes  GET /\r\n\r\n
+theirs 1 complete
+ours   refused 400: the request line does not have three parts
+why    P12
+
+[request/sample: No HTTP version with bare LF]
+role   server
+bytes  GET /\n\n
+theirs 0 complete, then: Missing expected CR after request line
+ours   refused 400: a line ends without a carriage return
+
+[request/sample: Line folding in header value with LF]
+role   server
+bytes  \r\nGET /url HTTP/1.1\r\nHeader1: Value1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET /url at a(Header1=Value1, Host=a) end
+
+[request/sample: Extended Characters]
+role   server
+bytes  GET / HTTP/1.1\r\nTest: D\xfcsseldorf\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET / at a(Test=D\xfcsseldorf, Host=a) end
+
+[request/sample: 255 ASCII in header value]
+role   server
+bytes  OPTIONS /url HTTP/1.1\r\nHeader1: Value1\r\nHeader2: \xffValue2\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   OPTIONS /url at a(Header1=Value1, Header2=\xffValue2, Host=a) end
+
+[request/transfer-encoding: Empty `Transfer-Encoding` with `Content-Length`]
+role   server
+bytes  POST /first HTTP/1.1\r\nTransfer-Encoding:\r\nContent-Length: 5\r\nHost: a\r\n\r\nhello
+theirs 0 complete, then: Empty Transfer-Encoding
+ours   refused 400: the transfer codings do not end in one chunked
+
+[request/transfer-encoding: Parsing and setting flag]
+role   server
+bytes  PUT /url HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n
+theirs 0 complete
+ours   PUT /url at a(Transfer-Encoding=chunked, Host=a); truncated
+
+[request/transfer-encoding: Tabs around `chunked` (surrounding)]
+role   server
+bytes  PUT /url HTTP/1.1\r\nTransfer-Encoding:\tchunked\t\r\nHost: a\r\n\r\n
+theirs 0 complete
+ours   PUT /url at a(Transfer-Encoding=chunked, Host=a); truncated
+
+[request/transfer-encoding: Parse chunks with lowercase size]
+role   server
+bytes  PUT /url HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\na\r\n0123456789\r\n0\r\n\r\n
+theirs 1 complete
+ours   PUT /url at a(Transfer-Encoding=chunked, Host=a) data[0123456789] end
+
+[request/transfer-encoding: Parse chunks with uppercase size]
+role   server
+bytes  PUT /url HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\nA\r\n0123456789\r\n0\r\n\r\n
+theirs 1 complete
+ours   PUT /url at a(Transfer-Encoding=chunked, Host=a) data[0123456789] end
+
+[request/transfer-encoding: POST with `Transfer-Encoding: chunked`]
+role   server
+bytes  POST /post_chunked_all_your_base HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n1e\r\nall your base are belong to us\r\n0\r\n\r\n
+theirs 1 complete
+ours   POST /post_chunked_all_your_base at a(Transfer-Encoding=chunked, Host=a) data[all your base are belong to us] end
+
+[request/transfer-encoding: Two chunks and triple zero prefixed end chunk]
+role   server
+bytes  POST /two_chunks_mult_zero_end HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n5\r\nhello\r\n6\r\n world\r\n000\r\n\r\n
+theirs 1 complete
+ours   POST /two_chunks_mult_zero_end at a(Transfer-Encoding=chunked, Host=a) data[hello world] end
+
+[request/transfer-encoding: Trailing headers]
+role   server
+bytes  POST /chunked_w_trailing_headers HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\nVary: *\r\nContent-Type: text/plain\r\n\r\n
+theirs 1 complete
+ours   POST /chunked_w_trailing_headers at a(Transfer-Encoding=chunked, Host=a) data[hello world] trailers(Vary=*, Content-Type=text/plain) end
+
+[request/transfer-encoding: Chunk extensions]
+role   server
+bytes  POST /chunked_w_unicorns_after_length HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n5;ilovew3;somuchlove=aretheseparametersfor;another=withvalue\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n
+theirs 0 complete
+ours   POST /chunked_w_unicorns_after_length at a(Transfer-Encoding=chunked, Host=a) data[hello world]; truncated
+
+[request/transfer-encoding: No semicolon before chunk extensions]
+role   server
+bytes  POST /chunked_w_unicorns_after_length HTTP/1.1\r\nHost: localhost\r\nTransfer-encoding: chunked\r\n\r\n2 erfrferferf\r\naa\r\n0 rrrr\r\n\r\n
+theirs 0 complete, then: Invalid character in chunk size
+ours   POST /chunked_w_unicorns_after_length at localhost(Host=localhost, Transfer-encoding=chunked); refused 400: the size of a chunk is not hexadecimal
+
+[request/transfer-encoding: No extension after semicolon]
+role   server
+bytes  POST /chunked_w_unicorns_after_length HTTP/1.1\r\nHost: localhost\r\nTransfer-encoding: chunked\r\n\r\n2;\r\naa\r\n0\r\n\r\n
+theirs 0 complete, then: Invalid character in chunk extensions
+ours   POST /chunked_w_unicorns_after_length at localhost(Host=localhost, Transfer-encoding=chunked) data[aa] end
+why    H1B1: what follows the semicolon is skipped
+
+[request/transfer-encoding: Chunk extensions quoting]
+role   server
+bytes  POST /chunked_w_unicorns_after_length HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n5;ilovew3="I \\"love\\"; \\\\extensions\\\\";somuchlove="aretheseparametersfor";blah;foo=bar\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n
+theirs 0 complete
+ours   POST /chunked_w_unicorns_after_length at a(Transfer-Encoding=chunked, Host=a) data[hello world]; truncated
+
+[request/transfer-encoding: Unbalanced chunk extensions quoting]
+role   server
+bytes  POST /chunked_w_unicorns_after_length HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n5;ilovew3="abc";somuchlove="def; ghi\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n
+theirs 0 complete, then: Invalid character in chunk extensions quoted value
+ours   POST /chunked_w_unicorns_after_length at a(Transfer-Encoding=chunked, Host=a) data[hello world]; truncated
+why    H1B1: what follows the semicolon is skipped
+
+[request/transfer-encoding: Ignoring `pigeons`]
+role   server
+bytes  PUT /url HTTP/1.1\r\nTransfer-Encoding: pigeons\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Request has invalid `Transfer-Encoding`
+ours   refused 400: the transfer codings do not end in one chunked
+
+[request/transfer-encoding: POST with `Transfer-Encoding` and `Content-Length`]
+role   server
+bytes  POST /post_identity_body_world?q=search&x=y HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: identity\r\nContent-Length: 5\r\nHost: a\r\n\r\nWorld
+theirs 0 complete, then: Content-Length can't be present with Transfer-Encoding
+ours   refused 400: the transfer codings do not end in one chunked
+
+[request/transfer-encoding: POST with empty `Transfer-Encoding` and `Content-Length` (lenient)]
+role   server
+bytes  POST / HTTP/1.1\r\nHost: foo\r\nContent-Length: 10\r\nTransfer-Encoding:\r\nTransfer-Encoding:\r\nTransfer-Encoding:\r\n\r\n2\r\nAA\r\n0
+theirs 0 complete, then: Transfer-Encoding can't be present with Content-Length
+ours   refused 400: the transfer codings do not end in one chunked
+
+[request/transfer-encoding: POST with `chunked` before other transfer coding names]
+role   server
+bytes  POST /post_identity_body_world?q=search&x=y HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: chunked, deflate\r\nHost: a\r\n\r\nWorld
+theirs 0 complete, then: Invalid `Transfer-Encoding` header value
+ours   refused 400: the transfer codings do not end in one chunked
+
+[request/transfer-encoding: POST with `chunked` followed by a tab before other transfer coding names]
+role   server
+bytes  POST /post_identity_body_world?q=search&x=y HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: chunked\t, deflate\r\nHost: a\r\n\r\nWorld
+theirs 0 complete, then: Invalid `Transfer-Encoding` header value
+ours   refused 400: the transfer codings do not end in one chunked
+
+[request/transfer-encoding: POST with `chunked` and duplicate transfer-encoding]
+role   server
+bytes  POST /post_identity_body_world?q=search&x=y HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: deflate\r\nHost: a\r\n\r\nWorld
+theirs 0 complete, then: Invalid `Transfer-Encoding` header value
+ours   refused 400: the transfer codings do not end in one chunked
+
+[request/transfer-encoding: POST with `chunked` as last transfer-encoding]
+role   server
+bytes  POST /post_identity_body_world?q=search&x=y HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: deflate, chunked\r\nHost: a\r\n\r\n5\r\nWorld\r\n0\r\n\r\n
+theirs 1 complete
+ours   refused 501: a transfer coding other than chunked
+why    HM10, step 5
+
+[request/transfer-encoding: POST with `chunked` as last transfer-encoding (multiple headers)]
+role   server
+bytes  POST /post_identity_body_world?q=search&x=y HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: deflate\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n5\r\nWorld\r\n0\r\n\r\n
+theirs 1 complete
+ours   refused 501: a transfer coding other than chunked
+why    HM10, step 5
+
+[request/transfer-encoding: POST with `chunkedchunked` as transfer-encoding]
+role   server
+bytes  POST /post_identity_body_world?q=search&x=y HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: chunkedchunked\r\nHost: a\r\n\r\n5\r\nWorld\r\n0\r\n\r\n
+theirs 0 complete, then: Request has invalid `Transfer-Encoding`
+ours   refused 400: the transfer codings do not end in one chunked
+
+[request/transfer-encoding: Missing last-chunk]
+role   server
+bytes  PUT /url HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n3\r\nfoo\r\n\r\n
+theirs 0 complete, then: Invalid character in chunk size
+ours   PUT /url at a(Transfer-Encoding=chunked, Host=a) data[foo]; refused 400: a chunk has no size
+
+[request/transfer-encoding: Validate chunk parameters]
+role   server
+bytes  PUT /url HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n3 \n  \r\nfoo\r\n\r\n
+theirs 0 complete, then: Invalid character in chunk size
+ours   PUT /url at a(Transfer-Encoding=chunked, Host=a); refused 400: the size of a chunk is not hexadecimal
+
+[request/transfer-encoding: Chunk header not terminated by CRLF]
+role   server
+bytes  PUT /url HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\na \r\n0123456789\r\n0\r\n\r\n
+theirs 0 complete, then: Invalid character in chunk size
+ours   PUT /url at a(Transfer-Encoding=chunked, Host=a); refused 400: a blank behind the size of a chunk
+
+[request/uri: Quotes in URI]
+role   server
+bytes  GET /with_"lovely"_quotes?foo=\\"bar\\" HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET /with_"lovely"_quotes?foo=\"bar\" at a(Host=a) end
+
+[request/uri: Query URL with question mark]
+role   server
+bytes  GET /test.cgi?foo=bar?baz HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET /test.cgi?foo=bar?baz at a(Host=a) end
+
+[request/uri: Host terminated by a query string]
+role   server
+bytes  GET http://hypnotoad.org?hail=all HTTP/1.1\r\nHost: a\r\n\r\n\r\n
+theirs 1 complete
+ours   GET /?hail=all at hypnotoad.org(Host=a) end
+
+[request/uri: `host:port` terminated by a query string]
+role   server
+bytes  GET http://hypnotoad.org:1234?hail=all HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET /?hail=all at hypnotoad.org(Host=a) end
+
+[request/uri: Query URL with vertical bar character]
+role   server
+bytes  GET /test.cgi?query=| HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET /test.cgi?query=| at a(Host=a) end
+
+[request/uri: `host:port` terminated by a space]
+role   server
+bytes  GET http://hypnotoad.org:1234 HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   GET / at hypnotoad.org(Host=a) end
+
+[request/uri: Disallow UTF-8 in URI path in strict mode]
+role   server
+bytes  GET /\xce\xb4\xb6/\xce\xb4t/pope?q=1#narf HTTP/1.1\r\nHost: github.com\r\n\r\n
+theirs 0 complete, then: Invalid char in url path
+ours   refused 400: the target has a byte that targets cannot have
+
+[request/uri: Fragment in URI]
+role   server
+bytes  GET /forums/1/topics/2375?page=1#posts-17408 HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   refused 400: the target has a byte that targets cannot have
+why    HM9
+
+[request/uri: Underscore in hostname]
+role   server
+bytes  CONNECT home_0.netscape.com:443 HTTP/1.0\r\nUser-agent: Mozilla/1.1N\r\nProxy-authorization: basic aGVsbG86d29ybGQ=\r\n\r\n
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   CONNECT  at home_0.netscape.com(User-agent=Mozilla/1.1N, Proxy-authorization=basic aGVsbG86d29ybGQ=) end
+why    H1C3: a tunnel begins only when the server accepts it
+
+[request/uri: `host:port` and basic auth]
+role   server
+bytes  GET http://a%12:b!&*$@hypnotoad.org:1234/toto HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 1 complete
+ours   refused 400: the host has a byte that names cannot have
+why    P14: `Host` is not a host
+
+[request/uri: Space in URI]
+role   server
+bytes  GET /foo bar/ HTTP/1.1\r\nHost: a\r\n\r\n
+theirs 0 complete, then: Expected HTTP/, RTSP/ or ICE/
+ours   refused 400: the version is not HTTP/ and two digits
+
+[response/connection: Proxy-Connection]
+role   client
+bytes  HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Length: 11\r\nProxy-Connection: close\r\nDate: Thu, 31 Dec 2009 20:55:48 +0000\r\n\r\nhello world
+theirs 1 complete
+ours   200(Content-Type=text/html; charset=UTF-8, Content-Length=11, Proxy-Connection=close, Date=Thu, 31 Dec 2009 20:55:48 +0000) data[hello world] end
+
+[response/connection: HTTP/1.0 with keep-alive and EOF-terminated 200 status]
+role   client
+bytes  HTTP/1.0 200 OK\r\nConnection: keep-alive\r\n\r\nHTTP/1.0 200 OK
+theirs 0 complete
+ours   200(Connection=keep-alive) data[HTTP/1.0 200 OK] end
+
+[response/connection: HTTP/1.0 with keep-alive and 204 status]
+role   client
+bytes  HTTP/1.0 204 No content\r\nConnection: keep-alive\r\n\r\nHTTP/1.0 200 OK
+theirs 1 complete
+ours   204(Connection=keep-alive) end; closed
+why    H1C4: the client asked once, so the second answer is refused
+
+[response/connection: HTTP/1.1 with EOF-terminated 200 status]
+role   client
+bytes  HTTP/1.1 200 OK\r\n\r\nHTTP/1.1 200 OK
+theirs 0 complete
+ours   200() data[HTTP/1.1 200 OK] end
+
+[response/connection: HTTP/1.1 with 204 status]
+role   client
+bytes  HTTP/1.1 204 No content\r\n\r\nHTTP/1.1 200 OK
+theirs 1 complete
+ours   204() end; closed
+why    H1C4: the client asked once, so the second answer is refused
+
+[response/connection: HTTP/1.1 with keep-alive disabled and 204 status]
+role   client
+bytes  HTTP/1.1 204 No content\r\nConnection: close\r\n\r\nHTTP/1.1 200 OK
+theirs 1 complete, then: Data after `Connection: close`
+ours   204(Connection=close) end; closed
+
+[response/connection: HTTP/1.1 with malformed close continuation and 204 status]
+role   client
+bytes  HTTP/1.1 204 No content\r\nConnection: close foo\r\n\r\nHTTP/1.1 200 OK
+theirs 1 complete, then: Data after `Connection: close`
+ours   204(Connection=close foo) end; closed
+
+[response/connection: HTTP/1.1 with keep-alive disabled, content-length]
+role   client
+bytes  HTTP/1.1 200 No content\r\nContent-Length: 5\r\nConnection: close\r\n\r\n2ad731e3-4dcd-4f70-b871-0ad284b29ffc
+theirs 1 complete, then: Data after `Connection: close`
+ours   200(Content-Length=5, Connection=close) data[2ad73] end; closed
+
+[response/connection: HTTP 101 response with Upgrade and Content-Length header]
+role   client
+bytes  HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: h2c\r\nContent-Length: 4\r\n\r\nbodyproto
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   refused: a status 101 that nobody asked for
+
+[response/connection: HTTP 101 response with Upgrade and Transfer-Encoding header]
+role   client
+bytes  HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: h2c\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nbo\r\n2\r\ndy\r\n0\r\n\r\nproto
+theirs 1 complete, then: Pause on CONNECT/Upgrade
+ours   refused: a status 101 that nobody asked for
+
+[response/connection: HTTP 200 response with Upgrade header]
+role   client
+bytes  HTTP/1.1 200 OK\r\nConnection: upgrade\r\nUpgrade: h2c\r\n\r\nbody
+theirs 0 complete
+ours   200(Connection=upgrade, Upgrade=h2c) data[body] end
+
+[response/connection: HTTP 200 response with Upgrade header and Content-Length]
+role   client
+bytes  HTTP/1.1 200 OK\r\nConnection: upgrade\r\nUpgrade: h2c\r\nContent-Length: 4\r\n\r\nbody
+theirs 1 complete
+ours   200(Connection=upgrade, Upgrade=h2c, Content-Length=4) data[body] end
+
+[response/connection: HTTP 200 response with Upgrade header and Transfer-Encoding]
+role   client
+bytes  HTTP/1.1 200 OK\r\nConnection: upgrade\r\nUpgrade: h2c\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nbo\r\n2\r\ndy\r\n0\r\n\r\n
+theirs 1 complete
+ours   200(Connection=upgrade, Upgrade=h2c, Transfer-Encoding=chunked) data[body] end
+
+[response/connection: HTTP 304 with Content-Length]
+role   client
+bytes  HTTP/1.1 304 Not Modified\r\nContent-Length: 10\r\n\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello
+theirs 2 complete
+ours   304(Content-Length=10) end; closed
+why    H1C4: the client asked once, so the second answer is refused
+
+[response/connection: HTTP 304 with Transfer-Encoding]
+role   client
+bytes  HTTP/1.1 304 Not Modified\r\nTransfer-Encoding: chunked\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n
+theirs 1 complete
+ours   304(Transfer-Encoding=chunked) end; closed
+why    H1C4: the client asked once, so the second answer is refused
+
+[response/connection: HTTP 100 first, then 400]
+role   client
+bytes  HTTP/1.1 100 Continue\r\n\r\n\r\nHTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 14\r\nDate: Fri, 15 Sep 2023 19:47:23 GMT\r\nServer: Python/3.10 aiohttp/4.0.0a2.dev0\r\n\r\n404: Not Found
+theirs 2 complete
+ours   100(); refused: an empty line in front of the message
+why    P1
+
+[response/connection: HTTP 103 first, then 200]
+role   client
+bytes  HTTP/1.1 103 Early Hints\r\nLink: </styles.css>; rel=preload; as=style\r\n\r\nHTTP/1.1 200 OK\r\nDate: Wed, 13 Sep 2023 11:09:41 GMT\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nContent-Length: 17\r\n\r\nresponse content
+theirs 1 complete
+ours   103(Link=</styles.css>; rel=preload; as=style); 200(Date=Wed, 13 Sep 2023 11:09:41 GMT, Connection=keep-alive, Keep-Alive=timeout=5, Content-Length=17) data[response content]; truncated
+
+[response/content-length: Response without `Content-Length`, but with body]
+role   client
+bytes  HTTP/1.1 200 OK\r\nDate: Tue, 04 Aug 2009 07:59:32 GMT\r\nServer: Apache\r\nX-Powered-By: Servlet/2.5 JSP/2.1\r\nContent-Type: text/xml; charset=utf-8\r\nConnection: close\r\n\r\n<?xml version=\\"1.0\\" encoding=\\"UTF-8\\"?>\n<SOAP-ENV:Envelope xmlns:SOAP-ENV=\\"http://schemas.xmlsoap.org/soap/envelope/\\">\n  <SOAP-ENV:Body>\n    <SOAP-ENV:Fault>\n       <faultcode>SOAP-ENV:Client</faultcode>\n       <faultstring>Client Error</faultstring>\n    </SOAP-ENV:Fault>\n  </SOAP-ENV:Body>\n</SOAP-ENV:Envelope>
+theirs 0 complete
+ours   200(Date=Tue, 04 Aug 2009 07:59:32 GMT, Server=Apache, X-Powered-By=Servlet/2.5 JSP/2.1, Content-Type=text/xml; charset=utf-8, Connection=close) data[<?xml version=\\"1.0\\" encoding=\\"UTF-8\\"?>\n<SOAP-ENV:Envelope xmlns:SOAP-ENV=\\"http://schemas.xmlsoap.org/soap/envelope/\\">\n  <SOAP-ENV:Body>\n    <SOAP-ENV:Fault>\n       <faultcode>SOAP-ENV:Client</faultcode>\n       <faultstring>Client Error</faultstring>\n    </SOAP-ENV:Fault>\n  </SOAP-ENV:Body>\n</SOAP-ENV:Envelope>] end
+
+[response/content-length: Content-Length-X]
+role   client
+bytes  HTTP/1.1 200 OK\r\nContent-Length-X: 0\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nOK\r\n0\r\n\r\n
+theirs 1 complete
+ours   200(Content-Length-X=0, Transfer-Encoding=chunked) data[OK] end
+
+[response/content-length: Tabs in `Content-Length` (surrounding)]
+role   client
+bytes  HTTP/1.1 200 OK\r\nContent-Length:\t42\t\r\n\r\n
+theirs 0 complete
+ours   200(Content-Length=42); truncated
+
+[response/invalid: Incomplete HTTP protocol]
+role   client
+bytes  HTP/1.1 200 OK\r\n\r\n
+theirs 0 complete, then: Expected HTTP/, RTSP/ or ICE/
+ours   refused: the status line is too short, or has no space behind the version
+
+[response/invalid: Extra digit in HTTP major version]
+role   client
+bytes  HTTP/01.1 200 OK\r\n\r\n
+theirs 0 complete, then: Expected dot
+ours   refused: the status line is too short, or has no space behind the version
+
+[response/invalid: Extra digit in HTTP major version #2]
+role   client
+bytes  HTTP/11.1 200 OK\r\n\r\n
+theirs 0 complete, then: Expected dot
+ours   refused: the status line is too short, or has no space behind the version
+
+[response/invalid: Extra digit in HTTP minor version]
+role   client
+bytes  HTTP/1.01 200 OK\r\n\r\n
+theirs 0 complete, then: Expected space after version
+ours   refused: the status line is too short, or has no space behind the version
+
+[response/invalid: Tab after HTTP version]
+role   client
+bytes  HTTP/1.1\t200 OK\r\n\r\n
+theirs 0 complete, then: Expected space after version
+ours   refused: the status line is too short, or has no space behind the version
+
+[response/invalid: CR before response and tab after HTTP version]
+role   client
+bytes  \rHTTP/1.1\t200 OK\r\n\r\n
+theirs 0 complete, then: Expected space after version
+ours   refused: the status line is too short, or has no space behind the version
+
+[response/invalid: Headers separated by CR]
+role   client
+bytes  HTTP/1.1 200 OK\r\nFoo: 1\rBar: 2\r\n\r\n
+theirs 0 complete, then: Missing expected LF after header value
+ours   refused: a field's value has a control byte
+
+[response/invalid: Bare CR after response line]
+role   client
+bytes  HTTP/1.1 200 OK\rContent-Length: 0\r\n\r\n
+theirs 0 complete, then: Expected LF after CR
+ours   refused: the reason has a control byte
+
+[response/invalid: Bare CR followed by CR after response line]
+role   client
+bytes  HTTP/1.1 200 OK\r\rContent-Length: 4\r\n\r\nEvil
+theirs 0 complete, then: Expected LF after CR
+ours   refused: the reason has a control byte
+
+[response/invalid: Invalid HTTP version]
+role   client
+bytes  HTTP/5.6 200 OK\r\n\r\n
+theirs 0 complete, then: Invalid HTTP version
+ours   refused: the version is not HTTP/1
+
+[response/invalid: Invalid space after start line]
+role   client
+bytes  HTTP/1.1 200 OK\r\n Host: foo
+theirs 0 complete, then: Unexpected space after start line
+ours   truncated
+why    H1P1: judged when the head is complete, and it is not
+
+[response/invalid: Extra space between HTTP version and status code]
+role   client
+bytes  HTTP/1.1  200 OK\r\n\r\n
+theirs 0 complete, then: Invalid status code
+ours   refused: the status is not three digits
+
+[response/invalid: Extra space between status code and reason]
+role   client
+bytes  HTTP/1.1 200  OK\r\n\r\n
+theirs 0 complete
+ours   200() end
+
+[response/invalid: One-digit status code]
+role   client
+bytes  HTTP/1.1 2 OK\r\n\r\n
+theirs 0 complete, then: Invalid status code
+ours   refused: the status is not three digits
+
+[response/invalid: Only LFs present and no body]
+role   client
+bytes  HTTP/1.1 200 OK\nContent-Length: 0\n\n
+theirs 0 complete, then: Missing expected CR after response line
+ours   200(Content-Length=0) end
+why    P2: a client takes LF alone
+
+[response/invalid: Only LFs present]
+role   client
+bytes  HTTP/1.1 200 OK\nFoo: abc\nBar: def\n\nBODY\n\\
+theirs 0 complete, then: Missing expected CR after response line
+ours   200(Foo=abc, Bar=def) data[BODY\n\\] end
+why    P2: a client takes LF alone
+
+[response/pipelining: Should parse multiple events]
+role   client
+bytes  HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nAAA\r\nHTTP/1.1 201 Created\r\nContent-Length: 4\r\n\r\nBBBB\r\nHTTP/1.1 202 Accepted\r\nContent-Length: 5\r\n\r\nCCCC
+theirs 2 complete
+ours   200(Content-Length=3) data[AAA] end; closed
+why    H1C4: the client asked once, so the second answer is refused
+
+[response/sample: Simple response]
+role   client
+bytes  HTTP/1.1 200 OK\r\nHeader1: Value1\r\nHeader2:\t Value2\r\nContent-Length: 0\r\n\r\n
+theirs 1 complete
+ours   200(Header1=Value1, Header2=Value2, Content-Length=0) end
+
+[response/sample: RTSP response]
+role   client
+bytes  RTSP/1.1 200 OK\r\n\r\n
+theirs 0 complete
+ours   refused: the version is not HTTP/ and two digits
+why    P11 and P12
+
+[response/sample: ICE response]
+role   client
+bytes  ICE/1.1 200 OK\r\n\r\n
+theirs 0 complete
+ours   refused: the status line is too short, or has no space behind the version
+why    P11
+
+[response/sample: Error on invalid response start]
+role   client
+bytes  HTTPER/1.1 200 OK\r\n\r\n
+theirs 0 complete, then: Expected HTTP/, RTSP/ or ICE/
+ours   refused: the status line is too short, or has no space behind the version
+
+[response/sample: Empty body should not trigger spurious span callbacks]
+role   client
+bytes  HTTP/1.1 200 OK\r\n\r\n
+theirs 0 complete
+ours   200() end
+
+[response/sample: Google 301]
+role   client
+bytes  HTTP/1.1 301 Moved Permanently\r\nLocation: http://www.google.com/\r\nContent-Type: text/html; charset=UTF-8\r\nDate: Sun, 26 Apr 2009 11:11:49 GMT\r\nExpires: Tue, 26 May 2009 11:11:49 GMT\r\nX-$PrototypeBI-Version: 1.6.0.3\r\nCache-Control: public, max-age=2592000\r\nServer: gws\r\nContent-Length:  219  \r\n\r\n<HTML><HEAD><meta http-equiv=content-type content=text/html;charset=utf-8>\n<TITLE>301 Moved</TITLE></HEAD><BODY>\n<H1>301 Moved</H1>\nThe document has moved\n<A HREF="http://www.google.com/">here</A>.\r\n</BODY></HTML>
+theirs 0 complete
+ours   301(Location=http://www.google.com/, Content-Type=text/html; charset=UTF-8, Date=Sun, 26 Apr 2009 11:11:49 GMT, Expires=Tue, 26 May 2009 11:11:49 GMT, X-$PrototypeBI-Version=1.6.0.3, Cache-Control=public, max-age=2592000, Server=gws, Content-Length=219) data[<HTML><HEAD><meta http-equiv=content-type content=text/html;charset=utf-8>\n<TITLE>301 Moved</TITLE></HEAD><BODY>\n<H1>301 Moved</H1>\nThe document has moved\n<A HREF="http://www.google.com/">here</A>.\r\n</BODY></HTML>]; truncated
+
+[response/sample: amazon.com]
+role   client
+bytes  HTTP/1.1 301 MovedPermanently\r\nDate: Wed, 15 May 2013 17:06:33 GMT\r\nServer: Server\r\nx-amz-id-1: 0GPHKXSJQ826RK7GZEB2\r\np3p: policyref="http://www.amazon.com/w3c/p3p.xml",CP="CAO DSP LAW CUR ADM IVAo IVDo CONo OTPo OUR DELi PUBi OTRi BUS PHY ONL UNI PUR FIN COM NAV INT DEM CNT STA HEA PRE LOC GOV OTC "\r\nx-amz-id-2: STN69VZxIFSz9YJLbz1GDbxpbjG6Qjmmq5E3DxRhOUw+Et0p4hr7c/Q8qNcx4oAD\r\nLocation: http://www.amazon.com/Dan-Brown/e/B000AP9DSU/ref=s9_pop_gw_al1?_encoding=UTF8&refinementId=618073011&pf_rd_m=ATVPDKIKX0DER&pf_rd_s=center-2&pf_rd_r=0SHYY5BZXN3KR20BNFAY&pf_rd_t=101&pf_rd_p=1263340922&pf_rd_i=507846\r\nVary: Accept-Encoding,User-Agent\r\nContent-Type: text/html; charset=ISO-8859-1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n\n\r\n0\r\n\r\n
+theirs 1 complete
+ours   301(Date=Wed, 15 May 2013 17:06:33 GMT, Server=Server, x-amz-id-1=0GPHKXSJQ826RK7GZEB2, p3p=policyref="http://www.amazon.com/w3c/p3p.xml",CP="CAO DSP LAW CUR ADM IVAo IVDo CONo OTPo OUR DELi PUBi OTRi BUS PHY ONL UNI PUR FIN COM NAV INT DEM CNT STA HEA PRE LOC GOV OTC ", x-amz-id-2=STN69VZxIFSz9YJLbz1GDbxpbjG6Qjmmq5E3DxRhOUw+Et0p4hr7c/Q8qNcx4oAD, Location=http://www.amazon.com/Dan-Brown/e/B000AP9DSU/ref=s9_pop_gw_al1?_encoding=UTF8&refinementId=618073011&pf_rd_m=ATVPDKIKX0DER&pf_rd_s=center-2&pf_rd_r=0SHYY5BZXN3KR20BNFAY&pf_rd_t=101&pf_rd_p=1263340922&pf_rd_i=507846, Vary=Accept-Encoding,User-Agent, Content-Type=text/html; charset=ISO-8859-1, Transfer-Encoding=chunked) data[\n] end
+
+[response/sample: No headers and no body]
+role   client
+bytes  HTTP/1.1 404 Not Found\r\n\r\n
+theirs 0 complete
+ours   404() end
+
+[response/sample: No reason phrase]
+role   client
+bytes  HTTP/1.1 301\r\n\r\n
+theirs 0 complete
+ours   301() end
+
+[response/sample: Empty reason phrase after space]
+role   client
+bytes  HTTP/1.1 200 \r\n\r\n
+theirs 0 complete
+ours   200() end
+
+[response/sample: No carriage ret]
+role   client
+bytes  HTTP/1.1 200 OK\nContent-Type: text/html; charset=utf-8\nConnection: close\n\nthese headers are from http://news.ycombinator.com/
+theirs 0 complete, then: Missing expected CR after response line
+ours   200(Content-Type=text/html; charset=utf-8, Connection=close) data[these headers are from http://news.ycombinator.com/] end
+why    P2: a client takes LF alone
+
+[response/sample: Underscore in header key]
+role   client
+bytes  HTTP/1.1 200 OK\r\nServer: DCLK-AdSvr\r\nContent-Type: text/xml\r\nContent-Length: 0\r\nDCLK_imp: v7;x;114750856;0-0;0;17820020;0/0;21603567/21621457/1;;~okv=;dcmt=text/xml;;~cs=o\r\n\r\n
+theirs 1 complete
+ours   200(Server=DCLK-AdSvr, Content-Type=text/xml, Content-Length=0, DCLK_imp=v7;x;114750856;0-0;0;17820020;0/0;21603567/21621457/1;;~okv=;dcmt=text/xml;;~cs=o) end
+
+[response/sample: bonjourmadame.fr]
+role   client
+bytes  HTTP/1.0 301 Moved Permanently\r\nDate: Thu, 03 Jun 2010 09:56:32 GMT\r\nServer: Apache/2.2.3 (Red Hat)\r\nCache-Control: public\r\nPragma: \r\nLocation: http://www.bonjourmadame.fr/\r\nVary: Accept-Encoding\r\nContent-Length: 0\r\nContent-Type: text/html; charset=UTF-8\r\nConnection: keep-alive\r\n\r\n
+theirs 1 complete
+ours   301(Date=Thu, 03 Jun 2010 09:56:32 GMT, Server=Apache/2.2.3 (Red Hat), Cache-Control=public, Pragma=, Location=http://www.bonjourmadame.fr/, Vary=Accept-Encoding, Content-Length=0, Content-Type=text/html; charset=UTF-8, Connection=keep-alive) end
+
+[response/sample: Spaces in header value]
+role   client
+bytes  HTTP/1.1 200 OK\r\nDate: Tue, 28 Sep 2010 01:14:13 GMT\r\nServer: Apache\r\nCache-Control: no-cache, must-revalidate\r\nExpires: Mon, 26 Jul 1997 05:00:00 GMT\r\n.et-Cookie: PlaxoCS=1274804622353690521; path=/; domain=.plaxo.com\r\nVary: Accept-Encoding\r\n_eep-Alive: timeout=45\r\n_onnection: Keep-Alive\r\nTransfer-Encoding: chunked\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n0\r\n\r\n
+theirs 1 complete
+ours   200(Date=Tue, 28 Sep 2010 01:14:13 GMT, Server=Apache, Cache-Control=no-cache, must-revalidate, Expires=Mon, 26 Jul 1997 05:00:00 GMT, .et-Cookie=PlaxoCS=1274804622353690521; path=/; domain=.plaxo.com, Vary=Accept-Encoding, _eep-Alive=timeout=45, _onnection=Keep-Alive, Transfer-Encoding=chunked, Content-Type=text/html, Connection=close) end
+
+[response/sample: Spaces in header name]
+role   client
+bytes  HTTP/1.1 200 OK\r\nServer: Microsoft-IIS/6.0\r\nX-Powered-By: ASP.NET\r\nen-US Content-Type: text/xml\r\nContent-Type: text/xml\r\nContent-Length: 16\r\nDate: Fri, 23 Jul 2010 18:45:38 GMT\r\nConnection: keep-alive\r\n\r\n<xml>hello</xml>
+theirs 0 complete, then: Invalid header token
+ours   refused: a field's name is empty or has a byte that names cannot have
+
+[response/sample: Non ASCII in status line]
+role   client
+bytes  HTTP/1.1 500 Ori\xebntatieprobleem\r\nDate: Fri, 5 Nov 2010 23:07:12 GMT+2\r\nContent-Length: 0\r\nConnection: close\r\n\r\n
+theirs 1 complete
+ours   500(Date=Fri, 5 Nov 2010 23:07:12 GMT+2, Content-Length=0, Connection=close) end
+
+[response/sample: HTTP version 0.9]
+role   client
+bytes  HTTP/0.9 200 OK\r\n\r\n
+theirs 0 complete
+ours   refused: the version is not HTTP/1
+why    P11
+
+[response/sample: No Content-Length, no Transfer-Encoding]
+role   client
+bytes  HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nhello world
+theirs 0 complete
+ours   200(Content-Type=text/plain) data[hello world] end
+
+[response/sample: Response starting with CRLF]
+role   client
+bytes  \r\nHTTP/1.1 200 OK\r\nHeader1: Value1\r\nHeader2:\t Value2\r\nContent-Length: 0\r\n\r\n
+theirs 1 complete
+ours   refused: an empty line in front of the message
+why    P1
+
+[response/transfer-encoding: Empty `Transfer-Encoding` with `Content-Length`]
+role   client
+bytes  HTTP/1.1 200 OK\r\nTransfer-Encoding:\r\nContent-Length: 5\r\n\r\nhello
+theirs 0 complete, then: Empty Transfer-Encoding
+ours   refused: the transfer codings do not end in one chunked
+
+[response/transfer-encoding: Tabs around `chunked` (surrounding)]
+role   client
+bytes  HTTP/1.1 200 OK\r\nTransfer-Encoding:\tchunked\t\r\n\r\n5\r\nhello\r\n0\r\n\r\n
+theirs 1 complete
+ours   200(Transfer-Encoding=chunked) data[hello] end
+
+[response/transfer-encoding: Trailing space on chunked body]
+role   client
+bytes  HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n25  \r\nThis is the data in the first chunk\r\n\r\n1C\r\nand this is the second one\r\n\r\n0  \r\n\r\n
+theirs 0 complete, then: Invalid character in chunk size
+ours   200(Content-Type=text/plain, Transfer-Encoding=chunked) data[This is the data in the first chunk\r\nand this is the second one\r\n] end
+why    H1B1: the client skips blanks behind a size
+
+[response/transfer-encoding: `chunked` before other transfer-encoding]
+role   client
+bytes  HTTP/1.1 200 OK\r\nAccept: */*\r\nTransfer-Encoding: chunked, deflate\r\n\r\nWorld
+theirs 0 complete
+ours   refused: the transfer codings do not end in one chunked
+why    HM10, step 4
+
+[response/transfer-encoding: multiple transfer-encoding where chunked is not the last one]
+role   client
+bytes  HTTP/1.1 200 OK\r\nAccept: */*\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n\r\nWorld
+theirs 0 complete
+ours   refused: the transfer codings do not end in one chunked
+why    HM10, step 4
+
+[response/transfer-encoding: `chunkedchunked` transfer-encoding does not enable chunked encoding]
+role   client
+bytes  HTTP/1.1 200 OK\r\nAccept: */*\r\nTransfer-Encoding: chunkedchunked\r\n\r\n2\r\nOK\r\n0\r\n\r\n
+theirs 0 complete
+ours   refused: the transfer codings do not end in one chunked
+why    HM10, step 4
+
+[response/transfer-encoding: Chunk extensions]
+role   client
+bytes  HTTP/1.1 200 OK\r\nHost: localhost\r\nTransfer-encoding: chunked\r\n\r\n5;ilovew3;somuchlove=aretheseparametersfor\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n\r\n
+theirs 1 complete
+ours   200(Host=localhost, Transfer-encoding=chunked) data[hello world] end
+
+[response/transfer-encoding: No semicolon before chunk extensions]
+role   client
+bytes  HTTP/1.1 200 OK\r\nHost: localhost\r\nTransfer-encoding: chunked\r\n\r\n2 erfrferferf\r\naa\r\n0 rrrr\r\n\r\n
+theirs 0 complete, then: Invalid character in chunk size
+ours   200(Host=localhost, Transfer-encoding=chunked); refused: the size of a chunk is not hexadecimal
+
+[response/transfer-encoding: No extension after semicolon]
+role   client
+bytes  HTTP/1.1 200 OK\r\nHost: localhost\r\nTransfer-encoding: chunked\r\n\r\n2;\r\naa\r\n0\r\n\r\n
+theirs 0 complete, then: Invalid character in chunk extensions
+ours   200(Host=localhost, Transfer-encoding=chunked) data[aa] end
+why    H1B1: what follows the semicolon is skipped
+
+[response/transfer-encoding: Chunk extensions quoting]
+role   client
+bytes  HTTP/1.1 200 OK\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5;ilovew3="I love; extensions";somuchlove="aretheseparametersfor";blah;foo=bar\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n
+theirs 0 complete
+ours   200(Host=localhost, Transfer-Encoding=chunked) data[hello world]; truncated
+
+[response/transfer-encoding: Unbalanced chunk extensions quoting]
+role   client
+bytes  HTTP/1.1 200 OK\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5;ilovew3="abc";somuchlove="def; ghi\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n
+theirs 0 complete, then: Invalid character in chunk extensions quoted value
+ours   200(Host=localhost, Transfer-Encoding=chunked) data[hello world]; truncated
+why    H1B1: what follows the semicolon is skipped

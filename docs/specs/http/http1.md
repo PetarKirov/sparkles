@@ -68,7 +68,8 @@ chunks.
 
 <a id="h1p3-limits"></a>
 **H1P3: Limits.** HL1 to HL3 **must** be checked while the bytes arrive. A
-request line that alone exceeds HL1 gets 414, any other head 431.
+request line that alone exceeds HL1 gets 414, any other head 431. On HTTP/1.1 the
+bytes that HL1 counts are those received, line ends and blanks included.
 
 <a id="h1p4-events"></a>
 **H1P4: Events.** For one message the engine **must** report, in this order:
@@ -157,7 +158,9 @@ to HL32, so that it notices when the client is
 <a id="h1c4-idle-watch"></a>
 **H1C4: Idle connections.** On an idle client connection the engine **must**
 treat any received byte, and the end of the transport, as the end of the
-connection. CR and LF are no exception.
+connection. CR and LF are no exception. A byte that arrives after a request was
+handed over, and before any part of it was sent, answers nothing either, and
+**must** fail the exchange as not processed.
 
 <a id="h1c5-early-response"></a>
 **H1C5: Early response.** When a final response arrives while the client is

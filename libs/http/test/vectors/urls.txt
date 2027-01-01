@@ -1,0 +1,2107 @@
+# The cases for http and https of the web platform tests
+# (https://github.com/web-platform-tests/wpt, url/resources/urltestdata.json,
+# 3-Clause BSD license), as in ada at 565fd402d1d8978d1632cb85dc54bef28ea8e39d.
+# The fragment is cut from `theirs`, because it is never sent. Each line is
+# escaped, also for a space.
+#
+# The web platform repairs what it can and this library does not (HU1), so that
+# most differences are refusals, and `ours` has their reason. `why` is there when
+# both accept and differ, or when only this library accepts.
+
+url    http://example\t.\norg
+base   http://example.org/foo/bar
+theirs http://example.org/
+ours   refused: the host has a byte that names cannot have
+
+url    http://user:pass@foo:21/bar;par?b#c
+base   http://example.org/foo/bar
+theirs http://user:pass@foo:21/bar;par?b
+ours   refused: the URL has user information
+
+url    https://test:@test
+theirs https://test@test/
+ours   refused: the URL has user information
+
+url    https://:@test
+theirs https://test/
+ours   refused: the URL has user information
+
+url    http:foo.com
+base   http://example.org/foo/bar
+theirs http://example.org/foo/foo.com
+ours   refused: the URL names no host
+
+url    \t\x20\x20\x20:foo.com\x20\x20\x20\n
+base   http://example.org/foo/bar
+theirs http://example.org/foo/:foo.com
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    \x20foo.com\x20\x20
+base   http://example.org/foo/bar
+theirs http://example.org/foo/foo.com
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://f:21/\x20b\x20?\x20d\x20#\x20e\x20
+base   http://example.org/foo/bar
+theirs http://f:21/%20b%20?%20d%20
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://f:/c
+base   http://example.org/foo/bar
+theirs http://f/c
+
+url    http://f:0/c
+base   http://example.org/foo/bar
+theirs http://f:0/c
+ours   refused: the port is 0
+
+url    http://f:00000000000000/c
+base   http://example.org/foo/bar
+theirs http://f:0/c
+ours   refused: the port is 0
+
+url    http://f:00000000000000000000080/c
+base   http://example.org/foo/bar
+theirs http://f/c
+
+url    http://f:b/c
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://f:\x20/c
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://f:\n/c
+base   http://example.org/foo/bar
+theirs http://f/c
+ours   refused: the host has a byte that names cannot have
+
+url    http://f:fifty-two/c
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://f:999999/c
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the port is larger than 65535
+
+url    non-special://f:999999/c
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the scheme is neither http nor https
+
+url    http://f:\x2021\x20/\x20b\x20?\x20d\x20#\x20e\x20
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar
+
+url    \x20\x20\t
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    :foo.com/
+base   http://example.org/foo/bar
+theirs http://example.org/foo/:foo.com/
+
+url    :foo.com\\
+base   http://example.org/foo/bar
+theirs http://example.org/foo/:foo.com/
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    :
+base   http://example.org/foo/bar
+theirs http://example.org/foo/:
+
+url    :a
+base   http://example.org/foo/bar
+theirs http://example.org/foo/:a
+
+url    :/
+base   http://example.org/foo/bar
+theirs http://example.org/foo/:/
+
+url    :\\
+base   http://example.org/foo/bar
+theirs http://example.org/foo/:/
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    :#
+base   http://example.org/foo/bar
+theirs http://example.org/foo/:
+
+url    #
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar
+
+url    #/
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar
+
+url    #\\
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    #;?
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar
+
+url    ?
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar?
+
+url    /
+base   http://example.org/foo/bar
+theirs http://example.org/
+
+url    :23
+base   http://example.org/foo/bar
+theirs http://example.org/foo/:23
+
+url    /:23
+base   http://example.org/foo/bar
+theirs http://example.org/:23
+
+url    \\x
+base   http://example.org/foo/bar
+theirs http://example.org/x
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    \\\\x\\hello
+base   http://example.org/foo/bar
+theirs http://x/hello
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    ::
+base   http://example.org/foo/bar
+theirs http://example.org/foo/::
+
+url    ::23
+base   http://example.org/foo/bar
+theirs http://example.org/foo/::23
+
+url    http://a:b@c:29/d
+base   http://example.org/foo/bar
+theirs http://a:b@c:29/d
+ours   refused: the URL has user information
+
+url    http://\xc3\xa9@\xc3\xa9
+theirs http://%C3%A9@xn--9ca/
+ours   refused: the URL has user information
+
+url    http://\xc3\xa9@example.com
+theirs http://%C3%A9@example.com/
+ours   refused: the URL has user information
+
+url    http::@c:29
+base   http://example.org/foo/bar
+theirs http://example.org/foo/:@c:29
+ours   refused: the URL names no host
+
+url    http://&a:foo(b]c@d:2/
+base   http://example.org/foo/bar
+theirs http://&a:foo(b%5Dc@d:2/
+ours   refused: the URL has user information
+
+url    http://::@c@d:2
+base   http://example.org/foo/bar
+theirs http://:%3A%40c@d:2/
+ours   refused: the URL has user information
+
+url    http://foo.com:b@d/
+base   http://example.org/foo/bar
+theirs http://foo.com:b@d/
+ours   refused: the URL has user information
+
+url    http://foo.com/\\@
+base   http://example.org/foo/bar
+theirs http://foo.com//@
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http:\\\\foo.com\\
+base   http://example.org/foo/bar
+theirs http://foo.com/
+ours   refused: the URL names no host
+
+url    http:\\\\a\\b:c\\d@foo.com\\
+base   http://example.org/foo/bar
+theirs http://a/b:c/d@foo.com/
+ours   refused: the URL names no host
+
+url    http://a:b@c\\
+theirs http://a:b@c/
+ours   refused: the URL has user information
+
+url    //foo/bar
+base   http://example.org/foo/bar
+theirs http://foo/bar
+
+url    http://foo/path;a??e#f#g
+base   http://example.org/foo/bar
+theirs http://foo/path;a??e
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://foo/abcd?efgh?ijkl
+base   http://example.org/foo/bar
+theirs http://foo/abcd?efgh?ijkl
+
+url    http://foo/abcd#foo?bar
+base   http://example.org/foo/bar
+theirs http://foo/abcd
+
+url    [61:24:74]:98
+base   http://example.org/foo/bar
+theirs http://example.org/foo/[61:24:74]:98
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http:[61:27]/:foo
+base   http://example.org/foo/bar
+theirs http://example.org/foo/[61:27]/:foo
+ours   refused: the URL names no host
+
+url    http://[1::2]:3:4
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://2001::1
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://2001::1]
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://2001::1]:80
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://[2001::1]
+base   http://example.org/foo/bar
+theirs http://[2001::1]/
+
+url    http://[::127.0.0.1]
+base   http://example.org/foo/bar
+theirs http://[::7f00:1]/
+
+url    http://[::127.0.0.1.]
+base   http://example.org/foo/bar
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[0:0:0:0:0:0:13.1.68.3]
+base   http://example.org/foo/bar
+theirs http://[::d01:4403]/
+
+url    http://[2001::1]:80
+base   http://example.org/foo/bar
+theirs http://[2001::1]/
+
+url    http:/example.com/
+base   http://example.org/foo/bar
+theirs http://example.org/example.com/
+ours   refused: the URL names no host
+
+url    http:/
+base   http://example.com/
+theirs http://example.com/
+ours   refused: the URL names no host
+
+url    https:/example.com/
+base   http://example.org/foo/bar
+theirs https://example.com/
+ours   refused: the URL names no host
+
+url    http:example.com/
+base   http://example.org/foo/bar
+theirs http://example.org/foo/example.com/
+ours   refused: the URL names no host
+
+url    https:example.com/
+base   http://example.org/foo/bar
+theirs https://example.com/
+ours   refused: the URL names no host
+
+url    /a/b/c
+base   http://example.org/foo/bar
+theirs http://example.org/a/b/c
+
+url    /a/\x20/c
+base   http://example.org/foo/bar
+theirs http://example.org/a/%20/c
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    /a%2fc
+base   http://example.org/foo/bar
+theirs http://example.org/a%2fc
+
+url    /a/%2f/c
+base   http://example.org/foo/bar
+theirs http://example.org/a/%2f/c
+
+url    #\xce\xb2
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/././foo
+theirs http://example.com/foo
+
+url    http://example.com/./.foo
+theirs http://example.com/.foo
+
+url    http://example.com/foo/.
+theirs http://example.com/foo/
+
+url    http://example.com/foo/./
+theirs http://example.com/foo/
+
+url    http://example.com/foo/bar/..
+theirs http://example.com/foo/
+
+url    http://example.com/foo/bar/../
+theirs http://example.com/foo/
+
+url    http://example.com/foo/..bar
+theirs http://example.com/foo/..bar
+
+url    http://example.com/foo/bar/../ton
+theirs http://example.com/foo/ton
+
+url    http://example.com/foo/bar/../ton/../../a
+theirs http://example.com/a
+
+url    http://example.com/foo/../../..
+theirs http://example.com/
+
+url    http://example.com/foo/../../../ton
+theirs http://example.com/ton
+
+url    http://example.com/foo/%2e
+theirs http://example.com/foo/
+ours   http://example.com/foo/%2e
+why    an encoded dot is data, and stays as it was written
+
+url    http://example.com/foo/%2e%2
+theirs http://example.com/foo/%2e%2
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/foo/%2e./%2e%2e/.%2e/%2e.bar
+theirs http://example.com/%2e.bar
+ours   http://example.com/foo/%2e./%2e%2e/.%2e/%2e.bar
+why    an encoded dot is data, and stays as it was written
+
+url    http://example.com////../..
+theirs http://example.com//
+
+url    http://example.com/foo/bar//../..
+theirs http://example.com/foo/
+
+url    http://example.com/foo/bar//..
+theirs http://example.com/foo/bar/
+
+url    http://example.com/foo
+theirs http://example.com/foo
+
+url    http://example.com/%20foo
+theirs http://example.com/%20foo
+
+url    http://example.com/foo%
+theirs http://example.com/foo%
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/foo%2
+theirs http://example.com/foo%2
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/foo%2zbar
+theirs http://example.com/foo%2zbar
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/foo%2\xc3\x82\xc2\xa9zbar
+theirs http://example.com/foo%2%C3%82%C2%A9zbar
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/foo%41%7a
+theirs http://example.com/foo%41%7a
+
+url    http://example.com/foo\t\xc2\x91%91
+theirs http://example.com/foo%C2%91%91
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/foo%00%51
+theirs http://example.com/foo%00%51
+
+url    http://example.com/(%28:%3A%29)
+theirs http://example.com/(%28:%3A%29)
+
+url    http://example.com/%3A%3a%3C%3c
+theirs http://example.com/%3A%3a%3C%3c
+
+url    http://example.com/foo\tbar
+theirs http://example.com/foobar
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com\\\\foo\\\\bar
+theirs http://example.com//foo//bar
+ours   refused: the host has a byte that names cannot have
+
+url    http://example.com/%7Ffp3%3Eju%3Dduvgw%3Dd
+theirs http://example.com/%7Ffp3%3Eju%3Dduvgw%3Dd
+
+url    http://example.com/@asdf%40
+theirs http://example.com/@asdf%40
+
+url    http://example.com/\xe4\xbd\xa0\xe5\xa5\xbd\xe4\xbd\xa0\xe5\xa5\xbd
+theirs http://example.com/%E4%BD%A0%E5%A5%BD%E4%BD%A0%E5%A5%BD
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/\xe2\x80\xa5/foo
+theirs http://example.com/%E2%80%A5/foo
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/\xef\xbb\xbf/foo
+theirs http://example.com/%EF%BB%BF/foo
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/\xe2\x80\xae/foo/\xe2\x80\xad/bar
+theirs http://example.com/%E2%80%AE/foo/%E2%80%AD/bar
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://www.google.com/foo?bar=baz#
+theirs http://www.google.com/foo?bar=baz
+
+url    http://www.google.com/foo?bar=baz#\x20\xc2\xbb
+theirs http://www.google.com/foo?bar=baz
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://www.google.com
+theirs http://www.google.com/
+
+url    http://192.0x00A80001
+theirs http://192.168.0.1/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://www/foo%2Ehtml
+theirs http://www/foo%2Ehtml
+
+url    http://www/foo/%2E/html
+theirs http://www/foo/html
+ours   http://www/foo/%2E/html
+why    an encoded dot is data, and stays as it was written
+
+url    http://user:pass@/
+theirs failure
+ours   refused: the URL has user information
+
+url    http://%25DOMAIN:foobar@foodomain.com/
+theirs http://%25DOMAIN:foobar@foodomain.com/
+ours   refused: the URL has user information
+
+url    http:\\\\www.google.com\\foo
+theirs http://www.google.com/foo
+ours   refused: the URL names no host
+
+url    http://foo:80/
+theirs http://foo/
+
+url    http://foo:81/
+theirs http://foo:81/
+
+url    http://foo:-80/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://foo:443/
+theirs https://foo/
+
+url    https://foo:80/
+theirs https://foo:80/
+
+url    http:/example.com/
+theirs http://example.com/
+ours   refused: the URL names no host
+
+url    https:/example.com/
+theirs https://example.com/
+ours   refused: the URL names no host
+
+url    http:example.com/
+theirs http://example.com/
+ours   refused: the URL names no host
+
+url    https:example.com/
+theirs https://example.com/
+ours   refused: the URL names no host
+
+url    https://example.com/aaa/bbb/%2e%2e?query
+theirs https://example.com/aaa/?query
+ours   https://example.com/aaa/bbb/%2e%2e?query
+why    an encoded dot is data, and stays as it was written
+
+url    http:@www.example.com
+theirs http://www.example.com/
+ours   refused: the URL names no host
+
+url    http:/@www.example.com
+theirs http://www.example.com/
+ours   refused: the URL names no host
+
+url    http://@www.example.com
+theirs http://www.example.com/
+ours   refused: the URL has user information
+
+url    http:a:b@www.example.com
+theirs http://a:b@www.example.com/
+ours   refused: the URL names no host
+
+url    http:/a:b@www.example.com
+theirs http://a:b@www.example.com/
+ours   refused: the URL names no host
+
+url    http://a:b@www.example.com
+theirs http://a:b@www.example.com/
+ours   refused: the URL has user information
+
+url    http://@pple.com
+theirs http://pple.com/
+ours   refused: the URL has user information
+
+url    http::b@www.example.com
+theirs http://:b@www.example.com/
+ours   refused: the URL names no host
+
+url    http:/:b@www.example.com
+theirs http://:b@www.example.com/
+ours   refused: the URL names no host
+
+url    http://:b@www.example.com
+theirs http://:b@www.example.com/
+ours   refused: the URL has user information
+
+url    http:/:@/www.example.com
+theirs failure
+ours   refused: the URL names no host
+
+url    http://user@/www.example.com
+theirs failure
+ours   refused: the URL has user information
+
+url    http:@/www.example.com
+theirs failure
+ours   refused: the URL names no host
+
+url    http:/@/www.example.com
+theirs failure
+ours   refused: the URL names no host
+
+url    http://@/www.example.com
+theirs failure
+ours   refused: the URL has user information
+
+url    https:@/www.example.com
+theirs failure
+ours   refused: the URL names no host
+
+url    http:a:b@/www.example.com
+theirs failure
+ours   refused: the URL names no host
+
+url    http:/a:b@/www.example.com
+theirs failure
+ours   refused: the URL names no host
+
+url    http://a:b@/www.example.com
+theirs failure
+ours   refused: the URL has user information
+
+url    http::@/www.example.com
+theirs failure
+ours   refused: the URL names no host
+
+url    http:a:@www.example.com
+theirs http://a@www.example.com/
+ours   refused: the URL names no host
+
+url    http:/a:@www.example.com
+theirs http://a@www.example.com/
+ours   refused: the URL names no host
+
+url    http://a:@www.example.com
+theirs http://a@www.example.com/
+ours   refused: the URL has user information
+
+url    http://www.@pple.com
+theirs http://www.@pple.com/
+ours   refused: the URL has user information
+
+url    http:@:www.example.com
+theirs failure
+ours   refused: the URL names no host
+
+url    http:/@:www.example.com
+theirs failure
+ours   refused: the URL names no host
+
+url    http://@:www.example.com
+theirs failure
+ours   refused: the URL has user information
+
+url    http://:@www.example.com
+theirs http://www.example.com/
+ours   refused: the URL has user information
+
+url    /
+base   http://www.example.com/test
+theirs http://www.example.com/
+
+url    /test.txt
+base   http://www.example.com/test
+theirs http://www.example.com/test.txt
+
+url    .
+base   http://www.example.com/test
+theirs http://www.example.com/
+
+url    ..
+base   http://www.example.com/test
+theirs http://www.example.com/
+
+url    test.txt
+base   http://www.example.com/test
+theirs http://www.example.com/test.txt
+
+url    ./test.txt
+base   http://www.example.com/test
+theirs http://www.example.com/test.txt
+
+url    ../test.txt
+base   http://www.example.com/test
+theirs http://www.example.com/test.txt
+
+url    ../aaa/test.txt
+base   http://www.example.com/test
+theirs http://www.example.com/aaa/test.txt
+
+url    ../../test.txt
+base   http://www.example.com/test
+theirs http://www.example.com/test.txt
+
+url    \xe4\xb8\xad/test.txt
+base   http://www.example.com/test
+theirs http://www.example.com/%E4%B8%AD/test.txt
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://www.example2.com
+base   http://www.example.com/test
+theirs http://www.example2.com/
+
+url    //www.example2.com
+base   http://www.example.com/test
+theirs http://www.example2.com/
+
+url    HTTP://example.com/
+theirs http://example.com/
+
+url    http:////////user:@google.com:99?foo
+theirs http://user@google.com:99/?foo
+ours   refused: the host is empty
+
+url    http://ExAmPlE.CoM
+base   http://other.com/
+theirs http://example.com/
+
+url    http://example\x20example.com
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://Goo%20\x20goo%7C|.com
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://[]
+base   http://other.com/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[:]
+base   http://other.com/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://GOO\xc2\xa0\xe3\x80\x80goo.com
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://GOO\xe2\x80\x8b\xe2\x81\xa0\xef\xbb\xbfgoo.com
+base   http://other.com/
+theirs http://googoo.com/
+ours   refused: the host has a byte that names cannot have
+
+url    \x7fjavascript:alert(1)
+base   http://example.org/foo/bar
+theirs http://example.org/foo/%7Fjavascript:alert(1)
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.com/\x7f
+theirs http://example.com/%7F
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://www.foo\xe3\x80\x82bar.com
+base   http://other.com/
+theirs http://www.foo.bar.com/
+ours   refused: the host has a byte that names cannot have
+
+url    http://\xef\xb7\x90zyx.com
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://%ef%b7%90zyx.com
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://\xef\xbf\xbd
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://%EF%BF%BD
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://x/\xef\xbf\xbd?\xef\xbf\xbd#\xef\xbf\xbd
+theirs https://x/%EF%BF%BD?%EF%BF%BD
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://a.b.c.xn--pokxncvks
+theirs http://a.b.c.xn--pokxncvks/
+
+url    http://10.0.0.xn--pokxncvks
+theirs http://10.0.0.xn--pokxncvks/
+
+url    http://a.b.c.XN--pokxncvks
+theirs http://a.b.c.xn--pokxncvks/
+
+url    http://a.b.c.Xn--pokxncvks
+theirs http://a.b.c.xn--pokxncvks/
+
+url    http://10.0.0.XN--pokxncvks
+theirs http://10.0.0.xn--pokxncvks/
+
+url    http://10.0.0.xN--pokxncvks
+theirs http://10.0.0.xn--pokxncvks/
+
+url    http://\xef\xbc\xa7\xef\xbd\x8f.com
+base   http://other.com/
+theirs http://go.com/
+ours   refused: the host has a byte that names cannot have
+
+url    http://\xef\xbc\x85\xef\xbc\x94\xef\xbc\x91.com
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://%ef%bc%85%ef%bc%94%ef%bc%91.com
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://\xef\xbc\x85\xef\xbc\x90\xef\xbc\x90.com
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://%ef%bc%85%ef%bc%90%ef%bc%90.com
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://example.com\xef\xbc\x8ffoo/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://www.lookout.net\xef\xbc\x9a80/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://\xe4\xbd\xa0\xe5\xa5\xbd\xe4\xbd\xa0\xe5\xa5\xbd
+base   http://other.com/
+theirs http://xn--6qqa088eba/
+ours   refused: the host has a byte that names cannot have
+
+url    https://fa\xc3\x9f.ExAmPlE/
+theirs https://xn--fa-hia.example/
+ours   refused: the host has a byte that names cannot have
+
+url    http://%E4%BD%A0%E5%A5%BD\xe4\xbd\xa0\xe5\xa5\xbd
+base   http://other.com/
+theirs http://xn--6qqa088eba/
+ours   refused: the host has a byte that names cannot have
+
+url    http://\xd1\x82(
+base   http://other.com/
+theirs http://xn--(-8tb/
+ours   refused: the host has a byte that names cannot have
+
+url    http://go\\@ogle.com
+base   http://other.com/
+theirs http://go/@ogle.com
+ours   refused: the URL has user information
+
+url    http://go/@ogle.com
+base   http://other.com/
+theirs http://go/@ogle.com
+
+url    http://www.lookout.net::80::443
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://.//
+theirs http://.//
+ours   refused: the host has an empty label
+
+url    http://\\./
+theirs http://./
+ours   refused: the host has a byte that names cannot have
+
+url    http://\\google.com/foo/
+theirs http://google.com/foo/
+ours   refused: the host has a byte that names cannot have
+
+url    http://\\\\google.com/foo/
+theirs http://google.com/foo/
+ours   refused: the host has a byte that names cannot have
+
+url    http:////:81/
+theirs failure
+ours   refused: the host is empty
+
+url    http://:///
+theirs failure
+ours   refused: the host is empty
+
+url    http://%zz%66%a.com
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://%25
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://hello%00
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://%30%78%63%30%2e%30%32%35%30.01
+base   http://other.com/
+theirs http://192.168.0.1/
+ours   refused: the host has a byte that names cannot have
+
+url    http://%30%78%63%30%2e%30%32%35%30.01%2e
+base   http://other.com/
+theirs http://192.168.0.1/
+ours   refused: the host has a byte that names cannot have
+
+url    http://192.168.0.257
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://%3g%78%63%30%2e%30%32%35%30%2E.01
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://192.168.0.1\x20hello
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://x\x20x:12
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://\xef\xbc\x90\xef\xbc\xb8\xef\xbd\x83\xef\xbc\x90\xef\xbc\x8e\xef\xbc\x90\xef\xbc\x92\xef\xbc\x95\xef\xbc\x90\xef\xbc\x8e\xef\xbc\x90\xef\xbc\x91
+base   http://other.com/
+theirs http://192.168.0.1/
+ours   refused: the host has a byte that names cannot have
+
+url    http://./
+theirs http://./
+ours   refused: the host has an empty label
+
+url    http://../
+theirs http://../
+ours   refused: the host has an empty label
+
+url    http://[www.google.com]/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[google.com]
+base   http://other.com/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[::1.2.3.4x]
+base   http://other.com/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[::1.2.3.]
+base   http://other.com/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[::1.2.]
+base   http://other.com/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[::.1.2]
+base   http://other.com/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[::1.]
+base   http://other.com/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[::.1]
+base   http://other.com/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[::%31]
+base   http://other.com/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://%5B::1]
+base   http://other.com/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://[2001::1
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[[::]]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[61:27]:98
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://foo:\xf0\x9f\x92\xa9@example.com/bar
+base   http://other.com/
+theirs http://foo:%F0%9F%92%A9@example.com/bar
+ours   refused: the URL has user information
+
+url    http://\xf0\x9f\x98\x80x@host/
+theirs http://%F0%9F%98%80x@host/
+ours   refused: the URL has user information
+
+url    http://a:\xf0\x9f\x98\x80x@host/
+theirs http://a:%F0%9F%98%80x@host/
+ours   refused: the URL has user information
+
+url    http://\xf0\x9f\x98\x80@host/
+theirs http://%F0%9F%98%80@host/
+ours   refused: the URL has user information
+
+url    https://localhost?q=\xf0\x9f\x94\xa5
+theirs https://localhost/?q=%F0%9F%94%A5
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://localhost#\xf0\x9f\x94\xa5
+theirs https://localhost/
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://@test@test@example:800/
+base   http://doesnotmatter/
+theirs https://%40test%40test@example:800/
+ours   refused: the URL has user information
+
+url    https://@@@example
+base   http://doesnotmatter/
+theirs https://%40%40@example/
+ours   refused: the URL has user information
+
+url    http://`{}:`{}@h/`{}?`{}
+base   http://doesnotmatter/
+theirs http://%60%7B%7D:%60%7B%7D@h/%60%7B%7D?`{}
+ours   refused: the URL has user information
+
+url    http://host/?'
+theirs http://host/?%27
+ours   http://host/?'
+why    RFC 3986 allows an apostrophe in a query, and nothing is repaired
+
+url    /some/path
+base   http://user@example.org/smth
+theirs http://user@example.org/some/path
+ours   refused: the URL has user information
+
+url
+base   http://user:pass@example.org:21/smth
+theirs http://user:pass@example.org:21/smth
+ours   refused: the URL has user information
+
+url    /some/path
+base   http://user:pass@example.org:21/smth
+theirs http://user:pass@example.org:21/some/path
+ours   refused: the URL has user information
+
+url    http://a\x00b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x01b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x02b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x03b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x04b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x05b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x06b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x07b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x08b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x0bb/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x0cb/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x0eb/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x0fb/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x10b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x11b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x12b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x13b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x14b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x15b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x16b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x17b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x18b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x19b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x1ab/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x1bb/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x1cb/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x1db/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x1eb/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x1fb/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x20b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a%b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a<b
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a>b
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a[b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a]b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a^b
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a|b/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://a\x7fb/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho\tst/
+theirs http://host/
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho\nst/
+theirs http://host/
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho\rst/
+theirs http://host/
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%00st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%01st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%02st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%03st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%04st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%05st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%06st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%07st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%08st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%09st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%0Ast/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%0Bst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%0Cst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%0Dst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%0Est/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%0Fst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%10st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%11st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%12st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%13st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%14st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%15st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%16st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%17st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%18st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%19st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%1Ast/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%1Bst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%1Cst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%1Dst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%1Est/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%1Fst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%20st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%23st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%25st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%2Fst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%3Ast/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%3Cst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%3Est/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%3Fst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%40st/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%5Bst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%5Cst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%5Dst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%7Cst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://ho%7Fst/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://!"$&'()*+,-.;=_`{}~/
+theirs http://!"$&'()*+,-.;=_`{}~/
+ours   refused: the host has a byte that names cannot have
+
+url    https://example.com%80/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://example.com%A0/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://%e2%98%83
+theirs https://xn--n3h/
+ours   refused: the host has a byte that names cannot have
+
+url    http://127.0.0.1:10100/relative_import.html
+theirs http://127.0.0.1:10100/relative_import.html
+
+url    http://facebook.com/?foo=%7B%22abc%22
+theirs http://facebook.com/?foo=%7B%22abc%22
+
+url    https://localhost:3000/jqueryui@1.2.3
+theirs https://localhost:3000/jqueryui@1.2.3
+
+url    ?a=b&c=d
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar?a=b&c=d
+
+url    ??a=b&c=d
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar??a=b&c=d
+
+url    http:
+base   http://example.org/foo/bar
+theirs http://example.org/foo/bar
+ours   refused: the URL names no host
+
+url    http:
+base   https://example.org/foo/bar
+theirs failure
+ours   refused: the URL names no host
+
+url    http://foo.bar/baz?qux#foo\x08bar
+theirs http://foo.bar/baz?qux
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://foo.bar/baz?qux#foo"bar
+theirs http://foo.bar/baz?qux
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://foo.bar/baz?qux#foo<bar
+theirs http://foo.bar/baz?qux
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://foo.bar/baz?qux#foo>bar
+theirs http://foo.bar/baz?qux
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://foo.bar/baz?qux#foo`bar
+theirs http://foo.bar/baz?qux
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://www.example.com/#%41%a
+theirs http://www.example.com/
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://www.example.com/#a\xef\xb7\x90
+theirs http://www.example.com/
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://1.2.3.4/
+base   http://other.com/
+theirs http://1.2.3.4/
+
+url    http://1.2.3.4./
+base   http://other.com/
+theirs http://1.2.3.4/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://192.168.257
+base   http://other.com/
+theirs http://192.168.1.1/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://192.168.257.
+base   http://other.com/
+theirs http://192.168.1.1/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://192.168.257.com
+base   http://other.com/
+theirs http://192.168.257.com/
+
+url    http://256
+base   http://other.com/
+theirs http://0.0.1.0/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://256.com
+base   http://other.com/
+theirs http://256.com/
+
+url    http://999999999
+base   http://other.com/
+theirs http://59.154.201.255/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://999999999.
+base   http://other.com/
+theirs http://59.154.201.255/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://999999999.com
+base   http://other.com/
+theirs http://999999999.com/
+
+url    http://10000000000
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://10000000000.com
+base   http://other.com/
+theirs http://10000000000.com/
+
+url    http://4294967295
+base   http://other.com/
+theirs http://255.255.255.255/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://4294967296
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://18446744073709551616
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://18446744075840258049
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0xffffffff
+base   http://other.com/
+theirs http://255.255.255.255/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0xffffffff1
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://256.256.256.256
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    https://0x.0x.0
+theirs https://0.0.0.0/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    https://0x.0x.0x.0x
+theirs https://0.0.0.0/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    https://00.00.00.00
+theirs https://0.0.0.0/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    https://0000000000000000000000000000000000000000177.0.0.1
+theirs https://127.0.0.1/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    https://0x100000000/test
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    https://256.0.0.1/test
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0300.0250.00.01
+theirs http://192.168.0.1/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0xC0.0Xa8.0x0.0x1
+theirs http://192.168.0.1/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://030052000001
+theirs http://192.168.0.1/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0xc0.052000001
+theirs http://192.168.0.1/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://19a.168.0.1
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0xCG.0xA8.0x0.0x1
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0.0xFFFFFF
+theirs http://0.255.255.255/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0.0x1000000
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0.0.0xFFFF
+theirs http://0.0.255.255/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0.0.0x10000
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0.0xFF.0.0
+theirs http://0.255.0.0/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0.0x100.0.0
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0.0.0xFF.0
+theirs http://0.0.255.0/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0.0.0x100.0
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://192.168.0.1..
+theirs http://192.168.0.1../
+ours   refused: the host has an empty label
+
+url    http://0.0.0.000000000000000000z
+theirs http://0.0.0.000000000000000000z/
+
+url    http://0.0.0.100000000000000000z
+theirs http://0.0.0.100000000000000000z/
+
+url    https://%43%7C/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://[0:1:2:3:4:5:192.0.02.1]/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    https://[192.0.2.1::]/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[1:0::]
+base   http://example.net/
+theirs http://[1::]/
+
+url    http://[0:1:2:3:4:5:6:7:8]
+base   http://example.net/
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    https://[0::0::0]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    https://[0:.0]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    https://[0:0:]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    https://[0:1:2:3:4:5:6:7.0.0.0.1]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    https://[0:1.00.0.0.0]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    https://[0:1.290.0.0.0]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    https://[0:1.23.23]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[::]
+theirs http://[::]/
+
+url    http://[000:01:02:003:004:5:6:007]
+theirs http://[0:1:2:3:4:5:6:7]/
+
+url    http://[A:b:c:DE:fF:0:1:aC]
+theirs http://[a:b:c:de:ff:0:1:ac]/
+
+url    http://[1:0:0:2::3:0]
+theirs http://[1::2:0:0:3:0]/
+
+url    http://[1:2:3:4:5:6::8]
+theirs http://[1:2:3:4:5:6:0:8]/
+
+url    http://[0:0::0:0:8]
+theirs http://[::8]/
+
+url    http://[2001::192.168.0.1]
+theirs http://[2001::c0a8:1]/
+
+url    http://[1:2:3:4:5:6::192.168.0.1]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[::ffff:0xC0.0Xa8.0x0.0x1]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[2001:db8:::1]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[:::]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[:0:0::0:0:8]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[-1:2:3:4:5:6:7:8]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[::1\x20hello]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[1::%1]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[1::%eth0]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://?
+theirs failure
+ours   refused: the host is empty
+
+url    http://#
+theirs failure
+ours   refused: the host is empty
+
+url    http:///
+theirs failure
+ours   refused: the host is empty
+
+url    http://f:4294967377/c
+base   http://example.org/
+theirs failure
+ours   refused: the port is larger than 65535
+
+url    http://f:18446744073709551697/c
+base   http://example.org/
+theirs failure
+ours   refused: the port is larger than 65535
+
+url    http://f:340282366920938463463374607431768211537/c
+base   http://example.org/
+theirs failure
+ours   refused: the port is larger than 65535
+
+url    http://www.example.com:\xe1\x8d\xa9/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://www.example.com:\xf0\x9d\x9f\x96/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://host:t\xc3\xaate
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    http://0x7f.0.0.0x7g
+theirs http://0x7f.0.0.0x7g/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0X7F.0.0.0X7G
+theirs http://0x7f.0.0.0x7g/
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://[::127.0.0.0.1]
+theirs failure
+ours   refused: the host is not an IPv6 address
+
+url    http://[0:1:0:1:0:1:0:1]
+theirs http://[0:1:0:1:0:1:0:1]/
+
+url    http://[1:0:1:0:1:0:1:0]
+theirs http://[1:0:1:0:1:0:1:0]/
+
+url    http://example.org/test?"
+theirs http://example.org/test?%22
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.org/test?#
+theirs http://example.org/test?
+
+url    http://example.org/test?<
+theirs http://example.org/test?%3C
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.org/test?>
+theirs http://example.org/test?%3E
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.org/test?\xe2\x8c\xa3
+theirs http://example.org/test?%E2%8C%A3
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.org/test?%23%23
+theirs http://example.org/test?%23%23
+
+url    http://example.org/test?%GH
+theirs http://example.org/test?%GH
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.org/test?a#%EF
+theirs http://example.org/test?a
+
+url    http://example.org/test?a#%GH
+theirs http://example.org/test?a
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    http://example.org/test?a#b\x00c
+theirs http://example.org/test?a
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    #link
+base   https://example.org/##link
+theirs https://example.org/
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://www.example.com/path{\x7fpath.html?query'\x7f=query#fragment<\x7ffragment
+theirs https://www.example.com/path%7B%7Fpath.html?query%27%7F=query
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://user:pass[\x7f@foo/bar
+base   http://example.org
+theirs https://user:pass%5B%7F@foo/bar
+ours   refused: the URL has user information
+
+url    http://1.2.3.4.5
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://1.2.3.4.5.
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0..0x300/
+theirs failure
+ours   refused: the host has an empty label
+
+url    http://0..0x300./
+theirs failure
+ours   refused: the host has an empty label
+
+url    http://256.256.256.256.256
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://256.256.256.256.256.
+base   http://other.com/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://1.2.3.08
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://1.2.3.08.
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://1.2.3.09
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://09.2.3.4
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://09.2.3.4.
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://01.2.3.4.5
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://01.2.3.4.5.
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0x100.2.3.4
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0x100.2.3.4.
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0x1.2.3.4.5
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://0x1.2.3.4.5.
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.1.2.3.4
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.1.2.3.4.
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.2.3.4
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.2.3.4.
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.09
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.09.
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.0x4
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.0x4.
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.09..
+theirs http://foo.09../
+ours   refused: the host has an empty label
+
+url    http://0999999999999999999/
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.0x
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://foo.0XFfFfFfFfFfFfFfFfFfAcE123
+theirs failure
+ours   refused: the host ends like an IPv4 address and is none
+
+url    http://\xf0\x9f\x92\xa9.123/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://\x00y
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://x/\x00y
+theirs https://x/%00y
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://x/?\x00y
+theirs https://x/?%00y
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://x/?#\x00y
+theirs https://x/?
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://\xef\xbf\xbfy
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://x/\xef\xbf\xbfy
+theirs https://x/%EF%BF%BFy
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://x/?\xef\xbf\xbfy
+theirs https://x/?%EF%BF%BFy
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://x/?#\xef\xbf\xbfy
+theirs https://x/?
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://example.com/"quoted"
+theirs https://example.com/%22quoted%22
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
+
+url    https://a%C2%ADb/
+theirs https://ab/
+ours   refused: the host has a byte that names cannot have
+
+url    https://\xc2\xad/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://%C2%AD/
+theirs failure
+ours   refused: the host has a byte that names cannot have
+
+url    https://xn--/
+theirs https://xn--/
+
+url    ///test
+base   http://example.org/
+theirs http://test/
+ours   refused: the host is empty
+
+url    ///\\//\\//test
+base   http://example.org/
+theirs http://test/
+ours   refused: the host is empty
+
+url    ///example.org/path
+base   http://example.org/
+theirs http://example.org/path
+ours   refused: the host is empty
+
+url    ///example.org/../path
+base   http://example.org/
+theirs http://example.org/path
+ours   refused: the host is empty
+
+url    ///example.org/../../
+base   http://example.org/
+theirs http://example.org/
+ours   refused: the host is empty
+
+url    ///example.org/../path/../../
+base   http://example.org/
+theirs http://example.org/
+ours   refused: the host is empty
+
+url    ///example.org/../path/../../path
+base   http://example.org/
+theirs http://example.org/path
+ours   refused: the host is empty
+
+url    /\\/\\//example.org/../path
+base   http://example.org/
+theirs http://example.org/path
+ours   refused: the URL has a byte that it must write as %XX, or a wrong %XX
