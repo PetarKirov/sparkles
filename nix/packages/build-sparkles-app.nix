@@ -62,7 +62,10 @@
       # `parallelCompile = true` compiles the packages in parallel, without the
       # debug information the fixup would strip, and takes the DMD frontend's
       # libraries prebuilt (nix/packages/dub-builder/parallel.nix). Where the
-      # app's own compile is the longest, `splitCompile = n` makes it n.
+      # app's own compile is the longest, `splitCompile = n` makes it n, and
+      # `separateLibraries = true` compiles the libraries in a derivation that
+      # does not see the app's sources, so a change to them alone compiles the
+      # app alone.
       #
       # `buildSparklesAppWith { stdenv; }` is the same builder on another
       # standard environment: the WebAssembly modules build on
@@ -85,6 +88,7 @@
               "checkBuildInfo"
               "parallelCompile"
               "splitCompile"
+              "separateLibraries"
             ];
 
             extendDrvArgs =
@@ -151,6 +155,47 @@
                   "libs/unittest-layout/src"
                 ];
                 parallel = args.parallelCompile or false;
+                keepsDebugInfo = args.dontStrip or false;
+                # For a build's `preBuild`: dub compiles through the stand-in.
+                # The last `--compiler` wins, and the configure phase set one.
+                compileInParallel = src: prebuilt: ''
+                  dubFlags+=("--compiler=${lib.getExe (parallelDub.compilerFor compiler)}")
+                  mkdir "$NIX_BUILD_TOP/compiles"
+                  export PARALLEL_LDC_QUEUE="$NIX_BUILD_TOP/compiles"
+                  export PARALLEL_LDC_TREE="$NIX_BUILD_TOP/${src.name}"
+                  ${lib.optionalString (!keepsDebugInfo) "export PARALLEL_LDC_NO_DEBUG_INFO=1"}
+                  export PARALLEL_LDC_PREBUILT=${lib.concatStringsSep ":" prebuilt}
+                '';
+                dmdArchives = lib.optional linksDmd parallelDub.dmdArchives;
+                # dub plans the app's own recipe, so each library gets the flags
+                # the app's build gives it; an empty file stands for the program.
+                libraryArchives =
+                  let
+                    src = sourceForWith (builtins.filter (
+                      dir: dir != appDir && !(lib.hasPrefix "${appDir}/" dir)
+                    ) srcDirs) [ ];
+                  in
+                  pkgs.buildDubPackage.override { inherit stdenv; } {
+                    pname = "${finalAttrs.pname}-libraries";
+                    inherit (finalAttrs) version env;
+                    inherit src compiler dubBuildType;
+                    inherit (finalAttrs) nativeBuildInputs buildInputs;
+                    sourceRoot = "${src.name}/${appDir}";
+                    dubLock = args.dubLock or (fromRoot "nix/dub-lock.json");
+                    preBuild = ''
+                      chmod -R u+w "$NIX_BUILD_TOP"
+                      main=$(sed -n 's/^mainSourceFile "\(.*\)"$/\1/p' dub.sdl)
+                      install -D /dev/null "''${main:-src/app.d}"
+                      mkdir "$out"
+                      export PARALLEL_LDC_LIBRARIES_ONLY=1 PARALLEL_LDC_SAVE="$out"
+                      ${compileInParallel src dmdArchives}
+                    '';
+                    dontInstall = true;
+                    # Object code, not programs: nothing to strip or to patch.
+                    dontFixup = true;
+                    disallowedReferences = [ ];
+                    meta.description = "The static libraries ${finalAttrs.pname} links";
+                  };
                 scrubFlags = lib.concatMapStringsSep " " (r: "-t ${r}") removed;
               in
               {
@@ -232,13 +277,10 @@
                   (args.preBuild or ''chmod -R u+w "$NIX_BUILD_TOP"'')
                   + "\n"
                   + lib.optionalString parallel ''
-                    # The last one wins, and the configure phase set its own.
-                    dubFlags+=("--compiler=${lib.getExe (parallelDub.compilerFor compiler)}")
-                    mkdir "$NIX_BUILD_TOP/compiles"
-                    export PARALLEL_LDC_QUEUE="$NIX_BUILD_TOP/compiles"
                     export PARALLEL_LDC_SPLIT=${toString (args.splitCompile or 1)}
-                    ${lib.optionalString (!(args.dontStrip or false)) "export PARALLEL_LDC_NO_DEBUG_INFO=1"}
-                    ${lib.optionalString linksDmd "export PARALLEL_LDC_PREBUILT=${parallelDub.dmdArchives}"}
+                    ${compileInParallel finalAttrs.src (
+                      dmdArchives ++ lib.optional (args.separateLibraries or false) libraryArchives
+                    )}
                   ''
                   + lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
                     export NIX_LDFLAGS="''${NIX_LDFLAGS-} -headerpad 0x1000"

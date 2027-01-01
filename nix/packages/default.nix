@@ -233,6 +233,7 @@
         # Every CI job waits for this program when a commit changes it (CIP30).
         parallelCompile = true;
         splitCompile = 3;
+        separateLibraries = true;
 
         nativeBuildInputs = [ pkgs.pkg-config ];
 
