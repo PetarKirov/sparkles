@@ -218,6 +218,32 @@
     "title": "sparkles:text-wasm"
   },
   {
+    "category": "foundation",
+    "id": "libs/tls",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/tls/"
+    },
+    "specs": ["specs/tls"],
+    "status": "active",
+    "summary": "TLS over any byte stream, with OpenSSL or AWS-LC and the operating system's trust.",
+    "tags": ["@nogc", "TLS 1.3"],
+    "title": "sparkles:tls"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/tls-event-horizon",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/tls/"
+    },
+    "specs": ["specs/tls"],
+    "status": "active",
+    "summary": "Encrypted streams for connected streams of sparkles:event-horizon.",
+    "tags": ["@nogc", "TLS 1.3"],
+    "title": "sparkles:tls-event-horizon"
+  },
+  {
     "category": "tooling",
     "id": "libs/text-conformance",
     "internal": true,
@@ -500,6 +526,19 @@
     "summary": "D bindings and ImportC integration layer for libghostty-vt.",
     "tags": ["ImportC", "VT"],
     "title": "sparkles:ghostty"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/http",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/http/SPEC"
+    },
+    "specs": ["specs/http"],
+    "status": "active",
+    "summary": "HTTP as a protocol without I/O: messages, URLs and an HTTP/1.1 engine for clients and servers.",
+    "tags": ["@nogc", "HTTP/1.1"],
+    "title": "sparkles:http"
   },
   {
     "category": "foundation",
@@ -1247,6 +1286,20 @@
     "title": "Fuzzy Search"
   },
   {
+    "category": "core",
+    "id": "specs/http",
+    "informedBy": ["research/http"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/http/SPEC"
+    },
+    "owner": "sparkles:http",
+    "status": "accepted",
+    "summary": "An HTTP/1.1, HTTP/2 and HTTP/3 client and server over event-horizon.",
+    "tags": ["sparkles:http"],
+    "title": "HTTP"
+  },
+  {
     "category": "apps",
     "id": "specs/hue",
     "informedBy": ["research/diff-review", "research/android-dev-env"],
@@ -1414,6 +1467,20 @@
     "title": "Text Layout (Proposed)"
   },
   {
+    "category": "core",
+    "id": "specs/tls",
+    "informedBy": ["research/http"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/tls/SPEC"
+    },
+    "owner": "sparkles:tls",
+    "status": "accepted",
+    "summary": "Encrypted, authenticated connections over any byte stream.",
+    "tags": ["sparkles:tls"],
+    "title": "TLS"
+  },
+  {
     "category": "apps",
     "id": "specs/toolchain",
     "informedBy": ["research/monorepo-tooling"],
@@ -1567,6 +1634,20 @@
     "summary": "Device-memory sub-allocator, per-frame arenas, and typed Vulkan handles.",
     "tags": ["sparkles:vulkan"],
     "title": "Vulkan Memory & Dispatch"
+  },
+  {
+    "category": "core",
+    "id": "specs/websocket",
+    "informedBy": ["research/http"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/websocket/SPEC"
+    },
+    "owner": "sparkles:websocket",
+    "status": "accepted",
+    "summary": "WebSocket messages over a connection that HTTP handed over.",
+    "tags": ["sparkles:websocket"],
+    "title": "WebSocket"
   },
   {
     "category": "ui",
@@ -1775,6 +1856,16 @@
     },
     "summary": "Thompson-NFA globs, affine-gap ranking, and frecency scoring.",
     "title": "Fuzzy Matching"
+  },
+  {
+    "category": "systems",
+    "id": "research/http",
+    "kind": "research",
+    "links": {
+      "research": "/research/http/"
+    },
+    "summary": "HTTP clients and servers across languages: performance, conformance, security and zero-copy I/O.",
+    "title": "HTTP"
   },
   {
     "category": "graphics",

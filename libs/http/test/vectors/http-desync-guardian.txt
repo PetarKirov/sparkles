@@ -1,0 +1,1015 @@
+# The cases of http-desync-guardian (https://github.com/aws/http-desync-guardian,
+# Apache License 2.0), from tests/ at e1614877f264e484f63bb04381806b700ed97680.
+# They were written as fields with a class for each request, and are spelled here
+# as the bytes of the request, with a `Host` where it was missing. They have no
+# bodies, so `truncated` means that the request was accepted.
+#
+# `theirs` is its class and reason: it lets Compliant and Acceptable pass. `ours`
+# and `why` are as in llhttp.txt.
+
+[acceptable: No TE/CL headers, some others are non-compliant]
+role   server
+bytes  PUT /foo/bar HTTP/1.1\r\nx-my-custom-header : some value\r\nx-my-second-custom-header: some value\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+why    P5 and P7
+
+[acceptable: TE and some others are non-compliant]
+role   server
+bytes  PUT /foo/bar HTTP/1.1\r\nx-my-custom-header : some value\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+why    P5 and P7
+
+[acceptable: A non-essential header with a non-printable character (x01)]
+role   server
+bytes  PUT /foo/bar HTTP/1.1\r\n\x01x-my-custom-header: some value\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+why    P5 and P7
+
+[acceptable: CL and some others are non-compliant]
+role   server
+bytes  PUT /foo/bar HTTP/1.1\r\nx-my-custom-header : some value\r\nContent-Length: 10000\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+why    P5 and P7
+
+[acceptable: Get with a body and Content-Length:0]
+role   server
+bytes  GET /foo/bar HTTP/1.1\r\nContent-Length: 0\r\nHost: example.com\r\n\r\n
+theirs Acceptable, GetHeadZeroContentLength
+ours   GET /foo/bar at example.com(Content-Length=0, Host=example.com) end
+
+[acceptable: Head with a body and Content-Length:0]
+role   server
+bytes  HEAD /foo/bar HTTP/1.1\r\nContent-Length: 0\r\nHost: example.com\r\n\r\n
+theirs Acceptable, GetHeadZeroContentLength
+ours   HEAD /foo/bar at example.com(Content-Length=0, Host=example.com) end
+
+[acceptable: Non-RFC, but OK HTTP/0.9]
+role   server
+bytes  GET /foo/bar HTTP/0.9\r\nX-My-Header: some value\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantVersion
+ours   refused 505: the version is not HTTP/1
+why    P11
+
+[acceptable: Empty version, which means HTTP/0.9]
+role   server
+bytes  GET /foo/bar \r\nX-My-Header: some value\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantVersion
+ours   refused 400: the version is not HTTP/ and two digits
+why    P11 and P12
+
+[acceptable: Unknown but OK HTTP/1.2]
+role   server
+bytes  GET /foo/bar HTTP/1.2\r\nX-My-Header: some value\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantVersion
+ours   GET /foo/bar at example.com(X-My-Header=some value, Host=example.com) end
+
+[ambiguous: Transfer-Encoding with a trailing space in name]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding : chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Transfer-Encoding with a trailing tab in name]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding\t: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: \x01Transfer-Encoding with a non-printable character]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n\x01Transfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: \x01\x01Transfer-Encoding with a non-printable character]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n\x01\x01Transfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: \x01\x01Content-Length with a non-printable character]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n\x01\x01Content-Length: 1\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: \x01Content-Length with a non-printable character]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n\x01Content-Length: 1\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Transfer-Encoding with a space in the middle]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer- Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Transfer_Encoding with underscore.]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer_Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   POST /foo/bar at example.com(Transfer_Encoding=chunked, Host=example.com) end
+why    another name is another field, and there is no body
+
+[ambiguous: Content_Length with underscore.]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent_Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   POST /foo/bar at example.com(Content_Length=1000, Host=example.com) end
+why    another name is another field, and there is no body
+
+[ambiguous: Duplicate Content-Length]
+role   server
+bytes  PUT /foo/bar HTTP/1.1\r\nContent-Length: 1000\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, DuplicateContentLength
+ours   PUT /foo/bar at example.com(Content-Length=1000, Content-Length=1000, Host=example.com); truncated
+why    HM11: equal values are one
+
+[ambiguous: Both Transfer-Encoding:chunked and Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, BothTeClPresent
+ours   refused 400: both a transfer coding and a content length
+
+[ambiguous: Both Transfer-Encoding and Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: gzip\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, BothTeClPresent
+ours   refused 400: the transfer codings do not end in one chunked
+
+[ambiguous: Get with a body and Content-Length]
+role   server
+bytes  GET /foo/bar HTTP/1.1\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedContentLengthSemantics
+ours   GET /foo/bar at example.com(Content-Length=1000, Host=example.com); truncated
+why    HM13: a body on any method is framed like any other
+
+[ambiguous: Get with a body and Transfer-Encoding]
+role   server
+bytes  GET /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedTransferEncodingSemantics
+ours   GET /foo/bar at example.com(Transfer-Encoding=chunked, Host=example.com); truncated
+why    HM13: a body on any method is framed like any other
+
+[ambiguous: Head with a body and Content-Length]
+role   server
+bytes  HEAD /foo/bar HTTP/1.1\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedContentLengthSemantics
+ours   HEAD /foo/bar at example.com(Content-Length=1000, Host=example.com); truncated
+why    HM13: a body on any method is framed like any other
+
+[ambiguous: Head with a body and Transfer-Encoding]
+role   server
+bytes  HEAD /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedTransferEncodingSemantics
+ours   HEAD /foo/bar at example.com(Transfer-Encoding=chunked, Host=example.com); truncated
+why    HM13: a body on any method is framed like any other
+
+[ambiguous: Transfer-Encoding[white-space] and Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding : chunked\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Severe, SuspiciousTeClPresent
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: [white-space]Transfer-Encoding and Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n Transfer-Encoding: chunked\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Severe, SuspiciousTeClPresent
+ours   refused 400: the first field line begins with a blank
+
+[ambiguous: [white-space]Transfer-Encoding and [white-space]Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n Transfer-Encoding: chunked\r\n Content-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Severe, SuspiciousTeClPresent
+ours   refused 400: the first field line begins with a blank
+
+[ambiguous: Transfer-Encoding[white-space] and Content-Length[white-space]]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding : chunked\r\nContent-Length : 1000\r\nHost: example.com\r\n\r\n
+theirs Severe, SuspiciousTeClPresent
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Transfer-Encoding[white-space] with a printable character]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding x: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: transfer-encoding[white-space] with printable characters]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\ntransfer-encoding XY: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Transfer-Encoding[white-space] with a non-printable character]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding \x01: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Empty header name]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n: chunked\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, EmptyHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Header name starts with :]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n:SomeHeader:Transfer-Encoding:: chunked\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, EmptyHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Only white-spaces header name]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n   \t\t  : chunked\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, EmptyHeader
+ours   refused 400: the first field line begins with a blank
+
+[ambiguous: Transfer-Encoding for HTTP/1.0]
+role   server
+bytes  POST /foo/bar HTTP/1.0\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedTransferEncodingSemantics
+ours   refused 400: a transfer coding in an HTTP/1.0 message
+
+[ambiguous: Transfer-Encoding for HTTP/0.9]
+role   server
+bytes  POST /foo/bar HTTP/0.9\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedTransferEncodingSemantics
+ours   refused 505: the version is not HTTP/1
+
+[ambiguous: Content-Length for HTTP/0.9]
+role   server
+bytes  POST /foo/bar HTTP/0.9\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedContentLengthSemantics
+ours   refused 505: the version is not HTTP/1
+
+[ambiguous: Transfer-Encoding for empty protocol, which is HTTP/0.9]
+role   server
+bytes  POST /foo/bar \r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedTransferEncodingSemantics
+ours   refused 400: the version is not HTTP/ and two digits
+
+[ambiguous: Content-Length for empty protocol, which is HTTP/0.9]
+role   server
+bytes  POST /foo/bar \r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedContentLengthSemantics
+ours   refused 400: the version is not HTTP/ and two digits
+
+[ambiguous: Transfer-Encoding Latin Small Letter Long S]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTran\xc5\xbffer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Transfer-Encoding Latin Small Letter Dotless I]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encod\xc4\xb1ng: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Transfer-Encoding with multiple hyphens]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer---Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   POST /foo/bar at example.com(Transfer---Encoding=chunked, Host=example.com) end
+why    another name is another field, and there is no body
+
+[ambiguous: Transfer-Encoding with multiple delimiters]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer___Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   POST /foo/bar at example.com(Transfer___Encoding=chunked, Host=example.com) end
+why    another name is another field, and there is no body
+
+[ambiguous: Transfer-Encoding with UTF8 spaces]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n   Transfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: the first field line begins with a blank
+
+[ambiguous: Content-Length with UTF8 spaces]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length   : 1000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Transfer-Encoding with a UTF8 delimiter]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer\xe2\x80\x95Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Transfer-Encoding with arbitrary non-ASCII chars]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding\x88: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[ambiguous: Content-Length with arbitrary non-ASCII chars]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n\xa0Content-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[bad-header-characters: \x01Transfer-Encoding]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Custom-Header: Non-Rfc Compliant\r\n\x01Transfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[bad-header-characters: Transfer-Encoding: \x01chunked]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: \x01chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: a field's value has a control byte
+
+[bad-header-characters: Transfer-Encoding: chunked\x01]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked\x01\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: a field's value has a control byte
+
+[bad-header-characters: Transfer-Encoding: \xa0chunked]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: \xa0chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: the transfer codings do not end in one chunked
+
+[bad-header-characters: Transfer-Encoding: chunked\xa0]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked\xa0\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: the transfer codings do not end in one chunked
+
+[bad-header-characters: Transfer-Encoding\x01]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Custom-Header: Non-Rfc Compliant\r\nTransfer-Encoding\x01: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[bad-header-characters: \x01Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Custom-Header: Non-Rfc Compliant\r\n\x01Content-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[bad-header-characters: Content-Length\x01]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Custom-Header: Non-Rfc Compliant\r\nContent-Length\x01: 1000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, SuspiciousHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[bad-header-characters: Content-Length: \x01 1000]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: \x011000\r\nHost: example.com\r\n\r\n
+theirs Severe, BadContentLength
+ours   refused 400: a field's value has a control byte
+
+[bad-header-characters: Content-Length: 1000\x01 ]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000\x01\r\nHost: example.com\r\n\r\n
+theirs Severe, BadContentLength
+ours   refused 400: a field's value has a control byte
+
+[bad-header-characters: Content-Length: 1000\xa0]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000\xa0\r\nHost: example.com\r\n\r\n
+theirs Severe, BadContentLength
+ours   refused 400: the content length is invalid, or there are different ones
+
+[bad-header-characters: Some-Header\x01]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Custom-Header\x01: Non-Rfc Compliant\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+why    P5 and P7
+
+[bad-header-characters: \x01Some-Header]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n\x01Some-Custom-Header: Non-Rfc Compliant\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+why    P5 and P7
+
+[bad-header-characters: Some-Header: \x01value]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Custom-Header: \x01Non-Rfc Compliant\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantHeader
+ours   refused 400: a field's value has a control byte
+why    P8
+
+[bad-header-characters: Some-Header: value\x01]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Custom-Header: Non-Rfc Compliant\x01\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantHeader
+ours   refused 400: a field's value has a control byte
+why    P8
+
+[edge-cases: Bad non-essential header does not shadow bad Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Custom-Header: Non-Rfc Compliant\x12\r\nContent-Length: 1000\x11\r\nHost: example.com\r\n\r\n
+theirs Severe, BadContentLength
+ours   refused 400: a field's value has a control byte
+
+[edge-cases: Bad non-essential header does not shadow bad Transfer-Encoding]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Custom-Header: Non-Rfc Compliant\x11\r\nTransfer-Encoding: chunked\x7f\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: a field's value has a control byte
+
+[edge-cases: Non-compliant character does not shadow bad character]
+role   server
+bytes  PUT /foo/bar HTTP/1.1\r\nSome-Custom-Header\t: \x11\x12 But then \x00 which is bad\r\nTransfer-Encoding\t: chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[edge-cases: Non-compliant customer header does not shadow ambiguous Transfer-Encoding for GET]
+role   server
+bytes  GET /foo/bar HTTP/1.1\r\nSome-Custom-Header: Non Rfc -Compliant\x01\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedTransferEncodingSemantics
+ours   refused 400: a field's value has a control byte
+
+[edge-cases: Non-compliant customer header does not shadow ambiguous Content-Length for HEAD]
+role   server
+bytes  HEAD /foo/bar HTTP/1.1\r\nSome-Custom-Header: Non Rfc Compliant\x01\r\nContent-Length: 9000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedContentLengthSemantics
+ours   refused 400: a field's value has a control byte
+
+[edge-cases: Bad header does not shadow other bad headers]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Custom-Header: \x11Rfc Compliant\r\nTransfer-Encoding: chunked\x80\r\nContent-Length: $9000\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: a field's value has a control byte
+
+[edge-cases: Bad URI does not shadow essential bad headers]
+role   server
+bytes  POST /foo/bar\\t/baz HTTP/1.1\r\nSome-Custom-Header: \x11Rfc Compliant\r\nTransfer-Encoding: chunked\x80\r\nContent-Length: $9000\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: a field's value has a control byte
+
+[edge-cases: Bad URI does not shadow essential ambiguous headers]
+role   server
+bytes  GET /foo/bar\\t/baz HTTP/1.1\r\nSome-Custom-Header: Non Rfc -Compliant\x01\r\nContent-Length: 9000\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedContentLengthSemantics
+ours   refused 400: a field's value has a control byte
+
+[more-compliant-tests: Has a CL in PUT OK]
+role   server
+bytes  PUT /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nContent-Length:  22220  \r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   PUT /test.html at example.com(User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=en-US,en;q=0.5, Accept-Encoding=gzip, deflate, Connection=keep-alive, Upgrade-Insecure-Requests=1, Content-Length=22220, Host=example.com); truncated
+
+[more-compliant-tests: Very many headers]
+role   server
+bytes  PUT /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nUpgrade-Insecure-Requests:  1\r\nContent-Length:  22220  \r\nHeader-Name-1: Header-Value-Some-Ok-String\r\nHeader-Name-2: Header-Value-Some-Ok-String\r\nHeader-Name-3: Header-Value-Some-Ok-String\r\nHeader-Name-4: Header-Value-Some-Ok-String\r\nHeader-Name-5: Header-Value-Some-Ok-String\r\nHeader-Name-6: Header-Value-Some-Ok-String\r\nHeader-Name-7: Header-Value-Some-Ok-String\r\nHeader-Name-8: Header-Value-Some-Ok-String\r\nHeader-Name-9: Header-Value-Some-Ok-String\r\nHeader-Name-10: Header-Value-Some-Ok-String\r\nHeader-Name-11: Header-Value-Some-Ok-String\r\nHeader-Name-12: Header-Value-Some-Ok-String\r\nHeader-Name-13: Header-Value-Some-Ok-String\r\nHeader-Name-14: Header-Value-Some-Ok-String\r\nHeader-Name-15: Header-Value-Some-Ok-String\r\nHeader-Name-16: Header-Value-Some-Ok-String\r\nHeader-Name-17: Header-Value-Some-Ok-String\r\nHeader-Name-18: Header-Value-Some-Ok-String\r\nHeader-Name-19: Header-Value-Some-Ok-String\r\nHeader-Name-20: Header-Value-Some-Ok-String\r\nHeader-Name-21: Header-Value-Some-Ok-String\r\nHeader-Name-22: Header-Value-Some-Ok-String\r\nHeader-Name-23: Header-Value-Some-Ok-String\r\nHeader-Name-24: Header-Value-Some-Ok-String\r\nHeader-Name-25: Header-Value-Some-Ok-String\r\nHeader-Name-26: Header-Value-Some-Ok-String\r\nHeader-Name-27: Header-Value-Some-Ok-String\r\nHeader-Name-28: Header-Value-Some-Ok-String\r\nHeader-Name-29: Header-Value-Some-Ok-String\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   PUT /test.html at example.com(User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0, Upgrade-Insecure-Requests=1, Content-Length=22220, Header-Name-1=Header-Value-Some-Ok-String, Header-Name-2=Header-Value-Some-Ok-String, Header-Name-3=Header-Value-Some-Ok-String, Header-Name-4=Header-Value-Some-Ok-String, Header-Name-5=Header-Value-Some-Ok-String, Header-Name-6=Header-Value-Some-Ok-String, Header-Name-7=Header-Value-Some-Ok-String, Header-Name-8=Header-Value-Some-Ok-String, Header-Name-9=Header-Value-Some-Ok-String, Header-Name-10=Header-Value-Some-Ok-String, Header-Name-11=Header-Value-Some-Ok-String, Header-Name-12=Header-Value-Some-Ok-String, Header-Name-13=Header-Value-Some-Ok-String, Header-Name-14=Header-Value-Some-Ok-String, Header-Name-15=Header-Value-Some-Ok-String, Header-Name-16=Header-Value-Some-Ok-String, Header-Name-17=Header-Value-Some-Ok-String, Header-Name-18=Header-Value-Some-Ok-String, Header-Name-19=Header-Value-Some-Ok-String, Header-Name-20=Header-Value-Some-Ok-String, Header-Name-21=Header-Value-Some-Ok-String, Header-Name-22=Header-Value-Some-Ok-String, Header-Name-23=Header-Value-Some-Ok-String, Header-Name-24=Header-Value-Some-Ok-String, Header-Name-25=Header-Value-Some-Ok-String, Header-Name-26=Header-Value-Some-Ok-String, Header-Name-27=Header-Value-Some-Ok-String, Header-Name-28=Header-Value-Some-Ok-String, Header-Name-29=Header-Value-Some-Ok-String, Host=example.com); truncated
+
+[more-compliant-tests: Has a TE in PUT OK]
+role   server
+bytes  PUT /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  chunked\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   PUT /test.html at example.com(User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=en-US,en;q=0.5, Accept-Encoding=gzip, deflate, Connection=keep-alive, Upgrade-Insecure-Requests=1, Transfer-Encoding=chunked, Host=example.com); truncated
+
+[more-compliant-tests: HTTP Version.1.1 OK]
+role   server
+bytes  POST /test.html?a=b&b=c&%dd=%ee HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  chunked\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   POST /test.html?a=b&b=c&%dd=%ee at example.com(User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=en-US,en;q=0.5, Accept-Encoding=gzip, deflate, Content-Type=application/x-www-form-urlencoded, Connection=keep-alive, Upgrade-Insecure-Requests=1, Transfer-Encoding=chunked, Host=example.com); truncated
+
+[more-compliant-tests: Correct CL OK]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nContent-Length:  5\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   POST /test.html at example.com(User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=en-US,en;q=0.5, Accept-Encoding=gzip, deflate, Content-Type=application/x-www-form-urlencoded, Connection=keep-alive, Upgrade-Insecure-Requests=1, Content-Length=5, Host=example.com); truncated
+
+[more-compliant-tests: Correct TE OK]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  gzip, chunked\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   refused 501: a transfer coding other than chunked
+why    HM10, step 5
+
+[more-compliant-tests: Large Size OK]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nContent-Length:  4000000\r\nX-test: Transfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   POST /test.html at example.com(User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=en-US,en;q=0.5, Accept-Encoding=gzip, deflate, Content-Type=application/x-www-form-urlencoded, Connection=keep-alive, Upgrade-Insecure-Requests=1, Content-Length=4000000, X-test=Transfer-Encoding: chunked, Host=example.com); truncated
+
+[more-compliant-tests: Transfer-Encoding: identity and chunked OK]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  deflate, identity, chunked\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   refused 501: a transfer coding other than chunked
+why    HM10, step 5
+
+[more-compliant-tests: Multiple transfer encoding headers in a single request OK]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  gzip\r\nTransfer-Encoding:  deflate\r\nTransfer-Encoding:  identity\r\nTransfer-Encoding:  compress\r\nTransfer-Encoding:  chunked\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   refused 501: a transfer coding other than chunked
+why    HM10, step 5
+
+[more-compliant-tests: TE with custom parameters OK]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  \t\t\t\tchunked;custom_param;\t\t\t\t\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   refused 400: the transfer codings do not end in one chunked
+why    HM10, step 4
+
+[real-life-test-cases: Has a CL in GET]
+role   server
+bytes  GET /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nContent-Length:  22\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedContentLengthSemantics
+ours   GET /test.html at example.com(User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=en-US,en;q=0.5, Accept-Encoding=gzip, deflate, Connection=keep-alive, Upgrade-Insecure-Requests=1, Content-Length=22, Host=example.com); truncated
+why    HM13: a body on any method is framed like any other
+
+[real-life-test-cases: Has a TE in GET]
+role   server
+bytes  GET /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedTransferEncodingSemantics
+ours   GET /test.html at example.com(User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=en-US,en;q=0.5, Accept-Encoding=gzip, deflate, Connection=keep-alive, Upgrade-Insecure-Requests=1, Transfer-Encoding=chunked, Host=example.com); truncated
+why    HM13: a body on any method is framed like any other
+
+[real-life-test-cases: HTTP Version.1.0 and TE]
+role   server
+bytes  POST /test.html HTTP/1.0\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, UndefinedTransferEncodingSemantics
+ours   refused 400: a transfer coding in an HTTP/1.0 message
+
+[real-life-test-cases: Two Identical Fields - CL]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nContent-Length:  5\r\nContent-Length:  5\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, DuplicateContentLength
+ours   POST /test.html at example.com(User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=en-US,en;q=0.5, Accept-Encoding=gzip, deflate, Content-Type=application/x-www-form-urlencoded, Connection=keep-alive, Upgrade-Insecure-Requests=1, Content-Length=5, Content-Length=5, Host=example.com); truncated
+why    HM11: equal values are one
+
+[real-life-test-cases: Two Identical Fields - TE]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  chunked\r\nTransfer-Encoding:  chunked\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Severe, MultipleTransferEncodingChunked
+ours   refused 400: the transfer codings do not end in one chunked
+
+[real-life-test-cases: Chunks Priority on Content-Length]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nContent-Length:  4\r\nTransfer-Encoding:  chunked\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, BothTeClPresent
+ours   refused 400: both a transfer coding and a content length
+
+[real-life-test-cases: Null in Headers]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nBad-Accept-Encoding:  gzip, \x00deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  chunked\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's value has a control byte
+
+[real-life-test-cases: CRLF]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nContent-Length:  4\r\n\x00Transfer-Encoding:  chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[real-life-test-cases: Size Issue]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nContent-Length:  4\r\nX-test:  x\rTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's value has a control byte
+
+[real-life-test-cases: Transfer-Encoding[tab]: chunked]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding\t:  chunked\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Severe, SuspiciousTeClPresent
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[real-life-test-cases: \rTransfer-Encoding: chunked]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\n\rTransfer-Encoding:  chunked\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[real-life-test-cases: \rTransfer-Encoding: chunked without CL]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\n\rTransfer-Encoding:  chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[real-life-test-cases: \rContent-Length without TE]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\n\rContent-Length:  1000\r\nContent-Length:  100\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[real-life-test-cases: Transfer-Encoding: chunk]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  chunk\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: the transfer codings do not end in one chunked
+
+[real-life-test-cases: Transfer-Encoding: identity and Content-Length]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  deflate\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, BothTeClPresent
+ours   refused 400: the transfer codings do not end in one chunked
+
+[real-life-test-cases: Transfer-Encoding: xchunked]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  xchunked\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: the transfer codings do not end in one chunked
+
+[real-life-test-cases: Multiple transfer encoding headers in a single request]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  gzip\r\nTransfer-Encoding:  deflate\r\nTransfer-Encoding:  identity\r\nTransfer-Encoding:  compress\r\nTransfer-Encoding:  chunked\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, BothTeClPresent
+ours   refused 501: a transfer coding other than chunked
+
+[real-life-test-cases: Mixed case]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  \t\t\t\tchunked;custom_param;\t\t\t\t\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, BothTeClPresent
+ours   refused 400: the transfer codings do not end in one chunked
+
+[real-life-test-cases: Invalid Transfer-Encoding]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  chunked,chunked\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Severe, MultipleTransferEncodingChunked
+ours   refused 400: the transfer codings do not end in one chunked
+
+[real-life-test-cases: Chunks Priority on Content-Length.1]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTrAnSfEr-EnCoDiNg:  ChUnKeD\r\nContent-Length:  4\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, BothTeClPresent
+ours   refused 400: both a transfer coding and a content length
+
+[real-life-test-cases: Chunks Priority on Content-Length.2]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  chunked\r\nTransfer-Encoding:  cow\r\nContent-Length:  6\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: the transfer codings do not end in one chunked
+
+[real-life-test-cases: \x00Transfer-Encoding: chunked]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nContent-Length:  6\r\n\x00Transfer-Encoding:  chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[real-life-test-cases: Transfer-Encoding: \x00chunked]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTransfer-Encoding:  \x00chunked\r\nContent-Length:  6\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's value has a control byte
+
+[real-life-test-cases: Send small (1614 bytes) request, transfer encoded request]
+role   server
+bytes  POST /test.html HTTP/1.1\r\nUser-Agent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:68.0) Gecko/20100101 Firefox/68.0\r\nAccept:  text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language:  en-US,en;q=0.5\r\nAccept-Encoding:  gzip, deflate\r\nContent-Type:  application/x-www-form-urlencoded\r\nConnection:  keep-alive\r\nUpgrade-Insecure-Requests:  1\r\nTrAnSfEr-EnCoDiNg:  ChUnKeD\r\nContent-Length:  6\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, BothTeClPresent
+ours   refused 400: both a transfer coding and a content length
+
+[rfc-compliant: No headers]
+role   server
+bytes  GET /foo/bar HTTP/1.1\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   GET /foo/bar at example.com(Host=example.com) end
+
+[rfc-compliant: Valid Transfer-Encoding (chunked)]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   POST /foo/bar at example.com(Transfer-Encoding=chunked, Host=example.com); truncated
+
+[rfc-compliant: Valid Content-Length]
+role   server
+bytes  PUT /foo/bar HTTP/1.1\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   PUT /foo/bar at example.com(Content-Length=1000, Host=example.com); truncated
+
+[rfc-compliant: Valid Transfer-Encoding (chunked) + custom header (non-ascii)]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked\r\nMy-Custom-Header: \t\t\tCustom-Value;`\x85\x93\xa0\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   POST /foo/bar at example.com(Transfer-Encoding=chunked, My-Custom-Header=Custom-Value;`\x85\x93\xa0, Host=example.com); truncated
+
+[rfc-compliant: Valid custom header with tchar in name and obs-text]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nMy-Custom-Header.!#$%&'*+^_`|~0123456789: \t\t\tCustom-Value;`\x85\x93\xa0\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   POST /foo/bar at example.com(My-Custom-Header.!#$%&'*+^_`|~0123456789=Custom-Value;`\x85\x93\xa0, Host=example.com) end
+
+[rfc-compliant: Valid custom header with underscore in name]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nMy_Custom_Header: \t\t\tCustom-Value;`\x85\x93\xa0\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   POST /foo/bar at example.com(My_Custom_Header=Custom-Value;`\x85\x93\xa0, Host=example.com) end
+
+[rfc-compliant: Valid custom header with dot in name]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nMy.Custom.Header: \t\t\tCustom-Value;`\x85\x93\xa0\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   POST /foo/bar at example.com(My.Custom.Header=Custom-Value;`\x85\x93\xa0, Host=example.com) end
+
+[rfc-compliant: Valid custom header with digits in name]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nMy-Custom-Header-0987654321: \t\t\tCustom-Value;`\x85\x93\xa0\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   POST /foo/bar at example.com(My-Custom-Header-0987654321=Custom-Value;`\x85\x93\xa0, Host=example.com) end
+
+[rfc-compliant: Different Transfer-Encoding headers]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: deflate\r\nTransfer-Encoding: identity\r\nTransfer-Encoding: compress\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   refused 501: a transfer coding other than chunked
+why    HM10, step 5
+
+[rfc-compliant: Different Transfer-Encoding headers combined]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: gzip , deflate , \tidentity\t, compress\t, chunked\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   refused 501: a transfer coding other than chunked
+why    HM10, step 5
+
+[rfc-compliant: Transfer-Encoding with a param: chunked;custom_param]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding:    gzip   ;   \r\nTransfer-Encoding: deflate\t\t;\t\t\r\nTransfer-Encoding: \t\t\t\tchunked;custom_param;\t\t\t\t\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   refused 400: the transfer codings do not end in one chunked
+why    HM10, step 4
+
+[rfc-compliant: Compliant URL]
+role   server
+bytes  POST /user:pass123@www.example.com:8080/site/index.php?action=login%20++~!@#$%^&*()_+:<>?,./;'[]{}`~\\"|&prev=index#form HTTP/1.1\r\nAccept: */*\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   refused 400: the target has a byte that targets cannot have
+why    HM9
+
+[rfc-compliant: International in URI]
+role   server
+bytes  GET /\xd1\x81\xd1\x82\xd1\x80\xd0\xb0\xd0\xbd\xd0\xbd\xd1\x8b\xd0\xb5-\xd1\x81\xd0\xb8\xd0\xbc\xd0\xb2\xd0\xbe\xd0\xbb\xd1\x8b/\xd0\xbf\xd0\xbe\xd0\xb4\xd0\xb4\xd0\xb5\xd1\x80\xd0\xb6\xd0\xb8\xd0\xb2\xd0\xb0\xd1\x8e\xd1\x82\xd1\x81\xd1\x8f HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   refused 400: the target has a byte that targets cannot have
+why    HM9
+
+[rfc-compliant: Empty URI]
+role   server
+bytes  GET  HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   refused 400: the request line does not have three parts
+why    P12
+
+[severe: Multiple Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Severe, MultipleContentLength
+ours   refused 400: the content length is invalid, or there are different ones
+
+[severe: Bad Content-Length: 1000,1000]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000,1000\r\nHost: example.com\r\n\r\n
+theirs Severe, BadContentLength
+ours   POST /foo/bar at example.com(Content-Length=1000,1000, Host=example.com); truncated
+why    HM11: equal values are one
+
+[severe: Bad Content-Length: 1000 1000]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000 1000\r\nHost: example.com\r\n\r\n
+theirs Severe, BadContentLength
+ours   refused 400: the content length is invalid, or there are different ones
+
+[severe: Bad Content-Length: 1000.1000]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000.1000\r\nHost: example.com\r\n\r\n
+theirs Severe, BadContentLength
+ours   refused 400: the content length is invalid, or there are different ones
+
+[severe: Bad Content-Length (64-bits overflow)]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 18446744073709551616\r\nHost: example.com\r\n\r\n
+theirs Severe, BadContentLength
+ours   refused 400: the content length is invalid, or there are different ones
+
+[severe: Unknown Transfer-Encoding: xchunked]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: xchunked\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: the transfer codings do not end in one chunked
+
+[severe: Bad character in Transfer-Encoding value: chunked\x11]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked\x11\r\nHost: example.com\r\n\r\n
+theirs Severe, BadTransferEncoding
+ours   refused 400: a field's value has a control byte
+
+[severe: Bad character in Content-Length value: 1000\x11]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000\x11\r\nHost: example.com\r\n\r\n
+theirs Severe, BadContentLength
+ours   refused 400: a field's value has a control byte
+
+[severe: Multiple Transfer-Encoding: chunked]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, MultipleTransferEncodingChunked
+ours   refused 400: the transfer codings do not end in one chunked
+
+[severe: Multiple Transfer-Encoding: chunked,chunked]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked,chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, MultipleTransferEncodingChunked
+ours   refused 400: the transfer codings do not end in one chunked
+
+[severe: Multiline headers are deprecated]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000\r\nSome-Custom-Header: Multi-line values\r\n are \n deprecated. E.g. it may contain \n Transfer-Encoding: chunked\r\n\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a line ends without a carriage return
+
+[severe: Multiline headers are deprecated (with \n only)]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000\r\nSome-Custom-Header: Multi-line values\n are \n deprecated. E.g. it may contain \n Transfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a line ends without a carriage return
+
+[severe: Http Engine missed CR]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000\r\nSome-Custom-Header: Parser error\r must not contain\r symbols.\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's value has a control byte
+
+[severe: Http Engine missed LF]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length: 1000\r\nSome-Custom-Header: Parser error\n must not contain\n symbols.\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a line ends without a carriage return
+
+[severe: \r in name is bad]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Bad-Header\r: 1000\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[severe: \n in name is bad]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Bad-Header\n: Content-Length:1000\r\n Transfer-Encoding: chunked\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a line ends without a carriage return
+
+[severe: \0 in name is bad]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Bad-Header\x00: 1000\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[severe: \r in value is bad]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Bad-Header: value\rcontent-length: 1000\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's value has a control byte
+
+[severe: \n in value is bad]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Bad-Header: value\n content-length: 1000\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a line ends without a carriage return
+
+[severe: \0 in value is bad]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Bad-Header: value\x00content-length: 1000\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's value has a control byte
+
+[severe: \0 at the start of a line]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n\x00Some-Bad-Header: value\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[severe: \0 at the start of a value]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Bad-Header: \x00value\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's value has a control byte
+
+[severe: \0 at the end of a value]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nSome-Bad-Header: value\x00\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Severe, BadHeader
+ours   refused 400: a field's value has a control byte
+
+[severe: Content-Length[white-space] and Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nContent-Length : 100\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Severe, MultipleContentLength
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[severe: [white-space]Content-Length and Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\n Content-Length: 100\r\nContent-Length: 1000\r\nHost: example.com\r\n\r\n
+theirs Severe, MultipleContentLength
+ours   refused 400: the first field line begins with a blank
+
+[severe: Transfer-Encoding[white-space] and Transfer-Encoding]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding : chunked\r\nTransfer-Encoding: chunked\r\nHost: example.com\r\n\r\n
+theirs Severe, MultipleTransferEncodingChunked
+ours   refused 400: a field's name is empty or has a byte that names cannot have
+
+[severe: Bad method]
+role   server
+bytes  bad_method\x01 /foo/bar HTTP/1.1\r\nHost: localhost\r\n\r\n
+theirs Severe, BadMethod
+ours   refused 400: the method is empty or has a byte that methods cannot have
+
+[single-case: Both Transfer-Encoding:chunked and Content-Length]
+role   server
+bytes  POST /foo/bar HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 100\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, BothTeClPresent
+ours   refused 400: both a transfer coding and a content length
+
+[uri-specific-test-cases: \t in URI]
+role   server
+bytes  GET /endpoint_a\tHTTP/1.1 HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, AmbiguousUri
+ours   refused 400: the target has a byte that targets cannot have
+
+[uri-specific-test-cases: Extra spaces in version]
+role   server
+bytes  GET /endpoint_a HTTP/1.1 \r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Acceptable, NonCompliantVersion
+ours   refused 400: the version is not HTTP/ and two digits
+why    P11 and P12
+
+[uri-specific-test-cases: \x01 in URI]
+role   server
+bytes  GET /endpoint_a\x01HTTP/1.1 HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Ambiguous, AmbiguousUri
+ours   refused 400: the target has a byte that targets cannot have
+
+[uri-specific-test-cases: [space] in URI]
+role   server
+bytes  GET /endpoint_a?param=not escaped spaces HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Acceptable, SpaceInUri
+ours   refused 400: the version is not HTTP/ and two digits
+why    P11 and P12
+
+[uri-specific-test-cases: [space] in URI resulted in a bad version]
+role   server
+bytes  GET /endpoint_a HTTP/1.1 HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Severe, BadVersion
+ours   refused 400: the version is not HTTP/ and two digits
+
+[uri-specific-test-cases: \r in URI]
+role   server
+bytes  GET /endpoint_a\rHTTP/1.1 HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Severe, BadUri
+ours   refused 400: the target has a byte that targets cannot have
+
+[uri-specific-test-cases: \n in URI]
+role   server
+bytes  GET /endpoint_a\nHTTP/1.1 HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Severe, BadUri
+ours   refused 400: a line ends without a carriage return
+
+[uri-specific-test-cases: Request Smuggling in URI]
+role   server
+bytes  GET /endpoint_a\tHTTP/1.1\r\nHost:localhost\r\n\r\nGET\t/endpoint_b\t HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Severe, BadUri
+ours   refused 400: the request line does not have three parts
+
+[uri-specific-test-cases: \0 in URI]
+role   server
+bytes  GET /endpoint_a\x00HTTP/1.1 HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Severe, BadUri
+ours   refused 400: the target has a byte that targets cannot have
+
+[uri-specific-test-cases: \0 at the start of URI]
+role   server
+bytes  GET \x00/endpoint_aHTTP/1.1 HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Severe, BadUri
+ours   refused 400: the target has a byte that targets cannot have
+
+[uri-specific-test-cases: %09 in URI is OK]
+role   server
+bytes  GET /path-%09-uri HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   GET /path-%09-uri at example.com(X-Forwarded-For=1.1.1.1, Host=example.com) end
+
+[uri-specific-test-cases: %20 in URI is OK]
+role   server
+bytes  GET /path-%20-uri HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   GET /path-%20-uri at example.com(X-Forwarded-For=1.1.1.1, Host=example.com) end
+
+[uri-specific-test-cases: %0D in URI is OK]
+role   server
+bytes  GET /path-%0D-uri HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   GET /path-%0D-uri at example.com(X-Forwarded-For=1.1.1.1, Host=example.com) end
+
+[uri-specific-test-cases: %0A in URI is OK]
+role   server
+bytes  GET /path-%0A-uri HTTP/1.1\r\nX-Forwarded-For: 1.1.1.1\r\nHost: example.com\r\n\r\n
+theirs Compliant, Compliant
+ours   GET /path-%0A-uri at example.com(X-Forwarded-For=1.1.1.1, Host=example.com) end

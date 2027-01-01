@@ -148,18 +148,26 @@ response.
 
 ## 4. Evidence ledger
 
-Nothing in this specification is implemented. The research measured other implementations and
+The messages and the HTTP/1.1 engine are implemented, and nothing else. The research measured other implementations and
 tried parts of the design in programs under `docs/research/http`; those are the reason for the
 requirements and not evidence that they are met.
 
-| Requirements             | Status      | Evidence                                                                                                 |
-| ------------------------ | ----------- | -------------------------------------------------------------------------------------------------------- |
-| HX1 to HX19              | not started | —                                                                                                        |
-| HM, HU, H1P to H1C       | not started | feasibility: [parsing](../../research/http/http1-parsing.md), [sans-I/O](../../research/http/sans-io.md) |
-| H2F to H2B               | not started | feasibility: [HPACK](../../research/http/hpack.md)                                                       |
-| H3E to H3Z               | not started | feasibility: [HTTP/3](../../research/http/http3.md)                                                      |
-| HC1 to HC40              | not started | —                                                                                                        |
-| HV1 to HV15, HF1 to HF16 | not started | feasibility: [static files](../../research/http/static-files.md)                                         |
+| Requirements               | Status                                                                | Evidence                                                                                                                                                                                                                                                             |
+| -------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| HX12 to HX15, HX17 to HX19 | not started                                                           | —                                                                                                                                                                                                                                                                    |
+| HX1 to HX11, HX16          | implemented for HTTP/1.1                                              | `http1.attributes`, `http1.head.linear`, `http1.vectors.everySplit`, `http1.fuzz.short`, `http1.fuzz.long`, `http1.noMemory`, `limits.ranges`; `libs/http/fuzz/fuzz.d` with four targets                                                                             |
+| HM1 to HM13                | implemented for HTTP/1.1; not: the option of HM13                     | `fields.Fields.everyByte`, `fields.Fields.owned`, `fields.Fields.sensitive`, `framing.bodyLength`, `http1.targets`, `http1.send.wrongLength`; 162 cases in `libs/http/test/vectors/http-desync-guardian.txt`                                                         |
+| HU1 to HU3, HU5, HU6       | implemented                                                           | `url.vectors` with 506 cases in `libs/http/test/vectors/urls.txt`, `url.hosts`, `url.everyByte`, `url.resolveReference.rfc3986`, `url.buildUrl`                                                                                                                      |
+| H1P, H1B, H1S, H1C, H1U    | implemented in the engine; the waits and the closing are the driver's | 188 cases in `libs/http/test/vectors/llhttp.txt`, `states.everyPair`, `http1.limits`, `http1.reuse.client`, `http1.reuse.server`, `http1.idleWatch`, `http1.earlyResponse`, `http1.refusals`, `http1.upgrade.client`, `http1.upgrade.server`, `http1.respond.noBody` |
+| H2F to H2B                 | not started                                                           | feasibility: [HPACK](../../research/http/hpack.md)                                                                                                                                                                                                                   |
+| H3E to H3Z                 | not started                                                           | feasibility: [HTTP/3](../../research/http/http3.md)                                                                                                                                                                                                                  |
+| HC1 to HC40                | not started                                                           | —                                                                                                                                                                                                                                                                    |
+| HV1 to HV15, HF1 to HF16   | not started                                                           | feasibility: [static files](../../research/http/static-files.md)                                                                                                                                                                                                     |
+
+`libs/http/tools/compare-parsers.d` is the comparison with other parsers. On January 1, 2027 it ran over the
+2,302 requests and 2,034 responses that the fuzzer had kept, with llhttp 9.4.1 and h11. h11 saw the same
+messages in all of them. Where llhttp read an input otherwise, or refused what this library accepts, one of
+HM3, HM7, HM10, HM11, H1B1, H1C2, P1, P2, P6 and P10 or RFC 9110 decides. Of the 102 messages that the engine wrote for the product of its options, both read every one alike.
 
 `sparkles:http-legacy` is the server that this specification replaces. Its behaviour against these rules is recorded in the
 [baseline](../../research/http/sparkles-baseline.md) and does not count here.

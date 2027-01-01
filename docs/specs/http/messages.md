@@ -181,7 +181,7 @@ URL.
 parsed URL of the request as base, and then apply HU1 and HU2 to the result.
 
 <a id="hu6-building"></a>
-**HU6: Building.** `UrlBuilder` **must** percent-encode the segments and query
+**HU6: Building.** `buildUrl` **must** percent-encode the segments and query
 values it is given, so that no value changes the structure of the URL. A
 segment `.` or `..` given as data is an error, because no encoding of it
 survives normalization.
