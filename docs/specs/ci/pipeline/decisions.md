@@ -281,8 +281,14 @@ and runs them before the link, so the flags stay dub's own.
 - **No debug information.** The install phase strips it, and producing it took
   14% of the program's compile.
 
-**Measured:** 68 s on four cores of a 16-core workstation, where dub alone
-took about 340 s.
+- **The libraries apart.** In run 53177593041 a hosted runner took 185 s for
+  what four of a workstation's cores did in 63 s: its four processors are two
+  cores. So the libraries are a derivation of their own, planned by dub from
+  the tool's recipe without its sources. The link fails when it is given an
+  archive that no compile asked for, so the two cannot drift apart unseen.
+
+**Measured** on four cores of a 16-core workstation, where dub alone took about
+340 s: 36 s for the program, 38 s for its libraries, 22 s for the DMD frontend.
 
 ## Open questions
 

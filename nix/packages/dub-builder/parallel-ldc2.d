@@ -24,8 +24,12 @@ $(LIST
         strips what it produces;
     * `PARALLEL_LDC_SAVE` a directory to keep every archive in, named by the
         command that made it (`compileKey`);
-    * `PARALLEL_LDC_PREBUILT` such a directory, whose archives stand for the
-        compiles they name. The caller vouches that both builds read the same
+    * `PARALLEL_LDC_LIBRARIES_ONLY` set to compile the archives and leave the
+        program an empty file;
+    * `PARALLEL_LDC_TREE` the source tree, whose place no archive's name depends
+        on;
+    * `PARALLEL_LDC_PREBUILT` such directories, separated by colons, whose
+        archives stand for the compiles they name. The caller vouches that both builds read the same
         sources. An archive no compile asks for fails the link, so that a
         command that changed on one side only is an error and not a slow build.
 )
@@ -144,16 +148,21 @@ unittest
 
 /**
 What names an archive made by `args` in `dir`: a hash of the command without its
-output, with every path absolute and `dubHome` taken out, as two builds keep
-their trees in different places.
+output, with every path absolute, and `dubHome` and `tree` taken out, as two
+builds keep them in different places.
 */
-string compileKey(in string[] args, string dir, string dubHome) @safe
+string compileKey(in string[] args, string dir, string dubHome, string tree) @safe
 {
     import std.array : replace;
     import std.digest : toHexString, LetterCase;
     import std.digest.sha : sha256Of;
 
-    string rooted(string path) => path.absolutePath(dir).buildNormalizedPath.replace(dubHome, "$DUB_HOME");
+    string rooted(string path)
+    {
+        const full = path.absolutePath(dir).buildNormalizedPath;
+        const shared_ = dubHome.length ? full.replace(dubHome, "$DUB_HOME") : full;
+        return tree.length ? shared_.replace(tree, "$TREE") : shared_;
+    }
 
     string[] named;
     foreach (arg; args)
@@ -172,9 +181,10 @@ string compileKey(in string[] args, string dir, string dubHome) @safe
 @safe
 unittest
 {
-    const key = compileKey(["-lib", "-I/a/.dub/p/src", "-ofx.a", "../.dub/p/src/m.d"], "/a/app", "/a/.dub");
-    assert(key == compileKey(["-lib", "-I/b/.dub/p/src", "-ofy.a", "../../.dub/p/src/m.d"], "/b/s/app", "/b/.dub"));
-    assert(key != compileKey(["-lib", "-O3", "-I/a/.dub/p/src", "../.dub/p/src/m.d"], "/a/app", "/a/.dub"));
+    const key = compileKey(["-lib", "-I/a/.dub/p/src", "-ofx.a", "../l/m.d"], "/a/t/app", "/a/.dub", "/a/t");
+    assert(key == compileKey(["-lib", "-I/b/.dub/p/src", "-ofy.a", "../l/m.d"], "/b/s/app", "/b/.dub", "/b/s"));
+    assert(key != compileKey(["-lib", "-O3", "-I/a/.dub/p/src", "../l/m.d"], "/a/t/app", "/a/.dub", "/a/t"));
+    assert(key != compileKey(["-lib", "-I/a/.dub/p/src", "../k/m.d"], "/a/t/app", "/a/.dub", "/a/t"));
 }
 
 /// A source file among the arguments: what a part of a compile takes a share of.
@@ -360,11 +370,12 @@ int main(string[] argv)
     string[][string] partsOf;
     const dubHome = environment.get("DUB_HOME", "").buildNormalizedPath;
     const save = environment.get("PARALLEL_LDC_SAVE", "");
-    const prebuilt = environment.get("PARALLEL_LDC_PREBUILT", "");
-    bool[string] unused;
-    if (prebuilt.length)
-        foreach (entry; dirEntries(prebuilt, "*.a", SpanMode.shallow))
-            unused[entry.name] = true;
+    const tree = environment.get("PARALLEL_LDC_TREE", "").buildNormalizedPath;
+    const librariesOnly = environment.get("PARALLEL_LDC_LIBRARIES_ONLY", "").length != 0;
+    string[string] unused;
+    foreach (directory; environment.get("PARALLEL_LDC_PREBUILT", "").splitter(':').filter!(d => d.length))
+        foreach (entry; dirEntries(directory, "*.a", SpanMode.shallow))
+            unused[entry.name.baseName] = entry.name;
     foreach (entry; dirEntries(queue, "compile-*", SpanMode.shallow).array)
     {
         const recorded = parseResponse(entry.name.readText);
@@ -374,11 +385,13 @@ int main(string[] argv)
         entry.name.remove;
         const target = outputOf(compile);
         const program = !compile.canFind("-lib");
-        const archive = program ? null : compileKey(compile, dir, dubHome) ~ "-" ~ target.baseName;
-        if (!program && buildPath(prebuilt, archive) in unused)
+        const archive = program ? null : compileKey(compile, dir, dubHome, tree) ~ "-" ~ target.baseName;
+        if (program && librariesOnly)
+            continue;
+        if (auto prebuilt = program ? null : archive in unused)
         {
-            copy(buildPath(prebuilt, archive), target.absolutePath(dir));
-            unused.remove(buildPath(prebuilt, archive));
+            copy(*prebuilt, target.absolutePath(dir));
+            unused.remove(archive);
             stderr.writefln("prebuilt  %s", target.baseName);
             continue;
         }
@@ -403,6 +416,12 @@ int main(string[] argv)
         return 1;
     stderr.writefln("%6.1f s  for %s compiles, %s at once",
         (MonoTime.currTime - start).total!"msecs" / 1000.0, jobs.length, workers);
+
+    if (librariesOnly)
+    {
+        write(output, "");
+        return 0;
+    }
 
     string[] link;
     foreach (arg; args)

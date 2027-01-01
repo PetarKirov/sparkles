@@ -51,7 +51,7 @@
 
       lock = lib.importJSON ../../dub-lock.json;
       dmd = lock.dependencies.dmd;
-      # A program that links the whole frontend: dub compiles its libraries,
+      # A program that would link the whole frontend: dub plans its libraries,
       # `dmd:lexer`'s configuration step included, as it does for `ci`.
       dmdRoot = pkgs.writeTextDir "dub.sdl" ''
         name "dmd-archives"
@@ -74,6 +74,7 @@
           compiler = ldc;
           env = config.legacyPackages.d-toolchain.env // {
             PARALLEL_LDC_NO_DEBUG_INFO = "1";
+            PARALLEL_LDC_LIBRARIES_ONLY = "1";
           };
           nativeBuildInputs = [
             pkgs.gitMinimal

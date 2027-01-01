@@ -298,9 +298,10 @@ it in parallel with its system's bootstrap job.
 **CIP30: The CI tool compiles in parallel.** The build of the API-only CI tool
 **must** compile its packages at the same time, as many at once as the builder
 has cores, and only its link may wait for them all. Its output **must not**
-depend on how many run at once. Dependencies whose source no commit of this
-repository changes (the DMD frontend) **must** be built, and cached, on their
-own.
+depend on how many run at once. The libraries the tool links, and among them
+the DMD frontend, whose source no commit of this repository changes, **must** be
+built and cached apart from it, so that a commit to the tool's own sources
+compiles only those.
 
 _Rationale:_ every job of a system waits for this build when a commit changes
 the tool. dub compiles one package after the other, which took 303 s of a
