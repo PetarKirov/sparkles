@@ -179,6 +179,21 @@
         ++ nativeLibs.wsi;
       };
 
+      # OpenSSL only for the libs whose examples reach sparkles:tls, so that its
+      # next release does not rebuild every other example. `.dev` carries the
+      # headers and `openssl.pc`.
+      argsForLib =
+        libName:
+        commonExampleArgs
+        // {
+          buildInputs =
+            commonExampleArgs.buildInputs
+            ++ lib.optionals (builtins.elem "libs/tls/src" (libSourceDirsFor libName)) [
+              pkgs.openssl
+              pkgs.openssl.dev
+            ];
+        };
+
       # One bundle per lib, primed by compiling every one of that lib's
       # examples. Each primer after the first is nearly free (it reuses what
       # the ones before it built), so the bundle costs about one example's
@@ -187,7 +202,7 @@
       depsForLib =
         libName: paths:
         buildDubDeps (
-          commonExampleArgs
+          argsForLib libName
           // {
             pname = "${libName}-example-deps";
             src = srcForLib libName;
@@ -218,7 +233,7 @@
           ];
         in
         mkDubDerivation (
-          commonExampleArgs
+          argsForLib info.libName
           // lib.optionalAttrs (artifacts != null) { dubArtifacts = artifacts; }
           // {
             pname = "${info.libName}-example-${info.fileBase}";
