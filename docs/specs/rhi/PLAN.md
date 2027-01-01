@@ -134,9 +134,9 @@ The specification is a draft. Its gate requires:
       agreed with oracle 23's verdicts and again declined to count as the
       second reading. The seventeenth round, at `08bc38198`, by the same
       returning reader, agreed with oracle 23's verdicts and again declined
-      to count as the second reading; the fixtures RHI-D87 to RHI-D100 add
+      to count as the second reading; the fixtures RHI-D87 to RHI-D101 add
       have no second classification. The second is owed for the fixtures
-      of the RHI-D69 to RHI-D100 amendments: once the other returning
+      of the RHI-D69 to RHI-D101 amendments: once the other returning
       reader, who wrote the ninth and eleventh, classifies them, the two count,
       with
       RHI-D60's caveat that both are Claude models and neither is new.
@@ -192,6 +192,10 @@ The specification is a draft. Its gate requires:
 - [x] A review of the RHI-D97 to RHI-D100 amendment by a reviewer other
       than the author: three rounds, the last finding nothing blocking on
       2026-12-31 (`rhi-review-author-side/d97-d100-round-*.md`).
+- [x] A review of the RHI-D101 amendment, which records `sparkles.base.sync`'s
+      fix to the explorer's bound and keeps F1's rule, by a reviewer other
+      than the author: four rounds, the last finding nothing blocking on
+      2027-01-01 (`rhi-review-author-side/d101-round-*.md`).
 
 No slice starts before the gate.
 
@@ -245,8 +249,8 @@ the locks and the platform policy the handshake and the bound are
 written over, RHI-D90 the pinning of a caller for any call that may take
 a lock, RHI-D97 the pinning of a call that runs the program's
 completions, RHI-D91 the preemption bound F1 runs at, RHI-D100 the
-complete search it requires, and RHI-D92 what the
-bound's litmus test must show, and
+complete search it requires, RHI-D101 that the search be exhaustive, and
+RHI-D92 what the bound's litmus test must show, and
 RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
 inside a render pass at a stage other than vertex or fragment, is a
 programmer error.
@@ -274,9 +278,10 @@ loads, and the `submit`'s record and call, reorderable unless a fence
 separates them, and the bound's litmus test over `sparkles.base.sync`'s
 native and weakened platforms, where the weakened platform and the
 variant without the reader's fence lose a healthy device on arm64 and the
-variant without the writer's fence is run and its count recorded, F1's
-mutants failing at the preemption bound the run uses, its search
-complete (RHI-D87, RHI-D89, RHI-D91, RHI-D92, RHI-D100); and the
+variant without the writer's fence is run and its count recorded, F1
+run at a preemption bound no less than its scenario's length, its
+mutants failing at that bound, its search exhaustive and complete
+(RHI-D87, RHI-D89, RHI-D91, RHI-D92, RHI-D100, RHI-D101); and the
 retire-queue scripts retire no release of what a `submit` names before
 that call has returned (RHQ10), and a collection whose completion waits
 pins its caller, so no other fiber of its thread enters the queue

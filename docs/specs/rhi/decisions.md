@@ -1581,17 +1581,19 @@ waits through another `sparkles.base.sync` primitive. The RHI pins
 through `parker.d`'s public `pin` and `unpin`; `sparkles.base.sync`'s
 specification states pinning only as an effect of holding a
 non-interruptible lock (SYK9), so promising an explicit pin there is a
-follow-up for that library, beside RHI-D91's explorer gap. This narrows
-RHI-D89.
+follow-up for that library, beside RHI-D91's explorer gap, which
+RHI-D101 narrows to a follow-up of its own. This narrows RHI-D89.
 
 ### RHI-D91: F1 states its preemption bound
 
 **State:** accepted (owner, 2026-12-30); its rule confirmed by the
 seventeenth independent round, which measured the explorer's gap
 (2026-12-31; the testing page's limits), and extended by RHI-D100: the
-real run's search must be complete · **Revisit when**
-`sparkles.base.sync`'s explorer is shown to find every order within its
-bound.
+real run's search must be complete. Revisited by RHI-D101, which kept the
+rule: its revisit condition, that `sparkles.base.sync`'s explorer be
+shown to find every order within its bound, was met by that library's
+DS31 for the programs its comparison with plain enumeration covers (the
+testing page's limits) · **Revisit with** RHI-D101.
 
 F1 says its bound mutants must fail on `sparkles.base.sync`'s interleaving
 model. At the model's default preemption bound of 2, the sixteenth
@@ -1607,7 +1609,8 @@ mutant that holds at the run's bound fails the fixture. The explorer
 appears to skip orders its bound allows, perhaps through partial-order
 reduction combined with a preemption bound, which is not proved; that is
 a follow-up for `sparkles.base.sync`, outside this specification, whose
-own complete results at bound 2 may be affected.
+own complete results at bound 2 may be affected. RHI-D101 records the
+cause and that library's fix.
 
 ### RHI-D92: RHQ14 and R2 take F1's wording for the litmus test
 
@@ -1803,7 +1806,9 @@ progress cannot be guaranteed for the surface, which Vulkan then forbids
 
 ### RHI-D100: F1 requires a complete search
 
-**State:** accepted (owner, 2026-12-31) · **Revisit with** RHI-D91.
+**State:** accepted (owner, 2026-12-31); tightened by RHI-D101: the
+search must be exhaustive (`Strategy.exhaustive`), since a PCT run also
+reports itself complete · **Revisit with** RHI-D91, RHI-D101.
 
 F1 set the explorer's bound but not that its search finish.
 `sparkles.base.sync`'s explorer stops at its execution limit
@@ -1812,6 +1817,73 @@ F1 set the explorer's bound but not that its search finish.
 hold only because the search stopped. The real run of F1 must report its
 search complete, and an incomplete search fails the fixture, as that
 library's `exploreAll` already asserts.
+
+### RHI-D101: F1 keeps its bound rule over the corrected explorer
+
+**State:** accepted (owner, 2027-01-01); its author-side review
+(`rhi-review-author-side/d101-round-1.md` to `d101-round-4.md`) retitled
+it from "the explorer's bound is sound", scoped the guarantee to the
+programs DS31's comparison covers, and added the requirement that F1's
+search be exhaustive, as following from RHI-D100's intent, the paragraph
+on what F1's verdicts still rest on with its follow-up, and the third
+revisit trigger · **Revisit when** F1's scenario grows past what an
+exhaustive search at its own length completes within the execution limit
+the fixture states (`maxExecutions`), when `sparkles.base.sync` revises
+DS31, or when its follow-up below is delivered.
+
+The seventeenth independent round measured the gap RHI-D91 left open:
+over 400 random programs of three threads, the explorer at bound 2
+missed an outcome that plain enumeration at bound 2 finds in 293, and at
+a bound of the program's length missed none; with partial-order
+reduction turned off in a copy, over 100 of them, none was missed at any
+bound (`explorer_diff.d`). The cause was the reduction, which dropped a
+backtrack point its preemption bound did not allow. For a race whose
+reordering the bound does not allow, `sparkles.base.sync` also
+backtracks at the last schedule node at or before it where the schedule
+switched threads, or at the first node, which costs no further
+preemption (bounded partial-order reduction,
+[DS31](../base/sync/decisions.md#ds31-bounded-partial-order-reduction)).
+`sync.model.DPOR.matchesBoundedEnumeration` compares the explorer with
+plain enumeration of the bounded schedules over seeded random programs at
+bounds 0 to 3, and `sync.model.DPOR.aRaceOverTheBoundBacktracksEarlier`
+keeps the smallest programs that dropping the backtrack point misses.
+For the programs that comparison covers, sequentially consistent loads
+and stores, an exhaustive search that completes has run, up to the order
+of independent operations, every schedule with at most its stated number
+of preemptions, and its verdict holds for that bound and no other
+([oracle 1](../base/sync/testing.md#oracle-1-the-interleaving-model)).
+
+RHI-D91's rule is kept unchanged: F1 runs the explorer at a preemption
+bound no less than the scenario's length, stated in the fixture, each
+mutant must fail at the bound the real run uses, and the run must report
+its search complete (RHI-D100). RHI-D101 tightens RHI-D100 in one way:
+the real run explores exhaustively (`Strategy.exhaustive`, the default
+of `ModelOptions`' `strategy`). A randomized (PCT) run also reports its
+search complete when its runs finish, and it has not run every schedule
+within the bound. The rule costs little at F1's size. In the author-side
+review of this decision (`rhi-review-author-side/d101-round-1.md`), the
+sixteenth independent round's `f1_model.d`, run against the explorer
+with DS31, found every mutant failing from bound 1, and its largest
+search, at bound 6, completed in 251 executions. F1 is the ordering
+check RHB18's argument depends on.
+
+The rule removes only the bound's interaction with the reduction: at a
+bound no less than the scenario's length the bound cuts nothing. A
+mutant's failure is an order the explorer found and needs no complete
+search. The verdicts that must hold still rest on the explorer's
+partial-order reduction being right for whatever F1's scenarios use
+outside the comparison's scope. As the sixteenth independent round
+modelled them, the handshake uses a compare-and-swap, and the bound uses
+a relaxed store and load of the GPU's counter, a step that runs only if
+a load saw the submit, and three locations; no probe modelled F1's
+scenario for the maximum. Neither DS31's comparison nor the seventeenth
+round's measurement covers these. That is a follow-up for
+`sparkles.base.sync`, outside this specification: extend
+`sync.model.DPOR.matchesBoundedEnumeration` to the operations and shapes
+F1's scenarios use (read-modify-writes, relaxed loads and stores, steps
+conditional on a load, more locations), or offer an exhaustive strategy
+without the reduction, which the explorer does not have (`Strategy` has
+only `exhaustive` and `pct`), for F1 to check its verdicts against.
 
 ## Open questions
 
