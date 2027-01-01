@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-ui-app-close-policy","series":"aa21770b9467c20a59ac536db30beab212d67cba47e2a842aa49352900e60cee","outcome":"passed","start":407249292000,"end":566217455900,"metrics":{"task.wall":158968163900}}]}

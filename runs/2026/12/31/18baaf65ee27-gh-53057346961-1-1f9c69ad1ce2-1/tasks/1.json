@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-core-cli-color","series":"2dd502bd8119defd68d06ae3aee72a3fc9fcbed88145b369726d6817f3f02855","outcome":"passed","start":762400045800,"end":972743716700,"metrics":{"task.wall":210343670900}}]}

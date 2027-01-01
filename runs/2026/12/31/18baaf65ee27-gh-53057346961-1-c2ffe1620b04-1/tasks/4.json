@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-core-cli-theme","series":"943c7cf07faea66ba7342410a2c2a4f66b82a6b28f439a352845cdff76425e07","outcome":"passed","start":283941423500,"end":403446957400,"metrics":{"task.wall":119505533900}}]}
