@@ -156,6 +156,14 @@ have nothing in common with HTTP's. HTTP/2 has another way to begin a WebSocket
 ([RFC 8441](https://www.rfc-editor.org/rfc/rfc8441)); it is left for a program that
 needs many of them to one origin.
 
+### HTTP-D21: A Unix-domain socket is a route (accepted)
+
+The program names the path [beside the URL](./client.md#hc40-unix), as it names a proxy. The
+first consumer is the terminal's Rex client, whose local server listens on a file.
+**Rejected:** a URL scheme such as `http+unix:`, which no standard defines and which would
+let a URL from outside choose a local service. The address filter does not apply, because
+the path comes from the program and never from a URL.
+
 ## Open questions
 
 ### HTTP-Q1: Is a field count of 128 enough for browsers? {#http-q1-field-count}

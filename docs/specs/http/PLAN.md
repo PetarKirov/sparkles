@@ -21,8 +21,12 @@ S3 is an HTTPS client that a program can use. The client comes before the server
 more programs need one. The simulated network and the fuzzers are built before the
 protocol code they test, not after.
 
-Slices S1 to S5, and S7, are described in detail. The others list only what they must
+Slices S1 to S5, S7 and S12 are described in detail. The others list only what they must
 deliver, and the contracts they lack are written and reviewed before they start.
+
+The numbers name the slices and not their order. WebSocket, S12, was last when the plan
+was made. The terminal's Rex client needs it before anything needs a pool or HTTP/2, so its
+engine now comes after S3a, and its client after S3b.
 
 Below are the platforms, the gate before the first slice, the slices, and their state.
 
@@ -85,16 +89,18 @@ also needs the threads that can be abandoned, which S2a builds first.
 ### S3: The HTTPS client, HTTP/1.1
 
 **Obligations:** HX1 to HX19 as far as HTTP/1.1 goes; HM1 to HM13; HU1 to HU6; H1P, H1B, H1S,
-H1C and H1U for the client; HC1 to HC39 without HC16, HC17 and the parts about HTTP/2 and HTTP/3.
-**Prerequisites:** S1, S2. In this order, each a pull request:
+H1C and H1U for the client; HC1 to HC40 without HC16, HC17 and the parts about HTTP/2 and HTTP/3.
+**Prerequisites:** S1, S2. In this order:
 
 1. **S3a, the core.** Messages, URLs, the body-length decision, the HTTP/1.1 engine for both
    roles, limits. The vendored vectors, the state table, split invariance, the fuzz targets
    and the comparison with other parsers. No event loop.
-2. **S3b, one connection.** The driver: exchanges, bodies, deadlines, cancellation, on
-   `SimNet` with the scripted peer, then on loopback with TLS.
-3. **S3c, the client.** Pool, retries, redirects, credentials, proxies, address filter,
-   observer, upgrades, blocking entry point.
+2. **S3b, one connection.** The client with a new connection for every exchange: bodies,
+   deadlines, cancellation, [upgrades](./client.md#hc39-upgrade), the address filter and
+   [Unix-domain sockets](./client.md#hc40-unix), on `SimNet` with the scripted peer, then on
+   loopback with TLS.
+3. **S3c, the whole client.** Pool, retries, redirects, credentials, proxies, observer,
+   blocking entry point.
 4. **S3d, decoding.** `sparkles:content-coding` and HC33 to HC35.
 5. **S3e, other systems.** Android: an example in an APK fetches an HTTPS URL on the emulator.
    Windows: the same checks in CI.
@@ -161,16 +167,25 @@ one foreign client against the server, under loss; the attack table of the
 
 ### S12: WebSocket
 
-**Obligations:** the [WebSocket specification](../websocket/SPEC.md): first the engine for both
-roles, which needs nothing from HTTP, then the client, then, after S7, the server.
-**Prerequisites:** S3c for the client. **Acceptance:** the checks of that specification, and the
-terminal's Rex client running on it instead of on code of its own.
+**Obligations:** the [WebSocket specification](../websocket/SPEC.md). In this order:
+
+1. **S12a, the engine,** for both roles. It needs nothing from HTTP.
+2. **S12b, the client.** **Prerequisite:** S3b.
+3. **S12c, Rex.** The terminal's Rex client runs on S12b, in one thread with one event loop,
+   and its own sockets, TLS and WebSocket code is deleted. **Prerequisite:** the Rex client
+   is on the main branch.
+4. **S12d, the server.** **Prerequisite:** S7.
+
+**Acceptance:** the checks of that specification for each part. For S12c also: a keystroke
+leaves at once and not at the next turn of a timer, and a server that stops reading delays no
+other connection and loses no part of a message.
 
 ## Progress
 
-| Slice  | State       | Pull requests                                                                                    |
-| ------ | ----------- | ------------------------------------------------------------------------------------------------ |
-| S1     | done        | 852 and 854 (prerequisites), and the one that adds `sparkles:tls`                                |
-| S2a    | done        | the one that adds `sparkles:tls`                                                                 |
-| S2b    | in progress | [TLS ledger](../tls/testing.md#_2-evidence-ledger); missing: Android's trust manager, TLL2, TLL3 |
-| S3–S12 | not started | —                                                                                                |
+| Slice                      | State       | Pull requests                                                    |
+| -------------------------- | ----------- | ---------------------------------------------------------------- |
+| S1                         | done        | 852 and 854 (prerequisites), 863                                 |
+| S2a                        | done        | 863                                                              |
+| S2b                        | done        | 863 (Linux and macOS), and the one that adds Android and Windows |
+| S3a, S12a, S3b, S12b, S12c | not started | the one that finishes S2b                                        |
+| all others                 | not started | —                                                                |

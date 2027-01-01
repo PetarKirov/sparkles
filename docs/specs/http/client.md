@@ -129,8 +129,8 @@ piece only when the connection can take it.
 
 <a id="hc12-pool-key"></a>
 **HC12: Who may share.** A pooled connection **must** serve only requests with an
-equal origin and an equal route, which is either direct or a named proxy with its
-credentials. Trust, client certificate and address filter are fixed for the life
+equal origin and an equal [route](#_7-routes), which is direct, a named proxy with its
+credentials, or the path of a Unix-domain socket. Trust, client certificate and address filter are fixed for the life
 of the client and shared by all its connections. A request that needs other
 settings needs another client.
 
@@ -303,6 +303,21 @@ is created.
 
 _Rationale:_ Behind a proxy the client does not learn the origin's address, so
 the protection a caller expects from that filter would be absent.
+
+<a id="hc40-unix"></a>
+**HC40: Unix-domain socket.** A request and the client's configuration **may** name the
+path of a [Unix-domain socket](../event-horizon/networking.md#ehn47-unix-streams) as the
+route to one origin. The client **must** then connect to that path, and neither resolve
+the host nor use a proxy nor apply the address filter for that origin. Everything else
+follows the URL as usual: the `Host` field, TLS with its name for `https`, and
+credentials. The route belongs to the origin for which it was named. A redirect to
+another origin **must not** go through the socket, nor to a Unix-domain socket by any
+text in `Location`. On a system without these sockets the exchange fails as
+`invalidRequest`.
+
+_Rationale:_ Local servers listen on a file so that its permissions decide who may connect.
+No scheme for such URLs is standard, and a scheme that the client understood would let any
+URL from outside reach local services. So the program names the path beside the URL.
 
 ## 8. Decoding
 
