@@ -78,6 +78,7 @@ default_packages=(
   tls
   tls-event-horizon
   http-event-horizon
+  websocket-event-horizon
 )
 
 packages=("$@")

@@ -61,7 +61,7 @@ if (socket.hasError)
 socket.value.sendText(`{"subscribe": "builds"}`);
 for (;;)
 {
-    auto message = socket.value.receiveMessage(buffer, maximum: 64 * 1024);
+    auto message = socket.value.receiveMessage(maximum: 64 * 1024);
     if (message.hasError)
         break;                       // closed, truncated or failed: section 5
     handle(message.value);
@@ -181,7 +181,7 @@ before any memory is taken for it, and causes no allocation by itself.
 
 <a id="wsc1-closing"></a>
 **WSC1: Closing.** `close(code, reason)` **must** send one close frame, after which nothing
-else is sent, and wait at most 1 s for the peer's. Data that arrives meanwhile is
+else is sent, and wait at most 1 s for the peer's. It fails as `truncated` when none comes. Data that arrives meanwhile is
 dropped. A side that receives a close frame first **must** answer with one, unless it
 has sent its own. Then the server closes the transport, and the client waits for that
 within the same second and closes it itself after. A code that may not be sent, and a
@@ -225,8 +225,9 @@ order in which they asked. Two that receive are an error of the caller.
 
 <a id="wsa4-reading"></a>
 **WSA4: Reading.** `receive()` **must** return the next event, whose slice is valid until
-the next call. `receiveMessage(buffer, maximum)` requires a maximum and returns a whole
-message.
+the next call. `receiveMessage(maximum)` requires a maximum and returns a whole message,
+valid as long. The memory in which it was put together belongs to the connection and is
+kept for the next message.
 
 <a id="wsa5-liveness"></a>
 **WSA5: A silent peer.** When nothing arrived for 30 s, the adapter **must** send a
@@ -236,7 +237,8 @@ because only then would an answer be read.
 
 <a id="wsa6-cancellation"></a>
 **WSA6: Cancellation.** A cancelled receive **must** lose nothing: the next one
-continues. A send that was cancelled after a part of its frame had left **must** end the
+continues. A send that was cancelled before a byte of its message had left **must** leave
+the conversation as it was. One that was cancelled later **must** end the
 connection, because the peer could not read what follows. When the socket is dropped
 without `close`, the transport is closed at once.
 
@@ -264,22 +266,25 @@ talking to each other prove nothing about the protocol, and count only for the a
 | WSA1 to WSA4 | a proxy, a private address that the filter refuses, TLS; two senders and a receiver over links with segments of 1 to 17 bytes; the shared scenarios on loopback                                                   |
 | WSA5, WSA6   | virtual time: silence, one byte every 29 s, a pong only; [the cancellation sweep](../http/testing.md#_2-the-cancellation-sweep) over a conversation, after which the next receive gets the next byte or an ending |
 
-The engine and the rules of the handshake are implemented, and the adapter is not.
+The engine and the client are implemented, and the server's side of the adapter is not. The names
+that begin with `socket.` are tests in `libs/websocket-event-horizon/test/socket_test.d`.
 
-| Requirements | Status                                                                                               | Evidence                                                                                                                                                                      |
-| ------------ | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| WSP1 to WSP3 | implemented for `sparkles:websocket`                                                                 | `engine.attributes`, `engine.fuzz`, `autobahn.replay` with 239 cases in `libs/websocket/test/vectors/autobahn.txt`                                                            |
-| WSH1, WSH2   | the rules are implemented; the random key and the connection are the adapter's                       | `handshake.acceptFor.rfc6455`, `handshake.checkAnswer`                                                                                                                        |
-| WSH3, WSH4   | the rules are implemented; the answers are the adapter's                                             | `handshake.checkRequest`, `handshake.origins`                                                                                                                                 |
-| WSF1 to WSF6 | implemented, except for the row WSL1, the minute of WSL3, and WSL4 and WSL6, which are the adapter's | `engine.receive.rfc6455`, `engine.receive.refused`, `engine.receive.lengths`, `engine.receive.text`, `engine.pings`, `engine.limits`, `engine.send.masks`, `engine.bothRoles` |
-| WSC1 to WSC3 | implemented; the second of waiting and the end of the transport are the adapter's                    | `engine.close`, `engine.receive.close`, `engine.transportEnded.everywhere`                                                                                                    |
-| WSA1 to WSA6 | not started                                                                                          | —                                                                                                                                                                             |
+| Requirements       | Status                                                   | Evidence                                                                                                                                                                                                                                                                 |
+| ------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| WSP1 to WSP3       | implemented                                              | `engine.attributes`, `engine.fuzz`, `socket.memory`, `socket.loopback`, `autobahn.replay` with 239 cases in `libs/websocket/test/vectors/autobahn.txt`                                                                                                                   |
+| WSH1, WSH2         | implemented                                              | `handshake.acceptFor.rfc6455`, `handshake.checkAnswer`, `socket.connect`, `socket.connect.errors`, `random.fillSecureRandom`                                                                                                                                             |
+| WSH3, WSH4         | the rules are implemented; the answers are the adapter's | `handshake.checkRequest`, `handshake.origins`                                                                                                                                                                                                                            |
+| WSF1 to WSF6       | implemented                                              | `engine.receive.rfc6455`, `engine.receive.refused`, `engine.receive.lengths`, `engine.receive.text`, `engine.pings`, `engine.limits`, `engine.send.masks`, `engine.bothRoles`, `socket.receiveMessage.maximum`, `socket.pingsPerMinute`, `socket.pings`, `socket.noRoom` |
+| WSC1 to WSC3       | implemented for the client                               | `engine.close`, `engine.receive.close`, `engine.transportEnded.everywhere`, `socket.close`, `socket.failed`                                                                                                                                                              |
+| WSA1, WSA3 to WSA6 | implemented for the client; not: a proxy                 | `socket.connect`, `socket.receive`, `socket.twoSenders`, `socket.loopback`, `socket.silence`, `socket.cancelledEverywhere`, `socket.dropped`, `engine.takeBack`                                                                                                          |
+| WSA2               | not started                                              | —                                                                                                                                                                                                                                                                        |
 
 `libs/websocket/tools/autobahn.d` is the program that the Autobahn suite tests. On January 1, 2027
 version 25.10.1 of the suite ran its 301 cases without compression against each role. It found 298
 right in each, and three are for information only: what a side does with a large message after
 a close frame, and with the codes 5000 and 65535. The replay leaves out the cases of more
-than 1 KiB, which are the same frames with longer contents.
+than 1 KiB, which are the same frames with longer contents. On the same day the client on the event
+loop, `libs/websocket-event-horizon/tools/autobahn.d`, gave the same result.
 
 The terminal's Rex client has a WebSocket client of its own for blocking sockets, which this
 library replaces.
