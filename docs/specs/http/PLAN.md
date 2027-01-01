@@ -172,7 +172,7 @@ terminal's Rex client running on it instead of on code of its own.
 
 | Slice  | State       | Pull requests                                                                                    |
 | ------ | ----------- | ------------------------------------------------------------------------------------------------ |
-| S1     | in progress | 852 (prerequisite), done                                                                         |
-| S2a    | in progress | —                                                                                                |
+| S1     | done        | 852 and 854 (prerequisites), and the one that adds `sparkles:tls`                                |
+| S2a    | done        | the one that adds `sparkles:tls`                                                                 |
 | S2b    | in progress | [TLS ledger](../tls/testing.md#_2-evidence-ledger); missing: Android's trust manager, TLL2, TLL3 |
 | S3–S12 | not started | —                                                                                                |

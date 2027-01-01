@@ -1,7 +1,7 @@
 ---
-status: draft
+status: accepted
 owner: sparkles:websocket
-reviewed: 2026-12-31
+reviewed: 2027-01-01
 ---
 
 # `sparkles:websocket` — Specification
@@ -269,25 +269,25 @@ of its own for blocking sockets, which this library replaces.
 
 ## 8. Decisions
 
-**WS-D1: A library of its own (proposed).** Frames, limits and deadlines have nothing in common
+**WS-D1: A library of its own (accepted).** Frames, limits and deadlines have nothing in common
 with HTTP's, and programs that need HTTP rarely need both. The [hand-over of a
 connection](../http/decisions.md#http-d20-a-101-hands-the-connection-over-accepted) is the only
 seam.
 
-**WS-D2: No compression (proposed).** The extension
+**WS-D2: No compression (accepted).** The extension
 [RFC 7692](https://www.rfc-editor.org/rfc/rfc7692) keeps up to 32 KiB of history for each
 direction of each connection, lets a small frame grow to any size, and reveals secrets that
 are compressed together with chosen text. A program with large repetitive messages can
 compress them itself. Revisit when a server that matters requires it.
 
-**WS-D3: HTTP/1.1 only (proposed).** WebSocket over HTTP/2
+**WS-D3: HTTP/1.1 only (accepted).** WebSocket over HTTP/2
 ([RFC 8441](https://www.rfc-editor.org/rfc/rfc8441)) saves connections to one origin. No
 program here opens many.
 
-**WS-D4: The server must name the origins it accepts (proposed).** The alternative, accepting
+**WS-D4: The server must name the origins it accepts (accepted).** The alternative, accepting
 all and documenting the danger, is what most libraries did first and what later became
 their advisories.
 
-**WS-D5: Pings by default (proposed).** Home routers and proxies commonly forget connections that
+**WS-D5: Pings by default (accepted).** Home routers and proxies commonly forget connections that
 are quiet for a few minutes, and the side that only listens would wait for ever. The cost is a
 packet of some 80 bytes each 30 s on quiet connections, which a program on battery can change.
