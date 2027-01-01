@@ -218,6 +218,50 @@ one runner they compete for its four processors and 16 GB, half of which the
 site's heap takes. An annotation depends on every module its file imports, so a
 cache of them needs the build graph's keys.
 
+## CPD23: Several providers, one plan (proposed)
+
+**Question.** A run has 31 to 39 jobs and about 350 runner-minutes. GitHub runs
+20 jobs of the account at once, 5 of them on macOS, so a run with the account
+to itself needs at least 17.5 minutes at full use, and a second pull request
+doubles that. Should the plan place jobs on other providers' free capacity?
+
+**Alternatives.**
+
+- **More GitHub capacity:** a plan with a higher job limit, or self-hosted
+  runners. Nothing in the pipeline changes.
+- **Fixed placement:** chosen jobs always run on another provider. Its outage,
+  or the end of its credits, stops every pull request.
+- **Overflow by budget:** the plan knows each provider's slots and what is
+  left of its allowance, and moves jobs there only when that finishes the run
+  sooner.
+
+**Choice.** Reduce the work first, then the first alternative, and the last
+where work still waits for runners. The plan would gain:
+
+- **Capacity as data.** `ci/pipeline.json` names each provider's job limit per
+  runner class, its monthly allowance and a reserve the plan leaves unspent.
+- **Two more inputs** (CIP4): each provider's remaining allowance and its jobs
+  now queued and running, read once when planning starts and recorded in the
+  plan, so that a plan stays a function of what it names. A provider that does
+  not answer in a few seconds has no capacity in that plan.
+- **Placement by finish time.** Jobs go longest first to the provider and slot
+  where they would end soonest, by recorded duration plus setup. A job moves
+  only when it ends sooner elsewhere, so an idle GitHub account gets every job.
+- **What may move.** First Nix builds, whose results reach the run through the
+  signed cache, then Linux test shards, which enter through the same bundle and
+  shell (BGS14, CIP28). Jobs that deploy, comment or hold other secrets stay.
+- **One gate.** The plan lists the moved jobs. GitHub's aggregating job (CIP14)
+  waits for each one's commit status, and fails when one is missing or late. A
+  job elsewhere is never optional.
+- **No secrets for forks.** A fork's pull request uses GitHub alone.
+
+**Trade-offs.** Each provider adds an account, a token with the right to start
+jobs, and a second place a run can fail. Its records have to reach
+`refs/perf/data` to be packed from.
+
+**Revisit when** an account is linked. Without one there is nothing to
+schedule, so none of this is built.
+
 ## Open questions
 
 - **Q1.** Which TLS library the HTTP client uses. Decided in that effort.

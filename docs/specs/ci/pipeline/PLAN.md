@@ -285,6 +285,16 @@ build job's freshness is still the plan's cache check: an output the cache
 holds is never in a job, and `nix build` substitutes what a job's outputs
 share with the cache.
 
+### P17: Capacity across providers (proposed)
+
+Blocked on an account with a second provider (CPD23). In order: capacity and
+allowances in the configuration; the remaining allowance and queue as recorded
+inputs of the plan; placement by finish time, printed and not acted on, and
+compared with what the runs did; then Nix builds moved, then Linux shards.
+**Accept:** with every other provider's capacity at zero the plan is
+byte-identical to today's; a moved job that never reports fails the run; a
+fork's pull request moves nothing.
+
 ## Separate efforts
 
 - **HTTP client.** HTTP/1.1 and HTTP/2 over Event Horizon in `sparkles:http`,
