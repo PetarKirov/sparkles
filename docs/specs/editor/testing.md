@@ -1296,6 +1296,41 @@ milliseconds:
 The 1 MiB and 10 MiB sources are unchanged (edit 1.2 and 1.3 ms). The long
 line's first frame is its one whole layout, 188 ms.
 
+### A long line is analysed in pieces — 2027-01-01
+
+Most of that layout was spent paging in its working storage: tokens,
+line-break entries and boundaries, over 100 bytes a scalar for the whole
+line at once. A long left-to-right line is now analysed about 4 KiB at a
+time in storage reused from piece to piece (`EDR8`,
+`ParagraphLayout.analysePieces`). Pieces meet between two cased letters, or
+between two unified ideographs: the second starts a cluster, the break between
+them is fixed (prohibited by LB28, allowed by LB31), and no other break
+looks across them. A line without such a pair is analysed whole, as is one
+that holds right-to-left text. Printable ASCII also skips the general
+grapheme, width and property steps, and rows are summed in one pass.
+
+`editor.layout.piecesAreTheWholeAnalysis` compares 20,000 random lines, cut
+at every join and then at some of them, with one analysis of the whole line by the general steps:
+clusters, breaks and tokens. It fails when a piece may end between a letter
+and any ASCII, when the ASCII step ignores a mark that follows, and when the
+break between ideographs is dropped. Same workload and host, medians of seven
+interleaved runs of each build, wall milliseconds:
+
+| 1 MiB one line | Before | After |
+| -------------- | -----: | ----: |
+| First frame    | 198.46 | 43.72 |
+| Edit + frame   |   4.42 |  4.36 |
+| Find           |  11.36 | 11.48 |
+
+A steady frame of the 1 MiB and 10 MiB sources went from 0.45 and 0.51 ms to
+0.23 and 0.29 ms; their other phases moved by less than 0.5 ms. What is left
+of the long line's first frame is about two fifths kernel time, paging in the layout
+itself, 40 bytes for each of 1,048,577 clusters.
+
+A line with nowhere to cut needs the storage for all of itself, and gives it
+back before it is wrapped: laying out 1,000,000 digits at one cell a row
+peaks at 152 MiB of process memory, 201 MiB before this.
+
 ### Document font: choice, controls and persistence — 2026-11-16
 
 The document font is a setting (`DocumentFont` from `sparkles.font.families`:

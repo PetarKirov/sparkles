@@ -33,7 +33,7 @@ import sparkles.base.text.line_break : LineBreakWorkspaceEntry, lineOpportunitie
 import sparkles.base.text.seek : nextGraphemeBoundary;
 import sparkles.base.text.unicode_algorithm : UnicodeBoundary, UnicodeBoundaryKind;
 import sparkles.base.text.unicode_tables : BidiClass, LineBreakClass, bidiClass, bidiMirror;
-import sparkles.base.text.utf : UtfMode, UtfToken, decodeToken;
+import sparkles.base.text.utf : UtfMode, UtfToken, UtfTokenKind, decodeToken;
 import sparkles.base.text.width : ClusterWidthState;
 import sparkles.text_buffer.summary : Affinity;
 import sparkles.text_buffer.text : Text;
@@ -380,92 +380,123 @@ struct ParagraphLayout
 
     private void build(scope const(char)[] bytes, in LayoutOptions options)
     {
-        UniqueBuffer!(UtfToken, 64) tokens;
-        UniqueBuffer!(size_t, 64) firstToken;
-        const needsBidi = analyse(bytes, start, options, clusters, tokens, firstToken);
-        // A long line is edited in place (`edit`): room for what typing adds,
-        // so a keystroke does not copy every cluster to grow by one.
-        if (bytes.length >= reflowMinimum)
+        Analysis analysis;
+        const isLong = bytes.length >= reflowMinimum;
+        bool needsBidi = options.direction == BidiDirection.rtl;
+        if (isLong && !needsBidi)
         {
-            clusters.reserve(withRoom(clusters.length));
-            order.reserve(withRoom(clusters.length));
+            // A long line is edited in place (`edit`): room for what typing
+            // adds, so a keystroke does not copy every cluster to grow by one.
+            clusters.reserve(withRoom(scalarsIn(bytes)));
+            needsBidi = analysePieces(bytes, start, options, pieceBytes, clusters, analysis);
+            if (needsBidi)
+                clusters.clear(releaseStorage: false);
         }
+        // Bidi text needs every token at once.
+        if (!isLong || needsBidi)
+            needsBidi = analyse(bytes, start, options, clusters, analysis);
+        if (isLong)
+            order.reserve(withRoom(clusters.length));
         bidi = needsBidi;
+        // Rows, and resolving levels, take as much storage again: done with this.
+        analysis.breaks.clear();
+        analysis.entries.clear();
+        if (!needsBidi)
+        {
+            analysis.tokens.clear();
+            analysis.firstToken.clear();
+        }
         wrapRows!((size_t first) => false)(this, 0, options.wrapCells);
+        if (!needsBidi)
+        {
+            // Left to right, a row's visual order is its logical one.
+            auto all = clusters[];
+            foreach (ref row; rows[])
+            {
+                uint cells;
+                foreach (k, ref cluster; all[row.first .. row.last])
+                {
+                    cluster.mirrored = 0;
+                    cluster.visual = cast(uint) k;
+                    cells += cluster.cells;
+                }
+                row.cells = cells;
+            }
+            return;
+        }
+        ref tokens = analysis.tokens;
+        ref firstToken = analysis.firstToken;
 
         // Levels (UAX #9). A paragraph separator (B) inside the line — a lone
         // CR, NEL, U+2029 — ends a bidi paragraph, so each piece is resolved
         // on its own; the first sets the line's reading direction.
-        if (needsBidi)
-        {
-            BidiWorkspace bidi;
-            UniqueBuffer!(BidiCell, 1) bidiCells;
-            UniqueBuffer!(size_t, 1) bidiSequence, bidiOrder;
-            bidiCells.length = tokens.length;
-            bidiSequence.length = tokens.length;
-            bidiOrder.length = tokens.length;
-            BidiLineWorkspace lineScratch;
-            UniqueBuffer!(ubyte, 64) lineLevels;
-            UniqueBuffer!(size_t, 64) lineForward, lineBackward;
-            lineLevels.length = tokens.length;
-            lineForward.length = tokens.length;
-            lineBackward.length = tokens.length;
-            if (options.direction == BidiDirection.rtl) baseLevel = 1;
-            foreach (ref cluster; clusters[]) cluster.level = bidiRemovedLevel;
+        BidiWorkspace bidi;
+        UniqueBuffer!(BidiCell, 1) bidiCells;
+        UniqueBuffer!(size_t, 1) bidiSequence, bidiOrder;
+        bidiCells.length = tokens.length;
+        bidiSequence.length = tokens.length;
+        bidiOrder.length = tokens.length;
+        BidiLineWorkspace lineScratch;
+        UniqueBuffer!(ubyte, 64) lineLevels;
+        UniqueBuffer!(size_t, 64) lineForward, lineBackward;
+        lineLevels.length = tokens.length;
+        lineForward.length = tokens.length;
+        lineBackward.length = tokens.length;
+        if (options.direction == BidiDirection.rtl) baseLevel = 1;
+        foreach (ref cluster; clusters[]) cluster.level = bidiRemovedLevel;
 
-            size_t s0;
-            bool first = true;
-            while (s0 < tokens.length)
+        size_t s0;
+        bool first = true;
+        while (s0 < tokens.length)
+        {
+            size_t s1 = s0;
+            while (s1 < tokens.length && bidiClass(tokens[s1].scalar) != BidiClass.B) ++s1;
+            if (s1 < tokens.length) ++s1; // the separator ends its paragraph
+            bidi.cells = bidiCells[s0 .. s1];
+            bidi.sequence = bidiSequence[s0 .. s1];
+            bidi.visualToLogical = bidiOrder[s0 .. s1];
+            const result = resolveBidiParagraph(tokens[s0 .. s1], options.direction, bidi);
+            if (result.outcome.succeeded)
             {
-                size_t s1 = s0;
-                while (s1 < tokens.length && bidiClass(tokens[s1].scalar) != BidiClass.B) ++s1;
-                if (s1 < tokens.length) ++s1; // the separator ends its paragraph
-                bidi.cells = bidiCells[s0 .. s1];
-                bidi.sequence = bidiSequence[s0 .. s1];
-                bidi.visualToLogical = bidiOrder[s0 .. s1];
-                const result = resolveBidiParagraph(tokens[s0 .. s1], options.direction, bidi);
-                if (result.outcome.succeeded)
+                if (first) baseLevel = result.paragraph.baseLevel;
+                foreach (r; 0 .. rows.length)
                 {
-                    if (first) baseLevel = result.paragraph.baseLevel;
-                    foreach (r; 0 .. rows.length)
+                    const t0 = firstToken[rows[r].first], t1 = firstToken[rows[r].last];
+                    const from = t0 > s0 ? t0 : s0, to = t1 < s1 ? t1 : s1;
+                    if (from >= to) continue;
+                    lineScratch.levels = lineLevels[0 .. to - from];
+                    lineScratch.logicalToVisual = lineForward[0 .. to - from];
+                    lineScratch.visualToLogical = lineBackward[0 .. to - from];
+                    const line = resolveBidiLine(result.paragraph, from - s0, to - s0, lineScratch);
+                    if (!line.outcome.succeeded) continue;
+                    foreach (c; rows[r].first .. rows[r].last)
                     {
-                        const t0 = firstToken[rows[r].first], t1 = firstToken[rows[r].last];
-                        const from = t0 > s0 ? t0 : s0, to = t1 < s1 ? t1 : s1;
-                        if (from >= to) continue;
-                        lineScratch.levels = lineLevels[0 .. to - from];
-                        lineScratch.logicalToVisual = lineForward[0 .. to - from];
-                        lineScratch.visualToLogical = lineBackward[0 .. to - from];
-                        const line = resolveBidiLine(result.paragraph, from - s0, to - s0, lineScratch);
-                        if (!line.outcome.succeeded) continue;
-                        foreach (c; rows[r].first .. rows[r].last)
-                        {
-                            if (firstToken[c] < from || firstToken[c] >= to) continue;
-                            foreach (t; firstToken[c] .. firstToken[c + 1])
-                                if (t < to && line.line.levels[t - from] != bidiRemovedLevel)
-                                {
-                                    clusters[c].level = line.line.levels[t - from];
-                                    break;
-                                }
-                        }
+                        if (firstToken[c] < from || firstToken[c] >= to) continue;
+                        foreach (t; firstToken[c] .. firstToken[c + 1])
+                            if (t < to && line.line.levels[t - from] != bidiRemovedLevel)
+                            {
+                                clusters[c].level = line.line.levels[t - from];
+                                break;
+                            }
                     }
                 }
-                first = false;
-                s0 = s1;
             }
-            // X9-removed clusters (BN, explicit embeddings) take the level of
-            // the cluster before them on their row, else after, so they never
-            // split a run (UAX #9 §5.2).
-            foreach (r; 0 .. rows.length)
-            {
-                ubyte carry = bidiRemovedLevel;
-                foreach (c; rows[r].first .. rows[r].last)
-                    if (clusters[c].level == bidiRemovedLevel) clusters[c].level = carry;
-                    else carry = clusters[c].level;
-                carry = baseLevel;
-                foreach_reverse (c; rows[r].first .. rows[r].last)
-                    if (clusters[c].level == bidiRemovedLevel) clusters[c].level = carry;
-                    else carry = clusters[c].level;
-            }
+            first = false;
+            s0 = s1;
+        }
+        // X9-removed clusters (BN, explicit embeddings) take the level of
+        // the cluster before them on their row, else after, so they never
+        // split a run (UAX #9 §5.2).
+        foreach (r; 0 .. rows.length)
+        {
+            ubyte carry = bidiRemovedLevel;
+            foreach (c; rows[r].first .. rows[r].last)
+                if (clusters[c].level == bidiRemovedLevel) clusters[c].level = carry;
+                else carry = clusters[c].level;
+            carry = baseLevel;
+            foreach_reverse (c; rows[r].first .. rows[r].last)
+                if (clusters[c].level == bidiRemovedLevel) clusters[c].level = carry;
+                else carry = clusters[c].level;
         }
 
         // Row summaries and visual order (L2) at cluster granularity.
@@ -483,19 +514,30 @@ struct ParagraphLayout
     }
 
     /*
-    The clusters of `bytes`, at source offset `at`, appended to `clusters`
-    (empty), each with whether a row may end after it; the tokens they hold
-    in `tokens`, cluster `c`'s first at `firstToken[c]` and their count
-    last. Whether any token needs the bidi algorithm, or `options` asks for
-    a right-to-left paragraph.
+    The clusters of `bytes`, at source offset `at`, appended to `clusters`,
+    each with whether a row may end after it; the tokens they hold
+    in `analysis.tokens`, cluster `c`'s first at `firstToken[c]` and their
+    count last. Whether any token needs the bidi algorithm, or `options` asks
+    for a right-to-left paragraph. `shortcuts` off takes the general steps
+    for every scalar: the tests' oracle.
     */
-    private static bool analyse(Clusters)(scope const(char)[] bytes, size_t at, in LayoutOptions options,
-        ref Clusters clusters, ref UniqueBuffer!(UtfToken, 64) tokens, ref UniqueBuffer!(size_t, 64) firstToken)
+    private static bool analyse(bool shortcuts = true, Clusters)(scope const(char)[] bytes, size_t at,
+        in LayoutOptions options, ref Clusters clusters, ref Analysis analysis)
     {
-        const n = bytes.length;
+        ref tokens = analysis.tokens;
+        ref firstToken = analysis.firstToken;
+        tokens.clear(releaseStorage: false);
+        firstToken.clear(releaseStorage: false);
+        const n = bytes.length, before = clusters.length;
         bool needsBidi = options.direction == BidiDirection.rtl;
         for (size_t i = 0; i < n;)
         {
+            if (shortcuts && bytes[i] < 0x80)
+            {
+                tokens.put(UtfToken(kind: UtfTokenKind.scalar, scalar: bytes[i], start: at + i, end: at + i + 1));
+                ++i;
+                continue;
+            }
             const decoded = decodeToken(bytes[i .. $], UtfMode.replacement, true, at + i);
             const consumed = decoded.result.consumed ? decoded.result.consumed : 1;
             UtfToken token = decoded.token;
@@ -511,6 +553,18 @@ struct ParagraphLayout
         size_t t;
         for (size_t from = 0; from < n;)
         {
+            // Printable ASCII before ASCII is a cluster of one cell: nothing
+            // below U+0300 but CR LF joins what precedes it (UAX #29).
+            if (shortcuts && bytes[from] >= 0x20 && bytes[from] < 0x7F
+                && (from + 1 == n || bytes[from + 1] < 0x80))
+            {
+                const ascii = asciiClusters[bytes[from]];
+                firstToken.put(t++);
+                clusters.put(LayoutCluster(start: at + from, end: at + from + 1, cells: 1,
+                    mirrored: ascii.mirrored, space: ascii.space));
+                ++from;
+                continue;
+            }
             const next = nextGraphemeBoundary(bytes, from);
             ClusterWidthState width;
             firstToken.put(t);
@@ -536,19 +590,47 @@ struct ParagraphLayout
         firstToken.put(tokens.length);
 
         // Where a row may end (UAX #14), wherever it wraps.
-        if (options.wrapCells && clusters.length)
+        if (options.wrapCells && clusters.length > before)
         {
-            UniqueBuffer!(UnicodeBoundary, 64) breaks;
-            UniqueBuffer!(LineBreakWorkspaceEntry, 1) scratch;
-            scratch.length = tokens.length;
-            breaks.length = tokens.length + 1;
-            if (lineOpportunities(tokens[], breaks[], scratch[]).succeeded)
-                foreach (c; 0 .. clusters.length - 1)
-                    clusters[c].breakAfter = breaks[firstToken[c + 1]].kind != UnicodeBoundaryKind.prohibited;
+            const count = tokens.length;
+            if (analysis.entries.length < count)
+                analysis.entries.length = count;
+            if (analysis.breaks.length < count + 1)
+                analysis.breaks.length = count + 1;
+            auto breaks = analysis.breaks[0 .. count + 1];
+            if (lineOpportunities(tokens[], breaks, analysis.entries[0 .. count]).succeeded)
+            {
+                auto all = clusters[][before .. $];
+                auto firsts = firstToken[];
+                foreach (c; 0 .. all.length - 1)
+                    all[c].breakAfter = breaks[firsts[c + 1]].kind != UnicodeBoundaryKind.prohibited;
+            }
         }
         return needsBidi;
     }
 
+    /*
+    `analyse`, a piece of at least `least` bytes at a time, so a long line's
+    working storage is a piece's and not the line's. Pieces meet where
+    neither side's analysis depends on the other's (`joinOf`), so the clusters
+    are `analyse`'s. Stops and returns true at a piece that needs the bidi
+    algorithm; `analysis` holds the last piece's tokens only.
+    */
+    private static bool analysePieces(Clusters)(scope const(char)[] bytes, size_t at, in LayoutOptions options,
+        size_t least, ref Clusters clusters, ref Analysis analysis)
+    {
+        for (size_t from = 0; from < bytes.length;)
+        {
+            Join join;
+            const to = pieceEnd(bytes, from, least, join);
+            if (analyse(bytes[from .. to], at + from, options, clusters, analysis))
+                return true;
+            if (options.wrapCells && join == Join.allowed)
+                clusters[clusters.length - 1].breakAfter = true;
+            from = to;
+        }
+        return false;
+    }
 
     /**
     Lays `layout`, line `layout.line` of `before` at `options`, out again for
@@ -631,6 +713,7 @@ struct ParagraphLayout
         const cj = firstIndex!(c => old.clusters[c].end > oldEditEnd)(n);
 
         UniqueBuffer!(LayoutCluster, 64) fresh;
+        Analysis analysis;
         size_t a, b = size_t.max, bj;
         for (size_t reach = 4 * (settleClusters + lookClusters); b == size_t.max; reach *= 4)
         {
@@ -641,11 +724,11 @@ struct ParagraphLayout
             UniqueBuffer!(char, 256) bytes;
             bytes.length = windowEnd - windowStart;
             text.copyTo(windowStart, windowEnd, bytes[]);
-            UniqueBuffer!(UtfToken, 64) tokens;
-            UniqueBuffer!(size_t, 64) firstToken;
             fresh.clear();
-            if (analyse(bytes[], windowStart, options, fresh, tokens, firstToken))
+            if (analyse(bytes[], windowStart, options, fresh, analysis))
                 return whole(); // right-to-left text arrived
+            ref tokens = analysis.tokens;
+            ref firstToken = analysis.firstToken;
             const m = fresh.length;
             foreach (ref c; fresh[])
                 c.mirrored = 0;
@@ -809,8 +892,10 @@ struct ParagraphLayout
         row.end = first < last ? clusters[last - 1].end : row.start;
         if (rows.length == 0) row.start = start;
         rows.put(row);
-        foreach (c; first .. last)
-            order.put(cast(uint) c);
+        const from = order.length;
+        order.length = from + last - first;
+        foreach (k, ref o; order[from .. from + last - first])
+            o = cast(uint)(first + k);
     }
 
     /// L2: from the highest level down to the lowest odd one, reverse every
@@ -858,6 +943,110 @@ struct ParagraphLayout
 private enum size_t reflowMinimum = 4096, reachTokens = 3, warmClusters = 64, warmSkip = 16,
     contextLimit = 4096, settleClusters = 32, lookClusters = 32;
 
+// A long line is analysed in pieces of at least this many bytes: their
+// working storage, some 110 bytes a scalar, stays in a core's cache.
+private enum size_t pieceBytes = 4096;
+
+// What `ParagraphLayout.analyse` works in, kept from one piece to the next.
+private struct Analysis
+{
+    UniqueBuffer!(UtfToken, 64) tokens;
+    UniqueBuffer!(size_t, 64) firstToken;
+    UniqueBuffer!(UnicodeBoundary, 64) breaks;
+    UniqueBuffer!(LineBreakWorkspaceEntry, 1) entries;
+}
+
+// What `ParagraphLayout.analyse` finds for an ASCII scalar on its own.
+private struct AsciiCluster
+{
+    dchar mirrored = 0;
+    bool space;
+}
+
+private static immutable AsciiCluster[0x80] asciiClusters = () {
+    AsciiCluster[0x80] table;
+    foreach (dchar c; 0 .. 0x80)
+    {
+        const cls = bidiClass(c);
+        table[c] = AsciiCluster(bidiMirror(c) != c ? bidiMirror(c) : 0, cls == BidiClass.WS || cls == BidiClass.S);
+    }
+    return table;
+}();
+
+// Whether two scalars may end one piece and start the next, and if so
+// whether a row may end between them.
+private enum Join : ubyte { none, prohibited, allowed }
+
+/*
+Two cased letters, or two unified ideographs, side by side. The second starts
+a cluster: neither joins the other (UAX #29 GB999). Between them LB28
+prohibits a break and LB31 allows one, whatever surrounds them. No other
+break depends on what is across them: a rule looks back past the character
+before the break, or ahead past the one after it, only over spaces, marks,
+quotes, hyphens, brackets, numbers, regional indicators or aksaras (UAX #14
+LB8, LB9, LB14-LB17, LB19a-LB21a, LB25, LB28a, LB30a), and a letter or an
+ideograph ends each such run.
+*/
+private Join joinOf(dchar a, dchar b) @safe pure nothrow @nogc
+{
+    static bool ideograph(dchar c) => c >= 0x4E00 && c <= 0x9FFF;
+    static bool letter(dchar c)
+    {
+        import sparkles.base.text.unicode_tables : GeneralCategory, generalCategory, lineBreakClass;
+
+        if (c < 0x80)
+            return (c | 0x20) >= 'a' && (c | 0x20) <= 'z';
+        const category = generalCategory(c);
+        return (category == GeneralCategory.Lu || category == GeneralCategory.Ll)
+            && lineBreakClass(c) == LineBreakClass.AL;
+    }
+    if (ideograph(a) && ideograph(b))
+        return Join.allowed;
+    return letter(a) && letter(b) ? Join.prohibited : Join.none;
+}
+
+// Where the piece of `bytes` from `from` ends: the first join at least
+// `least` bytes on, or the end.
+private size_t pieceEnd(scope const(char)[] bytes, size_t from, size_t least, out Join join)
+    @safe pure nothrow @nogc
+in (least)
+{
+    if (bytes.length - from <= least)
+        return bytes.length;
+    dchar before = 0;
+    // From the scalar before the first place the piece may end.
+    size_t i = from + least - 1;
+    while (i > from && (bytes[i] & 0xC0) == 0x80)
+        --i;
+    while (i < bytes.length)
+    {
+        // A scalar starts at any byte but a continuation, however malformed
+        // what precedes it is.
+        if ((bytes[i] & 0xC0) == 0x80)
+        {
+            before = 0;
+            ++i;
+            continue;
+        }
+        const decoded = decodeToken(bytes[i .. $], UtfMode.replacement, true, i);
+        join = i < from + least ? Join.none : joinOf(before, decoded.token.scalar);
+        if (join != Join.none)
+            return i;
+        before = decoded.token.scalar;
+        i += decoded.result.consumed ? decoded.result.consumed : 1;
+    }
+    return bytes.length;
+}
+
+// How many scalars well-formed `bytes` hold: at least their clusters.
+private size_t scalarsIn(scope const(char)[] bytes) @safe pure nothrow @nogc
+{
+    size_t count;
+    foreach (char c; bytes)
+        count += (c & 0xC0) != 0x80;
+    return count;
+}
+
 /*
 Rows of `p` from cluster `from`, greedy over the break opportunities with
 white space hanging. A row holds the same clusters however far back wrapping
@@ -867,13 +1056,17 @@ the end and returns the cluster count.
 */
 private size_t wrapRows(alias settled)(ref ParagraphLayout p, size_t from, size_t wrapCells)
 {
+    // Read through `const`, and once: indexing a shared buffer checks each
+    // time whether it must be copied.
+    ref const ParagraphLayout read = p;
+    scope const all = read.clusters[];
     size_t rowFirst = from;
     size_t width;
     size_t lastBreak = size_t.max;
-    foreach (c; from .. p.clusters.length)
+    foreach (c; from .. all.length)
     {
-        const cells = p.clusters[c].cells;
-        if (wrapCells && c > rowFirst && !p.clusters[c].space && width + cells > wrapCells)
+        const cells = all[c].cells;
+        if (wrapCells && c > rowFirst && !all[c].space && width + cells > wrapCells)
         {
             const stop = lastBreak != size_t.max && lastBreak > rowFirst ? lastBreak : c;
             p.addRow(rowFirst, stop);
@@ -881,7 +1074,7 @@ private size_t wrapRows(alias settled)(ref ParagraphLayout p, size_t from, size_
             if (settled(rowFirst))
                 return rowFirst;
             width = 0;
-            foreach (k; stop .. c) width += p.clusters[k].cells;
+            foreach (k; stop .. c) width += all[k].cells;
             lastBreak = size_t.max;
             // What followed the opportunity may itself not fit with this cluster.
             if (c > rowFirst && width + cells > wrapCells)
@@ -894,11 +1087,11 @@ private size_t wrapRows(alias settled)(ref ParagraphLayout p, size_t from, size_
             }
         }
         width += cells;
-        if (p.clusters[c].breakAfter)
+        if (all[c].breakAfter)
             lastBreak = c + 1;
     }
-    p.addRow(rowFirst, p.clusters.length);
-    return p.clusters.length;
+    p.addRow(rowFirst, all.length);
+    return all.length;
 }
 
 // The first of `[0, n)` that `pred` holds for, which holds for all after it;
@@ -1477,6 +1670,55 @@ alias LayoutContext = LayoutContextOf!CellLayouts;
         }
         assert(reused * 10 >= edits * 9, "the old layout was rarely reused");
     }
+}
+
+/// A line analysed in pieces has the clusters and breaks of one analysed
+/// whole, and the shortcuts for ASCII those of the general steps: over random
+/// text of every class a break or a cluster looks across, cut at every join.
+@("editor.layout.piecesAreTheWholeAnalysis")
+@safe pure nothrow unittest
+{
+    static immutable string[] pieces = ["ab", "x", "Zz", "яд", "Ωm", "漢字", "漢", "か", "ー", " ", "   ", "(", ")",
+        "[", "\"", "'", "\u00AB", "\u00BB", "\u201C", "1", "2,3", ".", ":", "-", "\u2010", "/", "!", "%", "$",
+        "\t", "\r", "\r\n", "\x01", "\x7F", "\u0301", "\u200D", "\u200B", "\u2060", "\u00A0", "\u00AD", "\u2014",
+        "\u0E01\u0E31", "\u0915\u094D\u0937", "\u1B05\u1B44", "\u25CC", "👩\u200D👧", "👍🏽", "🏽", "🇩🇪", "🇫", "각", "\u1100",
+        "\u0600", "\xff", "\xE6\xBC", "\xF0", "\u2028"];
+    uint seed = 2_027;
+    uint next(size_t bound)
+    {
+        seed = seed * 1_103_515_245 + 12_345;
+        return cast(uint)((seed >> 8) % bound);
+    }
+    // The least piece ends at its least byte when that is a join.
+    Join join;
+    assert(pieceEnd("ab1", 0, 1, join) == 1 && join == Join.prohibited);
+    assert(pieceEnd("漢字1", 0, 3, join) == 3 && join == Join.allowed);
+    assert(pieceEnd("漢字1ab", 0, 4, join) == 8 && join == Join.prohibited);
+    size_t cut;
+    foreach (round; 0 .. 20_000)
+    {
+        string bytes;
+        foreach (_; 0 .. 1 + next(16))
+            bytes ~= pieces[next(3) ? next(pieces.length) : next(7)];
+        const options = LayoutOptions(wrapCells: round % 8 ? 10 : 0);
+        Analysis general, quick, cuts;
+        UniqueBuffer!(LayoutCluster, 8) expected, whole, joined;
+        const bidi = ParagraphLayout.analyse!false(bytes, 5, options, expected, general);
+        assert(ParagraphLayout.analyse(bytes, 5, options, whole, quick) == bidi);
+        assert(whole[] == expected[] && quick.tokens[] == general.tokens[]
+            && quick.firstToken[] == general.firstToken[], bytes);
+        // At every join, then at some.
+        foreach (least; [1, 2 + next(4)])
+        {
+            joined.clear();
+            assert(ParagraphLayout.analysePieces(bytes, 5, options, least, joined, cuts) == bidi);
+            assert(bidi || joined[] == expected[], bytes);
+        }
+        if (bidi)
+            continue;
+        cut += cuts.tokens.length < general.tokens.length;
+    }
+    assert(cut > 10_000, "the lines were rarely cut");
 }
 
 /// Edits whose effect on breaks reaches past runs a window must look across,
