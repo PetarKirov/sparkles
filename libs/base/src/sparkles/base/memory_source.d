@@ -120,6 +120,28 @@ if (__traits(isPOD, T))
 
     /// ditto
     bool put(T item) scope @trusted => put((&item)[0 .. 1]);
+
+    /// The room behind the items, for whoever writes there before $(LREF extend).
+    /// What it holds is whatever was there.
+    T[] spare() return scope @trusted => _items[_length .. _capacity];
+
+    /// Takes the first `n` items of the room that $(LREF spare) gave.
+    void extend(size_t n) scope
+    in (n <= _capacity - _length)
+    {
+        _length += cast(uint) n;
+    }
+
+    /// Drops the first `n` items and moves the others to the front.
+    void dropFront(size_t n) scope @trusted
+    in (n <= _length)
+    {
+        import core.stdc.string : memmove;
+
+        if (n != 0)
+            memmove(_items, _items + n, (_length - n) * T.sizeof);
+        _length -= cast(uint) n;
+    }
 }
 
 /// Counts what is held, and refuses from a chosen request on: for tests of what a
@@ -169,4 +191,20 @@ struct CountingSource
         assert(counted.blocks == 1);
     }
     assert(counted.blocks == 0);
+}
+
+@("memory_source.SourcedArray.spare")
+@safe pure nothrow @nogc unittest
+{
+    SourcedArray!ubyte a;
+    assert(a.spare.length == 0);
+    assert(a.reserve(10) && a.length == 0 && a.spare.length >= 10);
+    static immutable ubyte[4] content = [1, 2, 3, 4];
+    a.spare[0 .. 4] = content[];
+    a.extend(4);
+    a.dropFront(1);
+    assert(a[] == content[1 .. $]);
+    a.dropFront(0);
+    a.dropFront(3);
+    assert(a.length == 0);
 }
