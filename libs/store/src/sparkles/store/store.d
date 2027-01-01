@@ -58,6 +58,7 @@ import std.conv : text;
 import std.string : indexOf;
 
 import sparkles.base.io.errors : ErrorKind;
+import sparkles.base.random : fillSecureRandom;
 import sparkles.base.vfs.types : Access, Disposition, EntryKind, isReadOnly, OpenMode, Rights, Stat, StatMask;
 import sparkles.store.probes : parseProbes, Probes;
 
@@ -73,34 +74,10 @@ struct MaskedSpan
     uint end;   /// inclusive
 }
 
-version (Posix)
+private void fillRandomBytes(scope ubyte[] bytes) @safe nothrow @nogc
 {
-    // The system's random source (glibc 2.36 and later, the BSDs, macOS).
-    private extern (C) void arc4random_buf(void* buf, size_t nbytes) nothrow @nogc;
-}
-else version (Windows)
-{
-    pragma(lib, "advapi32");
-    private extern (Windows) ubyte SystemFunction036(void* buf, uint len) nothrow @nogc;
-}
-
-private void fillRandomBytes(scope ubyte[] buf) @trusted nothrow @nogc
-{
-    if (buf.length == 0)
-        return;
-    version (Posix)
-    {
-        arc4random_buf(buf.ptr, buf.length);
-    }
-    else version (Windows)
-    {
-        const ok = SystemFunction036(buf.ptr, cast(uint) buf.length) != 0;
-        assert(ok, "SystemFunction036 (RtlGenRandom) failed");
-    }
-    else
-    {
-        static assert(false, "fillRandomBytes requires an OS CSPRNG on this platform");
-    }
+    if (!fillSecureRandom(bytes))
+        assert(false, "the system gave no random bytes");
 }
 
 /// The store's layout version: the name of its directory, `v7` (BGS1, BGS10).
