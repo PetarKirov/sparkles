@@ -43,6 +43,13 @@ inputs:
     description: The name of the devShell to build and export to GITHUB_ENV (e.g. 'default' for .#devShells.default)
     required: false
     default: ''
+  devshell-handoff:
+    description: >-
+      The prefix of an artifact holding the devshell already evaluated
+      (ci/devshell-handoff.sh); the runner's OS and architecture complete its
+      name. Without the artifact the flake is evaluated.
+    required: false
+    default: ''
   use-nix-cache:
     description: >-
       Whether to use nix-community/cache-nix-action to cache /nix/store in GHA
@@ -118,6 +125,14 @@ runs:
         primary-key: ${{ inputs.nix-cache-key }}
         restore-prefixes-first-match: ${{ inputs.nix-cache-restore-prefixes }}
 
+    - name: Download the evaluated DevShell
+      if: ${{ inputs.devshell-handoff != '' }}
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: ${{ inputs.devshell-handoff }}-${{ runner.os }}-${{ runner.arch }}
+        path: ${{ runner.temp }}/devshell
+
     # Resolve, build and activate the devShell. Shared with CircleCI — see
     # ci/README.md.
     #
@@ -133,4 +148,5 @@ runs:
       env:
         CI_DEVSHELL: ${{ inputs.devshell }}
         CI_USE_DIRENV: ${{ inputs.use-direnv }}
+        CI_DEVSHELL_ENV: ${{ inputs.devshell-handoff != '' && format('{0}/devshell', runner.temp) || '' }}
       run: ci/nix-devshell.sh

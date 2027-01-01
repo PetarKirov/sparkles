@@ -262,6 +262,18 @@ bootstrap job that starts with the run and needs no other job. It:
 The other jobs of that system **must** need it, and **must** still run when it
 ends with nothing to do.
 
+**CIP28: The shell is evaluated once.** A bootstrap job **must** hand the
+evaluated development shell to the jobs that need it: its environment and the
+store paths that names, as a run artifact. Those jobs **must** enter the
+shell from it without evaluating the flake, and **must** evaluate the flake when
+the artifact is missing or one of its paths cannot be fetched. The environment
+**may** be kept between runs under the shell's own store hash, which covers
+everything it is made of.
+
+_Rationale:_ evaluating the shell fetches the flake inputs it reads, the
+forked LLVM's source tree of 206,000 files among them. That took each Linux job
+over a minute and each macOS job over four.
+
 **CIP16: The planning job builds only what it runs.** The planning job
 **must** build or substitute only the API-only CI tool, pushing it when no
 required cache holds it. When the CI tool's sources changed, it **may** build
@@ -309,8 +321,11 @@ caches report it, without substituting it.
 ### 6.3 Documentation
 
 **CIP25: One documentation build.** A pull request **must** build the
-documentation site once, in the job that checks it, and deploy the preview
-from that build.
+documentation site once and deploy the preview from that build. The type
+annotations of the source listings **may** be rendered by another job
+meanwhile, the site being built and its links checked against listings without
+them. The job that joins the two **must** fail when their manifests differ,
+since the manifest is what the links were checked against.
 
 ## 7. Runner utilization
 

@@ -31,7 +31,8 @@
       "system": "x86_64-windows",
       "compiler": "ldc2",
       "runner": "windows-latest",
-      "timeoutMinutes": 50
+      "timeoutMinutes": 40,
+      "shards": 2
     }
   ],
   "circleciParallelism": {
@@ -45,8 +46,8 @@
       "system": "x86_64-linux",
       "compiler": "ldc2",
       "mode": "test",
-      "legs": ["serial", "parallel"],
-      "coverage": true,
+      "legs": ["parallel"],
+      "coverage": false,
       "shards": 2,
       "timeoutMinutes": 120,
       "runners": {
@@ -54,6 +55,20 @@
         "github": "ubuntu-latest"
       },
       "slow": true
+    },
+    {
+      "name": "x86_64-linux-coverage",
+      "system": "x86_64-linux",
+      "compiler": "ldc2",
+      "mode": "test",
+      "legs": ["serial"],
+      "coverage": true,
+      "shards": 2,
+      "timeoutMinutes": 120,
+      "runners": {
+        "circleci": "linux",
+        "github": "ubuntu-latest"
+      }
     },
     {
       "name": "x86_64-linux-dmd",

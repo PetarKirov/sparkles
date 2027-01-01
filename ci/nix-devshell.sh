@@ -9,6 +9,9 @@
 # Environment:
 #   CI_DEVSHELL     devShell name, e.g. `default` or `pre-commit`. Equivalent
 #                   to the positional argument.
+#   CI_DEVSHELL_ENV A directory ci/devshell-handoff.sh wrote for the same
+#                   devShell. When its store paths can be fetched, the shell
+#                   is entered from it and the flake is not evaluated.
 #   CI_USE_DIRENV   1 = take the flake ref from the repo's .envrc instead.
 #                   Mutually exclusive with CI_DEVSHELL.
 set -euo pipefail
@@ -53,7 +56,18 @@ printf "Resolved devShell flake ref: '%s'\n" "${flake_ref:-<none>}"
 # surfaces several steps later as `<tool>: command not found`. Calling
 # `print-dev-env` directly propagates the real exit code.
 
-if [ -n "$flake_ref" ]; then
+handoff=''
+if [ -n "$devshell" ] && [ -s "${CI_DEVSHELL_ENV:-}/env.sh" ] && [ -s "$CI_DEVSHELL_ENV/paths" ]; then
+  ci_group 'Fetching the devShell the bootstrap job evaluated'
+  if xargs nix-store --option max-substitution-jobs 64 --realise < "$CI_DEVSHELL_ENV/paths" >/dev/null; then
+    handoff=$(cd "$CI_DEVSHELL_ENV" && pwd)
+  else
+    ci_notice 'The evaluated devShell cannot be fetched; evaluating the flake instead'
+  fi
+  ci_endgroup
+fi
+
+if [ -n "$flake_ref" ] && [ -z "$handoff" ]; then
   ci_group 'Building the Nix devShell'
   nix --extra-experimental-features 'nix-command flakes' \
     print-dev-env "$flake_ref" >/dev/null
@@ -80,17 +94,30 @@ if [ -n "$devshell" ]; then
   }
   trap restore_envrc EXIT
 
-  printf 'use flake .#%s\n' "$devshell" >.envrc
+  if [ -n "$handoff" ]; then
+    # What `use flake` evaluates, already evaluated.
+    printf 'source %q\n' "$handoff/env.sh" >.envrc
+  else
+    printf 'use flake .#%s\n' "$devshell" >.envrc
+  fi
 fi
 
-ci_nix_run direnv allow .
+run_direnv() {
+  if [ -n "$handoff" ]; then
+    "$(cat "$handoff/direnv")/bin/direnv" "$@"
+  else
+    ci_nix_run direnv "$@"
+  fi
+}
+
+run_direnv allow .
 
 ci_group 'Exporting the devShell environment'
 env_file=$(ci_env_file)
 if [ -n "$env_file" ]; then
-  ci_nix_run direnv export "$(ci_env_format)" >>"$env_file"
+  run_direnv export "$(ci_env_format)" >>"$env_file"
 else
-  ci_nix_run direnv export "$(ci_env_format)"
+  run_direnv export "$(ci_env_format)"
 fi
 ci_endgroup
 

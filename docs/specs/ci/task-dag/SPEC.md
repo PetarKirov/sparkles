@@ -555,8 +555,9 @@ A dependency whose library fails to build blocks the link of each test binary
 that needs it.
 
 An ordinary test runs in the legs its placement names (CIC14): `-t N` on
-every placement, and `-t 1`, on each worker's main thread, on the one
-placement that also collects coverage. Both run with `--skip-slow`. The `-t N`
+every placement but one, and `-t 1`, on each worker's main thread, on that one,
+which also collects coverage and shares its system and compiler with a `-t N`
+placement. Both run with `--skip-slow`. The `-t N`
 leg runs tests on worker threads under the stack watermark, so a test that
 overflows a worker's stack cannot hide on the main thread, and a test that
 needs the main thread is marked `@serial(threadAffinity: mainThread)` and runs

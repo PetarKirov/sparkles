@@ -512,6 +512,14 @@ passes only on the main thread's larger stack, in one process.
   leg alone too (amended by the owner on 2026-11-24); `ci test --legs` names
   other legs for any run.
 
+**Amendment** (proposed): that placement is two, `x86_64-linux-ldc2` with the
+`-t N` leg and the `@slow` tests, and `x86_64-linux-coverage` with `-t 1` and
+the coverage. Every test still runs in both legs on that system and compiler.
+Together they made the two longest Linux jobs: in run 53079709523 the shards
+took 26 and 21 minutes, against 6 and 9 for arm64's, and `font-oracle` alone
+took 694 seconds, its threads contending for the coverage counters, against 122
+without them. Coverage no longer counts the lines only a `@slow` test reaches.
+
 **Trade-offs.** A defect that only the main thread's stack hides now shows on
 one placement, not on four. On the coverage placement the `-t N` leg's
 workers still write listings; starting workers on demand (test runner TRD14)
