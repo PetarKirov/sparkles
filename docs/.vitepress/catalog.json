@@ -542,6 +542,19 @@
   },
   {
     "category": "foundation",
+    "id": "libs/http-event-horizon",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/http/client"
+    },
+    "specs": ["specs/http"],
+    "status": "active",
+    "summary": "An HTTP client on sparkles:event-horizon: streamed bodies, time limits, TLS and Unix-domain sockets.",
+    "tags": ["@nogc", "HTTP/1.1"],
+    "title": "sparkles:http-event-horizon"
+  },
+  {
+    "category": "foundation",
     "id": "libs/websocket",
     "kind": "library",
     "links": {

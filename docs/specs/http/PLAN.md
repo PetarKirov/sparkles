@@ -182,12 +182,13 @@ other connection and loses no part of a message.
 
 ## Progress
 
-| Slice           | State       | Pull requests                                                    |
-| --------------- | ----------- | ---------------------------------------------------------------- |
-| S1              | done        | 852 and 854 (prerequisites), 863                                 |
-| S2a             | done        | 863                                                              |
-| S2b             | done        | 863 (Linux and macOS), and the one that adds Android and Windows |
-| S3a             | done        | the one that finishes S2b                                        |
-| S12a            | done        | the same                                                         |
-| S3b, S12b, S12c | not started | the same                                                         |
-| all others      | not started | —                                                                |
+| Slice      | State       | Pull requests                                                    |
+| ---------- | ----------- | ---------------------------------------------------------------- |
+| S1         | done        | 852 and 854 (prerequisites), 863                                 |
+| S2a        | done        | 863                                                              |
+| S2b        | done        | 863 (Linux and macOS), and the one that adds Android and Windows |
+| S3a        | done        | the one that finishes S2b                                        |
+| S12a       | done        | the same                                                         |
+| S3b        | done        | the same                                                         |
+| S12b, S12c | not started | the same                                                         |
+| all others | not started | —                                                                |
