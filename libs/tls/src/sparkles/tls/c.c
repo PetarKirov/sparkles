@@ -15,6 +15,14 @@
 #include <string.h>
 #include <time.h>
 
+// On Windows OpenSSL's header for `struct timeval` takes it from <winsock2.h>,
+// and with it all of <windows.h>, whose inline functions ImportC cannot
+// compile. Nothing else of those headers is needed.
+#if defined(_WIN32) && !defined(OPENSSL_E_OSTIME_H)
+#define OPENSSL_E_OSTIME_H
+struct timeval { long tv_sec; long tv_usec; };
+#endif
+
 #pragma attribute(push, nogc, nothrow)
 
 #include <openssl/bio.h>
@@ -58,6 +66,9 @@ size_t stls_chain_der(SSL *s, int i, unsigned char *into, size_t room);
 // 1 if the peer's certificate is for `name`, an address when `is_address`.
 int stls_peer_matches(SSL *s, const char *name, size_t length, int is_address);
 
+// The time at which certificates have to be valid, in seconds since 1970.
+void stls_set_time(SSL *s, int64_t at);
+
 int stls_error_library(unsigned long e);
 int stls_error_reason(unsigned long e);
 const char *stls_error_text(unsigned long e);
@@ -83,14 +94,16 @@ typedef struct {
     const char *common_name;
     const char *alternative_names; // as in openssl.cnf, or null
     int64_t from, until;           // seconds since 1970
-    long serial;
+    int serial;
     int is_authority;
+    const char *usages;            // as in openssl.cnf, or null
 } stls_certificate;
 EVP_PKEY *stls_new_key(void);
 X509 *stls_issue(const stls_certificate *what, EVP_PKEY *key, X509 *issuer, EVP_PKEY *issuer_key);
 // PEM of a certificate or a private key; returns its length, or 0 if it does not fit.
 size_t stls_write_pem(X509 *certificate, EVP_PKEY *key, char *into, size_t room);
 int stls_set_versions(SSL *s, int lowest, int highest);
+void stls_allow_renegotiation(SSL *s);
 X509 *stls_peer_certificate(SSL *s); // owned by the caller
 
 #pragma attribute(pop)

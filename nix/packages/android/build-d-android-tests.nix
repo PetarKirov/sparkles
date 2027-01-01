@@ -46,6 +46,11 @@ in
           # Further `-I` directories (repo-relative): the package's in-tree
           # dependency closure. The runner's own closure is added here.
           srcDirs ? [ ],
+          # In-tree dependencies to compile apart and without their unittests,
+          # as dub does, for a package whose own tests do not build here:
+          # `{ name; package; dirs; }`, where `package` is the D package that
+          # holds every module of `dirs` (repo-relative).
+          libraries ? [ ],
           # The dub `versions` of the configuration being mirrored, including
           # the `Have_*` set of its dependency graph.
           versions ? [ ],
@@ -60,6 +65,10 @@ in
           # Further link arguments for one ABI's target (`t`, an entry of
           # `androidNdk.targets`): the static C libraries a configuration links.
           extraLinkFlags ? (_t: [ ]),
+          # C files compiled through ImportC (repo-relative), and the include
+          # directories they need (store paths).
+          cFiles ? [ ],
+          cIncludes ? [ ],
           description ? "D unittests as Android executables, per ABI",
         }:
         let
@@ -107,15 +116,24 @@ in
                   -lib -of=dub-imports/${d.name}-${t.abi}.a \
                   $(find dub-imports/${d.name}/*/source -name '*.d')
               '') dubDeps}
+              ${lib.concatMapStrings (l: ''
+                ldc2 -mtriple=${t.triple} -relocation-model=pic -O1 \
+                  ${ndk.dPrefixMapFlags} -preview=in -preview=dip1000 \
+                  ${toString (map (v: "-d-version=${v}") versions)} \
+                  ${toString (map (dir: "-I=${dir}") importDirs)} \
+                  -lib -oq -of=dub-imports/${l.name}-${t.abi}.a \
+                  $(find ${toString l.dirs} -name '*.d')
+              '') libraries}
               ldc2 -mtriple=${t.triple} -relocation-model=pic -O1 \
                 ${ndk.dPrefixMapFlags} \
                 -preview=in -preview=dip1000 -unittest -checkaction=context -allinst \
                 ${toString (map (v: "-d-version=${v}") versions)} \
                 ${toString (map (dir: "-I=${dir}") importDirs)} \
                 ${toString (map (d: ''-I="$(echo dub-imports/${d.name}/*/source)" -i=-${d.name}'') dubDeps)} \
-                -i dub_test_root.d \
+                -i ${toString (map (l: "-i=-${l.package}") libraries)} dub_test_root.d \
                 libs/test-runner/src/sparkles/test_runner/register.d \
-                ${toString (map (d: "dub-imports/${d.name}-${t.abi}.a") dubDeps)} \
+                -P-U__SIZEOF_INT128__ ${toString (map (inc: "-P-I${inc}") cIncludes)} ${toString cFiles} \
+                ${toString (map (d: "dub-imports/${d.name}-${t.abi}.a") (libraries ++ dubDeps))} \
                 ${toString (extraLinkFlags t)} \
                 -link-defaultlib-shared=false ${linkFlags} -L-llog -L-lm -L-ldl \
                 -L-Wl,--warn-unresolved-symbols \

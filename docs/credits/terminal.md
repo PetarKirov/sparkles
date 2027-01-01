@@ -38,6 +38,8 @@ cover every application.
 
 <!-- @include: ./parts/windows-crypt32.md -->
 
+<!-- @include: ./parts/windows-openssl-libraries.md -->
+
 <!-- @include: ./parts/tree-sitter.md -->
 
 <!-- @include: ./parts/tree-sitter-grammars.md -->

@@ -9,6 +9,7 @@ import sparkles.base.text.errors : NoGcHook;
 import sparkles.tls.c;
 import sparkles.tls.errors : TlsErrorKind, TlsResult, tlsErr, tlsOk;
 import sparkles.tls.handle : Handle;
+import sparkles.tls.system_verdict : systemJudges;
 
 /// Who says whether a certificate chain is trusted.
 package enum Decider : ubyte
@@ -149,14 +150,16 @@ The authorities that this system trusts, or its own judgement where it has one.
 It reads files and so blocks. Keep the result; it does not follow later changes.
 On Linux the first of these that can be read is used, and has to hold a
 certificate: the files and directories in `SSL_CERT_FILE` and `SSL_CERT_DIR`, the
-file in `NIX_SSL_CERT_FILE`, then the places that distributions use. macOS and
-Windows judge every chain themselves: a handshake then asks for a verdict, which
-$(REF systemVerdict, sparkles,tls,verdict) gives.
+file in `NIX_SSL_CERT_FILE`, then the places that distributions use. macOS,
+Windows and, in an app, Android judge every chain themselves: a handshake then asks
+for a verdict, which $(REF systemVerdict, sparkles,tls,verdict) gives. A program on
+Android that is no app reads the directory of the system's authorities, and so misses
+what the user changed in the settings.
 */
 SystemTrustResult systemTrust() @safe nothrow @nogc
 {
     version (Android)
-        return firstOf(Places(folders: androidFolders));
+        return systemJudges ? askingTheSystem() : firstOf(Places(folders: androidFolders));
     else version (Posix)
     {
         import core.stdc.stdlib : getenv;
@@ -344,6 +347,21 @@ version (Posix)
     assert(!found(Places(directories: at("hollow"), nixFile: at("good.pem"))));
     assert(found(Places(file: at("empty.pem"), directories: at("folder"))), "the two count together");
     assert(!found(Places()));
+}
+
+/// TLL2: a static library has the places of the machine that built it compiled in,
+/// which mean nothing here. Linked to one, as on Android, this needs none of them.
+version (Posix)
+@("trust.system.compiledInPlacesAreNotUsed")
+@system unittest
+{
+    import std.file : exists;
+    import std.string : fromStringz;
+    import sparkles.test_runner.skip : skipTest;
+
+    if (X509_get_default_cert_dir().fromStringz.exists || X509_get_default_cert_file().fromStringz.exists)
+        skipTest("the TLS library was built for this machine");
+    assert(systemTrust().hasValue);
 }
 
 /// TLV3: the failure names every place.

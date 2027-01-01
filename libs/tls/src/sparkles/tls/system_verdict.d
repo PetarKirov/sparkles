@@ -1,12 +1,19 @@
 /**
 What the operating system says about a chain of certificates (TLV3 and TLV5 of
-`docs/specs/tls/SPEC.md`): Security.framework on macOS, the chain engine and
-the TLS server policy of crypt32 on Windows.
+`docs/specs/tls/SPEC.md`): Security.framework on macOS, the trust manager on
+Android, the chain engine and the TLS server policy of crypt32 on Windows.
 
-This module does not use the TLS library. A call blocks, and on both systems it
-may fetch a missing intermediate certificate from the network.
+This module does not use the TLS library. A call blocks, and on macOS and Windows
+it may fetch a missing intermediate certificate from the network.
 */
 module sparkles.tls.system_verdict;
+
+version (Android)
+    import sparkles.android.trust : askTrustManager, ChainAnswer, hasTrustManager;
+else version (OSX)
+    version = JudgesAnyTime;
+else version (Windows)
+    version = JudgesAnyTime;
 
 /// What the operating system says about a chain of certificates.
 enum TrustVerdict : ubyte
@@ -19,12 +26,25 @@ enum TrustVerdict : ubyte
     refused,          /// for another reason
 }
 
-version (OSX)
-    package enum bool systemJudges = true;
-else version (Windows)
-    package enum bool systemJudges = true;
+/// Whether the operating system judges chains itself. On Android only an app can
+/// ask: a program without a Java virtual machine cannot.
+package bool systemJudges() @safe nothrow @nogc
+{
+    version (OSX)
+        return true;
+    else version (Windows)
+        return true;
+    else version (Android)
+        return hasTrustManager();
+    else
+        return false;
+}
+
+/// Whether it can be asked about another time than the present.
+version (Android)
+    package enum bool systemTakesTime = false;
 else
-    package enum bool systemJudges = false;
+    package enum bool systemTakesTime = true;
 
 /// The question: who presented what, and when.
 package struct ChainQuestion
@@ -158,9 +178,14 @@ else version (Windows)
 
         struct UsageMatch
         {
+            static struct Usages // of its own, because that decides where it begins
+            {
+                uint count;
+                const(char)** identifiers;
+            }
+
             uint type;
-            uint count;
-            const(char)** identifiers;
+            Usages usages;
         }
 
         struct ChainPara
@@ -266,7 +291,7 @@ else version (Windows)
         }
 
         const(char)* serverAuth = "1.3.6.1.5.5.7.3.1";
-        auto para = ChainPara(ChainPara.sizeof, UsageMatch(0, 1, &serverAuth));
+        auto para = ChainPara(ChainPara.sizeof, UsageMatch(0, UsageMatch.Usages(1, &serverAuth)));
         ulong time = (question.at + 11_644_473_600) * 10_000_000; // FILETIME counts 100 ns from 1601
         ChainContext* chain;
         // It is not told to look for revoked certificates.
@@ -310,13 +335,35 @@ else version (Windows)
         }
     }
 }
+else version (Android)
+{
+    /// Asks, about the present whatever `at` is. It does not say `wrongName`,
+    /// because the trust manager does not look (TLV2). Java code runs on the
+    /// caller's stack, which must not be a fiber's.
+    package TrustVerdict askSystem(in ChainQuestion question) @safe nothrow @nogc
+    {
+        final switch (askTrustManager(question.certificates, question.ends, question.host, question.onlyRoot))
+        {
+            case ChainAnswer.trusted:
+                return TrustVerdict.trusted;
+            case ChainAnswer.unknownAuthority:
+                return TrustVerdict.unknownAuthority;
+            case ChainAnswer.expired:
+                return TrustVerdict.expired;
+            case ChainAnswer.revoked:
+                return TrustVerdict.revoked;
+            case ChainAnswer.refused:
+                return TrustVerdict.refused;
+        }
+    }
+}
 else
 {
     /// This system has no judgement of its own; nothing asks for it.
     package TrustVerdict askSystem(in ChainQuestion) @safe pure nothrow @nogc => TrustVerdict.refused;
 }
 
-version (unittest) static if (systemJudges)
+version (unittest) version (JudgesAnyTime)
 {
     import std.base64 : Base64;
 
@@ -340,7 +387,7 @@ version (unittest) static if (systemJudges)
 
 /// TLV3, TLV6: the system judges the authority, the name and the time. These
 /// certificates are fixed, so this runs without a TLS library.
-static if (systemJudges)
+version (JudgesAnyTime)
 @("systemVerdict.fixedCertificates")
 @safe unittest
 {

@@ -13,11 +13,12 @@
 # - versions: a `Have_*` per library in that closure (the unittest-only test
 #   runner excepted, which code tests for);
 # - native libraries: libkqueue when Event Horizon is in the closure (its
-#   Android backend);
+#   Android backend), OpenSSL when `sparkles:tls` is;
 # - the manifest: generated, with the application id
 #   `dev.petar_kirov.sparkles.example.<lib>.<example>` (on the derivation as
-#   `applicationId`) and a Vulkan feature requirement when `sparkles:vulkan`
-#   is in the closure.
+#   `applicationId`), a Vulkan feature requirement when `sparkles:vulkan` is in
+#   the closure, and the permission to open sockets when `sparkles:tls-event-horizon`
+#   is.
 #
 # Each APK has a `.debug` variant whose application id,
 # `dev.petar_kirov.sparkles.example.debug`, is the same for every example: a
@@ -71,6 +72,9 @@ in
             ${lib.optionalString (has "vulkan") ''
               <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
             ''}
+            ${lib.optionalString (has "tls-event-horizon") ''
+              <uses-permission android:name="android.permission.INTERNET" />
+            ''}
                 <application
                     android:label="sparkles ${info.libName} ${info.fileBase}${lib.optionalString shared " (debug)"}"
                     android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
@@ -107,7 +111,16 @@ in
             stringImportDirs = lib.optional (has "vulkan-wsi") "libs/vulkan-wsi/src/shaders";
             staticLibs =
               abi:
-              lib.optional (has "event-horizon") "${config.packages.libkqueue-android}/lib/${abi}/libkqueue.a";
+              lib.optional (has "event-horizon") "${config.packages.libkqueue-android}/lib/${abi}/libkqueue.a"
+              ++ lib.optionals (has "tls") [
+                "${config.packages.openssl-android}/lib/${abi}/libssl.a"
+                "${config.packages.openssl-android}/lib/${abi}/libcrypto.a"
+              ];
+            cFiles = [
+              "libs/android/c/jni_c.c"
+            ]
+            ++ lib.optional (has "tls") "libs/tls/src/sparkles/tls/bridge.c";
+            cIncludes = lib.optional (has "tls") "${config.packages.openssl-android}/include";
             raylibGlue = false;
             versions = [
             ]
