@@ -2869,6 +2869,25 @@ still open when the pool is reset, and
 [an allocator serves one open command buffer](https://developer.apple.com/documentation/metal/mtl4commandbuffer/begincommandbuffer%28allocator%3A%29)
 until it is ended, so the pool ends it.
 
+### RHI-D146: A test asks no more of native calls than the requirement
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D140.
+
+RHB20 lets a backend that emulates suspended passes put everything in one
+`commit` call or divide it, while oracle 18 demanded one call of it and oracle
+33 the division that only native suspension needs. Either way a valid backend
+failed. The exact calls are now asked of native suspension alone; of an
+emulated pass, what both groupings share.
+
+Every oracle that compares native calls was read against its requirement for
+the same fault, and three more were found. Oracle 30 wanted one native copy at
+Metal's row limit, where RHB19 asks only that each copy stay within it. Oracle
+25 wanted a later barrier to name `transfer` alone, where RHB19 has it name the
+stages of the backend's blits too. And it wanted a later barrier not to widen
+by the first, which RHI-D84 decided and R7 measures, and which RHB12 had left as
+something the backend need not do; there the requirement was the one to correct.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

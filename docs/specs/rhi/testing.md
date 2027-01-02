@@ -353,10 +353,13 @@ directory, produced by the code committed beside it; all were recorded between
     that lowers a wait to an event wait lets the reader run early, so the
     check can fail. A submission that waits for a signalled point and holds
     the two segments of one suspended pass, then a copy of what they drew,
-    records the commits of the barrier buffer, of the two segments and of the
-    copy, in that order and with nothing between, and without the wait the
-    last two alone; a backend that emulates the pass records one commit, the
-    barrier buffer first (RHC5, RHB20, RHI-D140). The same programs then run
+    records, where the pass is suspended natively, the commits of the barrier
+    buffer, of the two segments and of the copy, in that order and with
+    nothing between, and without the wait the last two alone. A backend that
+    emulates the pass **may** group the same work in any calls RHB20 permits:
+    the check is its order, the one barrier buffer that leads it with the wait
+    and is absent without, and a feedback for each call (RHC5, RHB20,
+    RHI-D140, RHI-D146). The same programs then run
     on the GPU and read back exact. Every path ran oracles 1–3; the corpus ran
     only on the Vulkan heap path,
     and the other paths' runs are planned.
@@ -1013,8 +1016,9 @@ directory, produced by the code committed beside it; all were recorded between
     `hostRead`, and the host reads X after observing the submission's
     point: ordered and visible to the host by RHS1, and on Metal through
     the first barrier, whose destination includes `host` with host
-    visibility whether or not it names it; the later barrier is emitted
-    with `transfer` alone as its source stages; a mutant backend whose
+    visibility whether or not it names it; the later barrier is emitted with
+    the native stages that stand for `transfer` (RHB19) as its source stages,
+    and no other; a mutant backend whose
     first barrier leaves `host` out loses the host's visibility of X, so
     the check can fail (RHB12, RHS3, RHI-D84). On a
     device that does not offer `mesh`: a compute write W, a barrier from
@@ -1239,9 +1243,9 @@ directory, produced by the code committed beside it; all were recorded between
     (RHC7, RHV4, RHI-D65). Row pitches one block below, at and one block above
     Metal's native limit for the format, each on a region of three rows, for
     `rgba8Unorm` and a compressed format where the device has one, upload and
-    read back equal on every path; on Metal the recorded native copies are
-    counted, one at the limit and several above it, each pitch within the
-    limit, and no scratch memory is used (RHB19, RHI-D106). The 1×2 RGBA8 copy
+    read back equal on every path; on Metal the recorded native copies show
+    more than one above the limit, each pitch within it at every size, and no
+    scratch memory (RHB19, RHI-D106). The 1×2 RGBA8 copy
     at 2^31 − 4 bytes runs natively where a heap that large can be made, and
     its native copies are checked in the model elsewhere.
 31. **Slot kinds and fixed inputs** (planned). A slot written as sampled,
@@ -1352,9 +1356,14 @@ directory, produced by the code committed beside it; all were recorded between
       exactly once: an empty buffer with no wait and with one for an initial
       value alone, the barrier buffer with one for a signalled point, and the
       barrier buffer alone with both. A present of the two segments of a
-      suspended pass, with a wait for a signalled point, records the
-      drawable's wait, the barrier buffer's commit, the segments' commit and
-      the drawable's signal (RHB20, RHI-D140). An error in a late commit
+      suspended pass, with a wait for a signalled point and then without,
+      records one drawable's wait, the commits oracle 18 expects of that work,
+      native or emulated, and one drawable's signal (RHB20, RHI-D140,
+      RHI-D146). With several commits, the first one's feedback reporting a
+      failure before the next is made stops none of those left: the device is
+      marked lost, the submission stays accepted, no later commit, signal or
+      point counts as done for it, and `present` is not called (RHW4, RHB17).
+      An error in a late commit
       feedback leaves the returned
       outcomes as they were (RHW4, RHI-D122).
     - _Two windows._ One with every drawable leased does not delay the other;

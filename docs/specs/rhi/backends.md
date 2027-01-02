@@ -284,7 +284,10 @@ native; the rule states what the chain promises. It
 stages, as already widened, of the barriers after the first that it chains
 with, and give it the visibility of those barriers. The first barrier is a
 native barrier on work: it already orders everything before it against
-everything after it, so a later barrier need not absorb it. How it gets the
+everything after it, so a later barrier **must not** absorb it, and takes no
+source stage but those and its own, as RHB19 lowers them
+([RHI-D84](./decisions.md#rhi-d84-later-barriers-skip-the-first-when-widening)).
+How it gets the
 rest (producer-side stage barriers, encoder ends) is its own.
 
 _Rationale:_ Apple documents that a barrier orders work, not other
