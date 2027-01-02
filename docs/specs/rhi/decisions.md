@@ -4490,7 +4490,9 @@ has ended the cleanup.
   presenter needs of the point, so it is remembered when it is made (RHW9) and
   nobody asks a destroyed timeline again. The point of a consuming submission
   lies on the presenter's own timeline. RHG7 says that a timeline is in use
-  while a presenter keeps it, and no page said how long: for one look.
+  while a presenter keeps it, and no page said how long: for one look, or one
+  wait, on Metal too, where a drawable is kept until its frame's point is
+  observed.
 - P1 and oracles 10 and 29 state what their cases counted on: which lease was
   acquired later, that a creation failed for memory, that an image is ready,
   and that the debug mode's allocations do not fail.

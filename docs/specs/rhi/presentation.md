@@ -568,7 +568,7 @@ too; the generation goes only with every proof (RHW5). An observation that
 covers a frame's point **must** be remembered when it is made, so that no look
 names a timeline the program has since destroyed: on a live device that
 destroy is legal only after one, and a presenter keeps the timeline (RHG7)
-only while its look at the point is in progress
+only while its look at the point, or its wait for it, is in progress
 ([RHI-D223](./decisions.md#rhi-d223-what-round-36-s-readers-asked-to-have-said)).
 Of a
 generation that still grants, whose state is reused on the same two proofs, a
@@ -690,7 +690,11 @@ the drawable
 
 The presenter **must** release what it keeps inside its own calls, as soon as
 one of them observes the point, and **must not** keep a presented drawable: the
-layer has two or three, and keeping them starves the presenter itself.
+layer has two or three, and keeping them starves the presenter itself. An
+observation of that point by the program counts like one of its own and **must**
+be remembered when it is made, as on Vulkan, and the presenter keeps the
+point's timeline (RHG7) only while its look at the point, or a wait for it, is in
+progress.
 
 _Rationale:_ In the presentation prototype a present that failed for
 memory left its fence reset with no present queued to signal it, and the
