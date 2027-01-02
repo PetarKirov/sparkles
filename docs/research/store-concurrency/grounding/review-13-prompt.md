@@ -1,0 +1,11 @@
+Please do a rigorous correctness review of the store memory model as revised after your review 12. Be skeptical and concrete; look for correctness bugs, gaps, contradictions and overstated claims, including any the revision introduced. Do not use web search; the repository and the local clones under /home/zlx/code/repos are enough. Do not edit any file.
+
+Repository: /home/zlx/code/repos/mine/sparkles-store-safety, branch feat/store-memory-model, commit 8b6c1a09e. Read committed files with `git show 8b6c1a09e:<path>`; `git diff aebdc588c 8b6c1a09e` shows everything since your review 12 (the specification revision, MemVfs changes and the store's fork seam).
+
+What to review:
+
+- docs/research/store-concurrency/grounding/review-12-response.md: for each of your review-12 findings, does the revision actually close it? Say which are closed, partly closed, or not closed, and why. Findings 4 (ST8's eviction-before-hash residue) and 8 (D65's between-samples residue) are closed by stating a weaker guarantee; judge whether each is stated precisely and is the least the design can ask.
+- docs/specs/store/memory-model.md (ST1–ST36, §5, A1–A7, §6, §8, D1–D8) and docs/specs/build-primitives/build-graph/SPEC.md (BGA9, §6 BGS1–BGS13): consistent with each other and implementable as written? Deserving scrutiny: the page-address fork marker and its fallback (ST36, libs/store/src/sparkles/store/fork_guard.d); each dead-owner leftover's rule after a failed directory flush (ST31); one descriptor for hash and flush and the narrowed flush precondition (ST8, BGS2); a digest record's source generation checked against refusals (ST16, ST21, ST23, BGS5); record entries checked by kind, inspection without rehash (BGS6, BGS12, ST19); the certificate rationale (ST21).
+- docs/specs/base/vfs/backends.md VFM8 and libs/base/src/sparkles/base/vfs/mem.d: replay forcing the whole earlier change a durable link needs and restarting; nodes made only when a kept change needs them and freed on removal. Is the model now what §6's tests need?
+
+For each finding give: severity (blocker, major, minor), a concrete schedule or input that shows it, the rule or line it concerns, and a suggested fix. Say what you checked and found correct, and what you could not verify. If you find no blocker or major problem, say so plainly.

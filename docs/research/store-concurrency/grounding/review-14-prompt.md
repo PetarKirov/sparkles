@@ -1,0 +1,12 @@
+Please do a rigorous correctness review of a build-cache design specification and of a written proof of its correctness. This is ordinary software verification of our own open-source build tool. Look for logic errors, gaps, contradictions and overstated claims. Do not use web search; the repository and the local clones under /home/zlx/code/repos are enough. Do not edit any file.
+
+Repository: /home/zlx/code/repos/mine/sparkles-store-safety, branch feat/store-memory-model, commit 55ab54ecb. Read committed files with `git show 55ab54ecb:<path>`; `git diff 8b6c1a09e 55ab54ecb` shows everything since your previous review (review 13).
+
+What to review:
+
+- docs/research/store-concurrency/grounding/review-13-response.md: for each of your review-13 findings, is it closed, partly closed, or not closed, and why?
+- docs/research/store-concurrency/grounding/correctness-three-views.md: a hand-written proof that the cache's sharing protocol is safe, with invariants I1–I10 and theorems T1–T8. It compares the protocol with safe memory reclamation in concurrent data structures and with database techniques. Check each proof step against the specification's rules: is every premise provided by a rule or a stated assumption, is a case missing, is a property overstated, and does any comparison it marks "Met" not actually hold? T6 (the prune certificate) was corrected after your review-13 finding 7; check it especially.
+- docs/specs/store/memory-model.md and docs/specs/build-primitives/build-graph/SPEC.md: consistent and implementable? Changed since review 13: ST16's refusal check placed last and ST23's refusal set under a lock; ST13's in-memory hold set under a lock; ST21's skip read order; ST8's weaker guarantee limited to outputs other processes wrote (blobs, BGS13) and its waiting precondition ending at the publisher's open; BGS6's outputs digest counting directories; BGA7's diagnostics moved out of the output directory.
+- docs/specs/base/vfs/backends.md VFM8 and libs/base/src/sparkles/base/vfs/mem.d: the in-memory file system's crash-image replay (forcing the changes that emptied a removed directory, refusing a directory linked beneath itself, contents waiting for their node).
+
+For each finding give: severity (blocker, major, minor), a concrete sequence of steps that shows it, the rule or line it concerns, and a suggested fix. Say what you checked and found correct, and what you could not verify. If you find no blocker or major problem, say so plainly.
