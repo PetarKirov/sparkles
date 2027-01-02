@@ -999,14 +999,18 @@ directory, produced by the code committed beside it; all were recorded between
       `timeout`, and with the fence let through 10 ms after its entry
       it releases the old swapchain, creates one and, its image ready, grants
       a lease (RHW2, RHW5, RHI-D218). A timeline of the program's signals the
-      points of two presented frames and no others, with both fences withheld
-      throughout, and both points until the second present has returned.
+      points of two presented frames and no others, with both fences withheld,
+      and both points until the second present has returned.
       The program then observes the second point and destroys the timeline,
       with no presenter call between that present and the destroy, nor any
       other observation that covers either point. The destroy is clean, and no
-      look of the acquires made after it names that timeline: those for the
-      two frames name their fences alone. So it is in a second run, on a
-      device with two queues or in the model, where the program does not ask
+      look of any later call of the presenter names that timeline: those for
+      the two frames name their fences alone. That call is an acquire, and in
+      runs of their own a present of a lease acquired before the second
+      present, whose frame signals another timeline, a discard of such a
+      lease, and the presenter's destruction, the fences let through only once
+      the first looks have missed them. So it is, with an acquire, in a run on
+      a device with two queues or in the model, where the program does not ask
       that timeline but observes the point of a join on another queue and
       another timeline that waited for the second frame's (RHQ2), and destroys
       the frames' timeline once every `submit` that names it, the join's
@@ -1016,7 +1020,7 @@ directory, produced by the code committed beside it; all were recorded between
       loop's read
       of
       the display armed and the completion of an unrelated operation ready.
-      The program makes the borrow ready, which runs that operation's
+      The program makes the borrow ready, which may run that operation's
       callback. Another operation's completion is ready by then, and an event
       of a window is pending on the display. With no cleanup outstanding and
       no rebuild, the program acquires with a timeout of zero: the record
@@ -1169,8 +1173,9 @@ directory, produced by the code committed beside it; all were recorded between
       of a discarded lease in a recovery and a recovery's wait for a present
       fence that start with `Duration.max`
       and nothing to wait for before them are each kept waiting for at least
-      two slices. Every wait of more than zero records as its remainder what
-      the timeout left at that moment, never an earlier slice, as the
+      two slices. Every wait of more than zero records as its remainder
+      `Duration.max` or what was left of it at that moment, never an earlier
+      slice, as the
       converted value the cap of its own native call, and as the argument the
       slice's 250 ms, and was made with no lock held (RHG3, RHW2, RHW6); an
       immediate look records zero for all three. The caps are, for the
@@ -1504,7 +1509,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
       RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
       RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218, RHI-D219,
-      RHI-D221, RHI-D222, RHI-D223, RHI-D225, RHI-D226, RHI-D229).
+      RHI-D221, RHI-D222, RHI-D223, RHI-D225, RHI-D226, RHI-D229, RHI-D233).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1936,13 +1941,21 @@ directory, produced by the code committed beside it; all were recorded between
     the call. In every run the thread makes one `nextDrawable` call for each
     request and none of itself, and each write of a property the presenter
     owns falls outside every request. An acquire expected to grant a lease is
-    given `Duration.max`, since a slow thread may use up any other budget
-    (RHG3, RHW2, RHI-D228).
+    given `Duration.max`, since a slow thread may use up any other budget, or
+    runs on a clock the test controls. One that returns `timeout` because its
+    budget ran out does so no sooner than that budget after its entry. Each
+    request is made after a check, later than the last pause or wait, that
+    found the conditions RHW2 lists to hold, the device live among them (RHG3,
+    RHW2, RHI-D228, RHI-D233).
     - _Acquisition, over a stand-in layer._ `nil` once, then a drawable:
-      leased within the same acquire. `nil` at once and for ever: an acquire
+      leased within the same acquire, after the first pause, and so with a
+      finite budget on a clock the test controls, the answer coming before its
+      end. `nil` at once and for ever: an acquire
       of 100
-      ms returns `timeout`, having made no more requests than pauses of 1, 2,
-      4, 8 and then 16 ms allow, and no request is made after its return until
+      ms returns `timeout`. Between each `nil` and the next request the
+      acquire completes its pause, of 1, 2, 4, 8 and then 16 ms each time,
+      however late the thread ran or the acquire woke; how many requests it
+      makes is no verdict. No request is made after its return until
       another acquire asks. In a second run the thread is held before one of
       its calls until the acquire has returned: it then makes that one call,
       and no other. With a maximum of two, one drawable held as if
@@ -1954,11 +1967,13 @@ directory, produced by the code committed beside it; all were recorded between
       by another thread while an acquire of `Duration.max` waits, in three
       runs: for a held-back answer, which stays held back while the acquire
       returns, and for a pause and for a point, the mark falling while no
-      request is outstanding. Each returns `deviceLost` at once, and makes no
-      request after the reading that found the loss. An answer
-      held back 600 ms: budgets of 0, 5 and
-      50 ms time out with one request outstanding, and `Duration.max` leases
-      the same request's answer, without an unpinned wait. An answer for an
+      request is outstanding. Each returns `deviceLost` at once. A mark that
+      falls in a pause or a wait for a point comes before the check that would
+      follow, and no request is made after it; a request whose own check came
+      before the mark **may** finish. An answer held back for 600 ms at least,
+      and until budgets of 0, 5 and 50 ms have each timed out: one request is
+      outstanding, the same throughout, and `Duration.max` leases its answer,
+      without an unpinned wait. An answer for an
       older size, or asked for before a reattachment, is released unleased.
       The program's leases at the bound: `timeout` at once, no request made;
       accepted, unpresented drawables at the bound: a wait for a point, no
@@ -1974,11 +1989,15 @@ directory, produced by the code committed beside it; all were recorded between
       drawable or `nil`, and after no other; each then leases; a lease of the
       old
       extent is presented after one of the new; 0 × 0 is `paused` with no
-      native call of the acquire's, and a size the layer does not take is
+      native call of the acquire's and no request made, an older one
+      outstanding or not, and a size the layer does not take is
       `invalidArgument`
       (RHW2, RHI-D121).
     - _Exits._ Each row of RHW9's Metal table, the rejected submission
-      included, with the presenter's references to the drawables counted; a
+      included, with the presenter's references to the drawables counted,
+      those in its acquisition thread's autorelease pool included, so that the
+      stand-in can hand a drawable out again once the presenter has released
+      it and the stand-in has dropped its own; a
       loss injected before
       the loss mark is first read, between each pair of the calls of RHW4 and
       before the mark is last read: wait, commits and signal are all made or

@@ -4644,6 +4644,33 @@ said what follows when the lists' lock is taken, which RHI-D230 does.
 Nobody has read what RHI-D229 adds to those cases, which the plan lists with
 round 39.
 
+### RHI-D233: The last tests and wordings of the review
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D228 or RHI-D229.
+
+None of these changes what a correct implementation does.
+
+- Oracle 33 had only an upper bound on the requests a layer that answers `nil`
+  gets, so an acquire that skipped a pause, or gave up at the first `nil`,
+  passed. It now checks that each pause is completed before the next request and
+  that a `timeout` comes no sooner than its budget. It asks for no number of
+  requests and no punctual waking, since a slow thread changes both.
+- A request follows a check that found the device live, so a loss in a pause
+  stops the next one, and a request already allowed before the mark finishes.
+  RHW2 says it in those words, since no acquire can see a mark made just after
+  its check.
+- A drawable left in the acquisition thread's autorelease pool is the
+  presenter's reference as well.
+- A present, a discard and a destruction look at the same proofs as an acquire,
+  so P1 makes each of them after a timeline's destruction.
+- The waits of both steps of an acquire's cleanup are made with no lock held:
+  step 3 takes step 2's rules for waits. The sentence says it of both.
+- What is left of `Duration.max` is without limit, so a record **may** name it
+  whole or less the time that passed.
+- A test build can hold the acquisition thread before a call, and shows an
+  attempt at a lock from its start (RHQ9).
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

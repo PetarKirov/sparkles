@@ -210,8 +210,8 @@ a rule it refers to, ends an acquire early.
 1. _Checks._ RHW6's, with its results. Then a passed size without area is
    `paused`.
 2. _Cleanup._ The first three phases of RHW9's cleanup: submissions, points and
-   returns. What its waits, made with no lock held, and those of step 3 ask for
-   is in the table after this list
+   returns. What its waits and those of step 3, all made with no lock held, ask
+   for is in the table after this list
    ([RHI-D218](./decisions.md#rhi-d218-a-usable-swapchain-waits-for-no-retired-one)).
    A wait for a point or a present fence that runs out leaves its step due, and
    the cleanup goes on. The first step refused for memory ends the cleanup,
@@ -359,8 +359,9 @@ _acquisition thread_, which makes that call and nothing else
 - A loss marked by any thread
   **must** end the acquire's wait, for an answer, a pause or a point alike,
   and it returns `deviceLost` without waiting for the native call (RHQ5),
-  however long its timeout. No request is asked for after it; the outstanding
-  one is left to the reattachment or the destruction (RHW7).
+  however long its timeout. No request is asked for once a reading has found
+  it, and each only after a reading that found none; the outstanding one is
+  left to the reattachment or the destruction (RHW7).
 - An answer **must** be released, unleased, if it was asked for before a
   change of the layer's size or device, or if its texture has another extent
   than the acquire's. While a submission that used that texture is not
