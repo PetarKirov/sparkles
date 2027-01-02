@@ -167,9 +167,12 @@ A submission with that error is not replayed
 ([RHV3](./debug.md#_1-the-tracker)), so it adds no hazard, there or later
 ([RHI-D269](./decisions.md#rhi-d269-a-broken-chain-is-not-replayed)).
 
-_Rationale:_ Vulkan forbids any command between a suspending and a resuming
-segment, a copy included, so a rule that only orders the segments admits a
-program the driver rejects, and it requires the segments' rendering
+_Rationale:_ Vulkan forbids every action and synchronization command, a copy
+included, and every other render pass between a suspending and a resuming
+segment, so a rule that only orders the segments admits a program the driver
+rejects. It allows a state command there, such as a PSO's bind, which this
+rule forbids too, so that one sentence covers every command, and which the
+debug mode alone finds. It requires the segments' rendering
 information to match but for those flags.
 
 **RHC10: Where each command may be recorded.** The commands **must** be

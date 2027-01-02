@@ -2079,7 +2079,13 @@ directory, produced by the code committed beside it; all were recorded between
     whatever was bound before the pass (RHC4); with a `bindPso` recorded for
     that dispatch it has the chain's error alone. Each segment attaches
     textures that are initialized and ordered before it, and no broken chain
-    adds a hazard (RHI-D269). A submission
+    adds a hazard (RHI-D269). Nor does one hide another's or leave accesses
+    behind: A writes X; B, on the same queue, has a barrier, overwrites all of
+    X, writes Y and ends with a broken chain on other textures; C, on another
+    queue and with no wait, reads X and Y, each in a command of its own. The
+    result is the chain's error and one hazard, A with C on X. With the chain
+    whole, in a second run, it is two hazards, B with C on X and on Y. Both
+    are captured. A submission
     of a broken chain with a poisoned buffer in it returns that buffer's value
     and adds no error (RHC5, RHI-D255). _Arguments:_ each creation, each write
     and copy of descriptors and each call on a queue or a timeline is given,
