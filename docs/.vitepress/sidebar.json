@@ -604,6 +604,10 @@
           {
             "text": "drawTable playground",
             "link": "/libs/core-cli/table"
+          },
+          {
+            "text": "Program status and resume",
+            "link": "/libs/core-cli/program-protocol"
           }
         ]
       },
@@ -873,6 +877,10 @@
             ]
           }
         ]
+      },
+      {
+        "text": "terminal-view",
+        "link": "/libs/terminal-view/"
       },
       {
         "text": "recovery",
@@ -2449,6 +2457,14 @@
           {
             "text": "Terminal protocols",
             "link": "/specs/terminal/protocols"
+          },
+          {
+            "text": "Program status",
+            "link": "/specs/terminal/program-status"
+          },
+          {
+            "text": "Program resume",
+            "link": "/specs/terminal/program-resume"
           },
           {
             "text": "About, logs, notifications",

@@ -6,6 +6,13 @@ so that progress does not have to live in their prose. The Android app was
 delivered in [slices](#android-slices) of its own before these milestones.
 One branch, one pull request ([D8](./decisions.md)).
 
+The [status](./program-status.md) and [resume](./program-resume.md) extensions
+have separate delivery gates. Status proceeds from the record store and PTY
+oracle to indicators and then Activity and alerts. Resume proceeds from
+authenticated capture to private persistence and confirmation, then shell,
+Android and trust policy integration. The verification sections track the
+remaining device and environment checks.
+
 Order ([D11](./decisions.md)): specs and mockups first; everything that needs
 no layout decision in parallel; visual surfaces only once their mockup is
 chosen.

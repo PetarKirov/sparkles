@@ -133,15 +133,9 @@ int launchDesktop(ref CommandNode!TerminalCli node)
         // scheme the panes open in (`TPR13`).
         app.desktop.start(lc.effective, lc.warnings);
         auto base = viewOptionsFrom(lc.effective, systemDark: app.desktop.systemDark, lc.warnings);
-        app.host.onExit = lc.effective.behaviour.onExit;
-        app.host.rexCloseConfirm = lc.effective.rex.workspace.closeConfirm;
-        app.host.labels = lc.effective.ui.buttonLabels;
-        app.host.overlayStyle = lc.effective.ui.overlayStyle;
-        app.host.notificationsConfig = lc.effective.notifications;
-        app.host.tabsOpener = lc.effective.ui.tabsOpener;
-        app.host.paneChrome = lc.effective.ui.paneChrome;
-        app.host.viewerLineNumbers = lc.effective.viewer.lineNumbers;
-        app.host.viewerCodeLineNumbers = lc.effective.viewer.codeLineNumbers;
+        import settings_page : applyToWorkspace;
+
+        applyToWorkspace(app.host, lc.effective);
         app.host.wideBars = lc.effective.scrollbar.touchWidth == ScrollbarWidth.wide;
         app.host.linkTap = lc.effective.links.tap;
         app.host.linkLongPress = lc.effective.links.longPress;
@@ -191,6 +185,27 @@ int launchDesktop(ref CommandNode!TerminalCli node)
         // The last session's tabs and splits (`TSS14`), unless a command was
         // given — then that command is the session.
         app.statePath = buildPath(desktopStateDir(), "sparkles-terminal", "workspace.json");
+        version (linux)
+        {
+            import settings : ResumeMode;
+            import std.process : environment;
+            import std.path : absolutePath, baseName;
+
+            if (lc.effective.behaviour.restore && lc.effective.programResume.mode != ResumeMode.off)
+            {
+                const root = configPath.length ? absolutePath(configPath) : "default";
+                const shell = environment.get("SHELL", "/bin/sh");
+                if (!app.host.resumes.open(app.statePath, "desktop:" ~ root ~ ":" ~
+                    shell, getcwd(), environment.get("PATH")))
+                    lc.warnings ~= "Program resume disabled: cannot establish private storage";
+                else
+                {
+                    app.host.resumes.policy = lc.effective.programResume;
+                    if (baseName(shell) == "bash")
+                        app.host.resumes.bash = shell;
+                }
+            }
+        }
         bool restoredSession;
         if (!command.length && lc.effective.behaviour.restore && app.statePath.exists)
         {
@@ -199,7 +214,7 @@ int launchDesktop(ref CommandNode!TerminalCli node)
                 lc.warnings ~= "workspace: " ~ app.statePath ~ " was not restored: "
                     ~ saved.error.toString;
             else
-                restoredSession = app.host.restore(saved.value);
+                restoredSession = app.host.restore(saved.value, app.statePath);
         }
         if (!restoredSession && !app.host.start(getcwd(), commandLine(command)))
         {

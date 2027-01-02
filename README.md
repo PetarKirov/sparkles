@@ -664,6 +664,36 @@ void main()
 ○ publish
 ```
 
+#### Program status and resume
+
+Report a job to the terminal with OSC 7501. This example prints the wire
+format as text so it is safe to pipe. To send it, write the buffer to the
+terminal verbatim. See [Program status and resume](docs/libs/core-cli/program-protocol.md)
+for probing, checkpoints and withdrawal with OSC 7577.
+
+```d
+#!/usr/bin/env dub
+/+ dub.sdl:
+    name "readme_program_status"
+    dependency "sparkles:core-cli" version="*"
++/
+
+import std.stdio : writeln;
+import sparkles.base.buffer : UniqueBuffer;
+import sparkles.core_cli.program_protocol : ProgramStatus, StatusState, writeStatus;
+
+void main()
+{
+    UniqueBuffer!(char, 128) bytes;
+    if (writeStatus(bytes, ProgramStatus(StatusState.working, "tests/unit", progress: 42)))
+        writeln("OSC ", bytes[2 .. $-2], " ST");
+}
+```
+
+```ansi
+OSC 7501;state=working:id=tests/unit:progress=42 ST
+```
+
 #### Layout Helpers
 
 `kvList` renders aligned label/value lines; `hjoin` zips pre-rendered blocks
@@ -1018,6 +1048,8 @@ dub run --single libs/core-cli/examples/tree.d -- [path] # gitignore-aware tree(
 dub run --single libs/core-cli/examples/layout.d
 dub run --single libs/core-cli/examples/prompts.d       # interactive
 dub run --single libs/core-cli/examples/live-tasklist.d # animated
+dub run --single libs/core-cli/examples/resumable-pipeline.d # simulated release; try -- --trace
+dub run --single libs/core-cli/examples/terminal-protocols.d # press g for the guided tour
 dub run --single libs/base/examples/term-caps.d
 ```
 

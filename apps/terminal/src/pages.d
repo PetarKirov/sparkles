@@ -23,6 +23,7 @@ void openPage(ref WorkspaceHost host, TermCommand cmd) @system
     import log_page : LogPage;
     import logging : previousLogPath, terminalLog, terminalStateDir;
     import notification_page : NotificationPage;
+    import activity_page : ActivityPage;
     import std.path : buildPath;
 
     auto services = servicesFor(host);
@@ -31,6 +32,7 @@ void openPage(ref WorkspaceHost host, TermCommand cmd) @system
         auto top = host.surfaces.stack[$ - 1];
         if ((cmd == TermCommand.openAbout && cast(AboutPage) top !is null)
             || (cmd == TermCommand.openLogs && cast(LogPage) top !is null)
+            || (cmd == TermCommand.openActivity && cast(ActivityPage) top !is null)
             || (cmd == TermCommand.openNotifications && cast(NotificationPage) top !is null))
             return;
     }
@@ -50,6 +52,9 @@ void openPage(ref WorkspaceHost host, TermCommand cmd) @system
             host.surfaces.push(new NotificationPage(&host.notifications, host.notificationsConfig,
                 state.length ? buildPath(state, "pages.json") : null, services));
             break;
+        case TermCommand.openActivity:
+            host.surfaces.push(new ActivityPage(&host.activities, services));
+            break;
         default:
             assert(false, "not a page");
     }
@@ -67,7 +72,11 @@ PageServices servicesFor(ref WorkspaceHost host) @system
     s.focusPane = (ulong id) {
         if (id > uint.max || h.pool.byId(cast(uint) id) is null)
             return false;
-        cast(void) h.ws.focusPane(cast(uint) id);
+        const pane = cast(uint) id;
+        if (h.hasLocalWorkspace && h.localWorkspace.spec(pane) !is null)
+            h.detachRex();
+        if (!h.ws.focusPane(pane))
+            return false;
         h.invalidate();
         return true;
     };

@@ -439,6 +439,36 @@ struct NotificationsConfig
 
 /// ditto
 @WireSection
+struct ProgramResumeConfig
+{
+    @Description("Offer authenticated local commands on next startup. Applies to new sessions.")
+    ResumeMode mode;
+    @Description("Allow unattended resume only for this exact absolute argv and reported directory in trusted mode.")
+    string[] trustedArgv;
+    @Description("Required absolute directory for trusted resume.")
+    string trustedCwd;
+    @Description("Android bootstrap profile only: absolute path to the guest resume adapter.")
+    string guestLauncher;
+}
+
+enum ResumeMode : ubyte { off, ask, trusted }
+
+/// ditto
+@WireSection
+struct ProgramStatusConfig
+{
+    @Description("Accept program activity reports (OSC 7501).")
+    bool enabled = true;
+    @Description("Show program activity in the tab tree.")
+    bool showInTabs = true;
+    @Description("Show program activity beside pane titles.")
+    bool showInPaneHeaders = true;
+    @Description("Notify on blocked, completed and failed tasks using the notification policy.")
+    bool notify;
+}
+
+/// ditto
+@WireSection
 struct LanternConfig
 {
     @Description("Show the key guide while a chord sequence is pending.")
@@ -752,6 +782,10 @@ struct TerminalConfig
     ClipboardConfig clipboard;
     @Section("Notifications")
     NotificationsConfig notifications;
+    @Section("Program status")
+    ProgramStatusConfig programStatus;
+    @Section("Program resume")
+    ProgramResumeConfig programResume;
     @Section("Key guide")
     LanternConfig lantern;
     @Label("interface") @Section("Interface")

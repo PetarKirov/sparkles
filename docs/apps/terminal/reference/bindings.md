@@ -37,6 +37,7 @@ keeps this page equal to it.
 | `Leader k`            | toggle extra keys | a pane          |
 | `Leader a`            | about             | a pane          |
 | `Leader l`            | logs              | a pane          |
+| `Leader i`            | activity          | a pane          |
 | `Leader n`            | notifications     | a pane          |
 | `Leader c`            | credits           | a pane          |
 | `Leader s`            | settings          | a pane          |

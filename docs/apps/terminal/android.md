@@ -179,6 +179,43 @@ build.androidAppId = "dev.petar_kirov.sparkles.terminal";
 
 A configuration created by the app's first start already has it.
 
+### Resume a program inside Nix-on-Droid
+
+Finish the first installation before enabling [program resume](./getting-started.md#offer-to-resume-a-program).
+The terminal starts a launcher on Android. The launcher must enter the
+guest **before** changing directory or looking up the command. For the Nix
+APK with the default Bash environment, create `~/nod-launch` in the guest:
+
+```sh
+cat > ~/nod-launch <<'EOF'
+#!/system/bin/sh
+exec "$PREFIX/bin/login" bash -c 'dir=$1; shift; cd -- "${dir:-$HOME}" || exit 125; exec -- "$@"' resume "$@"
+EOF
+chmod 700 ~/nod-launch
+```
+
+`login` sets up PRoot and the Nix profile. The fixed Bash script receives
+the directory as `$1` and keeps each program argument separate, including
+empty arguments. A missing directory stops the launch. Keep the launcher in
+app-private storage: it runs with the app's permissions.
+
+Merge this section into `~/.config/sparkles-terminal/config.json`, then
+restart the app:
+
+```json
+{
+  "programResume": {
+    "mode": "ask",
+    "guestLauncher": "/data/user/0/dev.petar_kirov.sparkles.terminal/files/home/nod-launch"
+  }
+}
+```
+
+Adjust the absolute Android path for a different Android user or app ID.
+Guest commands always require review, even in `trusted` mode.
+
+### Android integration
+
 nix-on-droid's `android-integration` tools work through the app's built-in
 `am` server: `am`, `termux-open-url`, `xdg-open` and `termux-open <url>`,
 `termux-wake-lock`/`termux-wake-unlock`, `termux-reload-settings`,

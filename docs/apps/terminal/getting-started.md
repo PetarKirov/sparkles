@@ -22,7 +22,57 @@ Both commands fetch a prebuilt binary from the
 back to building from source otherwise (the flake's `nixConfig` advertises
 the cache; Nix will ask once whether to trust it).
 
-The rest of this page covers building from a checkout.
+## Track a task
+
+Press `Ctrl+Shift+Space`, then `i` for Activity (on Android use
+`Ctrl+Alt+Space`, then `i`). Choose a row to focus its pane. Use the arrow
+keys or `j` and `k` to select and Enter to open. Try these reports in a shell:
+
+```sh
+printf '\033]7501;state=working:app=demo:progress=45\007'
+sleep 10
+printf '\033]7501;state=done:app=demo:msg=UmVhZHk=\007'
+```
+
+`programStatus.enabled`, `showInTabs` and `showInPaneHeaders` default to
+true. Set `programStatus.notify` to true for rate-limited alerts routed by
+the notification settings. The Activity page shows the current state even
+when the tab mark has been acknowledged.
+
+## Offer to resume a program
+
+Resume is off by default. To enable it, keep workspace restore enabled,
+add this section to `config.json` and restart:
+
+```json
+{
+  "programResume": { "mode": "ask" }
+}
+```
+
+On Linux and Android, programs implementing OSC 7577 can now save a restart command. The command
+may include secrets. At the next startup, check the directory and arguments
+before choosing Resume or pressing `r`, then Enter. Back or Enter alone
+discards the offer. Each offer is used once. Spaces within an argument
+appear as `\x20`, and non-ASCII bytes appear as hex escapes.
+Normal explicit commands still
+come back at the exit prompt.
+
+On Linux, programs launched under Bash return as foreground jobs after
+the first prompt hooks run. An initial program or a program under another
+shell starts directly. On Android the plain shell uses its own session
+environment. A bootstrap session requires `programResume.guestLauncher`,
+an absolute executable path to a trusted adapter that takes the guest
+directory (empty for the guest default), then the complete argument vector.
+It must enter the configured guest and refuse inaccessible directories.
+Leave resume off if the adapter cannot provide those guarantees.
+
+`trusted` mode permits unattended execution for an initial local process
+only when `programResume.trustedArgv` matches the entire vector, including
+an absolute executable, and `programResume.trustedCwd` matches the reported
+absolute directory. Other commands still require review. Any local child
+with the token can request a launch. Keep the token out of logs, remote
+environments and restricted children.
 
 ## Prerequisites
 

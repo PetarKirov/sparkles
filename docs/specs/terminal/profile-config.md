@@ -230,6 +230,10 @@ than be lost or permit stale publication after a newer accepted snapshot.
 
 ## 5. Compatibility and authority
 
+The [program resume](./program-resume.md) store is private to the launching
+context. Its records do not migrate with a workspace between configuration
+roots. A legacy command string must never become a resume candidate.
+
 **TPC14: Legacy sources.** Without an explicit root, absence of the new default
 root **must** retain the existing configuration path as fallback. Legacy source
 files **must** remain intact until explicit migration. Migration to the JSONC root

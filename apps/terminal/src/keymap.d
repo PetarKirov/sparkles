@@ -77,6 +77,7 @@ enum TermCommand : ubyte
     openAbout,         /// the build, and the way to the source and the credits
     openLogs,          /// the application's log
     openNotifications, /// the notification log
+    openActivity, /// live program status
 
     // The exit prompt (`TSS2`).
     promptRerun,     /// Enter: the same command again
@@ -197,6 +198,7 @@ immutable Binding[] defaultBindings = [
         "toggle extra keys"),
     bind(TermScope.pane, chord(leaderMark), chord('a'), TermCommand.openAbout, "about"),
     bind(TermScope.pane, chord(leaderMark), chord('l'), TermCommand.openLogs, "logs"),
+    bind(TermScope.pane, chord(leaderMark), chord('i'), TermCommand.openActivity, "activity"),
     bind(TermScope.pane, chord(leaderMark), chord('n'), TermCommand.openNotifications,
         "notifications"),
     bind(TermScope.pane, chord(leaderMark), chord('c'), TermCommand.showCredits,

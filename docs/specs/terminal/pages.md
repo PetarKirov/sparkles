@@ -78,6 +78,9 @@ entry and counts the drop.
 write failure disables the file sink with one logged warning and never stops
 the app.
 
+[Activity](./program-status.md) shows the current records for each pane.
+The notification log retains its event history independently.
+
 **TPG6: Nothing typed reaches the log.** The log **must never** contain text
 that was typed, pasted, autofilled or copied, nor an OSC 52 payload; protocol
 events log their kind, pane and length only. Violation: a test that types,

@@ -47,9 +47,13 @@ each protocol, whose pinned editions are in [Testing](./testing.md);
 [Requirements](#requirements) holds the obligations and their status; [The
 embedder's API](#the-embedder-s-api) lists what an embedder wires.
 
+The same observer handles [program status](./program-status.md) (OSC 7501)
+and [program resume](./program-resume.md) (OSC 7577). Their respective
+specifications own the state, authentication and lifetime rules.
+
 ## What the engine provides
 
-Read from the pinned libghostty-vt headers (`1.0.0`, tag `vt-1.0.0`,
+Read from the pinned libghostty-vt headers (`1.1.0`, tag `vt-1.1.0`,
 `include/ghostty/vt/`), not from its documentation:
 
 | Facility                                                | Provided as                                                                                                                                                | Left to the host                                                                     |

@@ -139,20 +139,23 @@ cross-platform launch recipes and backend ownership. Their compatibility map
 identifies proposed amendments to this accepted baseline; publication does not
 claim implementation or acceptance of those amendments.
 
-| Page                         | Owns                                                                                    |
-| ---------------------------- | --------------------------------------------------------------------------------------- |
-| [Android](./android.md)      | the Android app: packaging, session modes, the bootstrap, Android integration (`NOD`)   |
-| [Configuration](./config.md) | `TerminalConfig`, its layers, `config show/write`, the settings page (`TCF`, `TSP`)     |
-| [Keymap](./keymap.md)        | the command table, chords, leader, the lantern guide, the MENU key (`TKM`)              |
-| [Protocols](./protocols.md)  | titles, links, notifications, colour scheme, kitty keyboard, paste, OSC 52, cwd (`TPR`) |
-| [Pages](./pages.md)          | about, credits, logs, notification log (`TPG`)                                          |
-| [Selection](./selection.md)  | touch selection, handles, the selection menu, autofill (`TSE`)                          |
-| [Sessions](./sessions.md)    | exit prompt, tabs, splits, restore, deep-link focus (`TSS`)                             |
-| [Rex](./rex.md)              | remote attach: endpoints, control/data protocol, remote mirror, host config (`TRX`)     |
-| [Viewer](./viewer.md)        | opening files inside the app; the embedded document viewer (`TDV`)                      |
-| [Decisions](./decisions.md)  | D6 onward (Android's D1–D5 stay on its page)                                            |
-| [Delivery plan](./PLAN.md)   | milestones, gates, exclusions                                                           |
-| [Testing](./testing.md)      | oracles and the evidence ledger                                                         |
+| Page                                  | Owns                                                                                    |
+| ------------------------------------- | --------------------------------------------------------------------------------------- |
+| [Android](./android.md)               | the Android app: packaging, session modes, the bootstrap, Android integration (`NOD`)   |
+| [Configuration](./config.md)          | `TerminalConfig`, its layers, `config show/write`, the settings page (`TCF`, `TSP`)     |
+| [Keymap](./keymap.md)                 | the command table, chords, leader, the lantern guide, the MENU key (`TKM`)              |
+| [Protocols](./protocols.md)           | titles, links, notifications, colour scheme, kitty keyboard, paste, OSC 52, cwd (`TPR`) |
+| [Program status](./program-status.md) | live task records and Activity (`TPS`)                                                  |
+| [Program resume](./program-resume.md) | authenticated, opt-in program launches at restore (`TRS`)                               |
+| [Rex](./rex.md)                       | remote attach: endpoints, control/data protocol, remote mirror, host config (`TRX`)     |
+| [Pages](./pages.md)                   | about, credits, logs, notification log (`TPG`)                                          |
+| [Selection](./selection.md)           | touch selection, handles, the selection menu, autofill (`TSE`)                          |
+| [Sessions](./sessions.md)             | exit prompt, tabs, splits, restore, deep-link focus (`TSS`)                             |
+| [Viewer](./viewer.md)                 | opening files inside the app; the embedded document viewer (`TDV`)                      |
+| [Design](./design.md)                 | the mockup register and the design-system rules every surface meets                     |
+| [Decisions](./decisions.md)           | D6 onward (Android's D1–D5 stay on its page)                                            |
+| [Delivery plan](./PLAN.md)            | milestones, gates, exclusions                                                           |
+| [Testing](./testing.md)               | oracles and the evidence ledger                                                         |
 
 **Status legend** (requirement rows): `not started` · `partial` (names what is
 missing) · ``full (`sha`)`` · `open` — the row's **layout** waits on a chosen

@@ -167,7 +167,9 @@ background: the tabs, their layouts, and each pane's title pin, icon,
 directory and command. The next start re-creates it with fresh shells in
 those directories, and a pane that ran an explicit command comes back at its
 exit prompt (`TSS2`) instead of running it again. A layout that fails to load
-is discarded with a logged warning.
+is discarded with a logged warning. An opt-in [program resume](./program-resume.md)
+offer precedes normal restore. Its separately authenticated vector never
+authorizes replay of the saved explicit command.
 
 **TSS15: Focus from outside.** An operation naming a pane, such as a
 notification's deep link ([`TPR12`](./protocols.md)) or an entry in the

@@ -283,6 +283,7 @@ abstract class Page : Surface, Scrollable, Pasteable, TextInputSurface, PointerA
             final switch (cast(PageControl) control)
             {
                 case PageControl.back:
+                    cancel();
                     return true;
                 case PageControl.search:
                     searching = true;
@@ -568,9 +569,12 @@ string breakLong(string s, int cols) @safe pure nothrow
         while (j < s.length && s[j] != ' ')
             j++;
         auto word = s[i .. j];
-        while (visibleWidth(word) > cols)
+        while (word.length)
         {
             const head = prefixCells(word, cols);
+            // A two-cell grapheme in a one-cell viewport cannot be split.
+            if (!head.length || head.length == word.length)
+                break;
             r ~= head;
             r ~= '\n';
             word = word[head.length .. $];
@@ -590,6 +594,7 @@ string breakLong(string s, int cols) @safe pure nothrow
     assert(breakLong("0.1.0", 8) == "0.1.0");
     assert(breakLong("dev.petar_kirov.sparkles", 10) == "dev.petar_\nkirov.spar\nkles");
     assert(breakLong("a dev.petar_kirov b", 10) == "a dev.petar_\nkirov b");
+    assert(breakLong("字", 1) == "字");
 }
 
 /// A value, a path or a log line, in the cell font, wrapping to the room it

@@ -242,6 +242,73 @@ struct WorkspaceHost
     NotificationLog notifications;
     /// ditto
     NotificationsConfig notificationsConfig;
+    import activity : ActivityModel, Indicator;
+    import settings : ProgramStatusConfig;
+    ProgramStatusConfig programStatus;
+    import resume : ResumeStore, ResumePlan;
+    ResumeStore resumes;
+    private bool[PaneId] reviewing;
+
+    private void decideResume(PaneId id, ResumePlan plan, bool launch) @system
+    {
+        if (!reviewing.remove(id))
+            return;
+        auto tv = pool.byId(id);
+        if (!tv)
+            return;
+        if (launch)
+        {
+            if (resumes.prepare(plan, tv.opts))
+            {
+                restoredCommand.remove(id);
+                if (auto owner = workspaceOf(id))
+                    cast(void) owner.focusPane(id);
+            }
+            else
+                surfaces.toast("Resume unavailable; using normal restore");
+        }
+        invalidate();
+    }
+    ActivityModel activities;
+    private MonoTime nextAlert;
+
+    private void updateActivity(PaneId id) @system
+    {
+        import core.time : seconds;
+        import sparkles.terminal_view.notification_log : routeNotification;
+        import sparkles.terminal_view.program_status : ProgramState;
+        import std.conv : text;
+
+        auto tv = pool.byId(id);
+        if (tv is null)
+            return;
+        const alert = activities.update(id, tv.programStatuses);
+        if (programStatus.notify && alert != ProgramState.idle
+            && tv.opts.hooks.notify !is null && MonoTime.currTime >= nextAlert)
+        {
+            nextAlert = MonoTime.currTime + 5.seconds;
+            Notification n;
+            // Notification titles reach the log. Only Activity gets the message.
+            n.appendTitle(text("Pane ", id, " · ", alert));
+            n.appendBody("Open Activity for details");
+            tv.opts.hooks.notify(n, routeNotification(tv.opts.policy.notifyWhen,
+                tv.opts.visible && tv.seen));
+        }
+        repaint = true;
+    }
+    private ulong[PaneId] acknowledged;
+
+    private Indicator indicator(PaneId id) @system
+    {
+        Indicator i;
+        if (auto tv = pool.byId(id))
+            foreach (ref r; tv.programStatuses.records)
+                i.consider(r, acknowledged.get(id, 0UL));
+        return i;
+    }
+
+    private string headerTitle(PaneId id) @system =>
+        programStatus.showInPaneHeaders ? indicator(id).decorate(paneTitle(id)) : paneTitle(id);
 
     // This frame's geometry, for `paint` and the hit tests.
     private PaneBox[] boxes;
@@ -392,7 +459,7 @@ struct WorkspaceHost
     /// Re-creates a saved workspace (`TSS14`): fresh shells in each pane's
     /// directory; a pane that ran an explicit command comes back at its exit
     /// prompt instead of running it. False when nothing usable was saved.
-    bool restore(SavedWorkspace s) @system
+    bool restore(SavedWorkspace s, string workspacePath = null) @system
     {
         rexRestoreHostId = s.rexHostId;
         rexRestoreSessionId = s.rexSessionId;
@@ -402,14 +469,40 @@ struct WorkspaceHost
         if (w.empty)
             return false;
         ws = w;
+        ResumeStore cleanup;
         foreach (ref spec; ws.panes)
         {
+            const previous = spec.resumeKey;
+            // A disabled session must never carry an old offer through to
+            // the next enabled launch. Use the same ownership checks for
+            // deletion and keep the cleanup store separate from capture.
+            spec.resumeKey = null;
+            if (previous.length && !resumes.directory.length && workspacePath.length)
+            {
+                if (!cleanup.directory.length)
+                    cleanup.open(workspacePath, "discard", null, null);
+                cleanup.discard(previous);
+            }
             if (spec.command.length)
                 restoredCommand[spec.id] = true;
             if (!create(spec.id))
                 return false;
+            ResumePlan plan;
+            if (!spec.isDocument && resumes.take(previous, spec.id, plan))
+                offerResume(spec.id, plan);
         }
         return true;
+    }
+
+    private void offerResume(PaneId id, ResumePlan plan) @system
+    {
+        import resume_page : ResumePage;
+
+        reviewing[id] = true;
+        if (resumes.trusted(plan))
+            return decideResume(id, plan, true);
+        auto self = &this;
+        surfaces.push(new ResumePage(plan, (bool launch) { self.decideResume(id, plan, launch); }));
     }
 
     /// The saved form, for restore.
@@ -1278,7 +1371,7 @@ struct WorkspaceHost
 
     private bool create(PaneId id) @system
     {
-        const spec = ws.spec(id);
+        auto spec = ws.spec(id);
         assert(spec !is null);
         if (spec.isDocument)
             return createViewer(id, spec.document);
@@ -1331,6 +1424,21 @@ struct WorkspaceHost
         import sparkles.base.logger : trace;
 
         o.hooks.titleChanged = (scope const(char)[] t) { trace(i"pane $(id): title \"$(t)\""); };
+        o.hooks.programStatusChanged = () { self.updateActivity(id); };
+        if (!o.remote && resumes.directory.length && o.adoptMaster < 0)
+        {
+            import sparkles.terminal_view.program_resume : ResumeCandidate;
+            import std.uuid : randomUUID;
+
+            spec.resumeKey = randomUUID().toString();
+            const key = spec.resumeKey;
+            o.programResume = true;
+            o.hooks.resumeChanged = (in ResumeCandidate c) {
+                if (auto pane = self.pool.byId(id))
+                    if (!self.resumes.update(key, id, pane.s.child, c))
+                        self.surfaces.toast("Could not save program resume data");
+            };
+        }
         // What the pane asks of the user (`TPR19`, `TPR21`) goes on the
         // surface stack; what it says goes in a toast (`TPR9`, `TPR20`).
         auto inner = o.hooks.notify;
@@ -1391,6 +1499,7 @@ struct WorkspaceHost
             return false;
         }
         started[id] = Clock.currTime;
+        tv.setProgramStatusEnabled(programStatus.enabled);
         dirty = true;
         return true;
     }
@@ -1670,6 +1779,9 @@ struct WorkspaceHost
             closeRexBlock(id, *spec);
             return;
         }
+        reviewing.remove(id);
+        if (spec !is null && !spec.remote)
+            resumes.discard(spec.resumeKey);
         if (auto p = id in viewers)
         {
             (*p).release();
@@ -1685,6 +1797,8 @@ struct WorkspaceHost
         ended.remove(id);
         banners.remove(id);
         restoredCommand.remove(id);
+        acknowledged.remove(id);
+        activities.remove(id);
         if (owner !is null)
             owner.close(id);
         else
@@ -1775,6 +1889,8 @@ struct WorkspaceHost
         lastFocused = ws.focused;
         foreach (id, tv; pool)
         {
+            if (id in reviewing)
+                continue;
             const b = boxOf(id);
             tv.opts.visible = b !is null;
             tv.opts.pollMouse = false; // its mouse arrives as events (`notePointer`)
@@ -2025,6 +2141,10 @@ struct WorkspaceHost
 
     private bool hoverPointer; // a pointer that hovers is over the window
 
+    private import surfaces : Surface;
+    private Surface pressedSurface;
+    private int pressedX, pressedY;
+
     void notePointer(in PointerEvent p)
     {
         import sparkles.input.events : PointerAction, PointerButton, Point;
@@ -2045,15 +2165,30 @@ struct WorkspaceHost
         // A drag carries no reliable button here: it must not set
         // `pointerLeft` by itself, only preserve the press's state.
 
-        // A modal surface owns the pointer: record state (above) only,
-        // and drop any capture so it cannot leak past the modal.
+        // Desktop pages receive discrete clicks here. Touch already gets a
+        // gesture-level tap from the Android host. Never accept a release
+        // from the pane below as consent on a newly opened page.
         if (surfaces.modal)
         {
             repaint |= surfaces.pointer(p);
+            if (mousePointer && leftPress)
+            {
+                pressedSurface = surfaces.stack[$-1];
+                pressedX = p.pos.x;
+                pressedY = p.pos.y;
+            }
             if (leftRelease)
+            {
+                import std.math : abs;
+                if (pressedSurface is surfaces.stack[$-1]
+                    && abs(p.pos.x - pressedX) <= 3 && abs(p.pos.y - pressedY) <= 3)
+                    repaint |= surfaces.tap(p.pos.x, p.pos.y);
+                pressedSurface = null;
                 pointerCapture = 0;
+            }
             return;
         }
+        pressedSurface = null;
         if (leftPress && pressQueueCount < pressQueue.length)
             pressQueue[pressQueueCount++] = [p.pos.x, p.pos.y];
 
@@ -2145,7 +2280,7 @@ struct WorkspaceHost
         const rows = theme.targetRows > 2 ? theme.targetRows : 2;
         Rect openerRect;
         Rect panelRect;
-        auto tabs = treeTabs();
+        auto tabs = treeTabs(compact: !pill);
         const ids = OpenerHits.ask(hits, tabs.length);
         if (pill)
         {
@@ -2660,18 +2795,18 @@ struct WorkspaceHost
                         toolbarPane = b.id;
                         toolbarLayer = place(paneToolbar(
                             hits.block(toolbarKey(b.id), ToolAction.max + 1),
-                            paneTitle(b.id), paneDetail(b.id),
+                            headerTitle(b.id), paneDetail(b.id),
                             labels, theme.targetRows, tcols, remote, owned), tcols, rows,
                             b.outer.x + (b.outer.width - tcols * cellW) / 2, b.outer.y + padTop,
                             cellW, cellH, Place.top);
                     }
                     break;
                 case PaneChrome.header:
-                    paneChromeLayers ~= place(paneHeader(paneTitle(b.id), paneDetail(b.id),
+                    paneChromeLayers ~= place(paneHeader(headerTitle(b.id), paneDetail(b.id),
                         b.focused, cols), cols, 1, b.outer.x, b.outer.y, cellW, cellH, Place.top);
                     break;
                 case PaneChrome.framed:
-                    paneChromeLayers ~= place(paneFrame(paneTitle(b.id), b.focused, cols, rows),
+                    paneChromeLayers ~= place(paneFrame(headerTitle(b.id), b.focused, cols, rows),
                         cols, rows, b.outer.x, b.outer.y, cellW, cellH, Place.top);
                     break;
             }
@@ -2744,18 +2879,26 @@ struct WorkspaceHost
     }
 
     /// The tabs and panes, as the opener and the tree show them (`TSS12`).
-    TreeTab[] treeTabs() @system
+    TreeTab[] treeTabs(bool compact = false) @system
     {
         TreeTab[] tabs;
         foreach (ti, ref t; ws.tabs)
         {
             TreeTab tab;
+            Indicator strongest;
             tab.current = ti == ws.current;
             foreach (id; ws.panesOf(ti))
             {
                 TreePane p;
                 p.id = id;
                 p.title = paneTitle(id);
+                if (programStatus.showInTabs)
+                {
+                    const mark = indicator(id);
+                    p.title = mark.decorate(p.title);
+                    if (mark.rank > strongest.rank)
+                        strongest = mark;
+                }
                 auto tv = pool.byId(id);
                 p.icon = tv !is null && tv.icon.length ? owned(icons, id, tv.icon) : "❯";
                 p.detail = paneDetail(id);
@@ -2769,9 +2912,14 @@ struct WorkspaceHost
             }
             const lead = t.focused ? t.focused : (tab.panes.length ? tab.panes[0].id : 0);
             tab.title = t.titlePin.length ? t.titlePin : lead ? paneTitle(lead) : "tab";
+            tab.title = strongest.decorate(tab.title);
             foreach (ref p; tab.panes)
                 if (p.id == lead)
                     tab.icon = p.icon;
+            // The narrow rail has no title. The tree and pill retain the
+            // program's own icon, with the full status beside the title.
+            if (compact && strongest.rank)
+                tab.icon = strongest.glyph;
             tabs ~= tab;
         }
         return tabs;
@@ -3239,6 +3387,8 @@ struct WorkspaceHost
         foreach (ref b; boxes)
             if (auto tv = pool.byId(b.id))
             {
+                if (b.id in reviewing)
+                    continue;
                 fill(b.outer.x, b.outer.y, b.outer.width, b.outer.height, tv.background);
                 tv.paintPanePx(h, b.content.x, b.content.y, b.content.width, b.content.height);
                 paintPaneBar(canvas, b, tv);
@@ -3744,6 +3894,7 @@ struct WorkspaceHost
     void forward(H)(ref H h, in KeyEvent k) @system
     {
         import sparkles.input : Event;
+        import sparkles.input.events : KeyAction;
 
         // A viewer pane has no program: its keys are the viewer's, and
         // `q`/`Esc` close it (`TDV6`).
@@ -3767,7 +3918,15 @@ struct WorkspaceHost
         // frame, or too small to show) it has no terminal to take a key.
         if (auto tv = focusedView())
             if (tv.s.terminal !is null && !tv.s.childExited)
+            {
+                const gen = tv.programStatuses.generation;
+                if (k.action != KeyAction.release && gen && acknowledged.get(ws.focused, 0UL) != gen)
+                {
+                    acknowledged[ws.focused] = gen;
+                    repaint = true;
+                }
                 tv.handle(h, Event(k));
+            }
     }
 
     /// Selects tab `i` and asks the server to focus its window (`TRX8`).
@@ -3928,6 +4087,7 @@ struct WorkspaceHost
             case TermCommand.openAbout:
             case TermCommand.openLogs:
             case TermCommand.openNotifications:
+            case TermCommand.openActivity:
                 import pages : openPage;
 
                 openPage(this, c.cmd);
@@ -4017,7 +4177,9 @@ struct WorkspaceHost
             tv.opts.env = o.env;
             tv.opts.cwd = o.cwd;
             tv.opts.shellCommand = o.shellCommand;
+            tv.opts.requireCwd = false;
         }
+        resumes.discard(spec.resumeKey);
         if (tv.respawn(h))
         {
             prompting.remove(id);
@@ -4037,6 +4199,64 @@ import sparkles.input : KeyEvent, PointerEvent, WheelEvent;
 // Tests.
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// A choice in one restored pane never authorizes another pane's command.
+@("workspace_host.resume.independentOffersAndDisabledRestore")
+@system unittest
+{
+    import core.sys.posix.unistd : getuid;
+    import resume : ResumePlan;
+    import sparkles.input.events : Key;
+    import sparkles.test_runner.skip : skipTest;
+    import sparkles.test_utils.tmpfs : TmpFS;
+    import sparkles.wired.json : toJSON;
+    import std.conv : octal;
+    import std.file : exists, setAttributes, write;
+    import std.path : buildPath;
+    import std.string : fromStringz;
+    import std.uuid : randomUUID;
+
+    if (!getuid())
+        return skipTest("elevated resume is disabled");
+    auto tmp = TmpFS.create();
+    const file = buildPath(tmp.dir, "workspace.json");
+    auto h = new WorkspaceHost;
+    scope (exit) h.pool.closeAll();
+    assert(h.resumes.open(file, "test", "/", "/bin"));
+    Workspace w;
+    Refusal why;
+    const a = w.newTab("/", "original command", why);
+    const b = w.newTab("/", "other command", why);
+    string record(PaneId id)
+    {
+        const key = randomUUID().toString();
+        w.spec(id).resumeKey = key;
+        const path = buildPath(h.resumes.directory, key);
+        auto json = toJSON(ResumePlan(uid: getuid(), pane: id, context: "test",
+            argv: ["/bin/sh", "literal argument"]));
+        assert(!json.hasError);
+        write(path, json.value[]);
+        setAttributes(path, octal!600);
+        return path;
+    }
+    const first = record(a), second = record(b);
+    assert(h.restore(saved(w), file));
+    assert(!first.exists && !second.exists && h.reviewing.length == 2);
+    assert(h.ws.spec(a).resumeKey != w.spec(a).resumeKey);
+    h.surfaces.cancel();
+    assert(b in h.restoredCommand && b !in h.reviewing);
+    assert(h.surfaces.key(KeyEvent(Key.char_, 'r')));
+    h.surfaces.confirm();
+    assert(!h.reviewing.length && !h.surfaces.modal);
+    assert(a !in h.restoredCommand && b in h.restoredCommand);
+    assert(h.pool.byId(a).opts.argv[1].fromStringz == "literal argument");
+    const inactive = record(a);
+    auto off = new WorkspaceHost;
+    scope (exit) off.pool.closeAll();
+    assert(off.restore(saved(w), file));
+    assert(!inactive.exists && !off.ws.spec(a).resumeKey.length);
+    assert(!off.surfaces.modal && !off.pool.byId(a).opts.programResume);
+}
+
 @("workspace_host.exitActionFor.thePolicy")
 @safe pure nothrow @nogc unittest
 {
@@ -4049,6 +4269,53 @@ import sparkles.input : KeyEvent, PointerEvent, WheelEvent;
     assert(exitActionFor(OnExit.prompt, false, 0) == ExitAction.prompt);
     assert(exitActionFor(OnExit.close, true, 0) == ExitAction.prompt);
     assert(exitActionFor(OnExit.hold, true, 1) == ExitAction.hold);
+}
+
+/// A hidden pane can raise an alert, but a progress update or another
+/// task inside the rate limit cannot trigger another interruption.
+@("workspace_host.activity.transitionsAndPrivacy")
+@system unittest
+{
+    import sparkles.terminal_view.osc_query : OscScanner;
+    import sparkles.terminal_view.protocols : observeOsc;
+    import std.algorithm.searching : canFind;
+
+    auto h = new WorkspaceHost;
+    scope (exit) h.pool.closeAll();
+    assert(h.start("/", null));
+    const id = h.ws.focused;
+    auto tv = h.focusedView();
+    tv.opts.visible = false;
+    const originalIcon = h.treeTabs()[0].icon;
+    int alerts;
+    tv.opts.hooks.notify = (in Notification n, NotificationRoute route) {
+        assert(route == NotificationRoute.system);
+        assert(!n.title.canFind("secret") && !n.body.canFind("secret"));
+        ++alerts;
+    };
+    void report(string fields)
+    {
+        OscScanner sc;
+        sc.payload ~= "7501;" ~ fields;
+        observeOsc(tv.s.protocol, sc, -1);
+        tv.opts.hooks.programStatusChanged();
+    }
+    report("state=done");
+    assert(!alerts);
+    h.programStatus.notify = true;
+    report("state=blocked:msg=c2VjcmV0");
+    assert(alerts == 1 && h.activities.rows[0].label.canFind("secret"));
+    assert(h.treeTabs(compact: true)[0].icon == "?");
+    assert(h.treeTabs()[0].icon == originalIcon);
+    report("state=error:id=b");
+    assert(alerts == 1);
+    h.nextAlert = MonoTime.init;
+    report("state=blocked:progress=45");
+    assert(alerts == 1);
+    report("state=done:id=b");
+    assert(alerts == 2);
+    h.closePane(id);
+    assert(!h.activities.rows.length);
 }
 
 @("workspace_host.reportConfigWarnings.onceEach")
@@ -4852,7 +5119,11 @@ version (unittest)
     assert(tv.s.child == pid && !tv.s.childExited);
     assert(tv.screenText().canFind("LOCAL-READY"));
 
-    h.detachRex();
+    // Activity and notifications can target a live pane behind the Rex view.
+    import pages : servicesFor;
+    auto services = servicesFor(*h);
+    assert(services.focusPane(localId));
+    assert(!h.rexAttached && !h.hasLocalWorkspace);
     assert(h.ws.focused == localId && h.pool.byId(localId) is tv);
     assert(tv.s.child == pid && !tv.s.childExited, "the shell PID survives");
     assert(tv.screenText().canFind("LOCAL-READY"), "scrollback survives");
