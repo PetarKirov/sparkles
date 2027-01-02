@@ -797,9 +797,15 @@ directory, produced by the code committed beside it; all were recorded between
       connection back after a granted acquire leaves the lease, which is
       presented once a borrow is ready again, and after a present its point
       and outcome. A present given none submits and is not attempted. A
-      destruction given none makes no call into the window system: on a live
-      device it marks it lost and quarantined and reports retained; on a lost
-      one it reports parked, before the drain and after it, and
+      destruction given none makes no call into the window system and reports
+      parked: on a live device, which it marks lost and does not quarantine,
+      and on a lost one, before the drain and after it; on a quarantined one
+      it reports retained. On the live device queue zero's lock is held by the
+      contended-retry leg's native connection from before the destruction to
+      after its return, once with a lease held and once with a consuming
+      submission outstanding that was rejected: the record shows no attempt at
+      a lock, no submission, no wait and no image returned (RHI-D169).
+      Afterwards
       `releaseParkedPresenters` returns `invalidArgument` and releases nothing
       without a ready borrow, and releases that state with one after the drain
       (RHW6, RHW7, RHW9, RHI-D162). The blocked-acquire leg, with no cleanup
@@ -1084,7 +1090,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D49, RHI-D52, RHI-D54, RHI-D55, RHI-D61, RHI-D66, RHI-D76, RHI-D114,
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
-      RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168).
+      RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

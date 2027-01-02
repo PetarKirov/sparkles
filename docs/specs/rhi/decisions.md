@@ -3207,7 +3207,8 @@ part.
 
 ### RHI-D162: The program makes the borrow ready
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**State:** accepted (author, under the owner's delegation of 2027-01-02); a destruction without a
+borrow on a live device marks it lost and parks, and quarantines nothing (RHI-D169) ·
 **Revisit when** a window system can lend its connection without waiting or
 running callbacks.
 
@@ -3375,6 +3376,36 @@ else. The range therefore ends a tick earlier, and a reading there or past it
 takes the attempt that does not block. For every other user the change is
 invisible: a timeout that ends at `MonoTime.max` waited without a deadline
 before and does now.
+
+### RHI-D169: A destruction without a borrow parks
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program needs the device to outlive such a destruction.
+
+RHI-D162 had a destruction given no ready borrow on a live device quarantine it,
+and left open what came first. RHW9 told it to discard its leases as a discard
+does, which waits for queue zero's lock and submits, and on a live device whose
+lock a blocked present holds such a wait has nothing to end it. The mark comes
+first now, so there is nothing to wait for and nobody else gets work in between.
+
+Quarantine was more than the case asks. The device is lost to the program either
+way, but a device that is only lost can still be drained: its retirements
+complete, its other windows are reattached, and this window comes free once its
+connection lends again. That is what RHW7 gives a presenter destroyed just after
+a loss, so the destruction takes the same path and adds no state of its own.
+Keeping the device live would need someone to observe and release the presenter's
+work after the presenter is gone.
+
+The price is a connection that never lends again. Before the drain the program
+can quarantine, which retains the state at once; after it RHQ15 forbids that,
+and what is parked stays for the life of the process, with the window, the
+connection and the device. A program that knows its connection is dead therefore
+quarantines instead of draining. A cleanup step that fails four times on a live
+device still quarantines (RHW9): there the driver, not a missing borrow, stands
+in the way.
+
+On Metal the rule is the same: the destruction marks the device lost, joins the
+acquisition thread and parks the layer and the drawables.
 
 ## Open questions
 

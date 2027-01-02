@@ -343,8 +343,9 @@ acquisition with
 one owner
 until it is discharged, as its backend's table says, and a discard ends the
 lease: a command buffer recorded with its handles **must not** be submitted.
-Destroying a presenter **must** first discard every lease the program still
-holds, of every generation, as a discard call would, so that each ends and its
+Destroying a presenter with a ready borrow, where one is required (RHW6),
+**must** first discard every lease the program still holds, of every
+generation, as a discard call would, so that each ends and its
 handles are an ended lease's (RHW2), whether or not a recording still names
 them; that recording is no reason to wait, and no error
 ([RHI-D117](./decisions.md#rhi-d117-destruction-discards-the-leases-still-held)).
@@ -668,13 +669,19 @@ whether it released, parked or retained the native state (retained if the device
 whichever call marked it: this presenter's failure (RHW9), another
 presenter's or `quarantineDevice`), so the program knows which windows to
 keep. A destruction given no ready borrow where one is required (RHW6) **must
-not** be refused, since a connection that failed may never be ready again, and
-**must** make no call into the window system. It ends the leases and releases
-its host-side state like any other, and keeps the native state, if it has any:
-on a lost device that is not quarantined it parks it, with the drain
-established too, and on a live one it marks the device lost and quarantined,
-as for a step that cannot be discharged (RHW9), and retains it
-([RHI-D162](./decisions.md#rhi-d162-the-program-makes-the-borrow-ready)). Once
+not** be refused, since a connection that failed may never be ready again. On
+a live device it **must** first mark the device lost, before anything else of
+it, which closes admission and ends the leases, and then goes on as if the
+loss had been observed just before. It **must** take no lock of a queue and
+make no submission, wait for the GPU, image return, native release or call
+into the window system. It releases its host-side state like any other and
+parks the native
+state, if it has any, with the drain established too; under quarantine it
+retains it
+([RHI-D169](./decisions.md#rhi-d169-a-destruction-without-a-borrow-parks)).
+Where the connection never lends again, the program can quarantine the device
+before the drain; after it, the parked state, the window, the connection and
+the device have to stay for as long as the process lives. Once
 the drain is established,
 `releaseParkedPresenters(device, borrow)`, a quiesced operation called with exclusive access to
 the device as `waitIdle` is (RHG3), on the owner thread of the borrow's
