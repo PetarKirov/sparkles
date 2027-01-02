@@ -466,7 +466,8 @@ result comes first, RHI-D148 what stands in for the window system when a
 present is captured, RHI-D156 that every swapchain is unclipped, RHI-D159 the
 slices a wait is made in, RHI-D160 that a lost surface comes before a
 `timeout`, RHI-D161 and RHI-D163 which reading of the loss mark decides a
-presentation, and RHI-D162 that the program makes the borrow ready. That
+presentation, RHI-D164 that its wait for a lock always has a deadline, and
+RHI-D162 that the program makes the borrow ready. That
 decision asks for two
 changes beneath, which this slice makes first. `sparkles:wsi`'s
 `beginNativeIo` becomes the program's own call and hands out the ready borrow

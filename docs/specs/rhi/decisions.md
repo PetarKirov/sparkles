@@ -1641,7 +1641,8 @@ RHI-D89.
 
 **State:** accepted (owner, 2026-12-30); narrowed (owner, 2026-12-31) by
 RHI-D99: the check compares the timeout with the room left on the clock
-before adding, and a native wait's conversion saturates ·
+before adding, and a native wait's conversion saturates; narrowed again by
+RHI-D164: a Vulkan presenter's lock always has a deadline ·
 **Revisit when**
 `sparkles.base.sync`'s deadline form saturates on its own.
 
@@ -3264,6 +3265,27 @@ consuming submission is made. The table then named two obligations, and the
 last row's holds: a lost device gets no new submission. On Metal a present
 waits for no lock between its acceptance and its last reading, so nothing
 changes there.
+
+### RHI-D164: A presenter's lock always has a deadline
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** `sparkles.base.sync`'s deadline form saturates on its own, or
+its lock can be interrupted.
+
+RHI-D93 takes the lock's form without a deadline when the timeout passes the
+clock's range, and RHI-D159 gives a Vulkan presenter's wait for a lock a
+deadline at the end of each slice. RHG3 named both conditions in one sentence,
+so an acquire with `Duration.max` could still wait without a deadline, which
+nothing but the lock's holder can end, and miss a loss for as long as the lock
+was held.
+
+For a Vulkan presenter the slice replaces the timeout in that comparison. It is
+250 ms at most, so the clock has room for it but at the very end of its range,
+where the slice is shortened, and at the last reading the lock is tried without
+blocking. Every attempt's deadline is recorded, one that ran out included,
+since the 50 ms for which P1 holds the lock cannot tell a deadline from none.
+Metal's presenter and every other user of a lock keep RHI-D93's rule: no slice
+cuts their waits, and RHQ5 ends Metal's wait for an answer by waking it.
 
 ## Open questions
 

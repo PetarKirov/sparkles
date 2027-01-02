@@ -212,8 +212,9 @@ as a recording call, a suspension is still forbidden but not detected.
 **RHG3: External synchronization.** Each queue and each command pool,
 including the recording of its command buffers, **must** be used by one
 thread at a time; different queues and pools **may** be used concurrently.
-Creating and destroying distinct objects, queries and timeline
-waits **may** run concurrently on one device; a query or wait may mark the
+Creating and destroying distinct objects, queries, timeline waits and
+`quarantineDevice` **may** run concurrently on one device; a query or wait may
+mark the
 device lost, and raises the maximum of the timeline's attempted observations
 ([RHQ14](./submission.md#_1-queues-and-submissions)), which are also safe
 concurrently. Waiting for the device to idle,
@@ -243,14 +244,22 @@ containment, as a native queue handle, the retire queue or RHB9's view
 tables may; a wait for one
 that counts against a timeout
 ([RHW2](./presentation.md#requirements)) **must** use its deadline form
-(SYM3), except when the time the timeout leaves, or the slice of it a Vulkan
-presenter asks for, exceeds the room left on
-the clock (`MonoTime`), its range less its reading, which the check
+(SYM3), except when the time the timeout leaves exceeds the room left on the
+clock (`MonoTime`), its range less its reading, which the check
 compares before adding the two, so that no sum wraps: that wait **must**
 use the form without a deadline, so the longest timeout (`Duration.max`)
 waits and never returns `timeout` at once, and it counts as requesting
-what the timeout leaves, and leaves what remains of the timeout when it returns
-(RHI-D93, RHI-D99). Every call that may take one of these three
+what the timeout leaves, and leaves what remains of the timeout when it
+returns (RHI-D93, RHI-D99). That exception is not for the locks a Vulkan
+presenter's call waits for, with a timeout or without one: each such wait
+**must** have a deadline, so that it ends for a loss. It is the slice
+([RHW2](./presentation.md#requirements)), not the timeout, that is compared
+with the room, before the two are added, and shortened to fit it; where no
+deadline after the reading can be represented, the call tries the lock without
+blocking and then reads the loss mark and the timeout again, as after any
+slice
+([RHI-D164](./decisions.md#rhi-d164-a-presenter-s-lock-always-has-a-deadline)).
+Every call that may take one of these three
 locks **must** pin its caller
 ([SYK9](../base/sync/SPEC.md#_4-parkers)) for the whole call, so that a
 wait for a lock blocks the thread as a native wait does and no other fiber

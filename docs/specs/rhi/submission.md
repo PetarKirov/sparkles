@@ -396,13 +396,19 @@ the test lets it through, a present fence's signalled status and a value a
 timeline has reached (RHW5). What is withheld is withheld from every way the
 library learns of it, a query of the fence or the counter and a native wait
 alike: a wait for it is not satisfied and takes its timeout, which is no
-success that a counter fails to confirm (RHB18). They **must** also record the
+success that a counter fails to confirm (RHB18). They **must** be able to do
+the same to the images of a swapchain, which a native acquire then does not
+find, to pause a native present before the library sees its result, and to
+mark a loss or a quarantine just before or just after a chosen reading of the
+loss mark. They **must** also record the
 timeout argument
 of every native wait the library makes that takes one, and beside it the
 remaining timeout it was converted from and the value that conversion gave
 before a slice cut it, so that a test can check both (RHW2, RHI-D99, RHI-D109,
-RHI-D159), and each taking and each release of a
-lock the library holds (RHG3), with its thread and its place among the native
+RHI-D159), and each attempt at a lock the library waits for or tries, with the
+deadline it asked for, if any, one that ran out included, each reading of the
+loss mark after a slice, and each taking and each release of a lock the
+library holds (RHG3), with its thread and its place among the native
 calls, so that a test can show which lock a native call was made under (RHW6).
 
 Test builds **must** also be able to capture submissions: from the moment a

@@ -183,27 +183,30 @@ acquire. No driver ends one of them for a loss the library itself has marked,
 so every wait a presenter's call makes, with a timeout or, in a present, a
 discard and a destruction, without one, **must** be made in _slices_: a slice
 asks for at most 250 ms, and for no more than what is left of the timeout,
-from which the time that has passed is taken. After each slice, whatever it
+from which the time that has passed since the call began is taken. After each
+slice, whatever it
 found, the call **must** read the loss mark, and a loss ends the waiting, so
 that a mark or a quarantine ends a blocked call within one slice (RHQ5), a
 destruction then parking or retaining its state (RHW7). A slice that ends with
 nothing reached is no `timeout` of the call until the timeout itself is used
-up. An image a native acquire hands over after the loss was marked **must
-not** be leased: the acquire returns `deviceLost`, and the image is the
+up. An image a native acquire hands over in a slice after which the loss is
+found **must not** be leased: the acquire returns `deviceLost`, and the image
+is the
 presenter's native state (RHW7). The native present takes no timeout and is
 not cut ([RHI-D159](./decisions.md#rhi-d159-a-presenter-waits-in-slices)). A
 slice of the wait for the lock is made by the lock's deadline form
 ([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)), its deadline the
 slice's end, and leaves the later requests what remains of the timeout when it
-returns (RHI-D93, RHI-D99). The conversion of what the timeout leaves to the
+returns (RHI-D99, RHI-D164). The conversion of what the timeout leaves to the
 nanoseconds of a native wait, the
 cleanup's, the present fences' and the native acquire's, **must** saturate,
 never wrap: at the largest value each native call accepts, which for the first
-two is `UINT64_MAX` always, and for the acquire below `UINT64_MAX` where
-forward progress cannot be guaranteed for the surface
-(VUID-vkAcquireNextImageKHR-surface-07783, RHI-D99), and while an image of a
-retired generation is held, since Vulkan does not say whether that image
-counts there (RHI-D114); the native argument is the smaller of that value and
+two is `UINT64_MAX` always, and for the acquire one below it where forward
+progress cannot be guaranteed for the surface
+(VUID-vkAcquireNextImageKHR-surface-07783, RHI-D99). Within the bound above
+that is only while an image of a retired generation is held, since Vulkan does
+not say whether that image counts there (RHI-D114); the native argument is the
+smaller of that value and
 the slice. If waiting for the lock uses the whole budget, the acquire **must**
 return `timeout`, or surface lost on a surface known to be lost (RHW5), make
 no native acquire and keep the cleanup outstanding for its
