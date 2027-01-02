@@ -440,6 +440,13 @@ struct Queue
     void** submission; /// `id<MTL4CommandBuffer>*`, grown with realloc.
     size_t submissionCapacity;
     QueueKind kind;
+    // P9: loss as a value, and the drain's proof. Every commit registers the
+    // queue's one feedback handler; a commit has ended once its feedback ran.
+    MTL4CommitOptions options;
+    FeedbackBlock feedbackBlock;
+    DeviceState* device;
+    shared ulong commits; /// commits handed to the queue
+    shared ulong feedbacks; /// commits whose feedback ran
 }
 
 struct CommandPoolState
@@ -466,6 +473,36 @@ struct DeviceState
     uint counterPageCount; /// ditto
     uint timestampQueryCount;
     bool shaderValidation;
+    // P9: device loss, as P6 added it to the Vulkan backend.
+    shared bool lost; /// Sticky.
+    shared bool drained; /// `waitIdle` proved a lost device idle (RHB17).
+    ulong generation;
+    ulong submits;
+    ulong injectLossAtSubmit;
+    bool injectLossAfterSubmit;
+}
+
+/**
+P9: an Objective-C block that calls `invoke(&block, feedback)` and captures one
+pointer, laid out by hand as the block ABI gives it. `BLOCK_IS_GLOBAL`, so that
+copying and releasing it are no-ops: its storage is the `Queue`'s, which
+outlives the queue's last feedback (`waitIdle` waits for it).
+*/
+extern (C) struct FeedbackBlock
+{
+    void* isa;
+    int flags;
+    int reserved;
+    extern (C) void function(FeedbackBlock*, MTL4CommitFeedback) nothrow @nogc invoke;
+    const(BlockDescriptor)* descriptor;
+    Queue* queue;
+}
+
+/// ditto
+extern (C) struct BlockDescriptor
+{
+    ulong reserved;
+    ulong size;
 }
 
 // ---------------------------------------------------------------------------

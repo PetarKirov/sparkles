@@ -218,6 +218,10 @@ extern (C) nothrow @nogc
 
     int mach_timebase_info(mach_timebase_info_data_t* info);
 
+    /// P9: the class of a block with static storage.
+    extern __gshared void*[32] _NSConcreteGlobalBlock;
+    int usleep(uint microseconds);
+
     void os_unfair_lock_lock(os_unfair_lock* lock);
     void os_unfair_lock_unlock(os_unfair_lock* lock);
 }
@@ -452,10 +456,35 @@ extern interface MTL4CommandBuffer : NSObjectProtocol
     void writeTimestampIntoHeap(MTL4CounterHeap heap, NSUInteger index) @selector("writeTimestampIntoHeap:atIndex:");
 }
 
+/// P9: a layer's drawable, as the queue takes it (P9's `layer.d` has the rest).
+extern interface MTLDrawable : NSObjectProtocol
+{
+}
+
+/// P9: what Metal reports once a commit has ended.
+extern interface MTL4CommitFeedback : NSObjectProtocol
+{
+    nothrow @nogc:
+    NSError error() @selector("error");
+    double GPUStartTime() @selector("GPUStartTime");
+    double GPUEndTime() @selector("GPUEndTime");
+}
+
+/// P9. `addFeedbackHandler:` takes a block.
+extern interface MTL4CommitOptions : NSObjectProtocol
+{
+    nothrow @nogc:
+    void addFeedbackHandler(void* block) @selector("addFeedbackHandler:");
+}
+
 extern interface MTL4CommandQueue : NSObjectProtocol
 {
     nothrow @nogc:
+    void commitWithOptions(const(void*)* buffers, NSUInteger count, MTL4CommitOptions options)
+        @selector("commit:count:options:");
     void commit(const(void*)* buffers, NSUInteger count) @selector("commit:count:");
+    void signalDrawable(MTLDrawable drawable) @selector("signalDrawable:"); // P9
+    void waitForDrawable(MTLDrawable drawable) @selector("waitForDrawable:"); // P9
     void signalEvent(MTLSharedEvent event, ulong value) @selector("signalEvent:value:");
     void waitForEvent(MTLSharedEvent event, ulong value) @selector("waitForEvent:value:");
     void addResidencySet(MTLResidencySet set) @selector("addResidencySet:");

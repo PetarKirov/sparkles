@@ -254,7 +254,48 @@ void setErrorCallback(ErrorCallback callback)
     errorCallback = callback;
 }
 
-/// `create_device` (L510–L621). Headless only: P6 owns presentation.
+/// P9: marks `device` lost. Sticky.
+private void markLost(DeviceState* device) => atomicStore(device.lost, true);
+
+/// P9: whether `device` is lost: sticky once a commit's feedback carried an
+/// error, or once a loss was injected.
+bool deviceLost(const(Device)* device) => atomicLoad(st(device).lost);
+
+private shared ulong deviceGenerations; // P9, as in the Vulkan backend
+
+/// P9: this device's number among every device made in the process, from 1.
+ulong deviceGeneration(const(Device)* device) => st(device).generation;
+
+/**
+P9, debug hook, as P6's: the `submitNumber`-th submission from now (1 = the
+next one) is reported `deviceLost` instead of reaching the queue; with
+`afterSubmit` it is committed and the device is lost after it. Work already
+committed still runs, so `waitIdle` drains it.
+*/
+void injectDeviceLoss(Device* device, ulong submitNumber = 1, bool afterSubmit = false)
+{
+    auto d = st(device);
+    d.injectLossAtSubmit = submitNumber == 0 ? 0 : d.submits + submitNumber;
+    d.injectLossAfterSubmit = afterSubmit;
+}
+
+/// P9, debug hook: `device` is lost from now on.
+void injectDeviceLossNow(Device* device) => markLost(st(device));
+
+/// P9: a commit ended. Metal calls it on the queue's serial dispatch queue.
+private extern (C) void onFeedback(FeedbackBlock* block, MTL4CommitFeedback feedback)
+{
+    if (NSError error = feedback.error)
+    {
+        reportError("commit feedback", error);
+        markLost(block.queue.device);
+    }
+    atomicFetchAdd(block.queue.feedbacks, 1);
+}
+
+private immutable BlockDescriptor feedbackDescriptor = BlockDescriptor(0, FeedbackBlock.sizeof);
+
+/// `create_device` (L510–L621). Headless only: P9's presenter attaches windows.
 DeviceInit createDevice(in DeviceDesc desc = DeviceDesc.init)
 {
     if (desc.swapchainColorSpace != ColorSpace.srgb)
@@ -286,6 +327,7 @@ DeviceInit createDevice(in DeviceDesc desc = DeviceDesc.init)
     device.caps.copyQueueCount = desc.desiredCopyQueueCount;
     device.caps.queueCount = desc.desiredQueueCount + desc.desiredComputeQueueCount + desc.desiredCopyQueueCount;
     device.queues = makeArray!Queue(device.caps.queueCount);
+    device.generation = atomicFetchAdd(deviceGenerations, 1) + 1;
     foreach (i; 0 .. device.caps.queueCount)
     {
         Queue* queue = &device.queues[i];
@@ -300,6 +342,9 @@ DeviceInit createDevice(in DeviceDesc desc = DeviceDesc.init)
         descriptor.setFeedbackQueue(null);
         descriptor.release();
         queue.completion = device.metal.newSharedEvent();
+        queue.device = device;
+        queue.feedbackBlock = FeedbackBlock(_NSConcreteGlobalBlock.ptr, 1 << 28, 0, &onFeedback, &feedbackDescriptor, queue);
+        queue.options = create!MTL4CommitOptions();
         if (!queue.queue || !queue.completion)
         {
             reportError("command queue", error);
@@ -361,6 +406,7 @@ void destroyDevice(Device* handle)
         Queue* queue = &device.queues[i];
         assert(!queue.completion || queue.completion.signaledValue >= queue.submittedValue);
         if (device.residency && queue.queue) queue.queue.removeResidencySet(device.residency);
+        if (queue.options) queue.options.release();
         if (queue.completion) queue.completion.release();
         if (queue.queue) queue.queue.release();
         if (queue.feedback) dispatch_release(queue.feedback);
@@ -442,24 +488,61 @@ ulong timelineCompletedValue(const(TimelineSemaphore)* semaphore)
     return (cast() st(semaphore).event).signaledValue;
 }
 
-/// `wait_timeline` (L735–L742).
-void waitTimeline(TimelinePoint point)
+/**
+`wait_timeline` (L735–L742). P9: with a timeout, and loss as a value, as P6 made
+the Vulkan backend's. Waits in steps of 100 ms at most, so that a loss another
+thread observes ends the wait.
+*/
+GpuError waitTimeline(TimelinePoint point, ulong timeoutNs = ulong.max)
 {
     auto autorelease = AutoreleasePool.push();
     assert(point.semaphore, "wait_timeline requires a live timeline semaphore");
-    while (!st(point.semaphore).event.waitUntilSignaledValue(point.value, 1000)) {}
+    auto semaphore = st(point.semaphore);
+    ulong leftMs = timeoutNs == ulong.max ? ulong.max : (timeoutNs + 999_999) / 1_000_000;
+    for (;;)
+    {
+        if (atomicLoad(semaphore.device.lost)) return GpuError.deviceLost;
+        const step = leftMs < 100 ? leftMs : 100;
+        if (semaphore.event.waitUntilSignaledValue(point.value, step))
+            return atomicLoad(semaphore.device.lost) ? GpuError.deviceLost : GpuError.none;
+        if (leftMs != ulong.max) leftMs -= step;
+        if (!leftMs) return GpuError.timeout;
+    }
 }
 
-/// `wait_idle` (L744–L759), without the presentation queue (P6).
-void waitIdle(Device* handle)
+/// P9: `timeline_completed_value` with loss as a value.
+GpuError queryTimeline(const(TimelineSemaphore)* semaphore, out ulong value)
+{
+    if (atomicLoad(st(semaphore).device.lost)) return GpuError.deviceLost;
+    value = timelineCompletedValue(semaphore);
+    return GpuError.none;
+}
+
+/**
+`wait_idle` (L744–L759). P9: on a lost device it still drains, and then returns
+`deviceLost`. The drain is RHB17's: every queue's completion event reaches a
+value signalled after the last operation, and every commit's feedback has run.
+*/
+GpuError waitIdle(Device* handle)
 {
     auto autorelease = AutoreleasePool.push();
     DeviceState* device = st(handle);
     foreach (i; 0 .. device.caps.queueCount)
         device.queues[i].queue.signalEvent(device.queues[i].completion, ++device.queues[i].submittedValue);
     foreach (i; 0 .. device.caps.queueCount)
-        while (!device.queues[i].completion.waitUntilSignaledValue(device.queues[i].submittedValue, 1000)) {}
+    {
+        Queue* queue = &device.queues[i];
+        while (!queue.completion.waitUntilSignaledValue(queue.submittedValue, 1000)) {}
+        // The feedback is delivered after the event, on the queue's dispatch queue.
+        while (atomicLoad(queue.feedbacks) < atomicLoad(queue.commits)) usleep(50);
+    }
+    if (!atomicLoad(device.lost)) return GpuError.none;
+    atomicStore(device.drained, true);
+    return GpuError.deviceLost;
 }
+
+/// P9: whether a `waitIdle` on the lost `device` proved that it runs nothing more.
+bool deviceDrained(const(Device)* device) => atomicLoad(st(device).drained);
 
 // ---------------------------------------------------------------------------
 // Memory and textures (L761–L900)
@@ -1048,13 +1131,30 @@ void endCommands(CommandBuffer* handle)
 
 /// `submit` (L1297–L1333): one `commit` of every native buffer, then the
 /// queue's own completion event and the caller's timeline point.
-void submit(Device* handle, in SubmitDesc desc, uint queueIndex = 0)
+GpuError submit(Device* handle, in SubmitDesc desc, uint queueIndex = 0)
+    => submitExtended(handle, desc, queueIndex);
+
+/**
+P9: `submit` with what a presenter adds and the public API never shows: a
+drawable to wait for before the commit and to signal after it. The signal
+precedes the program's completion point, as RHQ4 asks of a signal the library
+owns. P6's `submitExtended` is the same hook with binary semaphores.
+*/
+GpuError submitExtended(Device* handle, in SubmitDesc desc, uint queueIndex = 0, MTLDrawable drawable = null)
 {
     auto autorelease = AutoreleasePool.push();
     DeviceState* device = st(handle);
     auto completion = st(cast(TimelineSemaphore*) desc.completion.semaphore);
     assert(queueIndex < device.caps.queueCount && completion && completion.device == device);
     Queue* queue = &device.queues[queueIndex];
+    if (atomicLoad(device.lost)) return GpuError.deviceLost;
+    ++device.submits;
+    const injected = device.injectLossAtSubmit && device.submits == device.injectLossAtSubmit;
+    if (injected && !device.injectLossAfterSubmit)
+    {
+        markLost(device);
+        return GpuError.deviceLost;
+    }
     size_t count = desc.commands.length;
     foreach (commandsHandle; desc.commands)
         count += st(cast(CommandBuffer*) commandsHandle).nativeCount - 1;
@@ -1080,12 +1180,22 @@ void submit(Device* handle, in SubmitDesc desc, uint queueIndex = 0)
         assert(semaphore && semaphore.device == device);
         queue.queue.waitForEvent(semaphore.event, wait.value);
     }
+    if (drawable) queue.queue.waitForDrawable(drawable);
     // MetalTools enumerates residency on the CPU during commit without synchronizing concurrent updates.
     if (device.shaderValidation) os_unfair_lock_lock(&device.residencyLock);
-    if (count) queue.queue.commit(queue.submission, count);
+    if (count)
+    {
+        atomicFetchAdd(queue.commits, 1);
+        // A commit consumes its options' handlers: register again each time.
+        queue.options.addFeedbackHandler(&queue.feedbackBlock);
+        queue.queue.commitWithOptions(queue.submission, count, queue.options);
+    }
     if (device.shaderValidation) os_unfair_lock_unlock(&device.residencyLock);
     queue.queue.signalEvent(queue.completion, ++queue.submittedValue);
+    if (drawable) queue.queue.signalDrawable(drawable);
     queue.queue.signalEvent(completion.event, desc.completion.value);
+    if (injected) markLost(device);
+    return GpuError.none;
 }
 
 // ---------------------------------------------------------------------------
