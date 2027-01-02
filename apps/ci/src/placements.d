@@ -119,6 +119,9 @@ struct Builder
     uint timeoutMinutes = 90; ///
     /// The memory a build job's outputs may claim together (CIP29); 0: unbounded.
     uint memoryGiB;
+    /// How long a build job should take by the recorded durations (CIP10); 0:
+    /// as long as the budget allows.
+    uint targetMinutes;
 }
 
 /// What an output's build claims when `buildMemoryGiB` does not name it: most
@@ -442,6 +445,7 @@ private string parsePipelineSections(const JSONValue root, ref Placements parsed
             builder.maxBuildJobs = cast(uint) count(b, "maxBuildJobs", builder.maxBuildJobs, bad);
             builder.maxParallelBuilds = cast(uint) count(b, "maxParallelBuilds", builder.maxParallelBuilds, bad);
             builder.memoryGiB = cast(uint) count(b, "memoryGiB", builder.memoryGiB, bad);
+            builder.targetMinutes = cast(uint) count(b, "targetMinutes", builder.targetMinutes, bad);
             builder.timeoutMinutes = cast(uint) count(b, "timeoutMinutes", builder.timeoutMinutes, bad);
             if (bad || builder.timeoutMinutes > 360 || builder.maxBuildJobs > 16)
                 return "builder " ~ builder.system
@@ -603,7 +607,7 @@ unittest
     enum base = `{"schema":"sparkles.ci.pipeline","version":1,"placements":[` ~ one ~ `],`
         ~ `"caches":[{"id":"r2","url":"https://r2.example","push":"r2"},{"id":"cx","url":"https://cx.example"}],`
         ~ `"defaultCaches":["r2"],`
-        ~ `"builders":[{"system":"x86_64-linux","runners":{"github":"ubuntu-latest"},"maxBuildJobs":3}],`
+        ~ `"builders":[{"system":"x86_64-linux","runners":{"github":"ubuntu-latest"},"maxBuildJobs":3,"targetMinutes":12}],`
         ~ `"nixTargets":[{"name":"desktop","attr":"packages.{system}.all-desktop","systems":["x86_64-linux"],`
         ~ `"members":"entries"},{"name":"lint","attr":"checks.{system}.lint","systems":["x86_64-linux"],`
         ~ `"caches":["r2","cx"]}],"budgets":{"buildJobMinutes":40},"utilization":{"minCpuPercent":40}}`;
@@ -615,6 +619,7 @@ unittest
         == "packages.aarch64-darwin.all-desktop");
     assert(c.requiredCaches(c.nixTargets[0]) == ["r2"] && c.requiredCaches(c.nixTargets[1]) == ["r2", "cx"]);
     assert(c.builderOf("x86_64-linux").maxBuildJobs == 3 && c.builderOf("x86_64-linux").maxParallelBuilds == 1);
+    assert(c.builderOf("x86_64-linux").targetMinutes == 12);
     assert(c.budgets.buildJobMinutes == 40 && c.budgets.defaultBuildMinutes == 5);
     assert(c.utilization.minCpuPercent == 40 && c.utilization.minStepMinutes == 5);
 

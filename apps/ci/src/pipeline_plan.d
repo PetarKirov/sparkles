@@ -438,7 +438,8 @@ Plan planBuilds(const ref Placements config, const ref PlanInputs inputs, string
         }
         foreach (members; dependencyGroups(missing, joins, system))
             addGroup(members);
-        const packing = packByBudget(groups, groupWeights, budget, fallback, builder.maxBuildJobs);
+        const packing = packByBudget(groups, groupWeights, budget, fallback, builder.maxBuildJobs,
+            ulong(builder.targetMinutes) * 60_000_000_000);
         foreach (group; packing.overBudget)
             foreach (item; groupOf[group])
                 plan.skipped ~= PlanSkip(item, system, SkipReason.overBudget,
@@ -509,6 +510,30 @@ unittest
     assert(with_.length == 1 && with_[0].items.canFind(inputs.outputs[3].item));
     assert(with_[0].facts["memoryGiB"] == "14" && with_[0].facts["claimsGiB"].startsWith("11 4"),
         with_[0].facts["claimsGiB"]);
+}
+
+/// CIP10: a builder's target length spreads the outputs over more jobs, and
+/// an output longer than it is still built.
+@("pipelinePlan.planBuilds.aTargetMakesShorterJobs")
+@safe
+unittest
+{
+    Placements c;
+    c.builders = [Builder("x", ["github": "ubuntu-latest"], 4)];
+    c.budgets.buildJobMinutes = 45;
+    PlanInputs inputs;
+    enum ulong minute = 60_000_000_000;
+    foreach (i, name; ["a", "b", "c", "d"])
+    {
+        inputs.outputs ~= NixOutput("t", "x", name, ".#" ~ name, "/o/" ~ name, "/d/" ~ name);
+        inputs.states ~= CacheState(missing: ["r2"]);
+        inputs.buildCosts["x:" ~ inputs.outputs[$ - 1].item] = (i == 0 ? 14 : 6) * minute;
+    }
+    assert(planBuilds(c, inputs, "github").jobs.length == 1, "32 min fit the budget");
+    c.builders[0].targetMinutes = 12;
+    const plan = planBuilds(c, inputs, "github");
+    assert(plan.jobs.length == 3 && plan.skipped.length == 0);
+    assert(plan.jobs[0].items == [inputs.outputs[0].item]);
 }
 
 version (unittest) private Placements testConfig() @safe

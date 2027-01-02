@@ -161,6 +161,7 @@
       "maxBuildJobs": 6,
       "maxParallelBuilds": 3,
       "memoryGiB": 14,
+      "targetMinutes": 12,
       "timeoutMinutes": 90
     },
     {
@@ -171,6 +172,7 @@
       "maxBuildJobs": 2,
       "maxParallelBuilds": 3,
       "memoryGiB": 14,
+      "targetMinutes": 12,
       "timeoutMinutes": 90
     },
     {
