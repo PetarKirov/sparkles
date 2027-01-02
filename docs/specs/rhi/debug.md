@@ -171,13 +171,19 @@ hazards.
 with the debug mode. With it selected, the program promises to announce
 each CPU read or write of mapped memory, by range, and the debug mode
 **must** check every announced access against accepted submissions
-([RHS4](./commands.md#_2-synchronization)); an unannounced access is a
+([RHS3, RHS4](./commands.md#_2-synchronization)); an unannounced access is a
 programmer error outside its view. Without it, each submission that reads or
 writes memory the CPU can map **must** get one incomplete-coverage report. The
 debug mode **must** treat an observation of a point (RHQ4) as known to
 every host thread; handing it from one thread to another is the program's.
 An observation orders host accesses only: a later submission's conflicting
-access is checked by RHV3 alone.
+access is checked by RHV3 alone. A CPU write or copy into a descriptor slot is
+a call of the library's, checked in the same way with host tracking or without
+([RHD4](./descriptors.md#requirements)). Each pair of a CPU access and a
+command that conflict and that nothing orders is one hazard, or one possible
+hazard where the command's access is only declared conservatively, and no API
+error (RHV8,
+[RHI-D277](./decisions.md#rhi-d277-a-cpu-access-too-early-is-a-hazard)).
 The corpora (RHV5) and the traces of [oracle 23](./testing.md#_3-oracles) run
 with host tracking selected.
 
@@ -239,8 +245,8 @@ a slot read with no heap of its kind set, a
 descriptor index at or past its heap's capacity, a slot
 never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
 use of a slot that does not match the
-kind of its last write (RHD8); a slot or memory written by the CPU while an accepted submission
-reads it (RHD4, RHS4); a texture that a command or an exact declaration uses
+kind of its last write (RHD8); a texture that a command or an exact
+declaration uses
 before its `initializeTexture`, a lease's texture excepted (RHW2), at the
 first such use: a shader read or write,
 a copy or a blit from it or to it, whole or partial, and a render pass that

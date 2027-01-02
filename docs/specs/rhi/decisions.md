@@ -5525,6 +5525,21 @@ A null pointer is how a root says that it has nothing there, and is read as
 reaching nothing, whatever is declared. So a shader that follows one is outside
 the debug mode's view.
 
+### RHI-D277: A CPU access too early is a hazard
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHV8.
+
+RHV4 listed a slot or memory written by the CPU while a submission reads it among
+what the debug mode reports besides hazards. RHV8 says that a conflict is no API
+error, and this is one: two accesses to the same bytes or slot, one a write, that
+nothing orders. The entry is gone from the list, and RHV9 has the rule. It counts
+like any other conflict, one report for each pair, the CPU's access
+standing where a command would.
+
+Freeing or destroying what a submission uses stays an API error, since it is no
+access.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

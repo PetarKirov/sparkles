@@ -688,8 +688,9 @@ directory, produced by the code committed beside it; all were recorded between
       RHV3). _Host certificate:_ the sole observation varies, no W2 is
       submitted, and the CPU writes X's bytes or returns X's range: after a query or a successful
       wait that reached the point, clean; after a timeout, a query below
-      the point, an unrelated point or a failed wait, the write or the
-      return is itself the first error, though a return to a private arena
+      the point, an unrelated point or a failed wait, the write or the return
+      is itself the first error, the write a hazard (RHV9), though a return to
+      a private arena
       the debug mode does not see is first diagnosed at a later use, if at
       all (RHS4, RHV9, RHG7). The same reuse on the first queue, ordered by
       a barrier from the write's stage and kind to Y's, is legal without a
@@ -2198,7 +2199,13 @@ directory, produced by the code committed beside it; all were recorded between
     written for 64 bytes, into a destroyed heap, and one to the last 32 bytes
     of a live one, are each one API error, and one possible hazard declared
     conservatively, captured; with no bytes declared, or a null pointer, each
-    is clean (RHV4, RHV8, RHI-D276).
+    is clean (RHV4, RHV8, RHI-D276). Two dispatches of a pending submission
+    read one root and, through it, one slot, and are ordered by nothing, as
+    two reads need no order. An announced CPU write over that root is two
+    hazards, one with each, and one rewrite of the slot two more; with the
+    slot declared conservatively by the second dispatch, one of those is a
+    possible hazard; none is an API error, and after an observation of the
+    submission's point each is clean (RHD4, RHS4, RHV9, RHI-D277).
 32. **The portable profile** (planned). Every expected value is computed on
     the CPU from [section 5 of the
     specification](./SPEC.md#_5-the-portable-profile), and every path runs
