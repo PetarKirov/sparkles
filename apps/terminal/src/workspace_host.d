@@ -28,6 +28,7 @@ import std.datetime.systime : Clock, SysTime;
 import core.time : MonoTime;
 
 import std.algorithm.comparison : min;
+import std.algorithm.searching : any;
 
 import chrome : ChromeTheme, Layer, paintLayer, place, Place;
 import opener : OpenerControl, OpenerHits, pillBand, rail, usesPill;
@@ -52,13 +53,14 @@ import sparkles.input : InputCapabilities, PointerShape;
 import sparkles.ui.pointer_affordance : Affordance, PointerShapes, shapeOf;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.style : Slot;
-import workspace : dividerAt, dividerClamp, Direction, maxPanesPerTab, maxTabs, PaneSpec,
+import workspace : applyRatio, dividerAt, dividerClamp, FloatFrame, FloatLayer, ratioAt, Direction, maxPanesPerTab, maxTabs, PaneSpec,
     Placement, Refusal, restored, saved, SavedWorkspace, Tab, Workspace;
 import sparkles.rex : parseRexColor, parseRexPaletteEntry, RexBlockClosedPayload, RexBlockEventPayload, RexColor, RexEvent,
     RexLayer, RexLayerBlock, RexLayoutNode, RexPwdChangedPayload, RexSessionInfo,
     RexSessionView, RexSplit, RexTitleChangedPayload, RexWindow;
 import sparkles.rex.json : decodeWire;
-import rex_host : RexController, RexPaneBridge, RexUpdate, RexUpdateKind;
+import rename_prompt : RenamePrompt;
+import rex_host : RexController, rexMaxLabel, RexPaneBridge, RexSide, RexUpdate, RexUpdateKind;
 import rex_catalog : RexCatalog, RexCatalogSpec, RexCatalogUpdate, RexCatalogUpdateKind;
 
 /// What a divider offers under the pointer (`TSS10`): the shape a desktop
@@ -137,7 +139,9 @@ struct RexHostCatalog
 struct WorkspaceHost
 {
     Workspace ws;
-    TerminalPool!(maxTabs * maxPanesPerTab) pool;
+    // As many as there are: the limits of a tab are for the user's own splits, and a Rex
+    // server has limits of its own (`TRX8`).
+    TerminalPool!() pool;
     /// `behaviour.onExit`.
     OnExit onExit = OnExit.promptOnFailure;
     /// `rex.workspace.closeConfirm` for Rex pane and tab closes.
@@ -355,6 +359,7 @@ struct WorkspaceHost
     private Rect panesArea;
     private Layer openerLayer;
     private Layer[] paneChromeLayers;
+    private Layer[] floatChromeLayers; // one for each floating pane, in the boxes' order
     private Layer toolbarLayer;
     private PaneId revealed; // the pane whose toolbar shows (`reveal`)
     private PaneId toolbarPane; // the pane `toolbarLayer` was placed for
@@ -856,14 +861,6 @@ struct WorkspaceHost
             foreach (ref b; l.blocks)
                 blocks ~= b;
 
-        const(RexLayer)* tiled;
-        foreach (ref l; w.layers)
-            if (l.isTiled)
-            {
-                tiled = &l;
-                break;
-            }
-
         void collect(const(RexLayoutNode) node)
         {
             if (node is null)
@@ -891,8 +888,8 @@ struct WorkspaceHost
                 collect(node.split.after);
             }
         }
-        if (tiled !is null)
-            collect(tiled.layout);
+        foreach (ref l; w.layers)
+            collect(l.layout);
 
         PaneId paneFor(const ref RexLayerBlock block)
         {
@@ -930,30 +927,25 @@ struct WorkspaceHost
         foreach (ref b; blocks)
             cast(void) paneFor(b);
 
-        DockLayout layout;
         bool[string] placed;
 
-        uint build(const(RexLayoutNode) node)
+        uint build(ref DockLayout layout, const(RexLayoutNode) node)
         {
             if (node is null)
                 return uint.max;
             if (node.split !is null)
             {
-                const a = build(node.split.before);
-                const b = build(node.split.after);
+                const a = build(layout, node.split.before);
+                const b = build(layout, node.split.after);
                 if (a == uint.max)
                     return b;
                 if (b == uint.max)
                     return a;
                 uint[] kids = [cast(uint) a, cast(uint) b];
                 const idx = layout.addSplit(node.split.direction == "vertical" ? Axis.y : Axis.x, kids);
-                int beforeW = cast(int)(node.split.ratio * 1000);
-                if (beforeW < 1)
-                    beforeW = 1;
-                if (beforeW > 999)
-                    beforeW = 999;
-                layout.nodes[a].weight = beforeW;
-                layout.nodes[b].weight = 1000 - beforeW;
+                // What the user set and the server has not answered yet stays shown.
+                const asked = borderKey(next, layout, a, b) in rexBorders;
+                applyRatio(layout, a, b, asked !is null ? asked.ratio : node.split.ratio);
                 return idx;
             }
             if (node.blockId.length)
@@ -965,28 +957,63 @@ struct WorkspaceHost
             return uint.max;
         }
 
-        uint root = uint.max;
-        if (tiled !is null)
-            root = build(tiled.layout);
-        foreach (ref b; blocks)
+        // The layer's own arrangement, and beside it what the server placed nowhere in it.
+        DockLayout arranged(const(RexLayoutNode) node, const(RexLayerBlock)[] own)
         {
-            if (b.blockId in placed)
-                continue;
-            const leaf = layout.addLeaf(paneByBlock[b.blockId]);
-            placed[b.blockId] = true;
-            if (root == uint.max)
-                root = leaf;
-            else
+            DockLayout layout;
+            uint root = build(layout, node);
+            foreach (ref b; own)
             {
-                uint[] kids = [root, leaf];
-                root = layout.addSplit(Axis.x, kids);
+                if (b.blockId in placed)
+                    continue;
+                const leaf = layout.addLeaf(paneByBlock[b.blockId]);
+                placed[b.blockId] = true;
+                if (root == uint.max)
+                    root = leaf;
+                else
+                {
+                    uint[] kids = [root, leaf];
+                    root = layout.addSplit(Axis.x, kids);
+                }
             }
+            if (root == uint.max)
+                return DockLayout.init;
+            layout.root = root;
+            return layout;
         }
-        if (root == uint.max)
-            return;
-        layout.root = root;
 
-        PaneId focused = layout.firstPane(layout.root);
+        DockLayout layout;
+        FloatLayer[] floats;
+        foreach (i, ref l; w.layers)
+        {
+            auto own = arranged(l.layout, l.blocks);
+            if (!own.nodes.length)
+                continue;
+            if (l.isTiled && !layout.nodes.length)
+            {
+                layout = own;
+                continue;
+            }
+            FloatLayer f;
+            f.layerId = l.layerId;
+            f.minimized = l.state == "minimized";
+            f.layout = own;
+            if (l.bounds.valid)
+            {
+                f.x = l.bounds.x;
+                f.y = l.bounds.y;
+                f.width = l.bounds.w;
+                f.height = l.bounds.h;
+            }
+            if (auto asked = l.layerId in rexLayers)
+                asked.applyTo(f);
+            floats ~= f;
+        }
+        if (!layout.nodes.length && !floats.length)
+            return;
+
+        PaneId focused = layout.nodes.length ? layout.firstPane(layout.root)
+            : floats[0].layout.firstPane(floats[0].layout.root);
         if (w.focusedBlockId.length)
             if (auto p = w.focusedBlockId in paneByBlock)
                 focused = *p;
@@ -1001,8 +1028,125 @@ struct WorkspaceHost
             if (auto p = w.tiledZoomedBlockId in paneByBlock)
                 zoomed = *p;
         }
-        next.tabs ~= Tab(w.label, layout, focused, zoomed);
+        auto tab = Tab(w.label, layout, focused, zoomed);
+        tab.floats = floats;
+        next.tabs ~= tab;
     }
+
+    // A border or a layer that the user moved, shown until the server has answered.
+    private struct AskedBorder
+    {
+        ulong serial;
+        double ratio;
+    }
+
+    private struct AskedLayer
+    {
+        ulong serial;
+        double[4] bounds;
+
+        void applyTo(ref FloatLayer f) const @safe pure nothrow @nogc
+        {
+            f.x = bounds[0];
+            f.y = bounds[1];
+            f.width = bounds[2];
+            f.height = bounds[3];
+        }
+    }
+
+    private AskedBorder[string] rexBorders;
+    private AskedLayer[string] rexLayers;
+
+    // The blocks on both sides of a border, which name it to the server as well.
+    private static string borderKey(const ref Workspace w, const ref DockLayout layout, uint before, uint after) @safe
+    {
+        string a, b;
+        return borderBlocks(w, layout, before, after, a, b) ? a ~ "|" ~ b : null;
+    }
+
+    private static bool borderBlocks(const ref Workspace w, const ref DockLayout layout, uint before, uint after,
+        out string a, out string b) @safe
+    {
+        const x = w.spec(layout.firstPane(before)), y = w.spec(layout.firstPane(after));
+        if (x is null || y is null || !x.remote || !y.remote)
+            return false;
+        a = x.rexBlockId;
+        b = y.rexBlockId;
+        return a.length && b.length;
+    }
+
+    // Shows divider `d` at `pos` and asks the server for it.
+    private bool moveRexDivider(in DividerFrame d, int pos) @system
+    {
+        pos = dividerClamp(d, pos);
+        if (pos == dividerAt(d))
+            return false;
+        auto layout = &ws.tabs[ws.current].layout;
+        // The dock leaves the one behind the divider at least a cell, no more is fixed.
+        const ratio = ratioAt(d, pos, d.hi + 1);
+        string a, b;
+        if (!borderBlocks(ws, *layout, d.beforeNode, d.afterNode, a, b))
+            return false;
+        const serial = rex.resizeSplit(a, b, d.axis == Axis.y, ratio);
+        if (serial == 0)
+            return false;
+        rexBorders[a ~ "|" ~ b] = AskedBorder(serial, ratio);
+        ws.setRatio(d.beforeNode, d.afterNode, ratio);
+        return true;
+    }
+
+    private bool moveDivider(in DividerFrame d, int pos) @system
+        => isRexShown ? moveRexDivider(d, pos) : ws.moveDivider(d, pos);
+
+    // Shows a floating layer at `r`, in cells of the panes' area, and asks the server for it.
+    // A move keeps the size that it has for the server, whatever cells that is here.
+    private bool moveFloat(string layerId, in Rect r, bool resizes) @system
+    {
+        const cols = panesArea.width / cellW, rows = panesArea.height / cellH;
+        if (!isRexShown || cols <= 0 || rows <= 0)
+            return false;
+        double[4] bounds = [r.x / double(cols), r.y / double(rows), r.width / double(cols), r.height / double(rows)];
+        if (!resizes)
+            foreach (ref f; ws.tabs[ws.current].floats)
+                if (f.layerId == layerId)
+                    bounds[2 .. 4] = [f.width, f.height];
+        // The sum may be a little more than the whole.
+        foreach (i; 0 .. 2)
+            if (bounds[i] + bounds[i + 2] > 1)
+            {
+                if (resizes || bounds[i + 2] > 1)
+                    bounds[i + 2] = 1 - bounds[i];
+                else
+                    bounds[i] = 1 - bounds[i + 2];
+            }
+        const serial = rex.resizeLayer(layerId, bounds);
+        if (serial == 0)
+            return false;
+        rexLayers[layerId] = AskedLayer(serial, bounds);
+        foreach (ref f; ws.tabs[ws.current].floats)
+            if (f.layerId == layerId)
+                rexLayers[layerId].applyTo(f);
+        repaint = dirty = true;
+        return true;
+    }
+
+    private void layoutAnswered(ulong serial) @safe
+    {
+        static void forget(T)(ref T[string] asked, ulong serial) @safe
+        {
+            string[] over;
+            foreach (key, ref const a; asked)
+                if (a.serial <= serial)
+                    over ~= key;
+            foreach (key; over)
+                asked.remove(key);
+        }
+
+        forget(rexBorders, serial);
+        forget(rexLayers, serial);
+    }
+
+    private bool isRexShown() const @safe pure nothrow @nogc => rexAttached && rex !is null;
 
     /// Records the focused Rex pane as the target to restore on reconnect.
     private void rememberRexTarget() @system
@@ -1273,6 +1417,9 @@ struct WorkspaceHost
                 notice = u.message;
                 surfaces.toast(u.message);
                 break;
+            case RexUpdateKind.layoutDone:
+                layoutAnswered(u.serial);
+                break;
             case RexUpdateKind.sessionGone:
                 if (rexSessionId.length && u.sessionId != rexSessionId)
                     break;
@@ -1308,6 +1455,8 @@ struct WorkspaceHost
                 if (u.sessions.length)
                     rexSessions = u.sessions;
                 rexTakeAsked = null; // a new connection
+                rexBorders = null;
+                rexLayers = null;
                 if (u.view.sessionId.length || u.view.windows.length)
                     applyRexView(u.view, true);
                 rexRestorePending = false;
@@ -1586,6 +1735,12 @@ struct WorkspaceHost
     bool openDocument(string path, PaneId from) @system
     {
         Refusal why;
+        // The tabs are the server's, and its next view would take the document away.
+        if (isRexShown)
+        {
+            notice = "a Rex session is shown; go back to the local tabs to open files";
+            return false;
+        }
         const id = ws.openDocument(path, openPlacement, from, why);
         if (!id)
         {
@@ -2003,16 +2158,16 @@ struct WorkspaceHost
         hoverX = mx;
         hoverY = my;
         PaneId under;
-        foreach (ref b; boxes)
-            if (contains(b.content, mx, my))
-                under = b.id;
+        if (auto b = contentAt(mx, my))
+            under = b.id;
         // `reveal`: a pane's toolbar shows while the pointer is at its top
         // or on the toolbar itself (`TSS11`).
         if (paneChrome == PaneChrome.reveal && !leftDown)
         {
             PaneId top;
-            foreach (ref b; boxes)
-                if (contains(Rect(b.outer.x, b.outer.y, b.outer.width, 2 * cellH), mx, my))
+            // A floating pane's title is what it is moved by: its toolbar is below.
+            if (auto b = boxAt(mx, my))
+                if (my < b.outer.y + (b.layer ? 3 : 2) * cellH && (!b.layer || my >= b.outer.y + cellH))
                     top = b.id;
             if (top != revealed && !(revealed && toolbarLayer.contains(mx, my)))
             {
@@ -2042,12 +2197,12 @@ struct WorkspaceHost
             static if (__traits(compiles, h.pointerShape(want)))
                 h.pointerShape(want); // re-asserted while held (`INP30`)
         }
-        if (dragging >= 0)
+        if (draggingDivider)
             under = pointerOwner = 0;
         if (!leftDown)
             pointerOwner = under;
         // A click on the chrome is the chrome's, not the pane's.
-        if (!onBar && dragging < 0 && pressed && tap(h, mx, my))
+        if (!onBar && !draggingDivider && pressed && tap(h, mx, my))
             under = pointerOwner = 0;
         if (pressed && under)
         {
@@ -2120,13 +2275,11 @@ struct WorkspaceHost
             case DividerHover.both: return Affordance.drag;
             case DividerHover.none: break;
         }
-        foreach (ref b; boxes)
-            if (contains(b.content, x, y))
-            {
-                if (auto tv = pool.byId(b.id))
-                    return tv.pointerAffordance;
-                return Affordance.inert;
-            }
+        if (floatGrip(x, y) != FloatGrip.none)
+            return Affordance.drag;
+        if (auto b = contentAt(x, y))
+            if (auto tv = pool.byId(b.id))
+                return tv.pointerAffordance;
         return Affordance.inert;
     }
 
@@ -2242,15 +2395,12 @@ struct WorkspaceHost
                     break;
                 }
         }
-        else
-            foreach (ref b; boxes)
-                if (contains(b.content, p.pos.x, p.pos.y))
-                {
-                    target = b.id;
-                    left = b.content.x;
-                    top = b.content.y;
-                    break;
-                }
+        else if (auto b = contentAt(p.pos.x, p.pos.y))
+        {
+            target = b.id;
+            left = b.content.x;
+            top = b.content.y;
+        }
         if (target == 0)
         {
             if (leftRelease)
@@ -2285,16 +2435,12 @@ struct WorkspaceHost
         import sparkles.input.events : Point;
 
         // The pane whose *content* is under the wheel, as in `notePointer`.
-        foreach (ref b; boxes)
-            if (contains(b.content, w.pos.x, w.pos.y))
+        if (auto b = contentAt(w.pos.x, w.pos.y))
+            if (auto tv = pool.byId(b.id))
             {
-                if (auto tv = pool.byId(b.id))
-                {
-                    WheelEvent rel = w;
-                    rel.pos = Point(w.pos.x - b.content.x, w.pos.y - b.content.y);
-                    tv.wheelInPane(rel);
-                }
-                return;
+                WheelEvent rel = w;
+                rel.pos = Point(w.pos.x - b.content.x, w.pos.y - b.content.y);
+                tv.wheelInPane(rel);
             }
     }
 
@@ -2332,8 +2478,10 @@ struct WorkspaceHost
         this.panelRect = panelRect;
 
         DockFrames f;
-        ws.frames(Rect(0, 0, panesArea.width / cellW, panesArea.height / cellH), f);
+        const cells = Rect(0, 0, panesArea.width / cellW, panesArea.height / cellH);
+        ws.frames(cells, f);
         boxes = paneBoxes(f, panesArea, cellW, cellH, paneChrome, ws.focused, padX, padTop);
+        keepDividerDrag(f.dividers);
         dividers = f.dividers.dup;
         dividerRects.length = 0;
         foreach (ref d; f.dividers)
@@ -2348,7 +2496,144 @@ struct WorkspaceHost
             stretchToEdges(b.outer, gridRight, gridBottom, panesArea);
         foreach (ref r; dividerRects)
             stretchToEdges(r, gridRight, gridBottom, panesArea);
+        // The floating panes lie over the others, each with a frame that says so.
+        floatFrames = ws.floatFrames(cells);
+        foreach (i, ref l; floatFrames)
+            foreach (b; paneBoxes(l.inside, panesArea, cellW, cellH, PaneChrome.framed, ws.focused, padX, padTop))
+            {
+                b.layer = i + 1;
+                boxes ~= b;
+            }
+        if (floatDrag.isHeld && !floatFrames.any!(l => l.layerId == floatDrag.layerId))
+            floatDrag = FloatDrag.init;
         this.openerRect = openerRect;
+    }
+
+    private FloatFrame[] floatFrames; // in cells, back to front
+
+    /// The topmost pane at a window pixel, its padding and chrome included.
+    private const(PaneBox)* boxAt(int x, int y) const @safe pure nothrow @nogc
+    {
+        foreach_reverse (ref b; boxes)
+            if (contains(b.outer, x, y))
+                return &b;
+        return null;
+    }
+
+    /// ditto, where it is the pane's content that is there.
+    private const(PaneBox)* contentAt(int x, int y) const @safe pure nothrow @nogc
+    {
+        auto b = boxAt(x, y);
+        return b !is null && contains(b.content, x, y) ? b : null;
+    }
+
+    // A view may come while a divider is held, and number the dividers anew: the drag goes
+    // on with the one between the same panes, or ends with it.
+    private void keepDividerDrag(in DividerFrame[] now) @safe
+    {
+        if (dragging < 0)
+            return;
+        const layout = &ws.tabs[ws.current].layout;
+        ptrdiff_t again(in PaneId[2] sides, Axis axis)
+        {
+            foreach (i, ref d; now)
+                if (d.axis == axis && layout.firstPane(d.beforeNode) == sides[0]
+                    && layout.firstPane(d.afterNode) == sides[1])
+                    return i;
+            return -1;
+        }
+
+        const axis = dividers[dragging].axis;
+        dragging = again(dragSides, axis);
+        draggingCross = draggingCross < 0 ? -1 : again(dragCrossSides, axis == Axis.x ? Axis.y : Axis.x);
+        if (dragging < 0)
+            draggingCross = -1;
+    }
+
+    private PaneId[2] sidesOf(in DividerFrame d) const @safe
+        => [ws.tabs[ws.current].layout.firstPane(d.beforeNode), ws.tabs[ws.current].layout.firstPane(d.afterNode)];
+
+    private PaneId[2] dragSides, dragCrossSides;
+
+    // What a press on a floating pane's frame takes.
+    private enum FloatGrip : ubyte
+    {
+        none,
+        move,   // its title
+        size, // its right or bottom edge
+    }
+
+    private FloatGrip floatGrip(int x, int y, int slop = 4) const @safe pure nothrow @nogc
+    {
+        auto b = boxAt(x, y);
+        if (b is null || !b.layer || surfaces.modal || toolbarLayer.contains(x, y))
+            return FloatGrip.none;
+        const r = pixelsOf(floatFrames[b.layer - 1].rect);
+        if (x >= r.x + r.width - slop || y >= r.y + r.height - slop)
+            return FloatGrip.size;
+        return y < r.y + cellH ? FloatGrip.move : FloatGrip.none;
+    }
+
+    private Rect pixelsOf(in Rect cells) const @safe pure nothrow @nogc
+        => Rect(panesArea.x + cells.x * cellW, panesArea.y + cells.y * cellH, cells.width * cellW,
+            cells.height * cellH);
+
+    // A floating layer that the pointer moves or sizes. It is shown as an outline, and the
+    // server is asked once, at the release.
+    private struct FloatDrag
+    {
+        string layerId;
+        FloatGrip grip;
+        int x, y; // where the press was
+        Rect from, to; // in cells
+
+        bool isHeld() const @safe pure nothrow @nogc => grip != FloatGrip.none;
+    }
+
+    private FloatDrag floatDrag;
+
+    // True while the pointer is the floating pane's.
+    private bool dragFloat(int mx, int my, bool down, bool pressed, int slop) @system
+    {
+        if (!floatDrag.isHeld)
+        {
+            const grip = pressed ? floatGrip(mx, my, slop) : FloatGrip.none;
+            if (grip == FloatGrip.none)
+                return false;
+            const b = boxAt(mx, my);
+            const l = &floatFrames[b.layer - 1];
+            floatDrag = FloatDrag(l.layerId, grip, mx, my, l.rect, l.rect);
+            if (b.id != ws.focused)
+            {
+                cast(void) ws.focusPane(b.id);
+                focusRemoteFocused();
+            }
+            return true;
+        }
+        const cols = panesArea.width / cellW, rows = panesArea.height / cellH;
+        floatDrag.to = draggedFloat(floatDrag.from, floatDrag.grip == FloatGrip.size,
+            (mx - floatDrag.x) / cellW, (my - floatDrag.y) / cellH, cols, rows);
+        repaint = true;
+        if (down)
+            return true;
+        const done = floatDrag;
+        floatDrag = FloatDrag.init;
+        if (done.to != done.from)
+            cast(void) moveFloat(done.layerId, done.to, done.grip == FloatGrip.size);
+        return true;
+    }
+
+    /// Where a layer at `from` is after a drag by (`dx`, `dy`) cells: inside `cols` by
+    /// `rows`, and not smaller than 8 by 3.
+    static Rect draggedFloat(in Rect from, bool resizes, int dx, int dy, int cols, int rows) @safe pure nothrow @nogc
+    {
+        import std.algorithm.comparison : clamp, max;
+
+        if (resizes)
+            return Rect(from.x, from.y, clamp(from.width + dx, min(8, cols - from.x), max(1, cols - from.x)),
+                clamp(from.height + dy, min(3, rows - from.y), max(1, rows - from.y)));
+        return Rect(clamp(from.x + dx, 0, max(0, cols - from.width)),
+            clamp(from.y + dy, 0, max(0, rows - from.height)), from.width, from.height);
     }
 
     // `r` widened to `area`'s right edge when it ends at `gridRight`, and
@@ -2371,7 +2656,7 @@ struct WorkspaceHost
     16 dp). True while a divider is held — the embedder then keeps the
     contact from scrolling or tapping the panes.
     */
-    bool touchDivider(int x, int y, bool down, int slop) @safe
+    bool touchDivider(int x, int y, bool down, int slop) @system
     {
         const pressed = down && !touchWasDown;
         touchWasDown = down;
@@ -2386,10 +2671,10 @@ struct WorkspaceHost
             x = touchX;
             y = touchY;
         }
-        if (dragging < 0 && !pressed)
+        if (!draggingDivider && !pressed)
             return false;
         dragDivider(x, y, down, pressed, slop);
-        return dragging >= 0;
+        return draggingDivider;
     }
 
     /**
@@ -2553,10 +2838,8 @@ struct WorkspaceHost
     // The pane whose box holds window pixel (`x`, `y`), padding included.
     private PaneId paneUnder(int x, int y) const @safe pure nothrow @nogc
     {
-        foreach (ref b; boxes)
-            if (contains(b.outer, x, y))
-                return b.id;
-        return PaneId.init;
+        auto b = boxAt(x, y);
+        return b !is null ? b.id : PaneId.init;
     }
 
     /// Whether the opener's `⋯` was tapped since the last call: the embedder
@@ -2570,8 +2853,8 @@ struct WorkspaceHost
 
     private bool guideRequested;
 
-    /// Whether a divider is held (`TSS10`).
-    bool draggingDivider() const @safe pure nothrow @nogc => dragging >= 0;
+    /// Whether a divider (`TSS10`) or a floating pane's frame is held.
+    bool draggingDivider() const @safe pure nothrow @nogc => dragging >= 0 || floatDrag.isHeld;
 
     private bool touchWasDown;
     private int touchX, touchY; // the last contact while down
@@ -2586,8 +2869,11 @@ struct WorkspaceHost
     finger's width on a touch screen. A press on a revealed toolbar is the
     toolbar's.
     */
-    private void dragDivider(int mx, int my, bool down, bool pressed, int slop = 4) @safe
+    private void dragDivider(int mx, int my, bool down, bool pressed, int slop = 4) @system
     {
+        if (dragging < 0 && dragFloat(mx, my, down, pressed, slop))
+            return;
+
         int along(in DividerFrame d) const => d.axis == Axis.x
             ? (mx - panesArea.x) / cellW : (my - panesArea.y) / cellH;
 
@@ -2595,7 +2881,7 @@ struct WorkspaceHost
         {
             // A surface captures the pointer (the key guide over a split):
             // what is under it is not there to be resized (`TSS10`).
-            if (!pressed || toolbarLayer.contains(mx, my) || surfaces.modal)
+            if (!pressed || toolbarLayer.contains(mx, my) || surfaces.modal || isFloatAt(mx, my))
                 return;
             dividersNear(dividers, dividerRects, mx, my, slop, dragging, draggingCross);
             if (dragging < 0)
@@ -2604,9 +2890,15 @@ struct WorkspaceHost
                 draggingCross = -1;
             }
             if (dragging >= 0)
+            {
                 dragPos = dividerAt(dividers[dragging]);
+                dragSides = sidesOf(dividers[dragging]);
+            }
             if (draggingCross >= 0)
+            {
                 dragCrossPos = dividerAt(dividers[draggingCross]);
+                dragCrossSides = sidesOf(dividers[draggingCross]);
+            }
             return;
         }
         const d = dividers[dragging];
@@ -2629,15 +2921,22 @@ struct WorkspaceHost
         if (down)
             return;
         dragging = -1;
-        if (ws.moveDivider(d, pos))
-            repaint = dirty = true;
+        repaint = true; // the preview goes, wherever it was
+        if (moveDivider(d, pos))
+            dirty = true;
         if (draggingCross >= 0)
         {
             const c = dividers[draggingCross];
             draggingCross = -1;
-            if (ws.moveDivider(c, crossPos))
-                repaint = dirty = true;
+            if (moveDivider(c, crossPos))
+                dirty = true;
         }
+    }
+
+    private bool isFloatAt(int x, int y) const @safe pure nothrow @nogc
+    {
+        auto b = boxAt(x, y);
+        return b !is null && b.layer;
     }
 
     /**
@@ -2685,7 +2984,7 @@ struct WorkspaceHost
             return draggingCross >= 0 ? DividerHover.both
                 : dividers[dragging].axis == Axis.x
                     ? DividerHover.across : DividerHover.down;
-        if (toolbarLayer.contains(x, y) || surfaces.modal)
+        if (toolbarLayer.contains(x, y) || surfaces.modal || isFloatAt(x, y))
             return DividerHover.none;
         ptrdiff_t a, d;
         dividersNear(dividers, dividerRects, x, y, slop, a, d);
@@ -2802,10 +3101,16 @@ struct WorkspaceHost
     private void placeChrome() @system
     {
         paneChromeLayers.length = 0;
+        floatChromeLayers.length = 0;
         toolbarLayer = Layer.init;
         foreach (ref b; boxes)
         {
             const cols = b.outer.width / cellW, rows = b.outer.height / cellH;
+            if (b.layer)
+                floatChromeLayers ~= place(paneFrame(headerTitle(b.id), b.focused, cols, rows),
+                    cols, rows, b.outer.x, b.outer.y, cellW, cellH, Place.top);
+            if (b.layer && paneChrome != PaneChrome.reveal)
+                continue;
             final switch (paneChrome)
             {
                 case PaneChrome.reveal:
@@ -2823,7 +3128,8 @@ struct WorkspaceHost
                             hits.block(toolbarKey(b.id), ToolAction.max + 1),
                             headerTitle(b.id), paneDetail(b.id),
                             labels, theme.targetRows, tcols, remote, owned), tcols, rows,
-                            b.outer.x + (b.outer.width - tcols * cellW) / 2, b.outer.y + padTop,
+                            b.outer.x + (b.outer.width - tcols * cellW) / 2,
+                            b.outer.y + padTop + (b.layer ? cellH : 0),
                             cellW, cellH, Place.top);
                     }
                     break;
@@ -3410,11 +3716,12 @@ struct WorkspaceHost
         auto canvas = h.canvas;
         // Each pane's background fills its whole box, so its padding reads as
         // part of the pane, not as a margin around it.
-        foreach (ref b; boxes)
+        void paintBox(const ref PaneBox b)
+        {
             if (auto tv = pool.byId(b.id))
             {
                 if (b.id in reviewing)
-                    continue;
+                    return;
                 fill(b.outer.x, b.outer.y, b.outer.width, b.outer.height, tv.background);
                 tv.paintPanePx(h, b.content.x, b.content.y, b.content.width, b.content.height);
                 paintPaneBar(canvas, b, tv);
@@ -3436,6 +3743,11 @@ struct WorkspaceHost
                     v.paint(canvas, b.content.x, b.content.y, b.content.width,
                         b.content.height, focused: b.focused, barBand: band);
             }
+        }
+
+        foreach (ref b; boxes)
+            if (!b.layer)
+                paintBox(b);
         // A rule on each boundary, `ruleWidth` thick either way.
         foreach (i, ref d; dividerRects)
         {
@@ -3462,10 +3774,28 @@ struct WorkspaceHost
         }
         foreach (ref l; paneChromeLayers)
             paintLayer(h, l, theme);
+        // The floating panes, back to front, each with its frame.
+        size_t floating;
+        foreach (ref b; boxes)
+            if (b.layer)
+            {
+                paintBox(b);
+                if (floating < floatChromeLayers.length)
+                    paintLayer(h, floatChromeLayers[floating++], theme);
+            }
+        if (floatDrag.isHeld)
+        {
+            const r = pixelsOf(floatDrag.to);
+            const thick = ruleWidth * 2 + 1;
+            fill(r.x, r.y, r.width, thick, accent);
+            fill(r.x, r.y + r.height - thick, r.width, thick, accent);
+            fill(r.x, r.y, thick, r.height, accent);
+            fill(r.x + r.width - thick, r.y, thick, r.height, accent);
+        }
         // `reveal`: the focused pane's accent corner, with more than one pane.
         if (paneChrome == PaneChrome.reveal && boxes.length > 1)
             foreach (ref b; boxes)
-                if (b.focused)
+                if (b.focused && !b.layer)
                 {
                     const len = cornerPx > cellH ? cornerPx : cellH > 6 ? cellH : 6;
                     const w = cornerThickPx > 3 ? cornerThickPx : 3;
@@ -3765,7 +4095,7 @@ struct WorkspaceHost
                         cast(void) run(h, KeyCommand(TermCommand.splitDown), Rect.init);
                         break;
                     case ToolAction.zoom:
-                        ws.toggleZoom();
+                        cast(void) run(h, KeyCommand(TermCommand.zoomPane), Rect.init);
                         break;
                     case ToolAction.own:
                         if (rexAttached && rex !is null)
@@ -3977,7 +4307,14 @@ struct WorkspaceHost
         rememberRexTarget();
         if (auto spec = ws.spec(ws.focused))
             if (spec.remote && spec.rexBlockId.length)
+            {
+                // Focus alone neither raises a layer nor shows a minimized one.
+                const tab = &ws.tabs[ws.current];
+                const f = tab.floatOf(ws.focused);
+                if (f != size_t.max && (f + 1 < tab.floats.length || tab.floats[f].minimized))
+                    cast(void) rex.restoreLayer(tab.floats[f].layerId);
                 rex.focus(spec.rexBlockId);
+            }
         dirty = true;
         repaint = true;
     }
@@ -4082,8 +4419,35 @@ struct WorkspaceHost
             case TermCommand.resizeRight:
             case TermCommand.resizeUp:
             case TermCommand.resizeDown:
-                if (ws.resizeToward(resizeDirection(c.cmd), panes))
+                if (resizeFocused(resizeDirection(c.cmd), panes))
                     repaint = dirty = true;
+                break;
+            case TermCommand.movePaneLeft:
+                moveFocused(Direction.left, panes);
+                break;
+            case TermCommand.movePaneRight:
+                moveFocused(Direction.right, panes);
+                break;
+            case TermCommand.movePaneUp:
+                moveFocused(Direction.up, panes);
+                break;
+            case TermCommand.movePaneDown:
+                moveFocused(Direction.down, panes);
+                break;
+            case TermCommand.moveTabLeft:
+                moveTab(-1);
+                break;
+            case TermCommand.moveTabRight:
+                moveTab(1);
+                break;
+            case TermCommand.floatPane:
+                toggleFloat();
+                break;
+            case TermCommand.renameTab:
+                askName(ofTab: true);
+                break;
+            case TermCommand.renamePane:
+                askName(ofTab: false);
                 break;
             case TermCommand.zoomPane:
                 if (rexAttached && rex !is null)
@@ -4120,7 +4484,9 @@ struct WorkspaceHost
             case TermCommand.showCredits:
                 // `TPG15`/`TDV10`: the credits are a document like any other,
                 // in a tab of their own.
-                if (creditsPath.length)
+                if (isRexShown)
+                    notice = "a Rex session is shown; go back to the local tabs to read the credits";
+                else if (creditsPath.length)
                 {
                     const id = ws.openDocument(creditsPath, Placement.tab, 0, why);
                     if (id)
@@ -4163,11 +4529,150 @@ struct WorkspaceHost
         return true;
     }
 
+    // The focused pane's border, or the size of the layer it floats in.
+    private bool resizeFocused(Direction d, in Rect area) @system
+    {
+        enum step = 2;
+        if (!isRexShown)
+            return ws.resizeToward(d, area, step);
+        foreach (ref l; ws.floatFrames(area))
+            foreach (ref p; l.inside.panes)
+                if (p.pane == ws.focused)
+                    return moveFloat(l.layerId, draggedFloat(l.rect, true,
+                        d == Direction.left ? -step : d == Direction.right ? step : 0,
+                        d == Direction.up ? -1 : d == Direction.down ? 1 : 0, area.width, area.height), true);
+        DividerFrame border;
+        int pos;
+        return ws.borderToward(d, area, step, border, pos) && moveRexDivider(border, pos);
+    }
+
+    // Puts the focused pane on the far side of its neighbour in `d`, or moves the layer it
+    // floats in.
+    private void moveFocused(Direction d, in Rect area) @system
+    {
+        import sparkles.ui.components.dock : DockZone;
+
+        if (isRexShown)
+            foreach (ref l; ws.floatFrames(area))
+                foreach (ref p; l.inside.panes)
+                    if (p.pane == ws.focused)
+                    {
+                        cast(void) moveFloat(l.layerId, draggedFloat(l.rect, false,
+                            d == Direction.left ? -4 : d == Direction.right ? 4 : 0,
+                            d == Direction.up ? -2 : d == Direction.down ? 2 : 0, area.width, area.height), false);
+                        return;
+                    }
+        const beside = ws.neighbour(d, area);
+        if (beside == 0)
+            return;
+        if (!isRexShown)
+        {
+            static immutable DockZone[Direction.max + 1] zones = [DockZone.left, DockZone.right, DockZone.top,
+                DockZone.bottom];
+            auto tab = &ws.tabs[ws.current];
+            tab.layout = tab.layout.redocked(ws.focused, beside, zones[d]);
+            repaint = dirty = true;
+            return;
+        }
+        static immutable RexSide[Direction.max + 1] sides = [RexSide.left, RexSide.right, RexSide.above,
+            RexSide.below];
+        const moved = ws.spec(ws.focused), anchor = ws.spec(beside);
+        if (moved.rexBlockId.length && anchor !is null && anchor.rexBlockId.length)
+            cast(void) rex.moveBlock(moved.rexBlockId, anchor.rexBlockId, sides[d]);
+    }
+
+    private void moveTab(int step) @system
+    {
+        const to = cast(ptrdiff_t) ws.current + step;
+        if (to < 0 || to >= ws.tabs.length)
+            return;
+        if (!isRexShown)
+        {
+            ws.swapTabs(ws.current, to);
+            repaint = dirty = true;
+            return;
+        }
+        string windowOf(size_t i)
+        {
+            auto panes = ws.panesOf(i);
+            auto spec = panes.length ? ws.spec(panes[0]) : null;
+            return spec !is null ? spec.rexWindowId : null;
+        }
+
+        const moved = windowOf(ws.current);
+        // A window is put before another one, so to the right it goes before the next but one.
+        const before = step < 0 ? windowOf(to) : to + 1 < ws.tabs.length ? windowOf(to + 1) : null;
+        if (moved.length)
+            cast(void) rex.moveWindow(moved, before);
+    }
+
+    private void toggleFloat() @system
+    {
+        const spec = ws.spec(ws.focused);
+        if (!isRexShown || spec is null || spec.rexBlockId.length == 0)
+        {
+            notice = "only the panes of a Rex session float";
+            return;
+        }
+        auto tab = &ws.tabs[ws.current];
+        if (tab.floatOf(ws.focused) == size_t.max)
+        {
+            cast(void) rex.floatBlock(spec.rexBlockId, [0.15, 0.15, 0.7, 0.7]);
+            return;
+        }
+        const beside = tab.layout.nodes.length ? ws.spec(tab.layout.firstPane(tab.layout.root)) : null;
+        if (beside is null)
+            notice = "there is no tiled pane to put it beside";
+        else
+            cast(void) rex.moveBlock(spec.rexBlockId, beside.rexBlockId, RexSide.right);
+    }
+
+    // Asks for the current tab's or the focused pane's name.
+    private void askName(bool ofTab) @system
+    {
+        const id = ws.focused;
+        const spec = ws.spec(id);
+        if (spec is null)
+            return;
+        const windowId = spec.rexWindowId, blockId = spec.rexBlockId;
+        const isRemote = isRexShown && spec.remote;
+        auto self = &this;
+        surfaces.push(new RenamePrompt(ofTab ? "Rename tab" : "Rename pane",
+            ofTab ? ws.tabs[ws.current].titlePin : spec.titlePin, rexMaxLabel,
+            pageClipboard((string text) { self.setClipboard(text); }), (string name) {
+            // The view may have changed while the question was there; the ids say what was meant.
+            if (isRemote)
+            {
+                if (self.rex !is null)
+                    cast(void)(ofTab ? self.rex.renameWindow(windowId, name) : self.rex.renameBlock(blockId, name));
+                return;
+            }
+            const tab = self.ws.tabOf(id);
+            if (tab == size_t.max)
+                return;
+            if (ofTab)
+                self.ws.tabs[tab].titlePin = name;
+            else
+                self.ws.spec(id).titlePin = name;
+            self.repaint = self.dirty = true;
+        }));
+        repaint = true;
+    }
+
     /// Runs `command` in a new pane split from the focused one — the
     /// selection menu's Run (`TSE5`); false, with a toast, when none opens.
     bool runInNewPane(string command) @system
     {
         Refusal why;
+        // In a Rex session the command is for the machine that the pane is on.
+        if (isRexShown)
+        {
+            const beside = ws.spec(ws.focused);
+            if (beside is null || beside.rexBlockId.length == 0)
+                return false;
+            rex.splitRunning(beside.rexBlockId, command, beside.cwd);
+            return true;
+        }
         const id = ws.split(Axis.y, why);
         if (id == 0)
         {
@@ -4850,7 +5355,7 @@ version (unittest)
     const n1 = layout.nodeOf(id1);
     const n2 = layout.nodeOf(id2);
     import std.conv : text;
-    assert(layout.nodes[n1].weight == 250 && layout.nodes[n2].weight == 750,
+    assert(layout.nodes[n1].weight == 250_000 && layout.nodes[n2].weight == 750_000,
         text("weights ", layout.nodes[n1].weight, " ", layout.nodes[n2].weight));
     assert(h.rexRestoreSessionId == "session:1");
     assert(h.rexRestoreWindowId == "window:2" && h.rexRestoreFocusedBlockId == "block:3");
@@ -5266,6 +5771,415 @@ struct SignalledHost
     assert(picked);
     assert(h.ws.focused == localId && h.pool.byId(localId) is tv);
     assert(tv.s.child == pid && !tv.s.childExited);
+}
+
+version (unittest)
+{
+    // Writes down what it would ask of the server.
+    private class LayoutRex : TestRex
+    {
+        string[] asked;
+        ulong serial;
+
+        private ulong ask(T...)(T what)
+        {
+            import std.conv : text;
+
+            static if (T.length)
+                asked ~= text(what);
+            return ++serial;
+        }
+
+        override ulong resizeSplit(string a, string b, bool isVertical, double ratio)
+            => ask("split ", a, " ", b, isVertical ? " down" : " across");
+        override ulong resizeLayer(string layerId, in double[4] bounds)
+        {
+            last = bounds;
+            return ask("layer ", layerId);
+        }
+        override ulong moveBlock(string id, string anchor, RexSide side) => ask("move ", id, " ", side, " ", anchor);
+        override ulong moveWindow(string id, string before) => ask("window ", id, " before ", before);
+        override ulong floatBlock(string id, in double[4] bounds) => ask("float ", id);
+        override ulong restoreLayer(string layerId) => ask("restore ", layerId);
+        override ulong renameBlock(string id, string label) => ask("block ", id, " is ", label);
+        override ulong renameWindow(string id, string label) => ask("window ", id, " is ", label);
+        override void splitRunning(string id, string command, string cwd) { cast(void) ask("run ", id, " ", command); }
+
+        double[4] last;
+    }
+
+    private RexLayerBlock remoteBlock(string id)
+        => RexLayerBlock(blockId: id, label: id, creatorName: "com.superlogical.terminal", ui: ["terminal"]);
+
+    private RexLayoutNode leafOf(string id)
+    {
+        auto n = new RexLayoutNode;
+        n.blockId = id;
+        return n;
+    }
+
+    // Side by side, each split in two again on its right.
+    private RexLayer tiledLayer(string[] ids, double ratio = 0.5)
+    {
+        RexLayer l = {layerId: "layer:tiled", kind: "tiled"};
+        foreach (id; ids)
+            l.blocks ~= remoteBlock(id);
+        RexLayoutNode right;
+        foreach_reverse (id; ids)
+        {
+            auto leaf = leafOf(id);
+            if (right is null)
+            {
+                right = leaf;
+                continue;
+            }
+            auto n = new RexLayoutNode;
+            n.split = new RexSplit;
+            n.split.direction = "horizontal";
+            n.split.ratio = ratio;
+            n.split.before = leaf;
+            n.split.after = right;
+            right = n;
+        }
+        l.layout = right;
+        return l;
+    }
+
+    private RexLayer floatingLayer(string layerId, string block, double x, double y, double w, double h)
+    {
+        import sparkles.rex : RexRect;
+
+        RexLayer l = {layerId: layerId, kind: "floating", bounds: RexRect(x, y, w, h, true)};
+        l.blocks = [remoteBlock(block)];
+        l.layout = leafOf(block);
+        return l;
+    }
+
+    private RexSessionView viewOfWindows(RexWindow[] windows...)
+    {
+        RexSessionView v = {sessionId: "session:1", revision: 1, activeWindowId: windows[0].windowId};
+        v.windows = windows.dup;
+        return v;
+    }
+
+    private RexWindow windowOf(string id, string focused, RexLayer[] layers...)
+    {
+        RexWindow w = {windowId: id, label: id, focusedBlockId: focused};
+        w.layers = layers.dup;
+        return w;
+    }
+
+    // A host of 90 by 24 cells of 10 by 20 pixels, that shows a Rex session.
+    private WorkspaceHost* layoutHost(LayoutRex rex)
+    {
+        auto h = new WorkspaceHost;
+        h.paneOptions = (in PaneSpec spec, bool shell) => TerminalViewOptions.init;
+        h.theme = ChromeTheme.of(RgbColor(0xcd, 0xd6, 0xf4), RgbColor(0x1e, 0x1e, 0x2e));
+        h.cellW = 10;
+        h.cellH = 20;
+        h.rex = rex;
+        return h;
+    }
+
+    private void show(WorkspaceHost* h, const RexSessionView view) { h.applyRexView(view); }
+
+    private enum testArea = Rect(0, 0, 900, 480);
+}
+
+@("workspace_host.applyRexView.floatingMinimizedAndZoomedLayers")
+@system unittest
+{
+    auto rex = new LayoutRex;
+    auto h = layoutHost(rex);
+    scope (exit) cast(void) h.pool.closeAll();
+    auto hidden = floatingLayer("layer:hidden", "block:3", 0, 0, 0.5, 0.5);
+    hidden.state = "minimized";
+    auto view = viewOfWindows(
+        windowOf("window:1", "block:2", tiledLayer(["block:1"]), hidden,
+            floatingLayer("layer:front", "block:2", 0.25, 0.25, 0.5, 0.5)),
+        windowOf("window:2", "block:4", floatingLayer("layer:only", "block:4", 0, 0, 1, 1)));
+    h.applyRexView(view);
+
+    assert(h.ws.tabs.length == 2 && h.ws.panesOf(0).length == 3, "no block is lost");
+    assert(h.ws.tabs[0].floats.length == 2 && h.ws.tabs[0].floats[0].minimized);
+    assert(h.ws.focused == h.rexPane["block:2"]);
+    assert(h.ws.tabs[1].layout.nodes.length == 0 && h.ws.panesOf(1) == [h.rexPane["block:4"]],
+        "a window may have floating panes only");
+
+    h.layout(testArea);
+    assert(h.boxes.length == 2 && h.boxes[1].layer == 1 && h.boxes[1].id == h.rexPane["block:2"]);
+    const r = h.boxes[1].outer;
+    // The one in front has the pointer where it lies, its frame is no content.
+    assert(h.boxAt(r.x + r.width / 2, r.y + r.height / 2).id == h.rexPane["block:2"]);
+    assert(h.contentAt(r.x + r.width / 2, r.y + 2) is null);
+    assert(h.boxAt(r.x - 3, r.y - 3).id == h.rexPane["block:1"]);
+
+    // The minimized one comes back when the user picks it.
+    assert(h.ws.focusPane(h.rexPane["block:3"]));
+    h.focusRemoteFocused();
+    assert(rex.asked == ["restore layer:hidden"]);
+
+    h.ws.current = 1;
+    h.layout(testArea);
+    assert(h.boxes.length == 1 && h.boxes[0].id == h.rexPane["block:4"]);
+
+    view.windows[0].zoomedBlockId = "block:2";
+    view.revision = 2;
+    h.applyRexView(view);
+    h.layout(testArea);
+    assert(h.boxes.length == 1 && h.boxes[0].outer == h.panesArea, "the zoomed one is alone");
+}
+
+@("workspace_host.applyRexView.moreThanTheLocalLimits")
+@system unittest
+{
+    import std.conv : text;
+
+    auto h = layoutHost(new LayoutRex);
+    scope (exit) cast(void) h.pool.closeAll();
+    RexWindow[] windows;
+    foreach (w; 0 .. maxTabs + 3)
+    {
+        string[] ids;
+        foreach (b; 0 .. w == 0 ? maxPanesPerTab + 4 : 1)
+            ids ~= text("block:", w, "-", b);
+        windows ~= windowOf(text("window:", w), ids[$ - 1], tiledLayer(ids, 1.0 / ids.length));
+    }
+    show(h, viewOfWindows(windows));
+    enum panes = maxTabs + 2 + maxPanesPerTab + 4;
+    assert(h.ws.tabs.length == windows.length && h.ws.panesOf(0).length == maxPanesPerTab + 4);
+    assert(h.rexPane.length == panes && h.pool.length == panes);
+    foreach (block, id; h.rexPane)
+        assert(h.pool.byId(id) !is null && h.ws.spec(id).rexBlockId == block);
+
+    // Each window is in the tree, and the last one can be shown.
+    h.layout(testArea);
+    assert(h.treeTabs(compact: false).length == windows.length);
+    h.ws.current = windows.length - 1;
+    h.layout(testArea);
+    assert(h.boxes.length == 1 && h.boxes[0].id == h.rexPane[text("block:", windows.length - 1, "-0")]);
+
+    // With as many tabs the user's own rule is unchanged.
+    Refusal why;
+    assert(h.ws.split(Axis.x, why) != 0);
+    h.ws.current = 0;
+    assert(h.ws.split(Axis.x, why) == 0 && why == Refusal.tooManyPanes);
+}
+
+@("workspace_host.moveDivider.theServerHasTheLastWord")
+@system unittest
+{
+    auto rex = new LayoutRex;
+    auto h = layoutHost(rex);
+    scope (exit) cast(void) h.pool.closeAll();
+    auto view = viewOfWindows(windowOf("window:1", "block:1", tiledLayer(["block:1", "block:2"])));
+
+    int shown()
+    {
+        h.layout(testArea);
+        return dividerAt(h.dividers[0]);
+    }
+
+    h.applyRexView(view);
+    const middle = shown;
+    assert(h.moveDivider(h.dividers[0], middle + 10));
+    assert(rex.asked == ["split block:1 block:2 across"]);
+    assert(shown == middle + 10, "at once");
+
+    // A view that was on its way knows nothing of it yet.
+    h.applyRexView(view);
+    assert(shown == middle + 10, "no jump back while the server has not answered");
+    h.applyRexUpdate(RexUpdate(RexUpdateKind.layoutDone, serial: rex.serial));
+    assert(shown == middle + 10);
+
+    // Refused, or moved by another client meanwhile: what the server says counts.
+    h.applyRexView(view);
+    assert(shown == middle);
+
+    // The answer to an older drag leaves the newer one alone.
+    assert(h.moveDivider(h.dividers[0], middle + 5));
+    const older = rex.serial;
+    shown;
+    assert(h.moveDivider(h.dividers[0], middle + 8));
+    h.applyRexUpdate(RexUpdate(RexUpdateKind.layoutDone, serial: older));
+    h.applyRexView(view);
+    assert(shown == middle + 8);
+
+    // Nor does a new connection keep anything of it.
+    h.applyRexUpdate(RexUpdate(RexUpdateKind.bootstrap, view: view));
+    assert(shown == middle);
+}
+
+@("workspace_host.dragDivider.aViewComesInTheMiddle")
+@system unittest
+{
+    auto rex = new LayoutRex;
+    auto h = layoutHost(rex);
+    scope (exit) cast(void) h.pool.closeAll();
+    show(h, viewOfWindows(windowOf("window:1", "block:2", tiledLayer(["block:1", "block:2"]))));
+    h.layout(testArea);
+
+    void press()
+    {
+        h.layout(testArea);
+        const r = h.dividerRects[$ - 1];
+        h.dragDivider(r.x, r.y + 100, true, true);
+        assert(h.draggingDivider);
+    }
+
+    void drag(int x, bool down) { h.dragDivider(x, h.dividerRects[0].y + 100, down, false); }
+
+    // Another client adds a pane on the left: the border between the two goes on moving.
+    press;
+    drag(600, true);
+    show(h, viewOfWindows(windowOf("window:1", "block:2",
+        tiledLayer(["block:0", "block:1", "block:2"], 0.25))));
+    h.layout(testArea);
+    assert(h.draggingDivider);
+    foreach (x; [610, 620, 630])
+        drag(x, true);
+    assert(rex.asked.length == 0, "nothing is sent while it moves");
+    drag(640, false);
+    assert(rex.asked == ["split block:1 block:2 across"] && !h.draggingDivider);
+
+    // The pane behind it goes: there is nothing to drag, and nothing is sent.
+    press;
+    show(h, viewOfWindows(windowOf("window:1", "block:0", tiledLayer(["block:0", "block:1"]))));
+    h.layout(testArea);
+    assert(!h.draggingDivider);
+    drag(300, false);
+    // So does the whole window.
+    press;
+    show(h, viewOfWindows(windowOf("window:2", "block:9", tiledLayer(["block:9"]))));
+    h.layout(testArea);
+    assert(!h.draggingDivider && h.dividers.length == 0);
+    h.dragDivider(300, 100, false, false);
+    assert(rex.asked.length == 1);
+}
+
+@("workspace_host.dragFloat.movesSizesAndEndsWithItsLayer")
+@system unittest
+{
+    auto rex = new LayoutRex;
+    auto h = layoutHost(rex);
+    scope (exit) cast(void) h.pool.closeAll();
+    auto view = viewOfWindows(windowOf("window:1", "block:1", tiledLayer(["block:1"]),
+        floatingLayer("layer:1", "block:2", 0.25, 0.25, 0.5, 0.5)));
+    h.applyRexView(view);
+    h.layout(testArea);
+    const Rect was = h.boxes[1].outer;
+
+    // By its title. It follows as an outline and is sent once.
+    assert(h.affordanceAt(was.x + 50, was.y + 5) == Affordance.drag);
+    h.dragDivider(was.x + 50, was.y + 5, true, true);
+    assert(h.draggingDivider && h.ws.focused == h.rexPane["block:2"], "a press focuses it");
+    rex.asked = null;
+    foreach (i; 1 .. 5)
+        h.dragDivider(was.x + 50 + 20 * i, was.y + 5 + 20, true, false);
+    assert(rex.asked.length == 0);
+    h.dragDivider(was.x + 50 + 80, was.y + 5 + 20, false, false);
+    assert(rex.asked == ["layer layer:1"] && !h.draggingDivider);
+    h.layout(testArea);
+    Rect now = h.boxes[1].outer;
+    assert(now.x == was.x + 80 && now.y == was.y + 20 && now.width == was.width && now.height == was.height);
+    assert(rex.last[2 .. 4] == [0.5, 0.5], "its size is exactly what it was");
+
+    // By its corner, far beyond the window: it ends at the window's.
+    h.dragDivider(now.x + now.width - 2, now.y + now.height - 2, true, true);
+    h.dragDivider(5000, 5000, false, false);
+    assert(rex.asked.length == 2 && rex.last[0] + rex.last[2] <= 1 && rex.last[1] + rex.last[3] <= 1);
+    h.layout(testArea);
+    now = h.boxes[1].outer;
+    assert(now.x + now.width == h.panesArea.x + h.panesArea.width / 10 * 10);
+
+    // The layer is closed while it is held.
+    h.dragDivider(now.x + 50, now.y + 5, true, true);
+    assert(h.draggingDivider);
+    show(h, viewOfWindows(windowOf("window:1", "block:1", tiledLayer(["block:1"]))));
+    h.layout(testArea);
+    assert(!h.draggingDivider);
+    h.dragDivider(now.x + 90, now.y + 5, false, false);
+    assert(rex.asked.length == 2);
+
+    // A tab with no room for it still has it inside.
+    const r = WorkspaceHost.draggedFloat(Rect(0, 0, 5, 2), true, -10, -10, 5, 2);
+    assert(r == Rect(0, 0, 5, 2));
+}
+
+@("workspace_host.run.layoutCommandsGoToTheServer")
+@system unittest
+{
+    auto rex = new LayoutRex;
+    auto h = layoutHost(rex);
+    scope (exit) cast(void) h.pool.closeAll();
+    auto view = viewOfWindows(
+        windowOf("window:1", "block:1", tiledLayer(["block:1", "block:2"])),
+        windowOf("window:2", "block:3", tiledLayer(["block:3"])),
+        windowOf("window:3", "block:4", tiledLayer(["block:4"]),
+            floatingLayer("layer:1", "block:5", 0.1, 0.1, 0.5, 0.5)));
+    h.applyRexView(view);
+    h.layout(testArea);
+    const before = h.ws.panesOf(0);
+
+    string[] run(TermCommand c)
+    {
+        rex.asked = null;
+        auto host = SignalledHost(null);
+        cast(void) h.run(host, KeyCommand(c), Rect.init);
+        return rex.asked;
+    }
+
+    assert(run(TermCommand.movePaneRight) == ["move block:1 right block:2"]);
+    assert(run(TermCommand.movePaneLeft) == [], "nothing is there");
+    assert(run(TermCommand.resizeRight) == ["split block:1 block:2 across"]);
+    assert(run(TermCommand.floatPane) == ["float block:1"]);
+    assert(run(TermCommand.moveTabLeft) == []);
+    assert(run(TermCommand.moveTabRight) == ["window window:1 before window:3"]);
+    assert(h.ws.current == 0 && h.ws.panesOf(0) == before, "the layout is the server's to change");
+
+    h.ws.current = 1;
+    assert(run(TermCommand.moveTabLeft) == ["window window:2 before window:1"]);
+    assert(run(TermCommand.moveTabRight) == ["window window:2 before "], "last");
+
+    h.ws.current = 2;
+    assert(h.ws.focusPane(h.rexPane["block:5"]));
+    h.layout(testArea);
+    assert(run(TermCommand.movePaneRight) == ["layer layer:1"] && rex.last[0] > 0.1);
+    assert(run(TermCommand.resizeDown) == ["layer layer:1"]);
+    assert(run(TermCommand.floatPane) == ["move block:5 right block:4"], "back among the tiled ones");
+
+    rex.asked = null;
+    assert(h.runInNewPane("make -j4") && rex.asked == ["run block:5 make -j4"]);
+    assert(h.ws.panesOf(2).length == 2 && !h.openDocument("/tmp/x.md", h.ws.focused));
+}
+
+@("workspace_host.askName.sendsTheNameOfWhatWasAsked")
+@system unittest
+{
+    auto rex = new LayoutRex;
+    auto h = layoutHost(rex);
+    scope (exit) cast(void) h.pool.closeAll();
+    auto view = viewOfWindows(windowOf("window:1", "block:1", tiledLayer(["block:1"])),
+        windowOf("window:2", "block:2", tiledLayer(["block:2"])));
+    h.applyRexView(view);
+
+    void answer(string more)
+    {
+        auto prompt = cast(RenamePrompt) h.surfaces.stack[$ - 1];
+        assert(prompt !is null);
+        prompt.paste(more);
+        assert(prompt.confirm());
+    }
+
+    // Another client shows another tab while the question is there.
+    h.askName(ofTab: true);
+    view.activeWindowId = "window:2";
+    h.applyRexView(view);
+    answer(" build");
+    assert(rex.asked == ["window window:1 is window:1 build"] && h.ws.tabs[0].titlePin == "window:1", "until the view says so");
+    h.askName(ofTab: false);
+    answer(" logs");
+    assert(rex.asked[$ - 1] == "block block:2 is block:2 logs");
 }
 
 @("workspace_host.detachRex.clearsPaneMappingsAndMintsOnReturn")

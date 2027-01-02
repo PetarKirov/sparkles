@@ -265,6 +265,10 @@
             "link": "/apps/terminal/android"
           },
           {
+            "text": "Rex sessions",
+            "link": "/apps/terminal/rex"
+          },
+          {
             "text": "Reference",
             "collapsed": true,
             "items": [

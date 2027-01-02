@@ -467,7 +467,7 @@ The search field on its own row (`TPG8`): the query and a caret while it has
 the keyboard, else the query, else `placeholder` — muted.
 */
 uint searchField(ref Builder b, string query, bool focused, string placeholder,
-    size_t hitId, int rows = 1) @safe
+    size_t hitId, int rows = 1, bool isSearch = true) @safe
 {
     const shown = query.length ? query ~ (focused ? "▏" : "")
         : focused ? "▏" : placeholder;
@@ -476,12 +476,14 @@ uint searchField(ref Builder b, string query, bool focused, string placeholder,
     // a cell before the text: a space in the interface face is narrower than
     // the icon's ink, which ran into the first letter.
     const typed = query.length || focused;
-    const mark = b.add(Widget(kind: WidgetKind.text, text: iconText(ActionIcon.search),
-        slot: Slot.muted));
-    const text = b.add(Widget(kind: WidgetKind.text, text: shown,
+    uint[] parts;
+    if (isSearch)
+        parts ~= b.add(Widget(kind: WidgetKind.text, text: iconText(ActionIcon.search),
+            slot: Slot.muted));
+    parts ~= b.add(Widget(kind: WidgetKind.text, text: shown,
         slot: typed ? Slot.textPrimary : Slot.muted, width: SizeSpec.grow(),
         textStyle: typed ? TextStyle.init : TextStyle(fontRole: FontRole.ui, typeStep: TypeStep.body)));
-    const line = b.add(Widget(kind: WidgetKind.row, children: [mark, text], gap: 1,
+    const line = b.add(Widget(kind: WidgetKind.row, children: parts, gap: 1,
         width: SizeSpec.grow()));
     return b.add(Widget(
         kind: WidgetKind.panel,
@@ -504,11 +506,13 @@ search row every surface shares — the logs, the tab tree, the key guide.
 `inBand`: the row closes a sheet or a panel, whose band already pads the
 sides — the field lines up with the rows above it, and a cell below keeps it
 off the band's edge.
+
+`isSearch`: false for a field that holds a value, which has no magnifier.
 */
 uint searchRow(ref Builder b, string query, bool focused, string placeholder,
-    size_t hitId, int rows = 1, bool inBand = false) @safe
+    size_t hitId, int rows = 1, bool inBand = false, bool isSearch = true) @safe
     => b.add(Widget(kind: WidgetKind.panel,
-        children: [searchField(b, query, focused, placeholder, hitId, rows)],
+        children: [searchField(b, query, focused, placeholder, hitId, rows, isSearch)],
         width: SizeSpec.grow(), padding: inBand ? Insets(0, 0, 1, 0) : Insets(0, 1, 0, 1)));
 
 /**

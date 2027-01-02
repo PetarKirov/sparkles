@@ -7,6 +7,9 @@ module rex_host;
 
 import core.atomic : atomicLoad, atomicStore;
 import core.time : MonoTime, msecs;
+import std.algorithm.iteration : filter;
+import std.algorithm.searching : any;
+import std.array : array;
 import std.conv : to;
 import std.typecons : Nullable;
 
@@ -54,6 +57,7 @@ enum RexUpdateKind : ubyte
     blockClosed,
     sessionGone, /// the attached session no longer exists; nothing is attached
     notice,      /// a command failed; the connection goes on
+    layoutDone,  /// the layout command `serial` was answered; the view may follow
 }
 
 /// One update for the frame loop.
@@ -74,6 +78,7 @@ struct RexUpdate
     string foreground, background, cursor;
     string[] palette;
     long exitCode;
+    ulong serial; // of `layoutDone`
 }
 
 /// What the frame loop asks the controller to do.
@@ -94,7 +99,27 @@ enum RexCmdKind : ubyte
     newSession,
     listSessions,
     attachSession,
+    resizeSplit,
+    resizeLayer,
+    moveBlock,
+    moveWindow,
+    floatBlock,
+    layerState,
+    renameBlock,
+    renameWindow,
 }
+
+/// Which side of another block a moved one goes to.
+enum RexSide : ubyte
+{
+    left,
+    right,
+    above,
+    below,
+}
+
+/// The longest label that the server takes, in characters.
+enum size_t rexMaxLabel = 128;
 
 struct RexCommand
 {
@@ -106,6 +131,19 @@ struct RexCommand
     ushort cols, rows;
     int cellW, cellH;
     bool zoom;
+    // Of the layout commands.
+    string other; // the second block or window
+    string layerId, text, cwd;
+    RexSide side;
+    double ratio = 0.5;
+    double[4] bounds = [0, 0, 1, 1];
+    ulong serial;
+
+    // Whether `next` makes this command useless: both set the same border or layer.
+    bool isReplacedBy(in RexCommand next) const @safe pure nothrow @nogc
+        => kind == next.kind && (kind == RexCmdKind.resizeSplit
+            ? blockId == next.blockId && other == next.other && side == next.side
+            : kind == RexCmdKind.resizeLayer && layerId == next.layerId);
 }
 
 private struct RexDataRetry
@@ -114,9 +152,16 @@ private struct RexDataRetry
     int delayMs;
 }
 
+private struct RexBlockOptions
+{
+    @WireOptional(WireSkip.whenEmpty) string[] command;
+    @WireOptional(WireSkip.whenEmpty) string cwd;
+}
+
 private struct RexBlockSpec
 {
     string flavor = "com.superlogical.terminal.shell";
+    @WireOptional(WireSkip.whenDefault) RexBlockOptions options;
 }
 
 private struct RexLayoutSpec
@@ -230,6 +275,67 @@ private struct RexWindowRequest
 {
     @WireName("session_id") string sessionId;
     @WireName("window_id") string windowId;
+}
+
+private struct RexResizePaneRequest
+{
+    @WireName("session_id") string sessionId;
+    string direction;
+    @WireName("before_block_id") string beforeBlockId;
+    @WireName("after_block_id") string afterBlockId;
+    double ratio;
+}
+
+private struct RexMoveBlockRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    @WireName("anchor_block_id") string anchorBlockId;
+    string direction;
+    string side;
+}
+
+private struct RexMoveWindowRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("window_id") string windowId;
+    @WireName("before_window_id") @WireOptional(WireSkip.whenDefault) string beforeWindowId;
+}
+
+private struct RexFloatBlockRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    double[4] bounds;
+}
+
+private struct RexResizeLayerRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("layer_id") string layerId;
+    double[4] bounds;
+}
+
+private struct RexLayerStateRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("layer_id") string layerId;
+    string state;
+    @WireOptional(WireSkip.whenDefault) bool focus;
+}
+
+private struct RexBlockLabelRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    string label;
+}
+
+private struct RexWindowLabelRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("window_id") string windowId;
+    string label;
 }
 
 private struct RexNewSessionRequest
@@ -681,6 +787,10 @@ class RexController
     void split(string blockId, bool horizontal)
         => queue(RexCommand(horizontal ? RexCmdKind.splitRight : RexCmdKind.splitDown, blockId));
 
+    /// Queues a split below `blockId` that runs a shell command line in the server's `cwd`.
+    void splitRunning(string blockId, string command, string cwd)
+        => queue(RexCommand(RexCmdKind.splitDown, blockId, text: command, cwd: cwd));
+
     /// Queues closing a block or window.
     void closeBlock(string blockId)
         => queue(RexCommand(RexCmdKind.closeBlock, blockId));
@@ -689,6 +799,54 @@ class RexController
     /// Queues focusing a window (tab).
     void focusWindow(string windowId)
         => queue(RexCommand(RexCmdKind.focusWindow, windowId: windowId));
+
+    /**
+    Queues a change of the layout (`TRX8`). The server decides: its next view shows the
+    change, and a refusal is a `notice` with the view as it is. Each returns the number
+    that its `layoutDone` update will carry.
+
+    Of several changes of one border or one layer that wait, only the last is sent.
+    */
+    ulong resizeSplit(string beforeBlock, string afterBlock, bool isVertical, double ratio)
+        => layout(RexCommand(RexCmdKind.resizeSplit, beforeBlock, other: afterBlock,
+            side: isVertical ? RexSide.below : RexSide.right, ratio: ratio));
+    /// ditto
+    ulong resizeLayer(string layerId, in double[4] bounds)
+        => layout(RexCommand(RexCmdKind.resizeLayer, layerId: layerId, bounds: bounds));
+    /// ditto: puts `blockId` beside `anchor`, also from a floating layer.
+    ulong moveBlock(string blockId, string anchor, RexSide side)
+        => layout(RexCommand(RexCmdKind.moveBlock, blockId, other: anchor, side: side));
+    /// ditto: puts a window before another one, or last.
+    ulong moveWindow(string windowId, string before)
+        => layout(RexCommand(RexCmdKind.moveWindow, windowId: windowId, other: before));
+    /// ditto
+    ulong floatBlock(string blockId, in double[4] bounds)
+        => layout(RexCommand(RexCmdKind.floatBlock, blockId, bounds: bounds));
+    /// ditto: shows a minimized layer and focuses it.
+    ulong restoreLayer(string layerId)
+        => layout(RexCommand(RexCmdKind.layerState, layerId: layerId));
+    /// ditto: an empty label gives the server's default back.
+    ulong renameBlock(string blockId, string label)
+        => layout(RexCommand(RexCmdKind.renameBlock, blockId, text: label));
+    /// ditto
+    ulong renameWindow(string windowId, string label)
+        => layout(RexCommand(RexCmdKind.renameWindow, windowId: windowId, text: label));
+
+    // Without a connection nothing is queued, and the number is 0: by the time there is
+    // one, the layout may be another.
+    private ulong layout(RexCommand cmd)
+    {
+        if (!isOnline)
+        {
+            push(RexUpdate(RexUpdateKind.notice, null, "not connected; the layout stays as it is"));
+            return 0;
+        }
+        cmd.serial = ++lastSerial;
+        queue(cmd);
+        return cmd.serial;
+    }
+
+    private ulong lastSerial; // the frame loop's
 
     /// Queues creating a new session.
     void newSession()
@@ -755,11 +913,8 @@ class RexController
     {
         {
             auto g = cmdLock.guard();
-            RexCommand[] kept;
-            foreach (cmd; commands)
-                if (cmd.kind != RexCmdKind.input)
-                    kept ~= cmd;
-            commands = kept;
+            // A change of the layout was meant for the one that was on screen.
+            commands = commands.filter!(c => c.kind != RexCmdKind.input && c.serial == 0).array;
         }
         {
             auto g = bridgeLock.guard();
@@ -1004,8 +1159,10 @@ class RexController
             cmds = commands;
             commands = null;
         }
-        foreach (cmd; cmds)
+        foreach (i, cmd; cmds)
         {
+            if (cmds[i + 1 .. $].any!(next => cmd.isReplacedBy(next)))
+                continue;
             final switch (cmd.kind)
             {
                 case RexCmdKind.input:
@@ -1075,6 +1232,9 @@ class RexController
                     req.sessionId = sessionId;
                     req.anchorId = cmd.blockId.length ? cmd.blockId : null;
                     req.direction = cmd.kind == RexCmdKind.splitRight ? "horizontal" : "vertical";
+                    // The user's shell finds the program; the line is an argument, not its input.
+                    if (cmd.text.length)
+                        req.layout.block.options = RexBlockOptions(["/bin/sh", "-c", cmd.text], cmd.cwd);
                     request("session.new_split", req);
                     break;
                 }
@@ -1130,8 +1290,58 @@ class RexController
                 case RexCmdKind.attachSession:
                     switchTo(cmd.sessionId);
                     break;
+                case RexCmdKind.resizeSplit:
+                    change(cmd, "the border was not moved", "session.resize_pane",
+                        RexResizePaneRequest(sessionId, directionOf(cmd.side), cmd.blockId, cmd.other, cmd.ratio));
+                    break;
+                case RexCmdKind.resizeLayer:
+                    change(cmd, "the floating pane was not moved", "session.resize_layer",
+                        RexResizeLayerRequest(sessionId, cmd.layerId, cmd.bounds));
+                    break;
+                case RexCmdKind.moveBlock:
+                    change(cmd, "the pane was not moved", "session.move_block",
+                        RexMoveBlockRequest(sessionId, cmd.blockId, cmd.other, directionOf(cmd.side),
+                            cmd.side == RexSide.left || cmd.side == RexSide.above ? "before" : "after"));
+                    break;
+                case RexCmdKind.moveWindow:
+                    change(cmd, "the tab was not moved", "session.move_window",
+                        RexMoveWindowRequest(sessionId, cmd.windowId, cmd.other));
+                    break;
+                case RexCmdKind.floatBlock:
+                    change(cmd, "the pane does not float", "session.float_block",
+                        RexFloatBlockRequest(sessionId, cmd.blockId, cmd.bounds));
+                    break;
+                case RexCmdKind.layerState:
+                    change(cmd, "the floating pane is still minimized", "session.set_layer_state",
+                        RexLayerStateRequest(sessionId, cmd.layerId, "normal", true));
+                    break;
+                case RexCmdKind.renameBlock:
+                    change(cmd, "the pane was not renamed", "session.set_block_label",
+                        RexBlockLabelRequest(sessionId, cmd.blockId, cmd.text));
+                    break;
+                case RexCmdKind.renameWindow:
+                    change(cmd, "the tab was not renamed", "session.set_window_label",
+                        RexWindowLabelRequest(sessionId, cmd.windowId, cmd.text));
+                    break;
             }
         }
+    }
+
+    private static string directionOf(RexSide side) @safe pure nothrow @nogc
+        => side == RexSide.left || side == RexSide.right ? "horizontal" : "vertical";
+
+    // A change of the layout. What it changed comes as an event. When the server
+    // refuses it, the view that is held shows again what the window showed early.
+    private void change(Payload)(in RexCommand cmd, string what, string method, Payload payload) @system
+    {
+        auto reply = control.request(method, payload);
+        RexUpdate done = {kind: RexUpdateKind.layoutDone, serial: cmd.serial};
+        push(done);
+        if (!reply.hasError)
+            return;
+        refused(what, reply.error);
+        if (sessionId.length)
+            pushView();
     }
 
     private void request(Payload)(string method, Payload payload)
@@ -1731,4 +1941,20 @@ version (unittest)
     foreach (i, r; got)
         assert(r.canFind(replicate([cast(char)('a' + i % 26)], size)), "a paste arrived whole and in order");
     assert(server.controlConnectionCount == 1);
+}
+
+// The raylib arm draws a pane only with the fonts that it was opened with.
+@("rex_host.openRemote.raylibPanesHaveTheirFonts")
+@system unittest
+{
+    import sparkles.terminal_view.component : TerminalView;
+
+    TerminalView tv;
+    static if (__traits(hasMember, TerminalView, "fonts"))
+    {
+        typeof(*tv.fonts) set;
+        assert(tv.openRemote(&set, 10, 3));
+        scope (exit) tv.close();
+        assert(tv.fonts is &set && tv.s.fontSize == set.size && tv.s.drawsPixels);
+    }
 }

@@ -277,3 +277,124 @@ private string ownerOf(LiveRexServer server, in LiveSession session) @system
     second.host.detachRex();
     assert(first.until(() => ownerOf(server, session) != second.host.rexClientId));
 }
+
+@("rex_live.app.layoutChangesGoThroughTheServer")
+@system unittest
+{
+    import keymap : KeyCommand, TermCommand;
+    import rex_host : RexSide;
+    import sparkles.ui.geometry : Rect;
+
+    auto server = startServer();
+    scope (exit) server.stop();
+    const session = server.makeSession("layout");
+    auto app = new App, other = new App;
+    scope (exit) { app.stop(); other.stop(); }
+    app.attach(server.endpoint, session.id);
+    other.attach(server.endpoint, session.id, false);
+
+    void both(scope bool delegate(App) @system holds, string what) @system
+    {
+        foreach (one; [app, other])
+            assert(one.until(() => holds(one)), text(what, ": ", server.viewOf(session.id)));
+    }
+
+    const(JSONValue) window(size_t i = 0) => server.viewOf(session.id)["windows"][i];
+
+    string blockOf(App one, size_t tab, size_t pane) @system
+        => one.host.ws.spec(one.host.ws.panesOf(tab)[pane]).rexBlockId;
+
+    both(one => one.host.ws.tabs.length == 1, "attached");
+    app.host.rex.split(session.block, true);
+    both(one => one.host.ws.panesOf(0).length == 2, "split");
+    const second = blockOf(app, 0, 1);
+    assert(second != session.block);
+
+    // A border: both clients show what the server says.
+    cast(void) app.host.rex.resizeSplit(session.block, second, false, 0.25);
+    bool isQuarter(App one) @system
+    {
+        const nodes = one.host.ws.tabs[0].layout.nodes;
+        foreach (ref n; nodes)
+            if (n.weight == 250_000)
+                return true;
+        return false;
+    }
+    both(&isQuarter, "a quarter");
+
+    // Names, with what a shell or JSON would take amiss.
+    cast(void) app.host.rex.renameBlock(second, "logs \"a\" $(b) ё");
+    cast(void) app.host.rex.renameWindow(session.window, "build");
+    both(one => one.host.ws.tabs[0].titlePin == "build"
+        && one.host.ws.spec(one.host.rexPane[second]).titlePin == "logs \"a\" $(b) ё", "renamed");
+    cast(void) app.host.rex.renameWindow(session.window, null);
+    both(one => one.host.ws.tabs[0].titlePin != "build", "the default name again");
+
+    // To the other side, over the others, and back.
+    cast(void) app.host.rex.moveBlock(second, session.block, RexSide.left);
+    both(one => blockOf(one, 0, 0) == second, "moved");
+    cast(void) app.host.rex.floatBlock(second, [0.25, 0.25, 0.5, 0.5]);
+    both(one => one.host.ws.tabs[0].floats.length == 1 && one.host.ws.tabs[0].floats[0].width == 0.5, "floats");
+    const layer = app.host.ws.tabs[0].floats[0].layerId;
+    cast(void) app.host.rex.resizeLayer(layer, [0, 0, 0.75, 0.5]);
+    both(one => one.host.ws.tabs[0].floats[0].width == 0.75 && one.host.ws.tabs[0].floats[0].x == 0, "sized");
+    cast(void) server.call("session.set_layer_state", JSONValue(["session_id": session.id, "layer_id": layer,
+        "state": "minimized"]));
+    both(one => one.host.ws.tabs[0].floats[0].minimized, "minimized by another client");
+    cast(void) app.host.rex.restoreLayer(layer);
+    both(one => !one.host.ws.tabs[0].floats[0].minimized, "restored");
+    cast(void) app.host.rex.moveBlock(second, session.block, RexSide.below);
+    both(one => one.host.ws.tabs[0].floats.length == 0 && one.host.ws.panesOf(0).length == 2, "tiled again");
+
+    // Tabs, and a pane from one to another.
+    app.host.rex.newTab();
+    both(one => one.host.ws.tabs.length == 2, "a second tab");
+    const third = blockOf(app, 1, 0);
+    const newest = app.host.ws.spec(app.host.ws.panesOf(1)[0]).rexWindowId;
+    cast(void) app.host.rex.moveWindow(newest, session.window);
+    both(one => blockOf(one, 0, 0) == third, "the second one is first");
+    cast(void) app.host.rex.moveWindow(newest, null);
+    both(one => blockOf(one, 1, 0) == third, "and last");
+    cast(void) app.host.rex.moveBlock(second, third, RexSide.right);
+    both(one => one.host.ws.panesOf(1).length == 2 && blockOf(one, 1, 1) == second, "into another tab");
+
+    // A command of the user's in a new pane, on the server's side.
+    app.host.rex.splitRunning(session.block, "printf '%s|' 'a  b' \"$PWD\"; sleep 60", "/");
+    both(one => one.host.ws.panesOf(0).length == 2, "a pane for the command");
+    const ran = LiveSession(session.id, session.window, blockOf(app, 0, 1));
+    assert(app.until(() => server.screenOf(ran).canFind("a  b|/|")), server.screenOf(ran));
+
+    // Refusals: a pane that is gone. The layout and the connection stay.
+    const gone = app.host.rex.moveBlock(second, "block:00000000-0000-0000-0000-000000000000", RexSide.left);
+    assert(gone != 0 && app.until(() => app.host.surfaces.toasts.length != 0), "the refusal is shown");
+    assert(app.host.ws.panesOf(1).length == 2 && app.host.rex.isOnline);
+}
+
+@("rex_live.app.aWorkspaceBeyondTheLocalLimits")
+@system unittest
+{
+    auto server = startServer();
+    scope (exit) server.stop();
+    const session = server.makeSession("large", ["/bin/sh", "-c", "exec cat"]);
+
+    JSONValue cat() => JSONValue(["block": JSONValue(["flavor": JSONValue("com.superlogical.terminal.shell"),
+        "options": JSONValue(["shell": JSONValue("none"), "command": JSONValue(["/bin/sh", "-c", "exec cat"])])])]);
+    // 20 panes in one window, and 34 more windows.
+    JSONValue layout = cat();
+    foreach (_; 0 .. 19)
+        layout = JSONValue(["split": JSONValue(["direction": JSONValue("horizontal"), "before": cat(), "after": layout])]);
+    cast(void) server.call("session.new_window", JSONValue(["session_id": JSONValue(session.id), "layout": layout]));
+    foreach (_; 0 .. 34)
+        cast(void) server.call("session.new_window", JSONValue(["session_id": JSONValue(session.id), "layout": cat()]));
+
+    auto app = new App;
+    scope (exit) app.stop();
+    app.attach(server.endpoint, session.id, false);
+    assert(app.until(() => app.host.ws.tabs.length == 36, 20.seconds), text(app.host.ws.tabs.length));
+    assert(app.host.ws.panesOf(1).length == 20 && app.host.rexPane.length == 55);
+    // The last one is as alive as the first.
+    const last = LiveSession(session.id, null, app.host.ws.spec(app.host.ws.panesOf(35)[0]).rexBlockId);
+    assert(app.until(() => app.pane(last) !is null && app.pane(last).s.terminal !is null));
+    app.type(last, "here\r");
+    assert(app.until(() => app.screen(last).canFind("here")), app.screen(last));
+}

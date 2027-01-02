@@ -38,6 +38,8 @@ struct PaneBox
     /// The content in cells.
     int cols, rows;
     bool focused;
+    /// 0: tiled; else the floating layer it is in, counted from 1, back to front.
+    size_t layer;
 }
 
 /**

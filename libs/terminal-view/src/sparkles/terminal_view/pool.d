@@ -12,11 +12,20 @@ module sparkles.terminal_view.pool;
 
 import sparkles.terminal_view.component : TerminalView, TerminalViewOptions;
 
-/// At most `capacity` panes, each behind a stable pointer.
-struct TerminalPool(size_t capacity)
+/// At most `capacity` panes, each behind a stable pointer; as many as there are to show
+/// when `capacity` is 0.
+struct TerminalPool(size_t capacity = 0)
 {
-    private TerminalView*[capacity] slots;
-    private uint[capacity] slotIds;
+    static if (capacity)
+    {
+        private TerminalView*[capacity] slots;
+        private uint[capacity] slotIds;
+    }
+    else
+    {
+        private TerminalView*[] slots;
+        private uint[] slotIds;
+    }
 
     /// The instance behind `id`, or null.
     TerminalView* byId(uint id) @safe pure nothrow @nogc
@@ -44,7 +53,15 @@ struct TerminalPool(size_t capacity)
                 slots[i].opts = opts;
                 return slots[i];
             }
-        return null;
+        static if (capacity == 0)
+        {
+            slotIds ~= id;
+            slots ~= new TerminalView;
+            slots[$ - 1].opts = opts;
+            return slots[$ - 1];
+        }
+        else
+            return null;
     }
 
     /// Closes and releases `id`'s instance (hangs up and reaps its child).
@@ -85,12 +102,25 @@ struct TerminalPool(size_t capacity)
     /// Every live pane, for the per-frame pump (`TSS7`).
     int opApply(scope int delegate(uint id, TerminalView* tv) dg)
     {
-        foreach (i, slotId; slotIds)
-            if (slotId != 0)
-                if (const r = dg(slotId, slots[i]))
+        // By index: `dg` may make or close panes.
+        for (size_t i; i < slotIds.length; ++i)
+            if (slotIds[i] != 0)
+                if (const r = dg(slotIds[i], slots[i]))
                     return r;
         return 0;
     }
+}
+
+@("terminal_view.pool.withoutACapacityItGrows")
+@safe unittest
+{
+    TerminalPool!() pool;
+    auto first = pool.create(1);
+    foreach (id; 2 .. 1001)
+        assert(pool.create(id) !is null);
+    assert(pool.length == 1000 && pool.byId(1) is first && pool.byId(1000) !is null);
+    () @trusted { pool.closeFor(500); }();
+    assert(pool.byId(500) is null && pool.create(2000) !is null && pool.length == 1000);
 }
 
 @("terminal_view.pool.slotsMapByIdAndRecycle")
