@@ -4231,6 +4231,20 @@ their acquisitions wherever both have one.
   the debug mode and without (RHV1), though only the debug mode needs the exact
   record to tell a mistake from an early refusal (RHQ3).
 
+### RHI-D208: Two readings at a5b75492f
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `a5b75492f` the variants of P1 that
+RHI-D203 had left unread, and agree with each other and the page on every
+verdict it prints. Astra wrote its predictions down before it saw the other
+reading. Both met three gaps beside the printed cases, which RHI-D204 to
+RHI-D206 settle.
+
+Nobody has read what RHI-D204 to RHI-D207 add to P1, which the plan lists with
+round 33.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
