@@ -319,7 +319,7 @@ struct HttpClient(X, Env_, Filter, Observer_ = NoObserver)
     // ── requests ────────────────────────────────────────────────────────────
 
     /// Sends a `GET` and returns when the head of the response is there.
-    ClientResult!Response get(in char[] url) return
+    ClientResult!Response get()(in char[] url) return
     {
         Request request;
         request.url = url;
@@ -330,7 +330,7 @@ struct HttpClient(X, Env_, Filter, Observer_ = NoObserver)
     Sends a request without a body, and returns when the final head has arrived. A
     response with any status is a success (HC6).
     */
-    ClientResult!Response send(in Request request) return
+    ClientResult!Response send()(in Request request) return
     {
         ClientError why;
         auto ex = call(request, BodySize.none, cast(NoSource*) null, Until.response, null, why);
@@ -365,7 +365,7 @@ struct HttpClient(X, Env_, Filter, Observer_ = NoObserver)
     it (HC4). The head is sent with the first piece. Once that has happened nothing is
     sent again, so that a redirect is returned.
     */
-    ClientResult!(OpenExchange!HttpClient) open(in Request request, BodySize size) return
+    ClientResult!(OpenExchange!HttpClient) open()(in Request request, BodySize size) return
     {
         ClientError why;
         auto ex = call(request, size, cast(NoSource*) null, Until.connection, null, why);
@@ -377,7 +377,7 @@ struct HttpClient(X, Env_, Filter, Observer_ = NoObserver)
     Asks the server to change to `protocol` (HC39). The result has either the
     connection or the response of a server that did not.
     */
-    ClientResult!(Upgrade!HttpClient) upgrade(in Request request, in char[] protocol) return
+    ClientResult!(Upgrade!HttpClient) upgrade()(in Request request, in char[] protocol) return
     {
         if (protocol.length == 0)
             return clientErr!(Upgrade!HttpClient)(unsent(HttpErrorKind.invalidRequest, "no protocol to change to"));
