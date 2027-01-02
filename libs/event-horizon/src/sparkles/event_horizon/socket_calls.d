@@ -369,6 +369,30 @@ IoResult!void endSending(int fd)
     return failure!void(code == ENOTCONN ? ECONNRESET : code, "shutdown");
 }
 
+/// Receives what is there, without waiting: the number of bytes, zero at the peer's
+/// end, or a negated `errno`, which is `EAGAIN` if there is nothing.
+version (Posix)
+int receiveNow(int fd, scope ubyte[] memory)
+{
+    import core.stdc.errno : EINTR;
+    import core.sys.posix.sys.socket : recv;
+
+    version (linux)
+        enum int dontWait = 0x40; // MSG_DONTWAIT, which druntime does not have for every system
+    else version (OSX)
+        enum int dontWait = 0x80;
+    else
+        static assert(0, "MSG_DONTWAIT is not known for this platform");
+    for (;;)
+    {
+        const n = (() @trusted => recv(fd, memory.ptr, memory.length, dontWait))();
+        if (n >= 0)
+            return cast(int) n;
+        if (lastError != EINTR)
+            return -lastError;
+    }
+}
+
 /// Closes a socket.
 void closeSocket(int fd)
 {

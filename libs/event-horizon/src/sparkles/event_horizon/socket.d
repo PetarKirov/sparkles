@@ -14,10 +14,11 @@ version (Windows) version = EhSocket;
 version (EhSocket)  :
 
 import core.lifetime : move;
-import core.stdc.errno : EAGAIN, ECONNABORTED, ECONNRESET, EINTR, EIO, ENOTCONN;
+import core.stdc.errno : EAGAIN, ECANCELED, ECONNABORTED, ECONNRESET, EINTR, EIO, ENOTCONN;
 
 import sparkles.event_horizon.address : AddressFamily, SockAddr;
 import sparkles.event_horizon.buffer : Buf;
+import sparkles.event_horizon.cause : interruptRequested;
 import sparkles.event_horizon.errors : IoResult, OpKind, fromRes, ioErr, ioOk;
 import sparkles.event_horizon.net : ListenOptions, SendResult, StreamOptions,
     maxSendSegments;
@@ -146,8 +147,15 @@ struct Stream
     /// and the count fits a completion.
     private enum size_t maxTransfer = 1 << 30;
 
+    private static bool isInterrupted() @safe nothrow @nogc
+    {
+        auto task = Sched.tryCurrent();
+        return task !is null && interruptRequested(task.ectx);
+    }
+
     /// Parks until bytes arrive in `memory`, and returns how many. Zero means
-    /// that the peer has ended its direction in order, and nothing else does.
+    /// that the peer has ended its direction in order, and nothing else does. What
+    /// had arrived when the fiber was cancelled is still returned (EHN12).
     IoResult!uint recvInto(scope ubyte[] memory) @safe nothrow @nogc
     in (memory.length > 0, "zero bytes received would mean the end of the stream")
     {
@@ -155,7 +163,18 @@ struct Stream
             memory = memory[0 .. maxTransfer];
         // The fiber stays parked until the system is done with the memory.
         auto window = (() @trusted => Buf.fromForeign(memory, null))();
-        return fromRes(await(OpRecv(fd, move(window))).res, OpKind.recv);
+        const runs = !isInterrupted;
+        int res = await(OpRecv(fd, move(window))).res;
+        // Windows completes such an operation with its bytes. The other systems let
+        // the cancellation win until the completion has been taken.
+        version (Posix)
+            if (res == -ECANCELED && runs)
+            {
+                const got = receiveNow(fd, memory);
+                if (got != -EAGAIN)
+                    res = got;
+            }
+        return fromRes(res, OpKind.recv);
     }
 
     /**

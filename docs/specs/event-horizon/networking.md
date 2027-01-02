@@ -252,7 +252,12 @@ end. It is not a cancellation point and does not wait for the peer.
 least one byte is there and return the number received. It **must** return zero
 exactly when the peer ended its direction in order, and fail with
 `connectionReset` when the connection was reset. A platform failure is reported
-with its own code and never as `wouldBlock` or as an end.
+with its own code and never as `wouldBlock` or as an end. Bytes or an end that had
+arrived when the caller was cancelled **must** be returned, and not `cancelled`.
+
+_Rationale:_ A client watches a connection that it may use again by receiving on it,
+and cancels that when it needs the connection. The answer tells whether the peer is
+still there.
 
 <a id="ehn13-no-signal"></a>
 **EHN13: No signal.** Sending on a stream whose peer is gone **must** return an
@@ -598,7 +603,7 @@ network.
 | EHN6         | loopback: the flag that keeps a descriptor out of child processes is read back from every socket; a large send on an accepted socket to a peer that does not read leaves the loop responsive                                                                                                                       |
 | EHN7 to 9    | loopback over `127.0.0.1` and `::1`; each option read back from the system; a client that resets before `accept`; two listeners on one port                                                                                                                                                                        |
 | EHN10        | model with segment sizes 1, 2 and 7 and a pipe that fills; loopback with 16 slices and 8 MiB to a slow reader; failure in the middle reports the accepted count                                                                                                                                                    |
-| EHN11, EHN12 | loopback and model: half-close then receive; reset by an abortive close; the three endings give three results                                                                                                                                                                                                      |
+| EHN11, EHN12 | loopback and model: half-close then receive; reset by an abortive close; the three endings give three results; bytes and an end that came before a cancellation                                                                                                                                                    |
 | EHN13        | loopback: sends after the peer closed, while a handler counts the signal: none is raised                                                                                                                                                                                                                           |
 | EHN14        | table of native codes per platform; loopback for a closed port and a port in use                                                                                                                                                                                                                                   |
 | EHN15        | compile-fail for escaping slices; debug build reads the overwritten pattern after the lifetime ended                                                                                                                                                                                                               |
