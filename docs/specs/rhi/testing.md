@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-19
+reviewed: 2027-01-02
 ---
 
 # `sparkles:rhi` — Testing and evidence
@@ -10,9 +10,9 @@ reviewed: 2026-12-19
 
 This page names the oracle for each obligation of the `sparkles:rhi`
 specification, the scenarios that falsify it, and the evidence that exists.
-The library itself has no implementation; every evidence record below is
-about the research prototypes, which implement the model the specification
-describes, run on the configurations named below.
+Every evidence record below is about the research prototypes, which implement
+the model the specification describes, run on the configurations named below.
+The library's own progress is in [the plan](./PLAN.md).
 
 ## Introduction
 

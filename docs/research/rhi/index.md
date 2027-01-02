@@ -3,9 +3,9 @@
 A survey of Render Hardware Interfaces (RHIs): the layers renderers are written against
 instead of Vulkan, Direct3D 12, Metal or WebGPU. It covers cross-API libraries, engine
 RHIs, the portable native APIs, and Sebastian Aaltonen's
-[No Graphics API][nga] proposal together with its implementation. The survey informs a
-future sparkles RHI in D, replacing today's single-backend Vulkan stack
-([baseline][baseline]).
+[No Graphics API][nga] proposal together with its implementation. The survey
+informs [`sparkles:rhi`][rhi-spec], the D library specified to replace today's
+single-backend Vulkan stack ([baseline][baseline]).
 
 No Graphics API is the survey's primary interest, and every other subject is measured
 against it on equal terms. The survey looks for evidence _against_ its claims as hard as
@@ -189,6 +189,7 @@ consumers' requirements) → [d-landscape][d] → [comparison § delta][delta] �
 
 <!-- References -->
 
+[rhi-spec]: ../../specs/rhi/SPEC.md
 [nga]: ./no-graphics-api/
 [nga-impl]: ./no-graphics-api/implementation.md
 [nga-blog]: https://sebastianaaltonen.com/blog/no-graphics-api/

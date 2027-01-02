@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-19
+reviewed: 2027-01-02
 ---
 
 # `sparkles:rhi` — Decisions and open questions
@@ -4670,6 +4670,20 @@ None of these changes what a correct implementation does.
   whole or less the time that passed.
 - A test build can hold the acquisition thread before a call, and shows an
   attempt at a lock from its start (RHQ9).
+
+### RHI-D234: Two readings at d4c4701ba
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** R5 runs P1's model.
+
+Astra and a Claude model classified at `d4c4701ba` the cases of P1 that RHI-D229
+had changed, and agree with each other and the page on every result it prints.
+Both had seen the page's results in the diff first. Both found runs the tests
+did not make, which RHI-D233 adds.
+
+Nobody has read three of those: a present, a discard and a destruction of the
+presenter after its frames' timeline is gone. They have the page's one answer
+for every later look, and the plan keeps the item open for them.
 
 ## Open questions
 

@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-19
+reviewed: 2027-01-02
 ---
 
 # `sparkles:rhi` — Delivery plan
@@ -15,8 +15,8 @@ model is feasible on every backend, and the slices below build the library
 from them, contract first, each with its own tests.
 
 Each slice names its obligations, prerequisites, acceptance and exclusions.
-The first slices are detailed; later ones stay coarse until the decisions
-they depend on are made.
+R6 and R8 stay coarse until the decisions they depend on are made; the other
+slices are detailed.
 
 ## Stage 0
 
@@ -25,7 +25,8 @@ The specification is a draft. Its gate requires:
 - [ ] The owner accepts the scope, the library boundaries and the
       requirements, or names the changes. On 2027-01-02 the owner delegated this
       acceptance to the independent reviewer's verdict (RHI-D116), so the item
-      stays open until that verdict is given.
+      stays open until that verdict is given. It was given by name for R1 to
+      R5 and R7 at `d4c4701ba` (2027-01-02), and R6 and R8 have none.
 - [x] A first cold read of the abstract and introduction, per
       [Writing Specification Prose](../../guidelines/spec-prose.md#test-the-opening-with-a-cold-read),
       and a first adversarial review; their findings are addressed.
@@ -243,9 +244,12 @@ The specification is a draft. Its gate requires:
       requirement forbids and a timeline destroyed after its frame was
       observed through a join on another queue, was read at `0c4f4d05b` by both
       (`rhi-review-0c4f4d05b-astra-38/`, `rhi-review-0c4f4d05b-traces/`), who
-      agree (RHI-D232), and R5 was cleared there. The item stays open for
-      what RHI-D229 adds to those cases, a second frame on the destroyed
-      timeline among them.
+      agree (RHI-D232), and R5 was cleared there. What RHI-D229 added to those
+      cases, a second frame on the destroyed timeline among them, was read at
+      `d4c4701ba` by both (`rhi-review-d4c4701ba-astra-39/`,
+      `rhi-review-d4c4701ba-traces/`), who agree (RHI-D234). The item stays
+      open for three runs alone, which RHI-D233 adds: a present, a discard and
+      a destruction after that timeline is gone.
       Oracle 33, which stands
       for
       P1
@@ -484,14 +488,20 @@ The specification is a draft. Its gate requires:
       RHI-D228 to RHI-D231, which the author took under the owner's
       delegation, answer the finding and the notes, and RHI-D232 records the
       readings of the traces (`rhi-review-0c4f4d05b-astra-38/`).
-- [ ] The thirty-ninth independent round, of the RHI-D228 to RHI-D232
-      amendment, with a verdict for R7, a confirmation that R1 to R5 stay
-      ready, and a reading of the cases of P1 named above.
+- [x] The thirty-ninth independent round, of the RHI-D228 to RHI-D232
+      amendment, at `d4c4701ba` (2027-01-02): R1 to R5 and R7 ready, each by
+      name; no verdict on R6 and R8. The decision RHI-D233, which the author
+      took under the owner's delegation, answers the notes with changes to
+      tests and wording only, and RHI-D234 records the readings of the traces
+      (`rhi-review-d4c4701ba-astra-39/`).
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)); the open
-items above hold only the slices that verdict does not clear, and the traces a
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1 to R5
+and R7 are cleared, at `d4c4701ba`, and the commits after it change tests and
+wording only. R6 and R8 have no verdict, so neither is cleared to start. The
+open items above hold only the slices that verdict does not clear, and the
+traces a
 slice relies on still need their two readings.
 
 ## Slices
@@ -600,7 +610,11 @@ wire-schema goldens, allocation instrumentation, profile conformance and the
 portable profile (oracles 26, 29, 30 and 32) pass; the layers report
 nothing (RHV6); a minimal painter replays the recorded frames within
 RHB15's tolerance on both drivers, against the reference canvas.
-**Excludes:** presentation, the debug mode, other paths, D shaders that read the descriptor heaps.
+**Excludes:** presentation, the debug mode, other paths, D shaders that read
+the descriptor heaps. **Status:** in progress on the branch `feat/rhi-vulkan`:
+the device, memory, queues and loss handling are built and their code review
+accepted them at `799874089` (`rhi-review-799874089-r2a-code/`); the rest of
+the slice is being built and has had no review.
 
 ### R3: The debug mode
 
@@ -677,8 +691,9 @@ releases and the choice of its waits, RHI-D213 and RHI-D216 the order of a
 frame's two proofs and the call that looks at them, RHI-D217 and RHI-D221 the
 semaphores and fence an acquire makes and releases, RHI-D218 what it waits for
 while a swapchain can
-grant, and RHI-D210 what a destruction does with the window.
-RHI-D170, with
+grant, RHI-D210 what a destruction does with the window, and RHI-D230 and
+RHI-D231 what the lock over the device's lists and a destruction's own failure
+decide. RHI-D170, with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
 the means to go there and wait again when it marks the loss itself, and
