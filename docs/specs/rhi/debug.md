@@ -124,9 +124,9 @@ if it holds. A point seen reached makes the outcome known: accepted
 conflicting pair that neither a chain of barriers and waits nor RHS2's
 dependency within a pass orders, grouped into one
 diagnostic per pair of commands, but for a pair whose earlier access was
-subsumed, as defined below, before the later one was replayed: the write that
-subsumed it conflicts with the later access over the same bytes, and that pair
-is reported
+subsumed, as defined below, before the later one was replayed: the access that
+subsumed it conflicts with the later one over the same bytes, and that pair is
+reported and stands for it
 ([RHI-D135](./decisions.md#rhi-d135-a-subsumed-access-needs-no-report)). It
 **must** also check
 the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
@@ -138,7 +138,8 @@ later is checked against them. An entry **must** stay until it is _subsumed_ —
 a later write over all its bytes, exact (RHV8) and of a submission not
 rejected, is ordered after it with its own write, if it is one, visible to
 that write, so that whatever is ordered after the later write is ordered after
-the entry too — or until the heap is destroyed, which
+the entry too, or a later read does, as below — or until the heap is
+destroyed, which
 **must** drop every entry of it. One write has to do so alone, and of an entry
 over several subresources for all of them. These leave none of what they write
 as it was: an initialization; an operation that ends a render pass, whatever
@@ -148,8 +149,16 @@ writes, unless there is a gap between its rows or slices (RHC7); and a
 shader's write, by its
 declaration, when that is exact. A copy or a blit to a part of a mip level and
 a draw's write of an attachment subsume nothing, and an access through another
-texture over the same bytes is subsumed only by a write of every subresource
-([RHI-D275](./decisions.md#rhi-d275-only-a-whole-write-subsumes)). An access
+texture over the same bytes is subsumed only by an access of every subresource
+([RHI-D275](./decisions.md#rhi-d275-only-a-whole-write-subsumes)). A read of a
+submission not rejected subsumes an earlier command's read on the same queue
+where it reads all that the entry does in the same stage and neither is an
+attachment access; a conservative one only does where the entry is
+conservative too. Nothing need
+order the two: a barrier, a wait or an observation that orders something after
+the later read orders it after the earlier one, and a write needs no read made
+visible to it (RHS1)
+([RHI-D282](./decisions.md#rhi-d282-a-read-ends-an-earlier-read)). An access
 **must not** subsume an entry before every access of its command has been
 checked against it, and an attachment access none before every access of its
 render pass has, all segments included: RHS2 orders them among themselves, and

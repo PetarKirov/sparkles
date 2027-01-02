@@ -650,7 +650,9 @@ directory, produced by the code committed beside it; all were recorded between
       that a barrier orders after the initialization; a barrier orders both
       readers after the upload. This setup is one submission on queue 0,
       ordered by its barriers alone; a reader on another queue waits for its
-      point. One of two readers delayed, a third recording discarded, a
+      point. One of the two readers is a copy and the other a dispatch, so
+      that neither read ends the other (RHV3). One of two readers delayed, a
+      third recording discarded, a
       texture retired together with its slot and a slot copied from that
       one (RHD5), all three by one call, which takes a render view the program
       made of that texture too, then the offset and the slot reused: the
@@ -1711,7 +1713,29 @@ directory, produced by the code committed beside it; all were recorded between
     a pitch of 8, C from byte 4 is none, and from byte 0 two, A with C and B
     with C. With a pitch of 4, A writing bytes 12 to 15 instead and C reading
     them, A with C is the one hazard. A range that ends with B's last row is
-    long enough, and one a byte shorter is an error (RHC7, RHV3, RHI-D279). A
+    long enough, and one a byte shorter is an error (RHC7, RHV3, RHI-D279).
+    _Reads:_ A and then B, two dispatches on queue 0 with no barrier between,
+    read X, and C on queue 1, waiting for nothing, writes it: one hazard, B
+    with C, in one submission of A and B and in two. A with C is reported too
+    where B reads half of X, is a copy that reads it, runs on a third queue,
+    or is declared conservatively, B with C then a possible hazard; with both
+    declared so, B with C is the one report, a possible hazard; with B's
+    submission rejected, A with C is. C on queue 0 instead, after a barrier
+    from `compute` to its own stage, is clean with both dispatches, and with B
+    a copy one hazard, B with C. Where B reads and writes all of X in place,
+    one hazard each: an older write that a barrier makes visible to B's
+    `shaderWrite` alone, with B, and A's read with no barrier before B, A with
+    B. _A long run:_ for 2,000 frames, each of 100
+    dispatches, each dispatch reads its root, one of a ring of three frames
+    that the CPU rewrites and announces once the frame's point is observed, a
+    static buffer whole, a half of it by a pointer and a static texture
+    through a slot, and writes an output that a barrier orders, every frame
+    submitted and observed. With a capacity of 16,384 no frame has a report,
+    incomplete coverage included, and the history holds no more after the last
+    frame than after the tenth; so too with the pointer and the slot declared
+    conservatively. A copy from another queue into the static buffer, with no
+    wait, is then one hazard all the same, with the last dispatch that read it
+    (RHV3, RHV8, RHI-D282). A
     compute write, a barrier to the vertex stage and a draw whose PSO has a
     vertex and a fragment shader, with the read declared for the vertex
     stage alone and then for the fragment stage alone: clean, then one
@@ -2246,10 +2270,12 @@ directory, produced by the code committed beside it; all were recorded between
     conservatively, captured; with no bytes declared, or a null pointer, each
     is clean (RHV4, RHV8, RHI-D276). Two dispatches of a pending submission
     read one root and, through it, one slot, and are ordered by nothing, as
-    two reads need no order. An announced CPU write over that root is two
-    hazards, one with each, and one rewrite of the slot two more; with the
-    slot declared conservatively by the second dispatch, one of those is a
-    possible hazard; none is an API error, and after an observation of the
+    two reads need no order. An announced CPU write over that root is one
+    hazard, with the second, whose reads ended the first's (RHI-D282), and one
+    rewrite of the slot one more; with the slot declared conservatively by the
+    second dispatch, the rewrite is a hazard with the first and a possible one
+    with the second. With a root for each dispatch, a CPU write over both is
+    two hazards. None is an API error, and after an observation of the
     submission's point each is clean (RHD4, RHS4, RHV9, RHI-D277).
 32. **The portable profile** (planned). Every expected value is computed on
     the CPU from [section 5 of the

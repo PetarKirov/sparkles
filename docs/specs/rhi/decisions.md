@@ -5498,7 +5498,7 @@ coherent.
 ### RHI-D275: Only a whole write subsumes
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02); of a
-pass only its end subsumes (RHI-D278) ·
+pass only its end subsumes (RHI-D278), and a read ends a read (RHI-D282) ·
 **Revisit with** RHI-D135.
 
 RHV3 drops an access once a later write over all its bytes is ordered after it,
@@ -5628,6 +5628,46 @@ the program's, which is program code: the replay captures the root first, calls
 it without the lock, and then enters what it found. And an acquire with no time
 to wait, which RHW2 gives an image if one is ready, would have waited for a
 replay on another thread. Its tracker record is there beforehand.
+
+### RHI-D282: A read ends an earlier read
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHS1, RHI-D135 or Q7.
+
+Only a write ended an entry, and a program reads the same roots and static
+buffers in every draw and writes the buffers never again. A correct one with two
+such reads in each of 1,000 draws fills the default history of 2^20 entries in
+about 520 frames, and then the debug mode sees almost nothing new.
+
+A later read stands for an earlier one. Only a write conflicts with a read, and
+a read then write needs execution order and no visibility. Every way to order
+something after the later read orders it after the earlier:
+
+- A barrier on their queue takes in every command before it in its effective
+  stages and the logically earlier ones. Both reads are before it if the later
+  one is, and have one stage, whatever that set is once widened. A chain begins
+  with such a barrier. Their access kinds play no part.
+- A wait covers the later read's submission and with it every earlier one of the
+  queue (RHS5).
+- An observation certifies the same prefix (RHQ4), and the CPU's write asks for
+  nothing more (RHS4). RHS3's barrier to the host is for writes.
+
+So whatever races the earlier read races the later one over the same bytes, and
+the fix of that pair is the fix of the other. Descriptor slots are read and
+never written by the GPU, and the third point alone carries them.
+
+It fails where one of these does, and the rule stops there. Another queue or
+another stage has an order of its own. A read that was conservative may not
+have happened, so it stands only for one that is conservative too. A rejected
+submission's reads never happened, and the earlier entries come back (RHI-D142).
+Inside a pass RHS2 orders a store after a load and after nothing outside the
+pass, so attachment accesses end only as RHI-D278 says. And a command that reads
+bytes and writes them conflicts with the older read by its write, which is
+checked before its read ends anything.
+
+A pair goes missing where two reads raced one write, and the write keeps its
+report. The history of a program that repeats its frames no longer grows. One
+whose reads never repeat or nest still fills it, and RHV8 says so then.
 
 ## Open questions
 
