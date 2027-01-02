@@ -3287,6 +3287,28 @@ since the 50 ms for which P1 holds the lock cannot tell a deadline from none.
 Metal's presenter and every other user of a lock keep RHI-D93's rule: no slice
 cuts their waits, and RHQ5 ends Metal's wait for an answer by waking it.
 
+### RHI-D165: Time is judged over processes
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a benchmark can choose its physical pages.
+
+RAL16 took the median of 7 replays in one process. Those replays share the
+process's physical pages, so their median cannot remove what the pages do to
+the time. Thirty processes, one after another on a quiet machine (a Ryzen 9
+7940HX at a load of about 2), gave these ratios to the C++ allocator's net time:
+
+| Trace    | Median | Range        | Processes at or below 1.0 |
+| -------- | ------ | ------------ | ------------------------- |
+| textures | 0.91   | 0.87 to 1.00 | 30 of 30                  |
+| roots    | 0.96   | 0.90 to 1.09 | 22 of 30                  |
+| slots    | 0.74   | 0.70 to 0.97 | 30 of 30                  |
+| mixed    | 0.94   | 0.90 to 0.97 | 30 of 30                  |
+
+One process therefore fails a bound that holds, 8 times in 30. The time is now
+the median over at least 15 fresh processes, never run side by side, which would
+disturb each other. The limits stay, and so does the instruction bound in every
+process, since instructions do not depend on the pages.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

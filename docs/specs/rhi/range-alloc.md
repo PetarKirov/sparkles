@@ -504,10 +504,14 @@ changing results.
 
 **RAL16: Faster than the C++ allocator.** On each of the four recorded
 traces of the range-allocator prototype (textures, roots, slots and mixed),
-replayed in one run pinned to one CPU, the default tagless heap (RAL15,
+replayed in processes pinned to one CPU, the default tagless heap (RAL15,
 dense table) **must** take at most 0.95 times the C++ `RangeAllocator`'s net
-user-space instructions per operation, and at most 1.0 times its net time
-per operation, both medians of 7 replays, both built optimized and the D
+user-space instructions per operation in every process, and at most 1.0 times
+its net time per operation at the median over the processes' ratios
+([RHI-D165](./decisions.md#rhi-d165-time-is-judged-over-processes)). There
+**must** be at least 15 processes, each started afresh and after the one
+before has ended, and each takes its figures as medians of 7 replays, both
+allocators built optimized and the D
 build with assertions live and the double-free detection of RAL17 on, as
 in every build. A net figure is the replay's median less the
 median of the same language's replay loop run over no allocator. The two
@@ -517,8 +521,9 @@ empty costs and the gross figures **must** be reported beside the net
 figures. On every trace the heap **must not** fail more requests than the
 C++ allocator. The benchmark **must** check these bounds and the placements
 of RAL15 itself, and exit unsuccessfully when one fails. It **must** report
-RAL16 as holding only when it measured all four traces, 7 replays in each
-language, with the instruction counter started, stopped and read in every
+RAL16 as holding only when it measured all four traces in 15 processes or
+more, 7 replays in each language, with the instruction counter started,
+stopped and read in every
 replay of both languages and every net baseline positive; a run filtered or
 shortened **must** end with a verdict and an exit status of its own. Both
 replays **must** refuse a trace whose ids would index past their unchecked
@@ -526,5 +531,6 @@ arrays: an id allocated twice, or freed before its allocation or twice.
 
 _Rationale:_ Instructions per operation do not change with the machine's
 load, so they hold the bound where a loaded machine blurs the time.
-Subtracting each language's own loop compares the allocators, not the
-loops.
+Subtracting each language's own loop compares the allocators, not the loops.
+The replays of one process share its physical pages, which move their time by
+several percent together, so only other processes show the spread.
