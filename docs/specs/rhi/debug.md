@@ -97,8 +97,15 @@ address, declared spans, stages and provenance, never reading that data on
 the CPU nor scanning the memory it reaches. It **must** also enter the
 submission's effects into its history before the native call, so that a
 submission another thread makes after observing the point finds them, and
-withdraw them if the submission is rejected, which puts back every entry they
-had subsumed. It **must** report every
+withdraw them if the submission is rejected. Until the outcome is known
+([RHQ14](./submission.md#_1-queues-and-submissions)), every entry those
+effects would subsume **must** stay in the history beside them, and another
+submission's replay made meanwhile **must** find both. A pair it finds that
+holds under only one outcome, with one of those effects or with an entry they
+would subsume, **must** be reported once the outcome is known, and then only
+if it holds. A point seen reached makes the outcome known: accepted
+([RHI-D142](./decisions.md#rhi-d142-history-waits-for-the-outcome)). It
+**must** report every
 conflicting pair that no chain of barriers and waits orders, grouped into one
 diagnostic per pair of commands, but for a pair whose earlier access was
 subsumed, as defined below, before the later one was replayed: the write that

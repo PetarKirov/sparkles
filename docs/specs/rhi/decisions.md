@@ -2784,6 +2784,21 @@ free drawable costs nothing, for its layer is parked beside it and grants no
 other. Only a live or a drained teardown releases, and there a drawable in use
 differs from a free one in nothing but the wait for its submission.
 
+### RHI-D142: History waits for the outcome
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D72 or RHI-D135.
+
+A submission's effects enter the history before its native call, so that a
+thread that has seen its point finds them (RHI-D72), and a rejection takes them
+back. Between the two a third submission can replay. If the first covered an
+older write, the third found only the covering one; the rejection then removed
+the pair it had reported and put the older write back too late for anyone to
+look, and a real hazard went unseen. Entries are now kept until the outcome is
+known, and a pair that depends on it is judged then. Nothing waits in the
+usual case: the outcome follows one native call later, and a reached point is
+an outcome by itself.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
