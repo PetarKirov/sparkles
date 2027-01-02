@@ -596,14 +596,20 @@ The specification is a draft. Its gate requires:
       reattachment; no verdict on R6 and R8. RHI-D293 to RHI-D296, which the author
       took under the owner's delegation, answer them, RHI-D295 by making Android a
       slice of its own, R9, which is not cleared (`rhi-review-e07f940f5-astra-53/`).
-- [ ] The fifty-fourth independent round, of RHI-D293 to RHI-D296, without R9.
+- [x] The fifty-fourth independent round, of RHI-D293 to RHI-D296, without R9, at
+      `57cec07d2` (2027-01-02): R1, R2, R4, R5 and R7 ready; R3 not, for oracle 19,
+      which asked scenarios without a declared conflict to lose one; no verdict on
+      R6, R8 and R9. RHI-D297, which the author took under the owner's delegation,
+      answers it, and RHI-D298 a question of R3's builder
+      (`rhi-review-57cec07d2-astra-54/`).
+- [ ] The fifty-fifth independent round, of RHI-D297 and RHI-D298.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R2, R4
-and R7 are cleared, at `e07f940f5`. R3 was cleared at `c2f1d8261`, and waits
-for the verdict on RHI-D293 and RHI-D294, and R5 at `88024b0e6`, and waits for
-that on RHI-D292, RHI-D295 and RHI-D296. R6, R8 and R9 have no verdict that
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R2, R4,
+R5 and R7 are cleared, at `57cec07d2`, R5 without Android's presentation. R3
+was cleared at `c2f1d8261`, and waits for the verdict on RHI-D297 and
+RHI-D298. R6, R8 and R9 have no verdict that
 clears them, so none of the three is cleared to start. The open items above
 hold only the slices that verdict does
 not clear, and the traces have their two readings.
@@ -739,8 +745,9 @@ which errors are reported, and how often, RHI-D253, RHI-D254 and RHI-D258 what
 the tracker keeps apart and what orders it, RHI-D259 to RHI-D262, RHI-D264 and
 RHI-D266 to RHI-D272 what it enters for an empty and an indirect command and
 for a broken chain, its initializations among it, and how it judges a barrier,
-a region, a range and a submission's points, RHI-D273 to RHI-D277 its lock, a
-barrier to the host on a queue that waited, which writes subsume an access, a
+a region, a range and a submission's points, RHI-D273 to RHI-D277 and RHI-D298
+its lock, a barrier to the host on a queue that waited, which writes subsume
+an access, a
 declared pointer into no heap and a CPU access too early, RHI-D278 to RHI-D283
 what a pass ends and when, which bytes a copy accesses, a replaced texture,
 how long the lock pins, when a read ends a read and what every command
@@ -767,7 +774,8 @@ thread, a window's second presenter, presenter state left at a device's
 destruction, and `releaseParkedPresenters` as a quiesced operation.
 **Status:** stage A, the tracker with the pipeline access declarations and the
 reports, is built on the branch `feat/rhi-debug` at `15487bf85` and in review,
-with RHI-D273 to RHI-D284, RHI-D290, RHI-D293 and RHI-D294 to follow; the
+with RHI-D273 to RHI-D284, RHI-D290, RHI-D293, RHI-D294, RHI-D297 and RHI-D298
+to follow; the
 programmer-error corpus
 and the
 overhead benchmark come after it. Not merged.
@@ -852,8 +860,11 @@ returns an error with the poll still owned. Every backend of `sparkles:wsi`
 gives out, on its owner thread and with no window needed, the value that names
 its connection (RHI-D175): on Wayland and AppKit the borrow, on AppKit a new
 pair of calls with nothing to prepare, which R7 uses too, and on X11 and Win32
-a token, where today the only name is the display handle read from
-a window that is ready. `sparkles:vulkan-wsi`'s
+a token, where today the only name is the display handle read from a window
+that is ready. Every window's handles carry an identity that the process never
+gives out again (RHW1, RHI-D292): the same one each time they are asked for,
+and another for each window, two on one display included.
+`sparkles:vulkan-wsi`'s
 `presentFrame` and `rebuild` call the two around each native call, and return
 the second's error in place of an image already acquired or a present already
 made; they take the ready borrow and leave both calls to their caller. Its
