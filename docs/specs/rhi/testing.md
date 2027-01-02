@@ -301,11 +301,14 @@ directory, produced by the code committed beside it; all were recorded between
 11. **Binary mismatch** (planned). PSO creation from a binary of each other
     path, from a truncated binary, and with a stated workgroup size that
     differs from the module's: a binary of another container, a truncated one,
-    and a module declaring the other Vulkan path's capabilities must give null
-    (RHP1), and so must a stated workgroup size that differs from the one the
-    binary records (RHP4); nothing may crash. A Metal workgroup mismatch,
-    which the
-    binary does not record, is out of reach. Covers RHP1 and RHP4.
+    and a module declaring one of the capabilities its path forbids, each in
+    turn, must give null (RHP1). The report says that the module was built for
+    the other path, but for a heap-path module that declares
+    `DescriptorHeapEXT` and `SampledImageArrayNonUniformIndexing`, where it
+    names the feature the device does not enable (RHI-D236). Null too must be
+    given for a stated workgroup size that differs from the one the binary
+    records (RHP4); nothing may crash. A Metal workgroup mismatch, which the
+    binary does not record, is out of reach. Covers RHP1, RHP2, RHP4 and RHP9.
 12. **Callback and concurrency probes** (planned). A diagnostic callback that
     records its thread and attempts to re-enter the library under a debug
     check (RHG2). Recording from one pool per thread while other threads

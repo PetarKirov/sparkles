@@ -33,10 +33,13 @@ be given as a binary built for that path: SPIR-V words meeting RHP2 for the
 Vulkan heap path, SPIR-V words meeting RHP9 for the emulated path, a metallib
 archive for Metal. Creating a PSO from a binary whose container format is not
 the backend's, or that is truncated or malformed as a container, **must**
-fail and return null. A SPIR-V module that declares a capability the other
-Vulkan path's interface requires and this path's forbids (RHP2, RHP9)
-**must** be rejected the same way; any other mismatch with the path's
-interface is a programmer error.
+fail and return null. A SPIR-V module that declares a capability its path
+forbids (RHP2, RHP9) **must** be rejected the same way, and the report to the
+diagnostic callback **must** give the reason. A heap-path module that declares
+`DescriptorHeapEXT` as well asks for a feature the device does not enable;
+every other such module, on either path, was built for the other path. Any
+other mismatch with the path's interface, and any other capability whose
+feature the device does not enable, is a programmer error.
 
 _Rationale:_ Nothing in a stage description says which interface it was
 built for, and the two Vulkan paths share a container format. Keying the
@@ -47,8 +50,12 @@ instead of a crash in the driver's parser.
 **must** be the `Uniform` or read-only storage block at descriptor set 0,
 binding 0, which the backend sources from the pushed root address. Textures
 and samplers **must** be reached through the resource and sampler heaps
-(`DescriptorHeapEXT`, `UntypedPointersKHR`). A buffer-only module **must**
-need no capabilities beyond `Shader` and `PhysicalStorageBufferAddresses`.
+(`DescriptorHeapEXT`, `UntypedPointersKHR`). A module **must not** declare
+`RuntimeDescriptorArray`, `SampledImageArrayNonUniformIndexing` or
+`StorageImageArrayNonUniformIndexing`, whose features this path does not
+enable ([RHB1](./backends.md#_1-vulkan-with-descriptor-heaps)). A buffer-only
+module **must** need no capabilities beyond `Shader` and
+`PhysicalStorageBufferAddresses`.
 
 **RHP9: The emulated-path interface.** On the emulated Vulkan path the root
 **must** be a 64-bit physical-storage-buffer pointer at offset 0 of a push
@@ -62,9 +69,10 @@ uses, after every access chain, load, combination into a sampled image and
 copy from the array, not only on the index, which **may** be marked too.
 The heap path lets the lanes of one invocation group index different
 slots, and a descriptor array does not without that decoration. Such a
-module **may** use `Int64`, `RuntimeDescriptorArray`, `ShaderNonUniform` and
-the sampled- and storage-image array non-uniform indexing capabilities, and
-**must not** use the descriptor-heap or untyped-pointer capabilities.
+module **may** declare `Int64`, `RuntimeDescriptorArray`, `ShaderNonUniform`,
+`SampledImageArrayNonUniformIndexing` and
+`StorageImageArrayNonUniformIndexing`, and **must not** declare
+`DescriptorHeapEXT` or `UntypedPointersKHR`.
 
 **RHP10: The Metal interface.** On Metal the root **must** be the buffer at
 argument-table index 0, the texture heap's base resource identifier at index

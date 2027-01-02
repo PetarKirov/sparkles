@@ -4721,6 +4721,24 @@ saturates it, so every path gives one result. The clear value of an attachment
 is four floats for every format, so a whole number above 2^24 may not be exact;
 a shader writes such a value instead.
 
+### RHI-D236: The capabilities each Vulkan path forbids
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a heap-path shader needs one of them.
+
+RHP1 refuses a module that declares a capability the other path requires and
+this one forbids, and RHP2 forbade none by name. R2 refuses three on the heap
+path, `RuntimeDescriptorArray` and the two capabilities for indexing arrays of
+sampled and of storage images non-uniformly. Slang's modules for emulated
+heaps declare all three, and its modules for descriptor heaps none.
+
+A GLSL module for descriptor heaps declares one of them where it marks an index
+as non-uniform. Refusing it is right, since Vulkan asks that a declared
+capability's feature be enabled (`VUID-VkShaderModuleCreateInfo-pCode-08740`)
+and the heap path enables none of the three. Saying that it was built for
+emulated heaps was wrong, so RHP1 now has a reason for each case.
+`ShaderNonUniform`, which every Vulkan 1.2 device takes, is not among them.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
