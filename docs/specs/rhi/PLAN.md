@@ -824,8 +824,8 @@ grant, RHI-D210 what a destruction does with the window, and RHI-D230,
 RHI-D231 and RHI-D289 what the lock over the device's lists and a
 destruction's own failure decide, RHI-D285 what a presenter makes beside its
 swapchain, RHI-D286 its package, RHI-D288 who orders a lease's end with its
-recordings, RHI-D292 what a claim is on, and RHI-D295 that an Android window
-is refused. RHI-D170,
+recordings, RHI-D292 what a claim is on, RHI-D295 that an Android window is
+refused, and RHI-D296 that a surface's loss goes with it. RHI-D170,
 with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
@@ -873,7 +873,7 @@ release precedes RHW5's observations or the drain (RHW9).
 no verdict on this slice is one, devices without swapchain present fences
 (Q3). **Status:** stage A, the presenter, is built on the branch
 `feat/rhi-present` at `c697398fb` and in review, with RHI-D285, RHI-D286,
-RHI-D288, RHI-D289, RHI-D292 and RHI-D295 to follow; the debug
+RHI-D288, RHI-D289, RHI-D292, RHI-D295 and RHI-D296 to follow; the debug
 mode's checks come with R3. Not
 merged.
 

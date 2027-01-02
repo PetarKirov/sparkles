@@ -6004,6 +6004,20 @@ whoever presents to it. That is the cost: `sparkles:ui-vulkan` keeps its own
 presentation on Android until R9 is delivered, and with it what it needs of
 `sparkles:vulkan-wsi` there.
 
+### RHI-D296: A surface's loss goes with it
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D160 or RHI-D199.
+
+A presenter learns that its surface is lost, and then its device is lost and it is
+reattached. On Android, where a lost surface ends the presenter's use, two rules met
+and two implementations answered the next acquire differently. That question is R9's.
+On X11, Wayland and Win32 a rebuild makes a new surface and a reattachment does too,
+after it has released the old one, so the answer followed from step 4 of RHW2's
+acquire, which knows a loss only until the release. A flag kept on the presenter would
+still have passed the page, so it is now said. Where the window itself is gone, making
+the surface fails, as RHW1 says, and the program destroys the presenter.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

@@ -816,7 +816,12 @@ acquire chooses anew (step 5 of RHW2's acquire;
 [RHI-D199](./decisions.md#rhi-d199-a-rebuild-is-retried-while-it-is-needed)).
 A rebuild that finds the window in use by another owner's swapchain (RHW1)
 **must** treat its surface as lost, the device staying live
-([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device))..
+([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device)). A loss of
+the surface belongs to that surface and not to the presenter, and ends with
+its release: one made next, by a rebuild or by a reattachment (RHW7), which
+releases the old one first, begins without it, and no later acquire returns
+surface lost for it
+([RHI-D296](./decisions.md#rhi-d296-a-surface-s-loss-goes-with-it)).
 
 The library never sleeps in place of an acquire that returns surface lost or
 `unsupported`, so the program **must** pace its retries itself, by the

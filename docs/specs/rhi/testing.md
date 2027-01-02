@@ -1633,7 +1633,11 @@ directory, produced by the code committed beside it; all were recorded between
       A is discarded, an acquire that observes A's consuming point releases
       the swapchains, then the surface, and grants a lease on a new surface,
       while one whose budget ends before that point still returns surface lost
-      (RHW5, RHI-D114); in a run of its own, a second lease of
+      (RHW5, RHI-D114); with the surface lost in the same way, in one run
+      released by an acquire whose new surface is refused and in another not
+      yet, the device is then lost and drained and the presenter reattached to
+      another for the same window, which still stands: the next acquire grants
+      a lease (RHW5, RHW7, RHI-D296); in a run of its own, a second lease of
       that surface is
       held throughout, A's consuming submission is rejected once for memory,
       and the next acquire's budget ends while another connection's FIFO
