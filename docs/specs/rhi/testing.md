@@ -748,8 +748,11 @@ directory, produced by the code committed beside it; all were recorded between
       later presenter call to observe that submission's point, an
       observation P1 includes; both presenters run
       on the connection's owner thread, and a call from another thread is
-      refused with `invalidArgument` before any native call, on a lost
-      device too, where it is not `deviceLost`; a second presenter created
+      refused with `invalidArgument` before any native call, on a lost device
+      too, where it is not `deviceLost`; on the owner thread of a lost device
+      an acquire for a window with no area, one at the bound of the program's
+      leases and one in the recovery of RHW5 each return `deviceLost` and not
+      `paused` or `timeout` (RHW6, RHI-D147); a second presenter created
       for a window whose presenter is attached, detached, parked or retained is
       refused with `invalidArgument` and reported by the debug mode, and
       one created after the old presenter's state is released succeeds
@@ -942,7 +945,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D39, RHI-D40, RHI-D41, RHI-D43, RHI-D45, RHI-D46, RHI-D48,
       RHI-D49, RHI-D52, RHI-D54, RHI-D55, RHI-D61, RHI-D66, RHI-D76, RHI-D114,
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
-      RHI-D145).
+      RHI-D145, RHI-D147).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

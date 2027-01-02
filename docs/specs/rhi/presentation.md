@@ -500,8 +500,16 @@ forbids to suspend, does not suspend (RHG2, RHG3, RHI-D90, RHI-D97), one
 thread at a time is also one call at a time, and a second fiber of the
 owner thread cannot enter a presenter while a first waits there; a call
 from another thread **must** be refused with `invalidArgument` before any
-native call or submission, a check made before any other, a lost
-device's `deviceLost` included. Each call **must** hold the borrow only
+native call or submission, a check made before any other, a lost device's
+`deviceLost` included. Next comes the loss: a call on a device whose loss has
+been observed **must** return `deviceLost` before every other result RHW1 to
+RHW9 name, `paused`, `timeout`, surface lost, `unsupported` and
+`invalidArgument` among them ([RHQ6](./submission.md#_2-device-loss)), but for
+the calls RHW7 gives a lost device, a destruction, a reattachment and
+`releaseParkedPresenters`. Those requirements state the results on a live
+device
+([RHI-D147](./decisions.md#rhi-d147-a-stated-result-is-a-live-device-s)). Each
+call **must** hold the borrow only
 while it calls into the
 window system.
 

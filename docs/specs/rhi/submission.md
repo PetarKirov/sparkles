@@ -51,7 +51,8 @@ command buffer of the submission orders against commands of an earlier one,
 and against commands of earlier submissions to the same queue
 ([RHS1, RHS5](./commands.md#_2-synchronization)). A submission without a
 completion point is a programmer error. A submission with no command buffers
-**must** be accepted: it waits and signals, and is how a program joins
+is legal and has RHQ14's outcomes like any other: it waits and signals, and is
+how a program joins
 points of several queues into one.
 
 **RHQ3: One queue per timeline.** A timeline **must** be created for one
@@ -77,9 +78,11 @@ it, and Vulkan bounds the difference between pending values.
 
 **RHQ4: Waiting and observing.** `waitTimeline(point, timeout)` **must**
 return `none` once the point is reached, `timeout` if the timeout elapses
-first, and `deviceLost` if the device is lost. A timeout of zero **must**
-poll; the largest value **must** wait without limit. `queryTimeline`
-**must** return the timeline's current value without waiting. A `none` from
+first, and, before either, `deviceLost` once a loss has been observed (RHQ5),
+even for a point reached earlier. A timeout of zero **must**
+poll; the largest value **must** wait without limit. `queryTimeline` **must**
+return the timeline's current value, or `deviceLost` in the same case, without
+waiting. A `none` from
 the wait, or a queried value at least the point's, is an _observation_ of
 the point: it certifies the completion of every submission RHQ3 covers, of
 every submission made to the same queue before one of those, whatever
@@ -457,8 +460,9 @@ retirement and the order of points on one timeline are observable. A
 texture and the slot naming it retired by two calls can see the second
 refused after the first was accepted, leaving one of them unowned.
 
-**RHQ11: Join.** [Joining](../../glossary.md#join) a point **must** wait for it
-and then run every release whose point is reached. A cancelled job is joined,
+**RHQ11: Join.** [Joining](../../glossary.md#join) a point **must** wait for
+it and then run every release whose point is reached; on a lost device RHQ12
+holds instead. A cancelled job is joined,
 never forgotten: memory a submission reads **must** be released only after its
 point is reached. Cancellation **must** stop new submissions of the job
 before the join, and join every point an accepted submission of the job

@@ -2888,6 +2888,24 @@ stages of the backend's blits too. And it wanted a later barrier not to widen
 by the first, which RHI-D84 decided and R7 measures, and which RHB12 had left as
 something the backend need not do; there the requirement was the one to correct.
 
+### RHI-D147: A stated result is a live device's
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHQ5 or RHQ6.
+
+RHI-D145 repaired one promise of a result that forgot the loss. The pages on
+presentation, recording and submission were then read for others. An acquire for
+a window with no area was `paused`, and one at the bound of the program's
+leases `timeout`, with no word on a lost device; an empty submission "must be
+accepted", though it can fail for memory; a wait returned `none` for a point
+long reached and `deviceLost` on a lost device, with no order between the two;
+a join ran the releases that were due, lost device or not; a poisoned buffer's
+`submit` gave its saved error, and a rejected one could be submitted again,
+poisoned or not. RHQ5, RHQ6, RHQ12 and RHC11 already decided every one of them,
+so nothing new is asked: the loss comes before any other result, except
+RHW6's refusal of a wrong thread, and each place now says so or points to where
+it is said.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
