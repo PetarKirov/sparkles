@@ -3309,6 +3309,34 @@ the median over at least 15 fresh processes, never run side by side, which would
 disturb each other. The limits stay, and so does the instruction bound in every
 process, since instructions do not depend on the pages.
 
+### RHI-D166: The readings R1's implementation needed
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the review of R1's code finds one of them wrong.
+
+Whoever built `sparkles:range-alloc` listed the places where RAL1 to RAL18 could
+be read in two ways, and built one. Each of these readings now has a clause, and
+none changes what the slice had to do:
+
+| Requirement  | The reading                                                                                                                                              |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RAL2, RAL10  | with a clock there is no free without a point; without one, the retiring allocator is its parent, which forwards nothing                                 |
+| RAL4         | a constructor halts when its host allocator refuses, as it can return no failure                                                                         |
+| RAL6         | a list's `available` counts its live spaces alone, though its `space` covers all offsets                                                                 |
+| RAL7         | a bump range's `expand` by no units fails too on an extent that is not the last                                                                          |
+| RAL10        | an outstanding extent counts at every marked parent, so each refuses its reset; a free the parent refuses at once returns `false`, and counts as dropped |
+| RAL11        | the abandon hook is `void abandon(Handle)`                                                                                                               |
+| RAL12        | `goodAllocSize` of a list is the least of its live spaces'                                                                                               |
+| RAL14, RAL17 | a segregator's free has to agree by size and by space; a collector counts lengths                                                                        |
+| RAL15        | a heap of 32-bit entries may limit granules and live extents together to below 2^31 − 1                                                                  |
+| RAL18        | an allocator that carries the busy mark checks it on direct calls too                                                                                    |
+
+The list's row came from a review of the code, not from that list. The answer
+used to be the first live space's. With a first space of granule 64 and a second
+of granule 1, retiring one extent of the second marked its live neighbour's
+units as retired, whose own free was then refused. A collector that counted
+rounded units could likewise count one size in and another out.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

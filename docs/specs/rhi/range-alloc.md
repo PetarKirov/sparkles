@@ -58,7 +58,7 @@ two are required.
 | `ulong alignment`                     | required: every extent's offset is a multiple of it; an `enum`, a field or a property                                      |
 | `E allocate(ulong n)`                 | required: `n` units, or the empty extent                                                                                   |
 | `E alignedAllocate(ulong n, ulong a)` | an extent whose offset is a multiple of `a`, a power of two                                                                |
-| `ulong goodAllocSize(ulong n)`        | the units a request of `n` occupies                                                                                        |
+| `ulong goodAllocSize(ulong n)`        | the units a request of `n` occupies; an allocator list's is a lower bound (RAL12)                                          |
 | `bool deallocate(E e)`                | returns an extent; the empty extent succeeds and changes nothing                                                           |
 | `bool deallocateAll()`                | returns every extent                                                                                                       |
 | `Ternary owns(E e)`                   | whether an extent lies in the space this allocator hands out                                                               |
@@ -74,8 +74,9 @@ two are required.
 | `bool deallocateAllAt(ulong point)`   | a retiring allocator's bulk reset at a point (RAL10)                                                                       |
 | `ulong lastUsePoint()`                | the point a user on another queue waits for before touching the extent last handed out or grown (RAL10); zero means none   |
 
-The last two are not Phobos's: only a retiring allocator with a clock
-defines them, and no combinator forwards them. Their points are values of
+The last two are not Phobos's: only a retiring allocator with a clock defines
+them, and no combinator forwards them; a retiring allocator without a clock is
+no exception, since it is its parent (RAL10). Their points are values of
 its clock's one timeline, where zero is never signalled
 ([RHQ3](./submission.md#_1-queues-and-submissions)). `lastUsePoint` speaks of
 the last `allocate`, `alignedAllocate`, `allocateAll` or `expand` of this
@@ -125,7 +126,9 @@ did not come from; the prototype meets this with `@system` fields, which
 needs `-preview=systemVariables` (without it, such access is only
 deprecated), and `@system` disposal. A constructor called again on an
 allocator that holds bookkeeping **must** halt, so that no bookkeeping is
-paired with another host. Bookkeeping elements, a binding's handles that a
+paired with another host, and so **must** one whose host allocator refuses its
+bookkeeping, since a constructor returns no failure. Bookkeeping elements, a
+binding's handles that a
 retiring allocator queues, and a stateful host allocator **must** be plain
 values — no destructor, postblit, copy constructor or assignment operator —
 and anything else **must not** compile, so that no user-supplied code runs
@@ -183,8 +186,9 @@ expansion, those near 2^64 included. After any sequence of operations,
 `available` **must** equal the space minus the live extents' occupied units
 and minus the units the allocator's own contract keeps in use without an
 extent: for a bump range, everything below its top (RAL7), which counts the
-padding it retains; for a retiring allocator, its outstanding retired
-extents (RAL10).
+padding it retains; for a retiring allocator, its outstanding retired extents
+(RAL10); for an allocator list, every offset its `space` covers outside its
+live spaces (RAL12).
 
 ## 2. Building blocks
 
@@ -198,7 +202,8 @@ refused and change nothing (RAL17). The last allocation is the last
 `allocate`, `alignedAllocate` or `allocateAll` that succeeded with a
 nonempty extent: a failed request, and `allocate(0)`, which returns the
 empty extent, change nothing (RAL5), an `expand` of that extent keeps it the
-last one, grown, and an `expand` of any other extent fails.
+last one, grown, and an `expand` of any other nonempty extent fails, one by no
+units included.
 
 _Rationale:_ A bump range that freed any newest extent could not tell a live
 extent from the padding it retains. With A at [0, 1) and B at [1, 8), B
@@ -239,7 +244,9 @@ number of live extents, `g` the number of granules, `p(x)` the least power
 of two at least `x`, and a pointer of `w` bytes, its bookkeeping **must not**
 exceed `16 × p(m + 1) + 4 × p(g)` bytes when its boundary table is dense,
 and `16 × p(m + 1) + w × p(⌈g / 2^k⌉) + 4 × 2^k × l` bytes when it is paged
-in leaves of `2^k` granules, `l` of them in use. The node pool holds `m + 1`
+in leaves of `2^k` granules, `l` of them in use. Since its table's entries
+have 32 bits, it **may** require `g + m` to be below 2^31 − 1; asking its
+constructor for more is a programmer error. The node pool holds `m + 1`
 nodes because there are never more free ranges than live extents plus one,
 so a power-of-two `m` doubles it.
 
@@ -287,10 +294,10 @@ often its type was seen before, by value or by reference; whether a type
 was seen decides only whether the search enters its members, which it
 does once for each allocator type, so a type that refers to its own type,
 directly or through others, compiles and its members are searched once
-(RHI-D94, RHI-D98). And it
-claims each marked parent it reaches, by its own search or through a
-combinator's mark, exactly once, counting its outstanding extents there
-once, so that the refusal needs no combinator's cooperation and a retiring
+(RHI-D94, RHI-D98). And it claims each marked parent it reaches, by its own
+search or through a combinator's mark, exactly once, counting its outstanding
+extents there once, each at every such parent whichever it came from, so that
+the refusal needs no combinator's cooperation and a retiring
 allocator never refuses its own claim; a claim is made for each parent
 reached, not for each type, so two parents of one marked type are two
 claims. The claims follow values, not types: they pass through the
@@ -323,7 +330,9 @@ allocator's `deallocateAllAt`, **must** first consult the mark of every
 marked parent below it, and when any of them would refuse, return `false`
 with no parent reset and no statistics changed, beyond the collection
 `deallocateAllAt` makes first. A retiring allocator with a clock **must not**
-define `deallocateAll`; its bulk reset is `deallocateAllAt(point)`, a
+define RAL2's `deallocate` or `deallocateAll`, which name no point and so
+could not be deferred: its free takes the point beside the extent, and its
+bulk reset is `deallocateAllAt(point)`, a
 point of its clock's timeline that every use of the units it frees
 happens before. It **must** first return what is due, and **must** be
 refused, returning `false` with nothing changed beyond that collection,
@@ -336,7 +345,8 @@ the waits its user needs are the program's (RHS5).
 A free the parent still refuses — at a collection, or at once because its
 point was already reached — is a double free the admission check missed: it
 **must** be counted, reported and dropped, never offered again, so that it
-cannot free an extent handed out since; a collection **must** report how
+cannot free an extent handed out since, and a free refused at once returns
+`false` too; a collection **must** report how
 many it dropped, and **must** take an entry out of the queue before its
 parent sees it, so that a parent that throws cannot have it returned twice.
 With a clock, its parent **must** declare that it frees any live extent in
@@ -354,7 +364,8 @@ that its extents stay unavailable and no native object is released; over a
 binding it hands each dropped entry's handle to the space's abandon hook
 (RAL11), and it changes nothing else; a second call finds nothing. Without a
 clock it **must** behave exactly as its parent, in the parent's currency and
-with each of the parent's primitives, a binding allocator's included.
+with each of the parent's primitives, a binding allocator's included, and
+**may** be an alias of the parent's type.
 
 With a clock, a retiring allocator is also the optional cross-queue layer
 above the RHI. It retires at points of one timeline, so uses of an extent
@@ -422,8 +433,9 @@ within itself, none of it in a global or behind an index, since no type shows
 that and a copy would not restore it
 ([RHI-D103](./decisions.md#rhi-d103-only-a-parent-without-indirections-is-restored-from-a-copy)).
 It **must not** define `deallocateAll` unless it can release every object it
-placed. A space **may** define an abandon hook, which destroys an object's
-host-side state and releases no native object; a binding over a space
+placed. A space **may** define an abandon hook, `void abandon(Handle)`, which
+destroys an object's host-side state and releases no native object; a binding
+over a space
 without one gives a retiring allocator over it no `abandonAll` (RAL10).
 
 **RAL12: Lists of spaces.** An allocator list **must** create spaces on
@@ -432,8 +444,12 @@ from `i` times a fixed stride, route a free to its space in constant time,
 and never hand out or grow an extent so that it crosses two spaces. A
 configuration whose spaces' offsets do not all fit in 64 bits **must not**
 compile. A space whose reported size is below the request it was made for,
-or above the stride, **must not** be used. It **must**
-keep one empty space when another one empties, and destroy the rest through
+or above the stride, **must not** be used. Spaces **may** have unequal
+granules. A list's `goodAllocSize`, which is not told the space, **must**
+return the least of its live spaces' answers, and `n` while it has none, so
+that it never covers a unit past those an extent of any of them occupies. It
+**must** keep one empty space when another one empties, and destroy the rest
+through
 the factory, never within the `deallocate` that emptied them (RAL11): at
 the start of its next `allocate` or `alignedAllocate`, its next successful
 `deallocate` of a nonempty extent, `deallocateAll`, an explicit trim, or
@@ -475,8 +491,10 @@ called it is caught by the outermost one. A parent shared by reference
 exact signature (RAL3), and every combinator
 over it **must** set and check the parent's mark for the whole of each of
 its own public calls, so that a call through a sibling is caught; a combinator over a shared parent without
-it **must not** compile. A
-binding whose release or abandon hook can throw **must not** compile: once
+it **must not** compile. Every allocator that carries the mark **must** check
+it on a direct call as well, an allocation, a free, a reset or a query, and
+halt while it is set. A binding whose release or abandon hook can throw **must
+not** compile: once
 the parent has taken an extent back, or the queue has dropped it, its
 object's release cannot fail.
 
@@ -495,10 +513,12 @@ only a barrier against the old frame's accesses, and a user on another
 queue waits for that point ([RHS5](./commands.md#_2-synchronization)).
 
 **RAL14: Routing and statistics.** A segregator **must** route each request
-by size to one of two parents and each free by the same rule; a fallback
+by size to one of two parents and each free by the same rule, and refuse a
+free whose size and whose space (RAL17) name different parents; a fallback
 allocator **must** try its second parent when the first fails and route frees
 by RAL17; a statistics collector **must** count calls and units without
-changing results.
+changing results, an extent's units being its own length, not what its parent
+rounds it to.
 
 ## 4. Performance
 
