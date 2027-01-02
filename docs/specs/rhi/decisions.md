@@ -3447,6 +3447,31 @@ submission ended so. The cost of the rule is a wait as long as the window
 system's, which every consuming submission had already, and Metal's drain for a
 drawable (RHB17).
 
+### RHI-D171: What round 26's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D162 and RHI-D164.
+
+Two readers of `62facbc59` derived the same verdicts and named the same points
+that they had to assume. Each has its words now:
+
+- A present waits for the reserved queue's lock only after its own submission is
+  accepted and queue zero's lock released (RHW6). The other order would delay
+  its own submission by the block the reserved queue is there to avoid.
+- RHW6's checks come before a call's own, so a reattachment and
+  `releaseParkedPresenters` without a ready borrow are `invalidArgument` before
+  the drain too.
+- A cleanup step that may touch the connection waits for a call with a ready
+  borrow. Vulkan does not say that returning an image reads the display, nor
+  that it does not, and a later call costs nothing but an image for a while.
+- Taking the connection back ends the borrow even when it fails, and a borrow is
+  ready for its own connection and its own loan alone.
+- A slice is 250 ms, or what is left if that is less, so that every
+  implementation records the same requests.
+- "Not attempted" for want of a borrow is said of an accepted submission. A
+  rejected one is not attempted whatever the borrow, and an uncertain one is
+  device lost.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

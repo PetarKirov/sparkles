@@ -488,15 +488,22 @@ presentation, RHI-D164 and RHI-D168 that its wait for a lock always has a
 finite deadline, and
 RHI-D162 and RHI-D169 that the program makes the borrow ready and what a
 destruction does without it, and RHI-D170 what the drain waits for once a
-device has a presenter. That last is this slice's alone: R2's `waitIdle`
-leaves one place for it, just before each native wait on a device marked lost,
-and nothing else changes there. RHI-D162 asks for two
+device has a presenter, and RHI-D171 the order of a present's locks and where
+cleanup waits for a borrow. RHI-D170 is this slice's alone: R2's `waitIdle`
+leaves one place for it, before its native wait on a device marked lost, and
+the means to go there and wait again when it marks the loss itself, and
+nothing else changes there. RHI-D162 asks for two
 changes beneath, which this slice makes first. `sparkles:wsi`'s
 `beginNativeIo` becomes the program's own call and hands out the ready borrow
 as a value a presenter can ask, without a wait, whether it is ready, which
 `endNativeIo` ends even when it then fails to start the read again; today the
 state is private, and the cancellation waits without a deadline and runs other
-callbacks, which its documentation has to say. `sparkles:vulkan-wsi`'s
+callbacks, which its documentation has to say. It also guards itself before it
+drives the cancellation, so that such a callback cannot borrow a second time:
+today it sets its flag only afterwards. And it holds when such a callback
+stops the loop (`EventLoop.stop`), after which `runOnce` dispatches nothing
+and the cancellation never ends: it finishes with the stop still requested, or
+returns an error with the poll still owned. `sparkles:vulkan-wsi`'s
 `presentFrame` and `rebuild` call the two around each native call, and return
 the second's error in place of an image already acquired or a present already
 made; they take the ready borrow and leave both calls to their caller.

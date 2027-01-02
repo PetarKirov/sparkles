@@ -623,9 +623,10 @@ directory, produced by the code committed beside it; all were recorded between
       frame is submitted, there is no outcome, and the program discards the
       lease, which the presenter consumes outside the job (RHW9, RHI-D136).
       Success: the native submission is made and
-      the outcomes are RHQ14's and RHW9's. A memory failure: no native
-      submission, the submission rejected with `outOfMemory`, the presentation
-      not attempted, the
+      the outcomes are RHQ14's and RHW9's. Each is made with a ready borrow
+      and with none, which changes only a success's presentation, to not
+      attempted. A memory failure: no native submission, the submission
+      rejected with `outOfMemory`, the presentation not attempted, the
       lease held and no fence armed; the retry succeeds, and under a
       cancellation the job does not retry and the lease is discarded.
       `VK_ERROR_UNKNOWN`, `VK_ERROR_VALIDATION_FAILED` or any other result: no
@@ -788,16 +789,23 @@ directory, produced by the code committed beside it; all were recorded between
       The program makes the borrow ready, which runs that operation's
       callback, and then, with no cleanup outstanding and no rebuild, acquires
       with a timeout of zero: the record shows no wait asked for, no lock
-      waited for and no callback between the call's entry and its return, nor,
-      with another operation's completion ready by then, in an acquire that
-      waits several slices and in a present; that second callback runs only
-      once the program takes the connection back or its loop runs. A failure
+      waited for and no callback between the call's entry and its return. With
+      another operation's completion ready by then, no callback runs in an
+      acquire that waits several slices or in a present either, though both
+      wait as they must; that second callback runs only once the program takes
+      the connection back or its loop runs. A failure
       injected into making the borrow ready comes back from that call, and an
       acquire then given the borrow returns `invalidArgument`, for a window
       with no area too, with no native call; one injected into taking the
       connection back after a granted acquire leaves the lease, which is
       presented once a borrow is ready again, and after a present its point
-      and outcome. A present given none submits and is not attempted. A
+      and outcome, while the borrow it had ended is not ready in any later
+      call, nor is a copy of it kept from an earlier loan or one of another
+      connection. A present given none submits and is not attempted; a second
+      one, and then a discard, made once the first one's consuming submission
+      is observed, leave its image unreturned, and the next acquire with a
+      ready borrow returns it once and waits for no semaphore twice
+      (RHI-D171). A
       destruction given none makes no call into the window system and reports
       parked: on a live device, which it marks lost and does not quarantine,
       and on a lost one, before the drain and after it; on a quarantined one
@@ -808,7 +816,8 @@ directory, produced by the code committed beside it; all were recorded between
       a lock, no submission, no wait and no image returned (RHI-D169).
       Afterwards
       `releaseParkedPresenters` returns `invalidArgument` and releases nothing
-      without a ready borrow, and releases that state with one after the drain
+      without a ready borrow, before the drain, after it and under quarantine,
+      as does a reattachment, and releases that state with one after the drain
       (RHW6, RHW7, RHW9, RHI-D162). The blocked-acquire leg, with no cleanup
       outstanding and no
       rebuild: a render
@@ -839,7 +848,6 @@ directory, produced by the code committed beside it; all were recorded between
       not run until that call has left; the call leaves once the lock is free
       or its slice has found the loss, and the destroy then completes (RHG3,
       RHW6, RHQ16, RHI-D90).
-      P1 makes every slice the full 250 ms where the timeout leaves as much.
       An acquire with the longest timeout (`Duration.max`) behind a held lock
       waits for it and takes the lock once it is free, never returning
       `timeout` at once, and then makes its native acquire (RHW2, RHI-D93);
@@ -929,9 +937,12 @@ directory, produced by the code committed beside it; all were recorded between
       quarantines the device too: the present returns within one slice, while
       the lock is still held, with the point and device lost, and no native
       present, fence armed or consuming submission follows; the holder's own
-      present then returns what it would have (RHW9, RHI-D163). A native
-      present that fails to enqueue while the loss is marked reports that
-      failure and is followed by no consuming submission.
+      present then returns what it would have (RHW9, RHI-D163). An independent
+      `submit` to queue zero from another thread is accepted while the present
+      waits. A native present paused, by RHQ9, after a clean deciding reading
+      and before the library sees its result, and which then fails for memory,
+      a loss having been marked meanwhile, reports that it failed to enqueue
+      and is followed by no consuming submission.
       The timing leg:
       window 1's FIFO present
       blocks while the render thread submits, each run making one `submit`
@@ -1119,7 +1130,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
-      RHI-D170).
+      RHI-D170, RHI-D171).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

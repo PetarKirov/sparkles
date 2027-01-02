@@ -182,8 +182,8 @@ lock that the cleanup's resubmissions take (RHW6), and the native
 acquire. No driver ends one of them for a loss the library itself has marked,
 so every wait a presenter's call makes, with a timeout or, in a present, a
 discard and a destruction, without one, **must** be made in _slices_: a slice
-asks for at most 250 ms, and for no more than what is left of the timeout,
-from which the time that has passed since the call began is taken. After each
+asks for 250 ms, or for what is left of the timeout if that is less, from
+which the time that has passed since the call began is taken. After each
 slice, whatever it
 found, the call **must** read the loss mark, and a loss ends the waiting, so
 that a mark or a quarantine ends a blocked call within one slice (RHQ5), a
@@ -562,8 +562,10 @@ call, and take the connection back after it, or after several. Both are calls
 of the window system's package, not of this library: on Wayland the first ends
 the event loop's pending read of the display and the second starts it again,
 and each **may** wait, fail and run the program's other callbacks; on X11,
-AppKit and every other window system neither has anything to do. A presenter's
-use of a ready borrow **must not** wait, fail or run program code, and an
+AppKit and every other window system neither has anything to do. The second
+ends the borrow even when it fails, and a borrow that has ended, or that
+belongs to another connection, is not ready. A presenter's use of a ready
+borrow **must not** wait, fail or run program code, and an
 error of the program's two calls changes no result a presenter has returned
 ([RHI-D162](./decisions.md#rhi-d162-the-program-makes-the-borrow-ready)).
 While the borrow is ready nobody reads the events of the connection's windows,
@@ -589,9 +591,16 @@ device
 ([RHI-D147](./decisions.md#rhi-d147-a-stated-result-is-a-live-device-s)). Then
 comes the borrow. Where the window system requires one and the call is given
 none, or one that is not ready, a present submits as always, and the
-presentation is not attempted (RHW9); a destruction goes on as RHW7 says; and
+presentation of an accepted submission is not attempted (RHW9); a destruction
+goes on as RHW7 says; and
 every other call **must** return `invalidArgument` before it does anything, an
-acquire for a window with no area included.
+acquire for a window with no area included, and a reattachment and
+`releaseParkedPresenters` whatever the state of the drain. A step of cleanup
+that **may** touch the connection, an image's return to its swapchain among
+them, is made, where a borrow is required, only in a call with a ready one: a
+present without one, and a discard, which takes none, leave it outstanding for
+a later call
+([RHI-D171](./decisions.md#rhi-d171-what-round-26-s-readers-asked-to-have-said)).
 
 _On Vulkan_, an acquire uses the borrow for its native acquire, which requests
 no
@@ -614,13 +623,16 @@ no lock, so a waiting acquire never delays another thread's submission.
 Where queue zero's family has a second queue, a device with presentation
 enabled **must** reserve it for presents, unexposed (RHQ1), and serialize
 the presents there with a lock of its own, so that a native present that
-blocks, as FIFO may, delays no submission; without one, queue zero's lock
+blocks, as FIFO may, delays no submission. A present **must** wait for that
+lock only once its own submission is accepted and queue zero's lock released;
+without one, queue zero's lock
 covers the present, and P1 measures the delay. The presenter's own consuming
 submissions (RHW9) run only inside its calls.
 
 _On Metal_, where nothing has to be made ready, a borrow is ready once the
-program has taken it, and a presentation is not attempted only when the
-present is given none. An acquire uses the borrow while it sets the layer's
+program has taken it, and the presentation of an accepted submission is not
+attempted only when the present is given none. An acquire uses the borrow
+while it sets the layer's
 properties and not while it waits for the acquisition thread, which calls
 `nextDrawable` without one, and a present uses it for the drawable's
 `present`, which took 0.03 ms at the median in P9. The owner
@@ -634,8 +646,9 @@ keeps, the layer's residency set on queue zero, the layer's `device` and its
 reference to the layer. After a device loss, a presenter **must**
 survive: once the lost device's drain is established
 ([RHQ8](./submission.md#_2-device-loss)), it releases its own native
-state when it is next reattached or destroyed, and reattaching it to a new device
-**must** fail with `deviceLost` until the lost device's drain is
+state when it is next reattached or destroyed, and reattaching it to a new
+device, once RHW6's checks have passed, **must** fail with `deviceLost` until
+the lost device's drain is
 established ([RHQ6](./submission.md#_2-device-loss)), because the window's
 surface and swapchain, or its layer, stay with the lost device until then; once it is
 established, reattaching **must** rebuild that state for the same window, with the window, its event
@@ -690,9 +703,12 @@ the drain is established,
 the device as `waitIdle` is (RHG3), on the owner thread of the borrow's
 connection, **must** release the state parked for that connection's
 windows; the borrow is passed where the window system requires one (RHW6),
-as for every presenter call. Before the drain is established, or under
-quarantine, it **must** return `deviceLost` and release nothing, the state
-staying parked or retained; after the drain it returns `none`, and a later call finds nothing to release; RHW6's refusal off the owner thread applies to it as to a presenter call; destroying a drained device while state is still
+as for every presenter call. Once RHW6's checks have passed, and before the
+drain is established, or under quarantine, it **must** return `deviceLost` and
+release nothing, the state
+staying parked or retained; after the drain it returns `none`, and a later
+call finds nothing to release; destroying a drained device while state is
+still
 parked is a programmer error the debug mode reports. Under quarantine,
 parked state and its windows are retained for the rest of the process.
 `waitIdle` and `destroyDevice` never touch the window system.

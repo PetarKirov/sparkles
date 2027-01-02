@@ -332,7 +332,9 @@ parked or retained its native state (RHW7). Until the drain is established (RHQ6
 release only the object's host-side state and defer the native release, and
 the memory behind it, to the drain, except a presenter's native release
 begun before the loss was observed, which completes (RHW7); once it is
-established, a destroy releases both at once. The program **must** still destroy children
+established, a destroy releases both at once, but for a presenter's without a
+ready borrow, which parks the native state (RHW7). The program **must** still
+destroy children
 before parents — views before their textures, textures before their
 texture heap, everything before the device (RHG4) — so a parent is never
 destroyed while a child it backs is alive, whichever side of the drain each
@@ -410,7 +412,8 @@ of every native wait the library makes that takes one, and beside it the
 remaining timeout it was converted from and the value that conversion gave
 before a slice cut it, so that a test can check both (RHW2, RHI-D99, RHI-D109,
 RHI-D159), and each attempt at a lock the library waits for or tries, with the
-deadline it asked for, if any, one that ran out included, each reading of the
+deadline it asked for, if any, and the reading of the clock it was made from,
+one that ran out included, each reading of the
 loss mark after a slice, and each taking and each release of a lock the
 library holds (RHG3), with its thread and its place among the native
 calls, so that a test can show which lock a native call was made under (RHW6).
