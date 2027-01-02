@@ -10,6 +10,7 @@ version (unittest):
 import core.atomic : atomicLoad, atomicOp, atomicStore;
 import core.thread : Thread;
 import core.time : Duration, hours, hnsecs, MonoTime, msecs, seconds;
+import std.conv : text;
 import std.traits : EnumMembers;
 
 import sparkles.rhi;
@@ -952,16 +953,17 @@ static foreach (gpu; EnumMembers!Gpu)
 @("rhi.vulkan.queue.loss.destroyOrder")
 @system unittest
 {
-    foreach (drainAfter; 0 .. 3)
+    foreach (drainAfter; 0 .. 5) // not at all, the last time
     {
         auto w = Work.make();
         with (w)
         {
-            TextureDesc desc = { extent: Uint32x3(16, 16, 1) };
+            TextureDesc desc = { extent: Uint32x3(16, 16, 1), usage: TextureUsage.colorAttachment };
             const needs = getTextureSizeAlign(device, desc);
             auto textures = createTextureHeap(device, needs.size);
             auto texture = createTexture(device, desc, textures, 0);
-            assert(texture !is null);
+            auto view = createRenderView(texture);
+            assert(texture !is null && view !is null);
             injectLoss(device);
             hooks.clearLog();
             void step(uint n)
@@ -971,15 +973,22 @@ static foreach (gpu; EnumMembers!Gpu)
             }
 
             step(0);
-            destroyTexture(texture);
+            destroyRenderView(view);
             step(1);
-            destroyTextureHeap(textures);
+            destroyTexture(texture);
             step(2);
+            destroyTextureHeap(textures);
+            if (drainAfter < 3)
+                assert(hooks.count("FreeMemory") == 1, "at once after the drain");
+            else
+                assert(hooks.count("DestroyImageView") + hooks.count("DestroyImage") + hooks.count("FreeMemory") == 0);
+            step(3);
             string[] names;
             foreach (ref event; hooks.log)
                 if (event.isCall && event.name != "DeviceWaitIdle")
                     names ~= event.name;
-            assert(names == ["DestroyImage", "FreeMemory"]);
+            static immutable string[3] order = ["DestroyImageView", "DestroyImage", "FreeMemory"];
+            assert(names == order[0 .. drainAfter < 4 ? 3 : 0], text(names));
             destroyAll();
         }
     }
