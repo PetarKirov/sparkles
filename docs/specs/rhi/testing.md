@@ -1670,7 +1670,16 @@ directory, produced by the code committed beside it; all were recorded between
     from another thread and B then rejected, A with C is the one hazard
     reported, while with B accepted instead it is B with C; the tracker is
     told B's outcome directly, since a captured `submit` reports acceptance
-    (RHQ9, RHV3, RHI-D142). A
+    (RHQ9, RHV3, RHI-D142). With X a mip level that A fills by a copy, B
+    ordered after A, and C as before, a copy from it: B with C is the one
+    hazard where B is an initialization, a copy of all of the level, a
+    dispatch with an exact write of it, or a pass that clears and stores it
+    with a render area of one texel; A with C is a second where B is a copy of
+    all but one row of texels, or a dispatch that declares its write
+    conservatively, B with C then a possible hazard. With A filling two array
+    layers by one copy and B all of one of them, A with C is reported
+    whichever
+    of the two C reads (RHV3, RHI-D275). A
     compute write, a barrier to the vertex stage and a draw whose PSO has a
     vertex and a fragment shader, with the read declared for the vertex
     stage alone and then for the fragment stage alone: clean, then one

@@ -5490,6 +5490,25 @@ not reach, it chains with nothing.
 What the CPU observes is the point of the barrier's submission. The writer's
 point says only that the write is over. Metal has one queue and no such case.
 
+### RHI-D275: Only a whole write subsumes
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D135.
+
+RHV3 drops an access once a later write over all its bytes is ordered after it,
+and a pair that it drops is not reported. So how many reports a program gets
+depends on which writes count as over all the bytes, and the page did not say.
+
+A texture's accesses are compared by the subresource, and one that touches a few
+texels conflicts with everything in it. It does not follow that it ends what came
+before: the texels it left alone still hold the older write. So only a write of
+the whole does, as the command gives it or the declaration does. A render pass's
+own operations count as whole because RHC3 makes them so, with any render area.
+
+An entry is one access with all it touches, and leaves the history whole or not
+at all. Splitting it would spare a report here and there, and cost an entry for
+each overwritten piece.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

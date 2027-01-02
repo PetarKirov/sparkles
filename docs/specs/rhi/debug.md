@@ -132,7 +132,17 @@ a later write over all its bytes, exact (RHV8) and of a submission not
 rejected, is ordered after it with its own write, if it is one, visible to
 that write, so that whatever is ordered after the later write is ordered after
 the entry too — or until the heap is destroyed, which
-**must** drop every entry of it. A long streaming run that does neither may
+**must** drop every entry of it. One write has to do so alone, and of an entry
+over several subresources for all of them. These leave none of what they write
+as it was: an initialization; an operation that begins or ends a render pass,
+but for a load, whatever its render area ([RHC3](./commands.md#_1-recording));
+a copy or a blit to whole mip levels; a copy to memory, unless it leaves out
+bytes between rows or slices; and a shader's write, by its
+declaration, when that is exact. A copy or a blit to a part of a mip level and
+a draw's write of an attachment subsume nothing, and an access through another
+texture over the same bytes is subsumed only by a write of every subresource
+([RHI-D275](./decisions.md#rhi-d275-only-a-whole-write-subsumes)). A long
+streaming run that does neither may
 exhaust the debug capacity, which RHV8 reports as incomplete coverage.
 
 A lease's image lies in no heap of the library's. When an acquire grants a
