@@ -5826,6 +5826,51 @@ and RHI-D163 let a reading decide a present, where nothing is marked. Here the
 mark itself decides. It takes no lock that a marker of a loss would have to wait
 for, nor one that could give a result (RHI-D230).
 
+### RHI-D290: The replay reads only what is the CPU's
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D73 or RHI-D284, or when a shader gets another way to write
+memory.
+
+RHI-D73 has the replay read no root that the GPU wrote, and RHI-D284 said which
+writes count where their bytes are known. A dispatch whose root the GPU wrote may
+write anywhere, and the replay followed the next root as if it had not. Three
+rounds each found one such case, so RHV11 lists them all, by who can change the
+bytes, when, and how the replay learns of it:
+
+- _The CPU before the `submit`._ The bytes are there, and the copy has them. The
+  replay knows that the CPU wrote them from the announcement. With host tracking a
+  root that none covered holds bytes nobody vouches for, which RHC2 forbids to
+  decide from, so it is not followed.
+- _The CPU during the `submit`._ RHS4 orders it with nothing. One copy, made
+  before the native call, keeps the pointer that is looked up and the count that a
+  function returns from two different values. A program that observes the point
+  and rewrites the root before the call returns meets a copy already made.
+- _The CPU while the GPU works._ RHS4 forbids it for what a submission touches.
+  The announcement is then the program's word that nothing in flight writes
+  there, and the bytes are followed. Asking for an observation of every pending
+  submission would end the traversal of every frame, in a program with several in
+  flight and one pipeline that declares nothing.
+- _The GPU by a known address,_ certain or possible: RHI-D284.
+- _The GPU by an address the replay may not read._ The root is the GPU's, or the
+  pipeline declares nothing, or it follows a pointer behind a pointer. The last
+  could not be declared, and now can. Every mapped byte is then in doubt. RHP11
+  and RHC2 leave no more: the access stays within a heap alive at the `submit`.
+- _A submission that is not replayed,_ or a write for which there was no room.
+  The same.
+- _A submission whose outcome is not known._ It counts as made. A function cannot
+  be called later, on bytes that may have changed.
+- _The GPU through a slot._ It writes textures, which lie where the CPU has no
+  address (RHM6), and it writes no slot. An indirect record holds counts and no
+  address, so its command writes what its pipeline declares.
+- _Another thread that destroys the heap._ The lock orders it with the copy.
+
+The doubt is no conflict. An access to every mapped byte would race with each
+command of the program. What is lost is coverage, and it is reported where a root
+is not followed. A program gets it back by writing its roots anew, which one with
+a ring of them does each frame, and only with host tracking: without it nothing
+tells the replay of the CPU's write.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
@@ -5844,7 +5889,7 @@ fences on some targets, and each would need its own fallback.
 
 ### Q4: A validation layer of our own
 
-**Affects:** RHV1–RHV10. **Resolver:** the owner. **Blocks:** nothing before
+**Affects:** RHV1–RHV11. **Resolver:** the owner. **Blocks:** nothing before
 R3.
 
 The prototypes found that the Khronos synchronization validation sees 2 of

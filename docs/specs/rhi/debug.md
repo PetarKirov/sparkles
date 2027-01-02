@@ -46,32 +46,30 @@ pointer and each descriptor-slot index in its root, the shader stages that
 read or write through it and which of the two each does, over how many
 bytes or slots, and, for a slot, whether it is sampled or used as storage;
 and to mark a declaration _conservative_, a superset of what the shader may
-touch, its stages included. A pipeline that reads a root **must** also
+touch, its stages included; and to say that its shaders _write elsewhere_,
+through an address that its root does not hold, such as one read from behind a
+pointer. A pipeline that reads a root **must** also
 declare the byte ranges of the root struct it reads directly and the
 stages that read each, and every draw or dispatch with it, but for an empty
 one ([RHG1](./SPEC.md#_4-requirements-that-span-the-topics)), which
 contributes nothing at all, **must** contribute those ranges of its root as
 `shaderRead` in those stages. A
-pipeline with no declaration, or one whose root is written by the GPU,
-**must** contribute _incomplete coverage_ (RHV8), reported once per
-pipeline, never an empty access set; for a root the GPU wrote, that
+pipeline with no declaration, one that writes elsewhere, or one whose root is
+written by the GPU, **must** contribute _incomplete coverage_
+(RHV8), reported once per pipeline, never an empty access set; for a root the
+GPU wrote, that
 coverage is for what the command reaches through the root, while its
-direct reads of the declared root ranges stay exact. The GPU wrote a root
-where a command replayed before, in the same submission or an earlier one,
-writes any of its bytes, a write that is only possible included (RHV10),
-unless its submission was rejected or an announced CPU write has covered those
-bytes since (RHV9)
-([RHI-D284](./decisions.md#rhi-d284-a-pointer-past-its-heap-takes-part-within-it)).
-Where a declaration gives
+direct reads of the declared root ranges stay exact. A root counts as the
+GPU's unless RHV11 says that it is the CPU's. Where a declaration gives
 its bytes or slots by a function of the program's, that function **must** read
 nothing but the declared ranges of the root it is given, and is bound like the
 diagnostic callback ([RHG2](./SPEC.md#_4-requirements-that-span-the-topics)).
 The replay calls it with the bytes captured for the submission (RHV3), never
 for a root the GPU wrote, and never under the debug mode's lock
 ([RHI-D281](./decisions.md#rhi-d281-the-debug-mode-s-lock-pins-only-while-held)).
-A declaration is trusted as given: a
-field of a declared root that the declaration leaves out is not tracked,
-and an access through it is outside the debug mode's view.
+A declaration is trusted as given: a field of a declared root that the
+declaration leaves out is not tracked, and an access through it is outside the
+debug mode's view, a write elsewhere that it does not mention included.
 
 _Rationale:_ The tracker can only be as sound as the declarations. Typed
 GPU pointers in D roots can derive them; where no typed root exists, the
@@ -117,7 +115,8 @@ submission's effects into its history before the native call, so that a
 submission another thread makes after observing the point finds them, and
 withdraw them if the submission is rejected. Of a submission it does not
 replay, the effects are its initializations alone, without their writes
-(RHC5), entered and withdrawn in the same way, and a report that depends on
+(RHC5), and what RHV11 says of root bytes, entered and withdrawn in the same
+way, and a report that depends on
 them waits for the outcome like the pairs below. Until the outcome is known
 ([RHQ14](./submission.md#_1-queues-and-submissions)), every entry those
 effects would subsume **must** stay in the history beside them, and another
@@ -227,6 +226,58 @@ it is within a heap that is set, and nothing through it. A texture that is not
 initialized
 or was replaced contributes its accesses all the same.
 
+**RHV11: What the replay reads, and when it may.** Of the program's memory the
+replay **must** read nothing but, for a draw or a dispatch that is not empty and
+whose PSO reads a root, the bytes of that root that its declaration names: the
+ranges the shaders read, the pointers and the slot indices. It never reads an
+index, an indirect record, a copy's source or what lies behind a pointer. It
+**must** read those bytes only if every one of them is _the CPU's_ as that
+command's turn comes, and then once, before the native call and under the debug
+mode's lock, into a copy from which all else about the command follows and which
+is all that a function of RHV2 is given. Otherwise it reads none of them, calls
+no function and follows nothing of the root (RHV2)
+([RHI-D290](./decisions.md#rhi-d290-the-replay-reads-only-what-is-the-cpu-s)).
+
+A byte is the CPU's if it lies in a live heap that the CPU can address, no write
+of the GPU's has come to it since the CPU last wrote it, and, with host tracking
+(RHV9), an announced write has covered it since the heap was made. Without host
+tracking no CPU write is known, so every byte is the CPU's from the heap's
+creation to the GPU's first write, and never again after. The GPU's writes are
+these, each from its command's turn on, after that command's own root was
+judged, for every command replayed later, on any queue and ordered or not:
+
+| What writes                                                                                                                                                                                                                    | The bytes that are no longer the CPU's                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| `copyMemory`, `copyTextureToMemory`: the call gives the address                                                                                                                                                                | those that RHV10 enters                                    |
+| a draw or a dispatch, direct or indirect, through a pointer declared to be written, in a root that is the CPU's                                                                                                                | those that RHV10 enters, of a conservative declaration too |
+| the same, where that root is not the CPU's                                                                                                                                                                                     | every mapped one                                           |
+| a draw or a dispatch whose PSO reads a root and has no declaration, or writes elsewhere (RHV2)                                                                                                                                 | every mapped one                                           |
+| a submission that is not replayed (RHC5)                                                                                                                                                                                       | every mapped one                                           |
+| a write that the tracker has no room to keep (RHV8)                                                                                                                                                                            | every mapped one                                           |
+| an attachment, a texture through any slot, the GPU's choice too, a copy or a blit to a texture, `initializeTexture`, a timestamp, a declaration that only reads, a PSO that reads no root, an empty command, a command dropped | none                                                       |
+
+_Every mapped one_ is every byte of every heap of the device that the CPU can
+address and that is live at that `submit`, since an object reached has to be
+alive from then on ([RHC2](./commands.md#_1-recording)); an implementation that
+proves a tighter bound **may** use it. It is no access: it enters nothing into
+the history, conflicts with nothing and gives no report of its own.
+
+A write stands while its submission's outcome is unknown, so a root is not
+followed then even if that submission is rejected later. A rejection **must**
+take its writes back, for what is replayed after it, and leave the CPU's as
+they are. An announced CPU write **must** make the bytes it covers, and no
+others, the CPU's again, whatever is still pending: by
+[RHS4](./commands.md#_2-synchronization) no submission in flight may touch them,
+and one known to is a conflict that RHV9 reports. An observation or a barrier to
+the host makes no byte the CPU's.
+
+Slots are judged by what the library itself keeps of each, under the same lock:
+only its own calls write one, on the CPU, and the GPU never does. Destroying a
+heap **must** take it from the tracker under that lock before its native release,
+so that a root in it is read whole or not at all. A CPU write, of memory or of a
+slot, that runs during a `submit` is not ordered with it (RHS4), and the replay
+**may** find either value.
+
 **RHV8: Kinds of report.** Every report **must** be either an _API
 error_, a programmer error of RHV4 that is not a conflict, or one of three
 synchronization reports: a _hazard_, a conflict between accesses that are exact; a _possible hazard_,
@@ -250,7 +301,7 @@ An observation orders host accesses only: a later submission's conflicting
 access is checked by RHV3 alone. A CPU write or copy into a descriptor slot is
 a call of the library's, checked in the same way with host tracking or without
 ([RHD4](./descriptors.md#requirements)). An announced write makes its bytes
-the CPU's again where the GPU had written them (RHV2). Each pair of a CPU
+the CPU's again where the GPU had written them (RHV11). Each pair of a CPU
 access and a
 command that conflict and that nothing orders is one hazard, or one possible
 hazard where the command's access is only declared conservatively, and no API
@@ -342,8 +393,8 @@ named only by a wait is named like any other, and the error is one report
 however many of them hold (RHC1, RHG4, RHG7, RHQ16); an
 object destroyed before an object made
 from it, on a live and on a lost device (RHG4); for a PSO that reads a root,
-one that is null, misaligned or in no live heap of the device, one error a
-root (RHP11);
+one that is null, misaligned or in no live heap of the device, or whose
+declared bytes run past its heap's end, one error a root (RHP11);
 a shader write an exact declaration places over the index data or
 indirect arguments of its own command (commands section 2), the same with a
 conservative declaration being a possible hazard (RHV8); a barrier naming on a
