@@ -521,6 +521,96 @@ version (linux)
     assert(v.linkAt(h, "b", h, "d").error.kind == ErrorKind.exists);
 }
 
+@("vfs.blocking.VFB10.locksBelongToTheOpenFile")
+@system unittest
+{
+    static assert(hasFileLock!BlockingVfs);
+    auto dir = scratchDir("vfb10");
+    scope (exit) rmdirRecurse(dir);
+    write(buildPath(dir, "f"), "");
+    auto v = new BlockingVfs;
+    auto root = openRoot!(Rights.all)(v, dir, ambientAuthority());
+    const h = root.value.backendHandle;
+    auto a = v.openFileAt(h, "f", OpenMode.read, Sharing.init);
+    auto b = v.openFileAt(h, "f", OpenMode.read, Sharing.init);
+    assert(!a.hasError && !b.hasError);
+
+    // Two opens in one process are two open file descriptions: they conflict.
+    assert(!v.lockFile(a.value, LockKind.shared_, false).hasError);
+    assert(!v.lockFile(b.value, LockKind.shared_, false).hasError);
+    assert(v.lockFile(b.value, LockKind.exclusive, false).error.kind == ErrorKind.wouldBlock);
+    assert(!v.unlockFile(a.value).hasError);
+    assert(!v.lockFile(b.value, LockKind.exclusive, false).hasError);
+    assert(v.lockFile(a.value, LockKind.shared_, false).error.kind == ErrorKind.wouldBlock);
+
+    // Closing the holder releases the lock.
+    assert(!v.close(b.value).hasError);
+    assert(!v.lockFile(a.value, LockKind.exclusive, true).hasError);
+    assert(!v.close(a.value).hasError);
+}
+
+@("vfs.blocking.VFB11.fileSystemIdentity")
+@system unittest
+{
+    import std.process : execute;
+    import std.string : strip;
+
+    static assert(hasFsInfo!BlockingVfs);
+    auto dir = scratchDir("vfb11");
+    scope (exit) rmdirRecurse(dir);
+    mkdirRecurse(buildPath(dir, "sub"));
+    write(buildPath(dir, "sub", "f"), "");
+    auto v = new BlockingVfs;
+    auto root = openRoot!(Rights.all)(v, dir, ambientAuthority());
+    const h = root.value.backendHandle;
+    auto sub = v.openDirAt(h, "sub");
+    auto f = v.openFileAt(sub.value, "f", OpenMode.read, Sharing.init);
+    scope (exit) { v.close(f.value); v.close(sub.value); }
+
+    // The type agrees with the kernel's, as `stat -f` names it.
+    const info = v.fsInfo(sub.value);
+    assert(!info.hasError);
+    const statName = execute(["stat", "-f", "-c", "%T", dir]);
+    if (statName.status == 0)
+    {
+        static immutable string[FsType.max + 1] names = [
+            FsType.ext4: "ext2/ext3", FsType.xfs: "xfs", FsType.btrfs: "btrfs",
+            FsType.tmpfs: "tmpfs", FsType.overlay: "overlayfs", FsType.zfs: "zfs",
+            FsType.f2fs: "f2fs", FsType.nfs: "nfs", FsType.fuse: "fuseblk",
+        ];
+        const expected = statName.output.strip;
+        if (info.value.type != FsType.other && names[info.value.type].length)
+            assert(names[info.value.type] == expected
+                || (info.value.type == FsType.fuse && expected == "fuse"),
+                "fsInfo says " ~ names[info.value.type] ~ ", stat says " ~ expected);
+    }
+    // A plain subdirectory and a file are not mount roots; `/` is one.
+    assert(info.value.mountRootKnown && !info.value.mountRoot);
+    const fi = v.fsInfo(f.value).value;
+    assert(fi.mountRootKnown && !fi.mountRoot && fi.type == info.value.type);
+    auto slash = openRoot!(Rights.readOnly)(v, "/", ambientAuthority());
+    const si = v.fsInfo(slash.value.backendHandle).value;
+    assert(si.mountRootKnown && si.mountRoot);
+}
+
+@("vfs.blocking.VFB11.linuxTypes")
+@safe pure nothrow @nogc unittest
+{
+    version (linux)
+    {
+        assert(linuxFsType(0xEF53) == FsType.ext4);
+        assert(linuxFsType(0x58465342) == FsType.xfs);
+        assert(linuxFsType(0x9123683E) == FsType.btrfs);
+        assert(linuxFsType(0x01021994) == FsType.tmpfs);
+        assert(linuxFsType(0x794C7630) == FsType.overlay);
+        assert(linuxFsType(0x65735546) == FsType.fuse);
+        assert(linuxFsType(0x6969) == FsType.nfs);
+        assert(linuxFsType(0x01021997) == FsType.ninep);
+        assert(linuxFsType(0x6A656A63) == FsType.virtiofs);
+        assert(linuxFsType(0x12345678) == FsType.other);
+    }
+}
+
 /// Two competing creators produce exactly one complete winner, never a silent replacement.
 @("vfs.blocking.VFO9.concurrentCreateHasOneWinner")
 @system unittest
@@ -627,4 +717,157 @@ version (linux)
         "the link names the real path, never the one the caller typed");
     assert(read(buildPath(dir, "out", "s")) == "x");
     assert(dest.value.symlinkTo("t", store.value, "../q").error.kind == ErrorKind.escapesRoot);
+}
+
+/// Store ST8: the real backend reports a file's link count, from `fstatat`
+/// and from `statx` alike, so a hard-linked output can be refused.
+@("vfs.linkCount")
+@system unittest
+{
+    version (Posix)
+    {
+        import std.file : remove, rmdirRecurse, tempDir, write;
+        import std.path : buildPath;
+        import std.process : thisProcessID;
+        import std.conv : text;
+        import core.sys.posix.unistd : link;
+        import std.string : toStringz;
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : Rights;
+
+        const dir = buildPath(tempDir, text("sparkles-vfs-links-", thisProcessID));
+        import std.file : mkdirRecurse;
+
+        mkdirRecurse(dir);
+        scope (exit)
+            rmdirRecurse(dir);
+        write(buildPath(dir, "a"), "x");
+        auto vfs = new BlockingVfs;
+        auto r = openRoot!(Rights.all)(vfs, dir, ambientAuthority());
+        assert(!r.hasError);
+        auto one = r.value.statAt("a");
+        assert(one.value.hasLinks && one.value.links == 1);
+        assert(link(buildPath(dir, "a").toStringz, buildPath(dir, "b").toStringz) == 0);
+        auto two = r.value.statAt("a");
+        assert(two.value.hasLinks && two.value.links == 2);
+    }
+}
+
+/// Store ST32: the real backend reports a tmpfs's `inode64` exactly when its
+/// mount options in `/proc/self/mountinfo` say which (`inode64` or
+/// `inode32`), and as unknown otherwise.
+@("vfs.fsInfo.tmpfsInode64")
+@system unittest
+{
+    version (linux)
+    {
+        import std.algorithm.iteration : splitter;
+        import std.algorithm.searching : canFind, countUntil;
+        import std.array : array;
+        import std.conv : text;
+        import std.file : exists, readText;
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : FsType, Rights;
+        import sparkles.test_runner.skip : skipTest;
+
+        if (!exists("/dev/shm"))
+            return skipTest("no /dev/shm");
+        string[] options;
+        bool tmpfs;
+        foreach (line; readText("/proc/self/mountinfo").splitter('\n'))
+        {
+            auto fields = line.splitter(' ').array;
+            if (fields.length < 5 || fields[4] != "/dev/shm")
+                continue;
+            const dash = fields.countUntil("-");
+            if (dash < 0 || dash + 3 >= fields.length)
+                continue;
+            tmpfs = fields[dash + 1] == "tmpfs";
+            options = fields[dash + 3].splitter(',').array;
+        }
+        if (!tmpfs)
+            return skipTest("/dev/shm is no tmpfs here");
+        auto vfs = new BlockingVfs;
+        auto r = openRoot!(Rights.readOnly)(vfs, "/dev/shm", ambientAuthority());
+        assert(!r.hasError);
+        auto info = r.value.fsInfo();
+        assert(!info.hasError && info.value.type == FsType.tmpfs);
+        const named = options.canFind("inode64") || options.canFind("inode32");
+        assert(info.value.inode64Basis.length, "no basis named");
+        if (named)
+        {
+            assert(info.value.inode64Known, text(options));
+            assert(info.value.inode64 == options.canFind("inode64"), text(options));
+            return;
+        }
+        // Neither named: 32-bit inode numbers, which is the only case the
+        // kernel hides both (codex review 20); no configuration file counts.
+        assert(info.value.inode64Known && !info.value.inode64, info.value.inode64Basis);
+    }
+}
+
+/// Store A3, ST32: on the real backend, a listing reports every entry that
+/// was present throughout it, across the several reads a large directory
+/// takes, while another thread creates and removes other entries in it.
+@("vfs.A3.listingUnderChurn")
+@system unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import std.conv : text;
+    import std.file : mkdirRecurse, remove, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : Rights;
+
+    const dir = buildPath(tempDir, text("sparkles-vfs-a3-", thisProcessID));
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    enum stable = 2000;
+    foreach (i; 0 .. stable)
+        write(buildPath(dir, text("stable-", i)), "");
+    shared bool done;
+    auto churn = new Thread({
+        size_t n;
+        while (!atomicLoad(done))
+        {
+            const p = buildPath(dir, text("churn-", n++ % 500));
+            try
+            {
+                write(p, "");
+                remove(p);
+            }
+            catch (Exception)
+            {
+            }
+        }
+    });
+    churn.start();
+    scope (exit)
+    {
+        atomicStore(done, true);
+        churn.join();
+    }
+    auto vfs = new BlockingVfs;
+    auto r = openRoot!(Rights.readOnly)(vfs, dir, ambientAuthority());
+    assert(!r.hasError);
+    foreach (pass; 0 .. 20)
+    {
+        size_t seen;
+        auto listing = r.value.list();
+        assert(!listing.hasError);
+        while (true)
+        {
+            auto more = listing.value.next();
+            assert(!more.hasError);
+            if (!more.value)
+                break;
+            const name = listing.value.front.name;
+            if (name.length > 7 && name[0 .. 7] == "stable-")
+                ++seen;
+        }
+        assert(seen == stable, text("pass ", pass, ": ", seen, " of ", stable, " stable entries listed"));
+    }
 }

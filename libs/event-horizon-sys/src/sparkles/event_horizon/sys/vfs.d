@@ -15,13 +15,22 @@ module sparkles.event_horizon.sys.vfs;
 
 version (Posix):
 
+// `Darwin` is not predefined (`OSX` and the others are), and a version set
+// in another module does not reach this one: without these lines every
+// `version (Darwin)` below, `F_FULLFSYNC`'s and `fsInfo`'s included, is
+// left out of an Apple build.
+version (OSX) version = Darwin;
+else version (iOS) version = Darwin;
+else version (TVOS) version = Darwin;
+else version (WatchOS) version = Darwin;
+
 import core.atomic : atomicLoad, atomicStore;
 import core.sys.posix.sys.types : mode_t;
 import core.stdc.errno : errno, EACCES, EAGAIN, EBUSY, EEXIST, EINTR, EINVAL, EISDIR, ELOOP,
     ENAMETOOLONG, ENOENT, ENOSYS, ENOTDIR, ENOTEMPTY, EPERM, EXDEV;
 
 import sparkles.base.io.errors : ErrorKind, IoError, IoErrorStage, IoResult, OpKind, ioErr, ioOk;
-import sparkles.base.vfs.types : Access, Disposition, EntryKind, MountCheck, OpenMode,
+import sparkles.base.vfs.types : Access, Disposition, EntryKind, FsInfo, FsType, LockKind, MountCheck, OpenMode,
     ResolvePolicy, Sharing, Stat, StatMask, SymlinkPolicy, DotDotPolicy, maxNameLength,
     maxSplicedPathLength, raceRetries;
 import sparkles.event_horizon.sys.descriptor : BorrowedFd, OwnedFd;
@@ -231,11 +240,11 @@ struct BlockingVfs
             return ioOk(cast(size_t) n);
         }
     }
-    else version (OSX)
+    else version (Darwin)
     {
         /**
         The absolute path of the directory `dir` holds, as the kernel holds it
-        (VFB9): `fcntl` with `F_GETPATH`.
+        (VFB9): `fcntl` with `F_GETPATH`, on every Apple system.
         */
         IoResult!size_t pathOf(Handle dir, scope char[] buffer) @safe nothrow @nogc
         {
@@ -252,6 +261,194 @@ struct BlockingVfs
                 return ioErr!size_t(ErrorKind.nameTooLong, OpKind.statAt);
             buffer[0 .. n] = path[0 .. n];
             return ioOk(n);
+        }
+    }
+
+    version (linux)
+    {
+        /**
+        The file system `h` is on (VFB11): its type from `fstatfs`'s magic
+        number, and whether `h` names a mount root from `statx`'s
+        `STATX_ATTR_MOUNT_ROOT`, which a bind mount of the same file system
+        sets too. A kernel before 5.8 does not report the attribute, and
+        `mountRootKnown` is then false.
+        */
+        IoResult!FsInfo fsInfo(Handle h) @safe nothrow @nogc
+        {
+            FsInfo info;
+            Statfs sf;
+            if ((() @trusted => retry(() => fstatfs(h.fd, &sf)))() < 0)
+                return ioErr!FsInfo(failure(OpKind.statAt));
+            info.type = linuxFsType(sf.f_type);
+            Statx sx;
+            const r = (() @trusted => retry(() => statx(h.fd, "".ptr, AT_EMPTY_PATH,
+                STATX_BASIC_STATS, &sx)))();
+            if (r < 0)
+                return ioErr!FsInfo(failure(OpKind.statAt));
+            if (sx.stx_attributes_mask & STATX_ATTR_MOUNT_ROOT)
+            {
+                info.mountRootKnown = true;
+                info.mountRoot = (sx.stx_attributes & STATX_ATTR_MOUNT_ROOT) != 0;
+            }
+            // A tmpfs's `inode64`, from its super block's options in
+            // `/proc/self/mountinfo`, matched by device (store ST32). Linux
+            // prints `inode64` whenever the mount uses 64-bit inode numbers,
+            // whatever its build's default, and hides both options only for
+            // a mount using 32-bit numbers where 64 is not the default
+            // (`shmem_show_options`): naming neither is 32-bit. Only the
+            // running mount's own options count; no configuration file
+            // upgrades one (codex review 20).
+            if (info.type == FsType.ext4)
+            {
+                // The family's one magic number: the mount's own type names
+                // which (ST32 allows `ext4` only).
+                bool listed, wide;
+                cast(void) tmpfsInode64(sx.stx_dev_major, sx.stx_dev_minor, listed, wide, info.mountType,
+                    info.mountTypeLength);
+            }
+            if (info.type == FsType.tmpfs)
+            {
+                bool listed;
+                if (!tmpfsInode64(sx.stx_dev_major, sx.stx_dev_minor, listed, info.inode64, info.mountType,
+                        info.mountTypeLength))
+                    info.inode64Basis = "its mount cannot be found in /proc/self/mountinfo";
+                else
+                {
+                    info.inode64Known = true;
+                    info.inode64Basis = !listed ? "its options name neither inode64 nor inode32, which the kernel "
+                        ~ "does only for a mount using 32-bit inode numbers"
+                        : info.inode64 ? "mounted with inode64" : "mounted with inode32";
+                }
+            }
+            return ioOk(info);
+        }
+
+        // Whether `/proc/self/mountinfo` lists the tmpfs on device
+        // `major:minor`; `found` whether its super block's options name
+        // `inode64` or `inode32`, `inode64` which. False when the file cannot
+        // be read or names no such mount.
+        private static bool tmpfsInode64(uint major, uint minor, out bool found, out bool inode64,
+            ref char[16] mountType, out ubyte mountTypeLength) @trusted nothrow @nogc
+        {
+            import core.sys.posix.fcntl : O_CLOEXEC, O_RDONLY, open;
+            import core.sys.posix.unistd : close, read;
+
+            const fd = open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+            if (fd < 0)
+                return false;
+            scope (exit)
+                close(fd);
+            char[8192] chunk;
+            char[4096] line;
+            size_t used;
+            bool overlong;
+            // One line: `id parent major:minor root point options [optional…] - type source superoptions`.
+            bool judge(scope const(char)[] l)
+            {
+                size_t at, field;
+                const(char)[] next()
+                {
+                    while (at < l.length && l[at] == ' ')
+                        ++at;
+                    const start = at;
+                    while (at < l.length && l[at] != ' ')
+                        ++at;
+                    return l[start .. at];
+                }
+                cast(void) next();
+                cast(void) next();
+                const dev = next();
+                char[24] want;
+                size_t w;
+                void put(uint n)
+                {
+                    char[10] d;
+                    size_t k;
+                    do
+                        d[k++] = cast(char)('0' + n % 10);
+                    while ((n /= 10) != 0);
+                    while (k)
+                        want[w++] = d[--k];
+                }
+                put(major);
+                want[w++] = ':';
+                put(minor);
+                if (dev != want[0 .. w])
+                    return false;
+                // Past the optional fields, to ` - `.
+                for (auto f = next(); f.length; f = next())
+                    if (f == "-")
+                    {
+                        const type = next();
+                        cast(void) next(); // the source
+                        const options = next();
+                        // The mount's own type, as mounted (`ext2`, `ext3`,
+                        // `ext4` share one magic number; codex review 20).
+                        mountTypeLength = cast(ubyte)(type.length < mountType.length ? type.length : 0);
+                        mountType[0 .. mountTypeLength] = type[0 .. mountTypeLength];
+                        if (type != "tmpfs")
+                            return true;
+                        size_t s;
+                        foreach (i; 0 .. options.length + 1)
+                            if (i == options.length || options[i] == ',')
+                            {
+                                if (options[s .. i] == "inode64")
+                                    found = inode64 = true;
+                                else if (options[s .. i] == "inode32")
+                                    found = true;
+                                s = i + 1;
+                            }
+                        return true;
+                    }
+                return false;
+            }
+            while (true)
+            {
+                const n = read(fd, chunk.ptr, chunk.length);
+                if (n < 0)
+                    return false;
+                if (n == 0)
+                    break;
+                foreach (c; chunk[0 .. n])
+                {
+                    if (c == '\n')
+                    {
+                        if (!overlong && judge(line[0 .. used]))
+                            return true;
+                        used = 0;
+                        overlong = false;
+                    }
+                    else if (used < line.length)
+                        line[used++] = c;
+                    else
+                        overlong = true;
+                }
+            }
+            return false;
+        }
+    }
+    else version (Darwin)
+    {
+        /**
+        The file system `h` is on (VFB11): its type from `fstatfs`'s
+        `f_fstypename`, and whether `h` names a mount root, by comparing the
+        path the kernel holds for it (`F_GETPATH`) with the mount's
+        `f_mntonname`.
+        */
+        IoResult!FsInfo fsInfo(Handle h) @safe nothrow @nogc
+        {
+            FsInfo info;
+            Statfs sf;
+            if ((() @trusted => retry(() => fstatfs(h.fd, &sf)))() < 0)
+                return ioErr!FsInfo(failure(OpKind.statAt));
+            info.type = darwinFsType(cStringOf(sf.f_fstypename[]));
+            char[1024] path;
+            const n = pathOf(h, path[]);
+            if (n.hasError)
+                return ioErr!FsInfo(n);
+            info.mountRootKnown = true;
+            info.mountRoot = path[0 .. n.value] == cStringOf(sf.f_mntonname[]);
+            return ioOk(info);
         }
     }
 
@@ -322,6 +519,23 @@ struct BlockingVfs
             return ioErr!void(ErrorKind.nameTooLong, OpKind.linkAt);
         const r = (() @trusted => retry(() => linkat(dir.fd, z.ptr, dstDir.fd, d.ptr, 0)))();
         return r < 0 ? ioErr!void(failure(OpKind.linkAt)) : ioOk();
+    }
+
+    /// Takes a `kind` lock on the open file `h` with `flock` (VFB10): owned by
+    /// the open file description, so a second open of the file conflicts,
+    /// and dropped when the last descriptor of it closes.
+    IoResult!void lockFile(Handle h, LockKind kind, bool wait) @safe nothrow @nogc
+    {
+        const op = (kind == LockKind.exclusive ? LOCK_EX : LOCK_SH) | (wait ? 0 : LOCK_NB);
+        const r = (() @trusted => retry(() => flock(h.fd, op)))();
+        return r < 0 ? ioErr!void(failure(OpKind.lockFile)) : ioOk();
+    }
+
+    /// Drops the lock the open file `h` holds (VFB10).
+    IoResult!void unlockFile(Handle h) @safe nothrow @nogc
+    {
+        const r = (() @trusted => retry(() => flock(h.fd, LOCK_UN)))();
+        return r < 0 ? ioErr!void(failure(OpKind.lockFile)) : ioOk();
     }
 
     /// Sets an open file's permission bits exactly, regardless of the umask (VFB8).
@@ -512,8 +726,23 @@ public:
     /// Flushes an open file to stable storage.
     IoResult!void sync(Handle h) @safe nothrow @nogc
     {
-        const r = (() @trusted => retry(() => fsync(h.fd)))();
-        return r < 0 ? ioErr!void(failure(OpKind.fsync)) : ioOk();
+        version (Darwin)
+        {
+            // Plain `fsync` stops at the drive's cache there; `F_FULLFSYNC`
+            // reaches the medium (store ST31). A file system that refuses it
+            // fails the flush: no weaker one is reported as success (codex
+            // review 18, finding 15).
+            import core.sys.posix.fcntl : fcntl;
+
+            enum int F_FULLFSYNC = 51;
+            const full = (() @trusted => retry(() => fcntl(h.fd, F_FULLFSYNC)))();
+            return full == 0 ? ioOk() : ioErr!void(failure(OpKind.fsync));
+        }
+        else
+        {
+            const r = (() @trusted => retry(() => fsync(h.fd)))();
+            return r < 0 ? ioErr!void(failure(OpKind.fsync)) : ioOk();
+        }
     }
 
     /// Closes a handle. `EINTR` is not retried: the descriptor is gone either way.
@@ -789,6 +1018,49 @@ package(sparkles.event_horizon) bool terminate(size_t N)(scope const(char)[] s, 
     return true;
 }
 
+/// The `FsType` of a Linux `statfs` magic number (VFB11).
+package(sparkles.event_horizon) FsType linuxFsType(long magic) @safe pure nothrow @nogc
+{
+    switch (magic)
+    {
+        case 0xEF53: return FsType.ext4; // ext2, ext3 and ext4 share it
+        case 0x58465342: return FsType.xfs;
+        case 0x9123683E: return FsType.btrfs;
+        case 0x01021994: return FsType.tmpfs;
+        case 0x794C7630: return FsType.overlay;
+        case 0x2FC12FC1: return FsType.zfs;
+        case 0xF2F52010: return FsType.f2fs;
+        case 0x6969: return FsType.nfs;
+        case 0xFE534D42, 0xFF534D42, 0x517B: return FsType.smb; // smb2, cifs, smb
+        case 0x65735546: return FsType.fuse;
+        case 0x01021997: return FsType.ninep;
+        case 0x6A656A63: return FsType.virtiofs;
+        default: return FsType.other;
+    }
+}
+
+/// The `FsType` of a Darwin `f_fstypename` (VFB11).
+package(sparkles.event_horizon) FsType darwinFsType(scope const(char)[] name) @safe pure nothrow @nogc
+{
+    switch (name)
+    {
+        case "apfs": return FsType.apfs;
+        case "nfs": return FsType.nfs;
+        case "smbfs": return FsType.smb;
+        case "macfuse", "osxfuse", "fusefs": return FsType.fuse;
+        default: return FsType.other;
+    }
+}
+
+/// The text of a NUL-terminated fixed-size field.
+const(char)[] cStringOf(return scope const(char)[] field) @safe pure nothrow @nogc
+{
+    size_t n;
+    while (n < field.length && field[n])
+        ++n;
+    return field[0 .. n];
+}
+
 /// Repeats a call while it fails with `EINTR`.
 int retry(scope int delegate() @system nothrow @nogc call) @system nothrow @nogc
 {
@@ -837,6 +1109,8 @@ package(sparkles.event_horizon) Stat toStat(ref const stat_t st, StatMask mask)
     s.size = st.st_size;
     s.device = st.st_dev;
     s.permissions = st.st_mode & octal7777;
+    s.hasLinks = true;
+    s.links = st.st_nlink;
     if (mask & StatMask.identity)
     {
         s.hasIdentity = true;
@@ -881,7 +1155,7 @@ version (linux)
     package(sparkles.event_horizon)
     Stat statxToStat(ref const Statx sx, StatMask mask) @safe pure nothrow @nogc
     {
-        import sparkles.event_horizon.sys.posix : STATX_CTIME, STATX_INO, STATX_MTIME;
+        import sparkles.event_horizon.sys.posix : STATX_CTIME, STATX_INO, STATX_MTIME, STATX_NLINK;
 
         if (!(sx.stx_mask & STATX_MTIME))
             mask &= ~StatMask.mtime;
@@ -892,6 +1166,7 @@ version (linux)
         stat_t st;
         st.st_mode = sx.stx_mode;
         st.st_size = sx.stx_size;
+        st.st_nlink = cast(typeof(st.st_nlink)) sx.stx_nlink;
         st.st_ino = sx.stx_ino;
         const ulong major = sx.stx_dev_major, minor = sx.stx_dev_minor;
         st.st_dev = cast(typeof(st.st_dev))((minor & 0xff) | (major << 8) | ((minor & ~0xffUL) << 12));
@@ -917,7 +1192,13 @@ version (linux)
             static if (__traits(compiles, st.st_ctimensec))
                 st.st_ctimensec = sx.stx_ctime.tv_nsec;
         }
-        return toStat(st, mask);
+        auto s = toStat(st, mask);
+        if (!(sx.stx_mask & STATX_NLINK))
+        {
+            s.hasLinks = false; // not filled: absent, not a count to trust
+            s.links = 0;
+        }
+        return s;
     }
 
     /// A time keeps its nanoseconds through `stat_t`, whichever layout druntime

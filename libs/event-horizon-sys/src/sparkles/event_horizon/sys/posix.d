@@ -61,6 +61,14 @@ int renameNoReplace(int fromDir, scope const(char)* from, int toDir, scope const
     return -1;
 }
 
+/// `flock(2)`: a whole-file advisory lock owned by the open file description.
+/// The same operation values on Linux and Darwin.
+extern (C) int flock(int fd, int operation) nothrow @nogc;
+enum int LOCK_SH = 1; /// a shared lock
+enum int LOCK_EX = 2; /// an exclusive lock
+enum int LOCK_NB = 4; /// fail with `EWOULDBLOCK` rather than wait
+enum int LOCK_UN = 8; /// drop the lock
+
 version (Darwin)
     private extern (C) int renameatx_np(int fromfd, scope const(char)* from, int tofd,
         scope const(char)* to, uint flags) nothrow @nogc;
@@ -169,8 +177,29 @@ version (linux)
     enum uint STATX_MTIME = 0x40;
     enum uint STATX_CTIME = 0x80; /// ditto
     enum uint STATX_INO = 0x100;  /// ditto
+    enum uint STATX_NLINK = 0x4;  /// ditto
     /// `statx` of the descriptor itself rather than a name under it.
     enum int AT_EMPTY_PATH = 0x1000;
+    /// `stx_attributes`: the entry is the root of a mount, a bind mount
+    /// included (Linux 5.8).
+    enum ulong STATX_ATTR_MOUNT_ROOT = 0x2000;
+
+    /// `statx(2)`.
+    extern (C) int statx(int dirfd, scope const(char)* path, int flags, uint mask, Statx* buf)
+        nothrow @nogc;
+
+    /// The head of Linux's `struct statfs`: `f_type` is its first field, a
+    /// `long` on every architecture; the rest is room for the remainder.
+    struct Statfs
+    {
+        import core.stdc.config : c_long;
+
+        c_long f_type; /// the file system's magic number
+        ubyte[256] rest;
+    }
+
+    /// `fstatfs(2)`.
+    extern (C) int fstatfs(int fd, Statfs* buf) nothrow @nogc;
 }
 else version (Darwin)
 {
@@ -180,6 +209,35 @@ else version (Darwin)
     enum int O_SEARCH = O_EXEC | O_DIRECTORY; ///
     /// Refuses a symbolic link in any component of the path (macOS 11+).
     enum int O_NOFOLLOW_ANY = 0x20000000;
+
+    /// Darwin's `struct statfs`, in its 64-bit-inode layout, the only one on
+    /// arm64 and the `$INODE64` one on x86_64.
+    struct Statfs
+    {
+        uint f_bsize;              ///
+        int f_iosize;              ///
+        ulong f_blocks;            ///
+        ulong f_bfree;             ///
+        ulong f_bavail;            ///
+        ulong f_files;             ///
+        ulong f_ffree;             ///
+        int[2] f_fsid;             ///
+        uint f_owner;              ///
+        uint f_type;               ///
+        uint f_flags;              ///
+        uint f_fssubtype;          ///
+        char[16] f_fstypename;     /// the file system's name, NUL-terminated
+        char[1024] f_mntonname;    /// where it is mounted
+        char[1024] f_mntfromname;  ///
+        uint f_flags_ext;          ///
+        uint[7] f_reserved;        ///
+    }
+    static assert(Statfs.sizeof == 2168);
+
+    version (X86_64)
+        pragma(mangle, "fstatfs$INODE64") extern (C) int fstatfs(int fd, Statfs* buf) nothrow @nogc;
+    else
+        extern (C) int fstatfs(int fd, Statfs* buf) nothrow @nogc; /// `fstatfs(2)`
 
     /// ditto
     enum int searchOnlyFlag = O_SEARCH;
