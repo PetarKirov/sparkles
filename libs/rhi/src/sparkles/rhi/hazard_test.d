@@ -28,6 +28,8 @@ struct Command
     GpuRange range;
     Stage stage, after;
     Access access, afterAccess;
+    uint texture; /// Which texture of a trace the bytes are, from one; zero is memory.
+    bool initializes; /// Whether the access is that texture's initialization.
 }
 
 /// An access made by `stage`.
@@ -78,8 +80,9 @@ struct Model
         size_t job;
         Command what;
         Stage reached; /// Later stages of its queue it is ordered before.
-        bool available; /// A barrier of its chain named its stage and kind.
+        Stage carried; /// Of those, the ones reached from a barrier that named its stage and kind.
         Access[11] visible; /// To which kinds, by stage.
+        size_t[] toHost; /// The jobs whose barriers made it visible to the host's reads.
     }
 
     private Job[] jobs;
@@ -128,7 +131,7 @@ struct Model
         {
             if (command.isBarrier)
             {
-                applyBarrier(job.queue, command);
+                applyBarrier(self, command);
                 continue;
             }
             foreach (ref earlier; accesses)
@@ -138,8 +141,9 @@ struct Model
         return hazards;
     }
 
-    private void applyBarrier(uint queue, ref const Command barrier)
+    private void applyBarrier(size_t self, ref const Command barrier)
     {
+        const queue = jobs[self].queue;
         const known = queue in offered;
         const has = known is null ? offeredStages(QueueKind.general, true) : *known;
         const first = effectiveScope(barrier.stage, barrier.access, has, BarrierSide.before);
@@ -152,12 +156,16 @@ struct Model
             if (jobs[made.job].queue != queue || !((made.what.stage | made.reached) & before))
                 continue;
             made.reached |= withLater(second.stages);
-            if ((first.stages & made.what.stage) && (first.accesses & made.what.access))
-                made.available = true;
-            if (made.available)
-                foreach (stage, ref visible; made.visible)
-                    if (second.stages & (1UL << stage))
-                        visible |= second.accesses;
+            // A kind it reads by is not one it writes by, and makes nothing available.
+            const names = first.stages & made.what.stage && first.accesses & made.what.access & writeKinds;
+            if (!names && !(made.carried & before))
+                continue;
+            made.carried |= withLater(second.stages);
+            foreach (stage, ref visible; made.visible)
+                if (second.stages & (1UL << stage))
+                    visible |= second.accesses;
+            if (second.accesses & Access.hostRead)
+                made.toHost ~= self;
         }
     }
 
@@ -170,7 +178,7 @@ struct Model
             return true;
         if (jobs[earlier.job].queue != jobs[self].queue || !(earlier.reached & later.stage))
             return false;
-        return !writes(earlier.what) || (earlier.visible[bsf(later.stage)] & later.access) != 0;
+        return !writes(earlier.what) || (earlier.visible[bsf(later.stage)] & later.access) == later.access;
     }
 
     /// The host observes `point` reached: a query or a wait returned it.
@@ -189,13 +197,20 @@ struct Model
         return true;
     }
 
-    /// Whether the host may read `range` (RHS3).
+    /// Whether the host may read `range` (RHS3): it has observed each write, and a
+    /// barrier to the host that carries it.
     bool hostMayRead(GpuRange range) const
     {
         foreach (ref made; accesses)
-            if (overlap(made.what.range, range) && writes(made.what)
-                && (made.job !in certified || !(made.visible[bsf(Stage.host)] & Access.hostRead)))
+        {
+            if (!overlap(made.what.range, range) || !writes(made.what))
+                continue;
+            bool carried;
+            foreach (job; made.toHost)
+                carried |= (job in certified) !is null;
+            if (made.job !in certified || !carried)
                 return false;
+        }
         return true;
     }
 }
@@ -258,6 +273,42 @@ size_t hazards(Job[] jobs...) @safe pure nothrow
     assert(hazards(Job(0, Point(0, 1), null, w(X) ~ toVertex
         ~ order(Stage.fragment, Access.none, Stage.transfer, Access.transferRead)
         ~ touch(X, Stage.transfer, Access.transferRead))) == 0);
+    // A barrier that does not share a stage with that one begins a chain of its
+    // own, and names no access.
+    assert(run(w(X) ~ order(Stage.compute, Access.shaderWrite, Stage.transfer, Access.none),
+        between(Access.none, Access.shaderRead), r(X)) == 1);
+}
+
+/// After an access that reads and writes, a barrier that names the read kind alone
+/// makes nothing available: the write is never seen.
+@("rhi.hazard.S1.readAndWrite")
+@safe pure nothrow unittest
+{
+    size_t run(Command first, Command barrier, Command second)
+        => hazards(Job(0, Point(0, 1), null, [first, barrier, second]));
+
+    enum Access r = Access.shaderRead, w = Access.shaderWrite;
+    const both = touch(X, Stage.compute, r | w), read = touch(X, Stage.compute, r);
+    assert(run(both, order(Stage.compute, r, Stage.compute, r), read) == 1);
+    assert(run(both, order(Stage.compute, w, Stage.compute, r), read) == 0);
+    // The write of `both` after a read is ordered by any barrier, but not its
+    // read after a write.
+    assert(run(read, order(Stage.compute, Access.none, Stage.compute, Access.none), both) == 0);
+    assert(run(both, order(Stage.compute, w, Stage.compute, w), both) == 1);
+    assert(run(both, order(Stage.compute, w, Stage.compute, r | w), both) == 0);
+}
+
+/// ditto: a pass that loads its target, which is then sampled.
+@("rhi.hazard.S1.loadedTarget")
+@safe pure nothrow unittest
+{
+    size_t run(Access named) => hazards(Job(0, Point(0, 1), null, [
+        touch(X, Stage.colorOutput, Access.colorRead | Access.colorWrite),
+        order(Stage.colorOutput, named, Stage.fragment, Access.shaderRead),
+        touch(X, Stage.fragment, Access.shaderRead)]));
+
+    assert(run(Access.colorRead) == 1);
+    assert(run(Access.colorWrite) == 0 && run(Access.colorRead | Access.colorWrite) == 0);
 }
 
 /// S3: what orders work of several queues, and what only seems to.
@@ -421,4 +472,21 @@ private enum bool proves(Look look) = look == Look.query || look == Look.wait;
     assert(bare.submit(Job(0, Point(T, 1), null, copyTo(X))) == 0);
     bare.observe(Point(T, 1));
     assert(bare.hostMayWrite(X) && !bare.hostMayRead(X));
+
+    // Nor does a barrier to the host that names no read by it, or one to another stage.
+    foreach (no; [order(Stage.transfer, Access.transferWrite, Stage.host, Access.none),
+        order(Stage.transfer, Access.transferWrite, Stage.compute, Access.shaderRead)])
+    {
+        Model bareToo;
+        assert(bareToo.submit(Job(0, Point(T, 1), null, copyTo(X) ~ no)) == 0);
+        bareToo.observe(Point(T, 1));
+        assert(!bareToo.hostMayRead(X));
+    }
+
+    // A later submission may bring the barrier. The host must have seen that one.
+    assert(bare.submit(Job(0, Point(T, 2), null,
+        [order(Stage.transfer, Access.transferWrite, Stage.host, Access.hostRead)])) == 0);
+    assert(!bare.hostMayRead(X));
+    bare.observe(Point(T, 2));
+    assert(bare.hostMayRead(X));
 }
