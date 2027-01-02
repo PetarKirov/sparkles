@@ -3036,7 +3036,8 @@ pitches the native copy takes and for equal bytes.
 ### RHI-D153: A lease that can be copied owns its pixels
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit when** a presenter needs copies and clipping at once.
+widened to every swapchain by RHI-D156 · **Revisit when** a presenter needs
+copies and clipping at once.
 
 P1 reads back what it drew into a lease. Vulkan promises those pixels only for
 a swapchain created with
@@ -3087,6 +3088,21 @@ The format check comes before the reservation, so a full pool does not turn
 `invalidArgument` into `outOfMemory`. And since a command can fail inside a
 pass whose end is then dropped, `end` makes no native call on a poisoned
 recording, as on one whose lease has ended.
+
+### RHI-D156: Every swapchain is unclipped
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a measurement shows what clipping would save.
+
+RHI-D153 left clipping open for a presenter without copies, as if only a copy
+could see the difference. A fragment shader can also write to memory, which
+RHB1 enables and RHG9 to RHG14 allow with no exception for a covered window,
+and Vulkan lets the whole invocation vanish for a clipped pixel. So every
+swapchain the library creates has
+[`clipped`](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html)
+off. A driver that never clips passes any test of the pixels, so P1 reads the
+flag in the creation structure. `sparkles:vulkan-wsi` keeps the choice for its
+other clients and takes the library's in both places it creates one.
 
 ## Open questions
 
