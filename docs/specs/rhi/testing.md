@@ -270,9 +270,14 @@ directory, produced by the code committed beside it; all were recorded between
    65,536 workgroups in one dimension, a first vertex of 2^32 − 1 with two
    vertices, a range in no heap, a copy to a texture without the usage and a
    draw that reads a declared slot with no heap set are each flagged, and their
-   twins one step inside are clean, as are a draw of no vertices, a dispatch
-   with one count of zero, a copy of two empty ranges and a copy of no slots at
-   a heap's end (RHG1, RHC6, RHC7, RHD7, RHI-D257). A
+   twins one step inside are clean, as is a copy of no slots at a heap's end
+   (RHG1, RHC6, RHC7, RHD7, RHI-D257). _Empty commands:_ a draw of no vertices
+   and one of no instances, an indexed draw of no indices with an empty index
+   range and one of no instances, a dispatch and a `drawMesh` with a zero in
+   each dimension in turn, an indirect draw of no records and a copy between
+   two empty ranges are each clean, and each is one error with one fault of
+   its own kind: in the wrong place, with no PSO, with the wrong one, with a
+   null root that its PSO reads, and with a stride of 12 (RHG1, RHI-D259). A
    viewport that is the render area exactly is clean, and one that
    starts one sixteenth of a texel outside each edge in turn, one wider than
    the area, one of zero or negative width or height, one with a NaN or an
@@ -1631,7 +1636,11 @@ directory, produced by the code committed beside it; all were recorded between
     one 3D mip level, and two copies into regions of those planes, are each
     reported as a hazard, and clean with a barrier between; planes of two mip
     levels, and two array layers, are clean without (RHI-D253). A dispatch
-    writes X, a barrier from
+    writes the declared range of a root, and a second one with that root, no
+    barrier between, is a hazard with one workgroup and clean with (0, 1, 1),
+    which adds no coverage either; an indirect dispatch whose record holds (0,
+    1, 1) is the hazard again (RHG1, RHV2, RHI-D259). A dispatch writes X, a
+    barrier from
     `compute` and `shaderWrite` to `transfer` with no destination access, a
     barrier from `transfer` with no source access to `compute` and
     `shaderRead`, and a dispatch reads X, with no transfer command between:
@@ -1945,8 +1954,12 @@ directory, produced by the code committed beside it; all were recorded between
     before the reservation: after a valid command, for the repeated timestamp its
     first write, has taken the last command slot of a real recording, the value
     is the same, and so is the number of API errors, and no native call is made,
-    each case in a recording of its own. An overflow buffer checks none of
-    it. A slot written before a reset whose native begin fails is free again
+    each case in a recording of its own. In such a full recording each empty
+    command of oracle 9 is clean and the `end` succeeds, where a dispatch of
+    one workgroup gives `outOfMemory`; no native call is made for one in a
+    recording with space, and the PSO it used is destroyed clean before the
+    pool's reset (RHG1, RHG7, RHI-D259). An overflow buffer checks none of it.
+    A slot written before a reset whose native begin fails is free again
     afterwards.
 30. **Profile conformance** (planned). A submission's chain of suspended
     passes, captured and run on no driver, recorded in one command buffer and in
@@ -1960,7 +1973,9 @@ directory, produced by the code committed beside it; all were recorded between
     second view of the same subresource for the first. These are clean: one NaN
     with the same bits as both depth clears, and two that differ only in the
     stencil clear of a depth-only view, in the clear value of an attachment that
-    loads, or in an extent of 0 × 0 against the one it stands for. A submission
+    loads, or in an extent of 0 × 0 against the one it stands for. So is a
+    chain with a dispatch of no workgroups between its segments; one with a
+    `setScissor` there has the error of its place alone. A submission
     of a broken chain with a poisoned buffer in it returns that buffer's value
     and adds no error (RHC5, RHI-D255). Each creation, each write and copy of
     descriptors and each call on a queue or a timeline is given a null handle, a

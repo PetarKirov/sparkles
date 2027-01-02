@@ -144,8 +144,11 @@ pass to the next one, which resumes it. In the one sequence of a submission's
 commands (RHQ2), a segment that suspends **must** be followed at once by one
 that resumes, with no command of any kind between them, and a segment **must**
 resume only so: the first of a pass does not resume, the last does not
-suspend, and no pass is left suspended at the submission's end. The end of one
-command buffer and the beginning of the next are no commands. The two **must**
+suspend, and no pass is left suspended at the submission's end. What records
+nothing is no command here: an empty command
+([RHG1](./SPEC.md#_4-requirements-that-span-the-topics)), a setter outside a
+pass (RHC3), and the end of one command buffer and the beginning of the next.
+The two **must**
 have the same description apart from suspending and resuming: the same view
 handles in the same order, the same render area, as RHC3 resolves it, the same
 load and store operations of every aspect the attachments have, and, for each
@@ -224,8 +227,10 @@ arguments **must** use the layouts of Vulkan's
 `VkDrawIndirectCommand`, `VkDrawIndexedIndirectCommand` and
 `VkDispatchIndirectCommand` on every path. An indirect command's stride
 **must** be a multiple of 4 and at least its record's size, which a stride of
-zero stands for, its range **must** hold `count` records at that stride, and a
-count of zero **must** record nothing. Whether the CPU or the GPU writes the
+zero stands for, its range **must** hold `count` records at that stride, and
+one of no records is empty
+([RHG1](./SPEC.md#_4-requirements-that-span-the-topics)). Whether the CPU or
+the GPU writes the
 counts, an indirect draw **must** have at most 65,535 records, a dispatch and
 a `drawMesh` at most 65,535 workgroups in each dimension, and a `drawMesh` at
 most 2^22 in all. A draw's vertex and instance numbers, its first vertex,

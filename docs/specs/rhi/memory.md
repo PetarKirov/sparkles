@@ -62,7 +62,8 @@ names the same allocation. Exactly one copy, unchanged, **must** be passed to
 copy's source or destination, an index range, indirect arguments — **must**
 lie entirely within one GPU heap of the command buffer's device. A range that
 spans two heaps is a programmer error, even when their addresses are adjacent,
-and so is one outside every live heap. The debug mode
+and so is one outside every live heap; a range of no bytes lies in none and is
+no error. The debug mode
 **must** report it ([RHV4](./debug.md#_2-what-the-debug-mode-checks)).
 
 _Rationale:_ Metal's copy commands and Vulkan without address commands

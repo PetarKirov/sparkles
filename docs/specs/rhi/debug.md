@@ -48,8 +48,10 @@ bytes or slots, and, for a slot, whether it is sampled or used as storage;
 and to mark a declaration _conservative_, a superset of what the shader may
 touch, its stages included. A pipeline that reads a root **must** also
 declare the byte ranges of the root struct it reads directly and the
-stages that read each, and every draw or dispatch with it **must**
-contribute those ranges of its root as `shaderRead` in those stages. A
+stages that read each, and every draw or dispatch with it, but for an empty
+one ([RHG1](./SPEC.md#_4-requirements-that-span-the-topics)), which
+contributes nothing at all, **must** contribute those ranges of its root as
+`shaderRead` in those stages. A
 pipeline with no declaration, or one whose root is written by the GPU,
 **must** contribute _incomplete coverage_ (RHV8), reported once per
 pipeline, never an empty access set; for a root the GPU wrote, that

@@ -5199,6 +5199,23 @@ to the vertex shader, and the mesh one from the indirect read to the task shader
 A mesh draw takes no indices, so a barrier to `indexInput` does not hold it, and
 two chains cannot meet there. The widening of RHS1 follows each pipeline.
 
+### RHI-D259: An empty command records nothing
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program needs an empty command to hold what it names.
+
+RHG1 said of a count of zero that the command is checked and "makes no access",
+and RHV2 that every dispatch reads its root, so a dispatch of no workgroups
+after a write of its root was a hazard to one reading and clean to another.
+At a full pool it failed or did not.
+
+The command is checked as it is recorded and then is no command: no space, no
+use, no access, no coverage, and nothing between two segments of a suspended
+pass. The checks stay, so a program whose counts happen to be zero in a test
+still learns of its wrong PSO. Only a count that the call gives decides it. A
+record that holds a zero is still read by the GPU, and the library never reads
+it.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

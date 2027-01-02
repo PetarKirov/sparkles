@@ -237,13 +237,23 @@ presenter's calls, follows these rules
   setter outside a render pass, which has no effect at all
   ([RHC3](./commands.md#_1-recording)). Any other call that names one **must** do
   nothing and fail, with `invalidArgument`, null or `false`.
-- _Zero._ To ask for nothing is no error: a count of zero in a draw, a dispatch,
-  a copy of slots or a reservation, or a memory copy between two empty ranges,
-  which records nothing. Such a command is checked like any other, except that
-  an empty range **may** lie anywhere; it makes no access, and a backend whose
-  native call takes no zero leaves the call out. A heap, a descriptor heap, a texture's extent, levels
-  and slices, and a texture region **must not** be empty. Zero general queues
-  are one.
+- _Zero._ To ask for nothing is no error: a copy of no slots, a reservation of
+  nothing, or an _empty command_. A command is empty when a count that the
+  call itself gives is zero: the vertices, indices or instances of a direct
+  draw, a dimension of a direct dispatch or of a `drawMesh`, the records of an
+  indirect draw, or the bytes of both ranges of a memory copy. An indirect
+  command with a record is not empty, whatever the record holds: the GPU reads
+  it. An empty command **must** first get every check that another command
+  gets as it is recorded, with the same result: its place, its PSO, the
+  device's support, its handles, its root and its other arguments, but that a
+  range of no bytes **may** lie anywhere and a count of zero needs no index.
+  It **must** then record nothing: it takes no space of the pool, so a full
+  one does not refuse it, makes no native call, uses nothing it names (RHG7),
+  makes no access and contributes no coverage
+  ([RHV2](./debug.md#_1-the-tracker)), and leaves the recording as it was
+  ([RHI-D259](./decisions.md#rhi-d259-an-empty-command-records-nothing)). A
+  heap, a descriptor heap, a texture's extent, levels and slices, and a
+  texture region **must not** be empty. Zero general queues are one.
 - _Past an end or a limit._ A call outside a recording **must** fail with
   `invalidArgument` for what the API or the objects it names rule out, an index
   or a range past its end among it, with `unsupported` for what only this device
@@ -421,7 +431,8 @@ discharged marks its device lost and quarantined
 **RHG7: Last use.** An object, a range of a heap or a descriptor slot is in
 use by every command buffer that names it in a recorded command, which a
 dropped one ([RHC11](./commands.md#_1-recording),
-[RHW2](./presentation.md#requirements)) is not, from recording until the
+[RHW2](./presentation.md#requirements)) and an empty one (RHG1) are not, from
+recording until the
 command buffer is discarded
 ([RHC1](./commands.md#_1-recording)) or its accepted submission is observed
 complete; the handles of a lease are the exception, in use by a recording not
