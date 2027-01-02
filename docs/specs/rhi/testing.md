@@ -1489,7 +1489,8 @@ directory, produced by the code committed beside it; all were recorded between
       pass before, and ending the recording then succeeds, whether or not the
       program ends the pass first; a texture with no live view that only a
       copy recorded after the lease's end names is destroyed before the pool's
-      reset, clean; where another thread has observed an injected loss before
+      reset, clean; where another thread has observed an
+      injected loss before
       the program's present of a recording whose lease it still holds begins,
       the present returns `deviceLost` with no API error and no native call
       (RHW2, RHI-D151); on a live device, after the pool's
@@ -1610,7 +1611,22 @@ directory, produced by the code committed beside it; all were recorded between
       returning surface lost once
       the swapchains and the surface are released, and no surface is made; the
       presenter's destruction then reports released, and one made on the same
-      device for another window grants a lease (RHW5, RHI-D287); a memory
+      device for another window grants a lease, while an acquire made in
+      between for a size without area is `paused` with no native call and the
+      next with an area returns surface lost again (RHW5, RHI-D287); with the
+      stand-in's window one of Android and withdrawn with a lease held and no
+      error from Vulkan, the presenter is destroyed, which ends the lease,
+      returns its image and reports released, and one made from the next
+      window's handles grants a lease (RHW5, RHI-D291); with two native
+      windows of one logical window, one after the other, and the first one's
+      presenter destroyed on a quarantined device, which reports retained, a
+      presenter for the second on another device is made, a further one for
+      the second is refused with `invalidArgument` as a duplicate, as is one
+      for the first, which the stand-in has not withdrawn yet, and nothing of
+      the first is released; the
+      same with the first parked on a lost device, where, its device then
+      drained, `releaseParkedPresenters` releases it alone, and the second
+      stays claimed (RHW1, RHW7, RHI-D292); a memory
       failure of a rebuild's first query leaves the old swapchain granting
       leases of its generation at its own
       extent;

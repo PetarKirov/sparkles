@@ -45,6 +45,14 @@ that still has a presenter, attached, detached, parked or retained (RHW7),
 **must** fail with `invalidArgument` before any native call, and the debug
 mode reports it. A device **must** never own a window.
 
+A window here is the native one, known by an identity of `sparkles:wsi`'s that
+is never given out twice. On Android it is one native window from its arrival
+to its withdrawal (RHW5): the window that `sparkles:wsi` keeps for the process
+has one after another, each with an identity of its own, which its handles
+**must** carry. On every other window system the native window lives as long
+as `sparkles:wsi`'s and the two are one
+([RHI-D292](./decisions.md#rhi-d292-a-claim-is-on-the-native-window)).
+
 An _attempt_ is a creation or a reattachment (RHW7), each from its first
 native creation on, or, on Vulkan, a whole rebuild, its reservations included
 (step 6 of RHW2's acquire). At its end, whether it
@@ -808,15 +816,30 @@ A rebuild that finds the window in use by another owner's swapchain (RHW1)
 **must** treat its surface as lost, the device staying live
 ([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device)).
 
-On Android a presenter **must not** make a surface in a rebuild. The system
-there takes the native window away with its surface and gives the activity
-another, so the handles of the creation name none any more. Once the surface
-is lost, each acquire makes what cleanup and releases are due and returns
-surface lost, and the program **must** destroy the presenter and **may**
-create one for the new window, on the same device. Where the window went while
-the device was lost, it **must** destroy the presenter too and not reattach
-it, since a reattachment is for the same window (RHW7)
+On Android a presenter **must not** make a surface in a rebuild. Once Vulkan
+has reported the surface lost, or the window is in use as above, each acquire
+that reaches step 4 makes what cleanup and releases are due and returns
+surface lost, also after the surface is released; one for a size without area
+is `paused` as ever. Only another presenter draws again
 ([RHI-D287](./decisions.md#rhi-d287-an-android-window-takes-its-presenter-with-it)).
+
+The system also _withdraws_ an Android window, by a callback on a thread of
+its own, whether Vulkan reports anything or not, and allows no drawing into
+the window once that callback has returned. So the withdrawal is an event that
+the program has to answer, and no result of a presenter's call stands for it.
+The program **must** make no acquire, present or reattachment with the
+window's presenter once it has been told, have those in progress return before
+it acknowledges the withdrawal, and then destroy the presenter, whatever state
+its surface or its device is in, its recordings ordered as RHW2 says. The
+withdrawal ends no lease, and the destruction does. That **may** come after
+the acknowledgement, since it draws nothing. The next window's presenter is
+created from that window's own handles, on the same device if it is live. What
+this asks of `sparkles:wsi`: an event of its own for the withdrawal, which
+names the window and is not only a size of zero; no handles of a withdrawn
+window; an acknowledgement by the program, for which the callback waits; and a
+reference to the native window kept until that acknowledgement, so that a
+callback whose own time runs out first returns without taking it for one
+([RHI-D291](./decisions.md#rhi-d291-a-withdrawn-window-is-told-by-the-system)).
 
 The library never sleeps in place of an acquire that returns surface lost or
 `unsupported`, so the program **must** pace its retries itself, by the
@@ -973,7 +996,10 @@ and the program presents to a new window.
 A presenter's destruction **must** release its host-side state in every case,
 and **must** do with its native state, and with its claim on the window (RHW1),
 what this table says, and report it, so that the program knows which windows to
-keep: a window whose claim is not free **must** stay alive. To _park_ both is
+keep: a window whose claim is not free **must** stay alive. On Android that
+asks nothing of the program: the surface keeps a reference to the native
+window until it is destroyed, the system withdraws the window all the same,
+and the next one has no claim on it. To _park_ both is
 to leave them with the device, and an attached presenter's claim is parked or
 retained also where no native object is left
 ([RHI-D210](./decisions.md#rhi-d210-the-claim-on-the-window-is-parked-too)).

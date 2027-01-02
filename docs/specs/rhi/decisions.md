@@ -5778,10 +5778,10 @@ once nobody holds a reference to it the handle points at freed memory.
 Two ways could bring the new window in. A reattachment that carries it would have
 to work on a live device, which RHW7 refuses, and to give the presenter another
 claim, format and generation: that is a destruction and a creation under another
-name. So it is those two calls. The device and all else on it stay, and a program
-that gets surface lost there has its activity's own callbacks to tell it when the
-next window is there. On every other window system the window outlives its
-surface, and nothing changes.
+name. So it is those two calls. The device and all else on it stay. What tells
+the program that the window went, and that the next one is there, is the
+system and not Vulkan (RHI-D291). On every other window system the window
+outlives its surface, and nothing changes.
 
 ### RHI-D288: The program orders a lease's end with its recordings
 
@@ -5870,6 +5870,55 @@ command of the program. What is lost is coverage, and it is reported where a roo
 is not followed. A program gets it back by writing its roots anew, which one with
 a ring of them does each frame, and only with host tracking: without it nothing
 tells the replay of the CPU's write.
+
+### RHI-D291: A withdrawn window is told by the system
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D287, or when `sparkles:wsi` can end the calls of an
+application that does not answer.
+
+RHI-D287 let a lost surface tell the program that its Android window was gone.
+An activity sent to the background loses its window with no Vulkan call in
+progress, and the next one may never come: the size is zero, the acquire is
+`paused`, and a lease still held can be presented into a window that the system
+has taken back. The other way round, Vulkan can report a lost surface, or a busy
+window, while the native window stays. Neither stands for the other.
+
+The system's rule is the
+[callback's](https://developer.android.com/ndk/reference/struct/a-native-activity-callbacks):
+drawing has stopped when it returns. Only the program can promise that, since its
+frame may be on another thread. So it is told, closes its own calls, and says
+when the last has returned. What `sparkles:wsi` takes for that today is that the
+event was read, or that two seconds passed. The first says nothing of a frame in
+progress, and the second nothing at all. A callback cannot wait for ever, so it
+returns in the end without an answer. The program has then broken the system's
+rule, and the reference keeps its calls from touching freed memory.
+
+Nothing ends a lease by itself. A callback that did would end it under another
+thread's recording, which RHI-D288 has the program order. The destruction does it,
+at the program's own time, and its cleanup may take longer than a callback has.
+
+### RHI-D292: A claim is on the native window
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D210 or RHI-D287.
+
+A window has one presenter, and a claim that is parked or retained keeps others
+out. `sparkles:wsi` names its window once for the process, and on Android gives
+it a native window after another. A claim on that name, retained by a quarantined
+device, would keep the application from ever drawing again, where RHW7 tells it
+to present to a new window.
+
+So the claim is on what a surface is made from, for as long as the system lends
+it. An address will not do for that: once nothing holds the old native window, a
+new one can have it. `sparkles:wsi` counts the arrivals and puts the number in the
+handles. Should the system hand out an object again that an old swapchain still
+uses, Vulkan answers that the window is in use (RHW1).
+
+The claim exists to keep a second presenter out, and the window alive under
+native objects that still name it. The surface does the second on Android by its
+own [reference](https://docs.vulkan.org/refpages/latest/refpages/source/vkCreateAndroidSurfaceKHR.html).
+Nobody can ask an activity to keep its window.
 
 ## Open questions
 
