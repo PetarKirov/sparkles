@@ -51,10 +51,27 @@ of maintenance extensions is present — `VK_KHR_swapchain_maintenance1` on
 the device with `VK_KHR_surface_maintenance1` on the instance, or the
 predecessors `VK_EXT_swapchain_maintenance1` with
 `VK_EXT_surface_maintenance1` — whose present fences, image release and
-per-mode image counts RHW2 and RHW5 need, when the device was created
-without the swapchain maintenance feature enabled, or when the instance lacks
+per-mode image counts RHW2 and RHW5 need, when the device was created without
+the swapchain maintenance feature enabled, or when the instance lacks
 `VK_KHR_get_surface_capabilities2`, which RHW2's image count needs; it
 **must** use one complete pair, never a mix.
+
+Every other failure of a native call that makes a presenter, in a creation, a
+reattachment (RHW7) or a rebuild (RHW5) — the surface's creation, its queries,
+the swapchain's creation, the reading of its images, the semaphores and fences
+— **must** give, with a report to the diagnostic callback
+([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device)):
+
+| The native result                   | The call returns                                                                                                            |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| a memory failure                    | `outOfMemory`                                                                                                               |
+| a lost surface                      | surface lost                                                                                                                |
+| `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` | `invalidArgument` from a creation or a reattachment; surface lost from a rebuild (RHW5); the device stays live in each case |
+| a device loss, and any other        | `deviceLost`, the device the presenter was being made on marked lost                                                        |
+
+A creation or a reattachment that fails **must** release at once what it had
+made, on a device just marked lost too, since no submission used any of it,
+and **must** leave every other presenter as it was.
 
 _On Metal_, a presenter is created from the window's `CAMetalLayer`, which it
 **must** retain. It **must** fail with `invalidArgument`, the layer
@@ -77,8 +94,10 @@ its extent and format, the generation, an acquisition serial and
 whether the image is suboptimal; or `paused` when the window has no
 area, having made no native call. Every other result acquires nothing:
 `timeout`; `invalidArgument` for an extent the window system does not take;
-out of date or surface lost, which only Vulkan returns; `outOfMemory`; or
-`deviceLost`. A _generation_ is one configuration of the window's images, and
+out of date, surface lost, or `unsupported` for a surface that no longer
+offers what creation found (RHW5), which only Vulkan returns; `outOfMemory`;
+or `deviceLost`. A _generation_ is one configuration of the window's images,
+and
 a new extent starts another (RHW5).
 
 The timeout is one budget for the waits the whole call requests, each asking
@@ -274,7 +293,8 @@ _acquisition thread_, which makes that call and nothing else
   ignores a size it cannot take without a word; a size not taken returns
   `invalidArgument`, and the generation stays.
 
-Metal never returns out of date, surface lost or a suboptimal lease. A lease's
+Metal's acquire never returns out of date, surface lost, `unsupported` or a
+suboptimal lease. A lease's
 format is `bgra8Unorm` or `bgra8Srgb`. The layer's textures allow copying from
 them (`framebufferOnly` off) only if the presenter was created to.
 
@@ -430,9 +450,10 @@ acquire **must** return the first of these: what RHW6's checks give, and
 `deviceLost` for a loss found since; surface lost, on a surface known to be
 lost whose swapchains RHW5 does not yet let it destroy; `outOfMemory` of a
 step; `timeout`, of a step's wait for a lock or of RHW5's recovery;
-`invalidArgument` for the extent
+`unsupported` (RHW5); `invalidArgument` for the extent
 ([RHI-D181](./decisions.md#rhi-d181-the-first-refusal-ends-an-acquire-s-cleanup)).
-What creating a swapchain or requesting an image gives comes after them all.
+What a native call of a rebuild gives (RHW1) is returned where it is met, and
+what the request of an image gives comes last.
 Cleanup,
 retries included, **must** run only inside the presenter's own calls: on
 entry to an acquire that is not paused (RHW2), and in a present, a discard
@@ -469,7 +490,8 @@ ask for, beside the shares of the retired generations that still have a lease
 or an outstanding step; a failure there is `outOfMemory` and leaves everything
 as it was, an old swapchain that could still grant leases included. After it
 has read the image count, and before the new swapchain grants a lease, it
-**must** grow that share to fit; a failure there destroys the new swapchain,
+**must** grow that share to fit; a failure there, or one for memory while it
+reads the images, destroys the new swapchain,
 of which no image was acquired, and is `outOfMemory` too. The old swapchain is
 then retired (RHW5) and grants no lease, those already held keep what RHW5
 gives them, and the next acquires recover as RHW5 says; a presenter's creation
@@ -579,7 +601,27 @@ creation that names none can be refused while the window still has one, so it
    requests an image of it. A creation that fails now, for memory with
    `outOfMemory`, leaves the same state, with nothing left to wait for.
 
-A surface found lost in this state follows the table's second row instead. On
+Every rebuild **must** first check, on the surface it will use, a new one
+included, what a creation checks there: that queue zero can present to it
+(RHW1), that it offers the promised mode (RHW8) and, if the presenter was
+created to allow copies, that its images can be copied from (RHW2). Where one
+fails the acquire **must** return `unsupported` and name it to the diagnostic
+callback, and **must not** pass the mode to any other query, create a
+swapchain or request an image
+([RHI-D186](./decisions.md#rhi-d186-a-new-surface-is-checked-like-the-first)).
+A rebuild that fails, there or at any other step, **must** release what it
+made, a surface included. Where it had not named an old swapchain yet, the
+swapchains and leases from before stay as they were, and the next acquire that
+is not paused tries the rebuild again, from the creation of the surface if
+there is none. A rebuild that finds the window in use by another owner's
+swapchain (RHW1) **must** treat its surface as lost: the device stays live,
+and each later acquire follows the table's second row, until one finds the
+window free
+([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device)).
+
+A surface found lost during a rebuild or a recovery follows the table's second
+row instead.
+On
 a surface known to be lost that row's answer comes before every `timeout` RHW2
 or this requirement names, whichever wait used up the budget, a lock's
 included, and whatever leases the program holds
@@ -718,7 +760,8 @@ established, reattaching **must** rebuild that state for the same window, with t
 loop and the program's reference to the presenter untouched. A reattachment
 **must** release the whole old native state first and only then create the new
 one. A creation that then fails returns what a presenter's creation returns
-for that failure (RHW1, RHW9), releases whatever it already created and leaves
+for that failure (RHW1, RHW9), on Vulkan by RHW1's table, releases whatever it
+already created and leaves
 the presenter _detached_, with no native
 state and its window alive: a detached presenter makes no native call,
 its acquire, present and discard return `deviceLost` as on the lost device,

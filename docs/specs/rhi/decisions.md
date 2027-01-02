@@ -3755,6 +3755,51 @@ cleanup is owed whatever the program asks for. And once a surface is known to
 be lost, its other images are not returned, since the destruction of its
 swapchains takes them and a second answer would say nothing new.
 
+### RHI-D185: A busy window costs no device
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a driver is seen to refuse a presenter with a result the table
+loses a device for, such as `VK_ERROR_INITIALIZATION_FAILED`.
+
+RHQ14 maps the native results of a submission, RHW2 those of an acquire and
+RHW9 those of a cleanup. Nothing mapped those met while a presenter is made, so
+a failure there could mark the device lost or not, and end another window's
+leases or not. RHW1 now has one table for a creation, a rebuild and a
+reattachment.
+
+Every result without a row of its own marks the device lost, as elsewhere. One
+gets a row: `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR`. Vulkan defines it, it says
+exactly what is wrong, and it leaves nothing uncertain, so the other windows of
+the device go on. A creation and a reattachment give `invalidArgument`, as RHW1
+does for a second presenter of the library's own, which it refuses before any
+native call; the program passed a window it may not use.
+
+In a rebuild the program passed nothing wrong: the window was its presenter's
+and another swapchain has taken it since. `invalidArgument` there would read as
+a bad extent, `unsupported` as a missing predicate, and `outOfMemory` as a
+shortage. What the presenter has to do is what it does for a lost surface: let
+every lease of the surface end, release the swapchains and the surface, and
+create both again. So it returns surface lost, and a program needs no case of
+its own.
+
+### RHI-D186: A new surface is checked like the first
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHW8's modes or RHI-D114.
+
+After a lost surface the presenter makes another, and that one **may** offer
+less: Vulkan promises FIFO and colour attachments of every surface, and neither
+mailbox nor a copy source. Asking such a surface for the mode's image count
+breaks Vulkan's rules, RHW8 forbids another mode, and RHW2 had no result for
+it. The acquire returns `unsupported`, as the creation would have, and says
+which predicate failed.
+
+The bare surface is released, not kept: the next acquire then has one way to
+begin, and a window that moves to an output with the capability gets a surface
+that knows it. A rebuild on the surface the presenter already has makes the
+same check, since a surface's answers **may** change while it lives; it has no
+surface of its own to release, and the old swapchain stays.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
