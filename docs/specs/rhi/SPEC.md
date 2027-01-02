@@ -653,8 +653,9 @@ blit **must** read its source as sampling does, and blending on an sRGB target
 **must** happen in linear values. A linearly filtered result **may** be one
 value further apart, for the arithmetic before the conversion; a test of a
 linear filter uses positions whose weights are multiples of 1/16, the coarsest
-step Vulkan allows, and a test of a nearest blit positions at least 1/8 of a
-texel from a boundary. Copies convert nothing.
+step Vulkan allows, and a test of a nearest blit that expects one particular
+texel positions at least 1/8 of a texel from a boundary. At a position exactly
+on one a test takes either neighbour. Copies convert nothing.
 
 A clear value for an integer format **must** be saturated by the library to
 the range of the format's components, before the driver sees it, after its

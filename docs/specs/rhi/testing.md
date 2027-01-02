@@ -2175,9 +2175,17 @@ directory, produced by the code committed beside it; all were recorded between
     do not. A region that breaks two of these rules is one error (RHG10,
     RHG11, RHV4, RHI-D262). _Depth:_ where the device reports the uses for 3D
     textures, a linear blit of a red and a blue plane, 1×1×2, into 1×1×1 gives
-    half of each, a nearest one either plane, one of 1×1×2 into 1×1×4 the
-    CPU's texels, and a copy of planes 1 and 2 to planes 0 and 1 of another
-    texture those planes (RHB19). _Pairs:_ every pair of
+    half of each, a nearest one, its position being the boundary, either
+    plane, and one of 1×1×2 into 1×1×4, its positions 0.25, 0.75, 1.25 and
+    1.75, red twice and then blue twice where it is nearest, and red, 3/4 red,
+    3/4 blue and blue where it is linear. A linear blit of planes 1 and 2 of a
+    mip level of 8, red and blue among green ones, into one plane gives half
+    of each too, with no green, and its twin from mip 1 of a texture of 16 the
+    same; and a copy of planes 1 and 2 to planes 0 and 1 of another texture
+    gives those planes (RHG11, RHG12, RHB19). _Rows:_ where the device copies
+    1D textures of the format, a copy between one and the row at y = 2 of a 2D
+    mip level four high, in each direction, gives the source's texels and
+    leaves the other rows as they were. _Pairs:_ every pair of
     formats in RHG9's table, once as a copy and as a blit under each filter:
     those RHG10 and RHG11 allow give the CPU's texels, a nearest blit any
     texel RHG11 permits at a position on a boundary, and every other one, a
