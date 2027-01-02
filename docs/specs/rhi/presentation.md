@@ -248,11 +248,15 @@ wait is queued: the check of the loss mark, the submission's reservations and
 the registration of its commit feedback
 ([RHI-D122](./decisions.md#rhi-d122-nothing-leaves-between-the-drawable-s-wait-and-its-signal)).
 Then, holding queue zero's lock, the backend **must** call `waitForDrawable`,
-commit, `signalDrawable` once and then the signals of the submission's point
+make the submission's commits, as [RHB20](./backends.md#_3-metal-4) divides
+them, call `signalDrawable` once and then the signals of the submission's
+point
 and of the queue's completion event (RHB11), in that order, and leave by no
-other path; a `SubmitDesc` with no command buffers commits an empty one of the
-library's, or [RHB20](./backends.md#_3-metal-4)'s barrier buffer if it names
-waits, so no drawable's wait is queued without a commit. After releasing the
+other path; a `SubmitDesc` with no command buffers commits exactly one buffer
+of the library's, RHB20's barrier buffer if a wait is left once that
+requirement has dropped those for an initial value or a lower one, and an
+empty one otherwise, so no drawable's wait is queued without a commit. After
+releasing the
 lock it
 calls the drawable's `present`, never before the signal. A loss observed while
 those calls are made stops none of them: the submission is accepted. The

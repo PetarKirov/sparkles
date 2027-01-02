@@ -2740,6 +2740,34 @@ the program has a frame in hand to present or discard. The answer is `timeout`,
 which every program already handles by asking again, and not `outOfMemory`,
 which would say that something failed anew.
 
+### RHI-D140: Waits are filtered before a barrier is placed
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** Apple says that an array may hold more than one suspended
+pass's segments, or R7 measures what the extra call costs.
+
+RHB20 told the backend to do nothing for a wait on an initial value and, two
+paragraphs on, to commit a barrier for an empty submission that waits. The
+answer depended on which question was asked first. The waits that cover no work
+are now dropped first, for a submission and a present alike.
+
+A barrier buffer ahead of a suspended pass also broke a rule of the platform.
+The documentation of
+[`commit(_:options:)`](https://developer.apple.com/documentation/metal/mtl4commandqueue/commit%28_%3Aoptions%3A%29)
+says of an array that holds such a pass: "ensure that the first command buffer
+only suspends, and the last one only resumes", with every one between doing
+both. P1 appended a readback to the segments and nothing complained, which is
+weaker than the text. Recording the barrier in the first segment's own command
+buffer, before its render encoder, was the other way. It cannot follow the
+waits: that buffer was ended before the `submit` that names them, so it would
+have to hold a full barrier always, needed or not. A `commit` call of its own
+keeps the array as Apple asks and serves a pass with work before or after it
+as well, and the
+[barrier](https://developer.apple.com/documentation/metal/mtl4commandencoder/barrier%28afterstages%3Abeforequeuestages%3Avisibilityoptions%3A%29)
+is defined over work "committed to the same command queue", not over one
+array. Each call has its own feedback, and the points are signalled after the
+last, so nothing else notices the division.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

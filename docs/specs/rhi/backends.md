@@ -224,18 +224,37 @@ Every point a legal wait names (RHQ3) is then one of two kinds:
   everything the wait covers is earlier work of this queue, and the backend
   orders it with a barrier.
 
-For the second kind, ahead of the submission's own command buffers, in the
-same commit, it **must** commit a command buffer of its own holding one
-producer barrier from every stage `allCommands` names to every one of them,
+The backend **must** drop the waits of the first kind before it decides
+anything else. If none is left, it adds no barrier, and a submission with no
+command buffers then only signals its point. If any is left, it **must**
+commit, ahead of the submission's own command buffers, a command buffer of its
+own holding one producer barrier from every stage `allCommands` names to every
+one of them,
 with full device visibility. That orders the earlier work before every command
 of this submission and of every later one (RHS5). One such buffer serves all
 of a submission's waits.
 
-A submission with no command buffers that waits **must** commit that buffer
-alone, so that its waits serve later submissions too; the submission's point,
+A submission with no command buffers and a wait of the second kind **must**
+commit that buffer alone, so that its waits serve later submissions too; the
+submission's point,
 signalled after all the queue's earlier work is complete, then certifies what
 the join waited for (RHQ2, RHQ4). The buffer **must** come from memory the
 queue reserved at creation (RHG8).
+
+Apple asks that an array given to one `commit` call, if it holds the segments
+of a suspended pass, begin with one that only suspends, end with one that only
+resumes and hold only segments that do both between them. The backend
+**must** therefore commit the native command buffers that hold the segments of
+one suspended pass ([RHC5](./commands.md#_1-recording)) in a call of their own,
+and what comes before and after them, the barrier buffer included, in other
+calls, all in submission order, under one taking of the queue's lock and each
+with its own feedback (RHB17). A producer barrier reaches every later encoder
+of the queue, so it orders a later call's work too. A submission with no
+suspended pass **must** take at most one call. A backend that emulates
+suspended passes
+without the native options **may** commit everything in one call, the barrier
+buffer first
+([RHI-D140](./decisions.md#rhi-d140-waits-are-filtered-before-a-barrier-is-placed)).
 
 Nothing else on this path **may** rest on a native event wait. The CPU's waits
 for a point and in `waitIdle` are host calls that say whether the value was
