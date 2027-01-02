@@ -277,6 +277,24 @@ page for the Metal 4 copy asks for levels of one size, and its page for the
 older blit encoder's copy does not; where the native copy does not do it,
 the backend copies through scratch memory the pool reserved (RHC11).
 
+A copy between memory and a texture whose row pitch is legal by RHC7 but
+above Metal's own limit, the block size times the largest width of the
+texture's type, **must** be split into native copies that each stay within
+it, and **must not** be refused, nor its data repacked or staged. One native
+copy per row of blocks always does, since a row of the region never exceeds
+the limit: each starts at the row's own memory offset, which is the copy's
+plus the row's number times the pitch, and its native pitch is one row's
+bytes. The slices of a copy whose slice pitch a native copy cannot take
+**must** be split in the same way. A native copy records into the pool's
+reservation like any other, so a copy of more rows than the reservation
+holds poisons its command buffer (RHC11).
+
+_Rationale:_ Apple caps `sourceBytesPerRow` and `destinationBytesPerRow`
+([buffer to texture](<https://developer.apple.com/documentation/metal/mtl4computecommandencoder/copy(sourcebuffer:sourceoffset:sourcebytesperrow:sourcebytesperimage:sourcesize:destinationtexture:destinationslice:destinationlevel:destinationorigin:options:)>)),
+and Vulkan allows a row pitch up to 2^31 − 1 bytes. Splitting keeps one
+limit on every path
+([RHI-D106](./decisions.md#rhi-d106-metal-splits-a-copy-whose-pitch-is-too-wide)).
+
 ## 4. Choosing a backend and checking parity
 
 **RHB17: The drain on each backend.** On Vulkan, `vkDeviceWaitIdle`

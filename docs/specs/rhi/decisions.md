@@ -2033,6 +2033,20 @@ not against each other. A multisampled texture, a view in another format, a
 copy of a depth-stencil texture and a format outside the table stay out of
 the profile until a consumer asks.
 
+### RHI-D106: Metal splits a copy whose pitch is too wide
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** R7 measures a workload that copies with such pitches.
+
+RHC7 allows a row pitch of up to 2^31 − 1 bytes, and oracle 30 passes one of
+2^31 − 4. Metal limits a native copy's row pitch to the pixel size times the
+largest width its texture type allows, 65,536 bytes for `rgba8Unorm` on
+Apple7, and P1's Metal backend passes the pitch through. Reporting Metal's
+limit would take from Vulkan programs what Vulkan gives them, and repacking
+needs a staging copy. The Metal backend instead records one native copy per
+row of blocks, or larger pieces where they fit (RHB19): no byte is moved
+twice, and the cost falls only on copies no native command can express.
+
 ### RHI-D112: The range-allocator protocol has one table of prototypes
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
