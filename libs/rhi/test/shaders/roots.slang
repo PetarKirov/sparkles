@@ -98,3 +98,50 @@ struct CorpusRoot
     uint width;
     uint slot;
 };
+
+struct QuadRecord
+{
+    float4 box;
+    float4 fill;
+    float4 edge;
+    float4 shape;
+    float4 texRect;
+};
+
+struct PainterRoot
+{
+    QuadRecord* records;
+    float2 extent;
+    float srgb;
+    float turn;
+    uint coverageTexture;
+    uint colourTexture;
+    uint imageTexture;
+    uint nearestSampler;
+    uint linearSampler;
+    uint padding;
+};
+
+struct BenchQuadRoot
+{
+    float2* vertices;
+    float2 offset;
+    float4 color;
+    float2 scale;
+    uint padding[2];
+};
+
+struct BenchInstance
+{
+    float4 color;
+    float2 offset;
+    float2 padding;
+};
+
+struct BenchInstancedRoot
+{
+    float2* vertices;
+    BenchInstance* instances;
+    float2 scale;
+    uint padding[2];
+};

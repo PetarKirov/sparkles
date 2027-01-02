@@ -24,6 +24,7 @@ import std.conv : text;
 import std.meta : AliasSeq;
 import std.traits : Fields;
 
+import sparkles.rhi.oracle_roots_test : BenchInstancedRoot, BenchQuadRoot, PainterRoot;
 import sparkles.rhi.spirv : Instructions;
 import sparkles.rhi.types : Uint32x3;
 import sparkles.rhi.wire;
@@ -153,7 +154,7 @@ struct CorpusRoot
 
 /// Every root.
 alias Roots = AliasSeq!(RootData, RootDataGenerate, ShaderAbiRoot, SceneRoot, SlotsRoot, AtomicsRoot, StepsRoot,
-    CorpusRoot);
+    CorpusRoot, PainterRoot, BenchQuadRoot, BenchInstancedRoot);
 
 static foreach (Root; Roots)
     mixin assertWire!Root;
@@ -198,6 +199,12 @@ immutable Module[] modules = [
     Module("corpus_mark.vert", "corpus", "markVertex", "vertex"),
     Module("corpus_full.vert", "corpus", "fullVertex", "vertex"),
     Module("corpus_color.frag", "corpus", "colorFragment", "fragment"),
+    Module("painter.vert", "painter", "vertexMain", "vertex"),
+    Module("painter.frag", "painter", "fragmentMain", "fragment"),
+    Module("bench_quad.vert", "bench_quad", "vertexMain", "vertex"),
+    Module("bench_quad.frag", "bench_quad", "fragmentMain", "fragment"),
+    Module("bench_instanced.vert", "bench_instanced", "vertexMain", "vertex"),
+    Module("bench_instanced.frag", "bench_instanced", "fragmentMain", "fragment"),
 ];
 
 /// The SPIR-V of `name`.
@@ -531,7 +538,9 @@ private string auditError(Root)(const(ubyte)[] code)
             ["corpus_fill.comp", "CorpusRoot"], ["corpus_copy.comp", "CorpusRoot"],
             ["corpus_mark.comp", "CorpusRoot"], ["corpus_take.comp", "CorpusRoot"],
             ["corpus_sample.comp", "CorpusRoot"], ["corpus_mark.vert", "CorpusRoot"], ["corpus_full.vert", "void"],
-            ["corpus_color.frag", "CorpusRoot"]))
+            ["corpus_color.frag", "CorpusRoot"], ["painter.vert", "PainterRoot"], ["painter.frag", "PainterRoot"],
+            ["bench_quad.vert", "BenchQuadRoot"], ["bench_quad.frag", "BenchQuadRoot"],
+            ["bench_instanced.vert", "BenchInstancedRoot"], ["bench_instanced.frag", "void"]))
         assert(auditError!(mixin(test[1]))(binary!(test[0])) is null,
             test[0] ~ ": " ~ auditError!(mixin(test[1]))(binary!(test[0])));
 }

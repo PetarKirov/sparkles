@@ -1,0 +1,8 @@
+# The modules are binary.
+[*.spv]
+charset = unset
+end_of_line = unset
+indent_style = unset
+indent_size = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
