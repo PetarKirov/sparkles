@@ -278,8 +278,9 @@ directory, produced by the code committed beside it; all were recorded between
     releases the image before requesting another, which stays done whatever
     that acquire returns, while an image presented and awaiting its present
     fence does not count as held (RHW2); a presenter
-    destroyed on a live device with a cleanup still failing marks the device
-    lost and quarantined; no semaphore is waited for twice and no unarmed
+    destroyed on a live device with a cleanup still refused for memory, or
+    with a step that has an unmapped result, marks the device lost and
+    quarantined; no semaphore is waited for twice and no unarmed
     fence is waited for. Each acquire result of RHW2 is injected —
     suboptimal, timeout, out of date, surface lost, out of memory and loss —
     with one consumer counted per acquisition; on a swapchain whose image
@@ -823,8 +824,17 @@ directory, produced by the code committed beside it; all were recorded between
       the first one's consuming submission, leave its image unreturned, and
       the next acquire with a
       ready borrow returns it once and waits for no semaphore twice
-      (RHI-D171). A
-      destruction given none makes no call into the window system and reports
+      (RHI-D171). In a run of its own in the model, the program holds leases
+      A, B and C. A is presented without a borrow and its consuming submission
+      observed as above; B is presented with a ready borrow, its native
+      present fails to enqueue for memory, its consuming submission is
+      accepted, and the return of A's image in that call gives
+      `VK_ERROR_UNKNOWN`, once having returned the image and once not. The
+      present returns B's point and failed to enqueue, the callback is told,
+      the device is lost, and the next acquire returns `deviceLost`; no return
+      of A's image is made again, and the drain submits one batch, for C, and
+      quarantines nothing (RHW7, RHW9, RHI-D179). A destruction given none
+      makes no call into the window system and reports
       parked: on a live device, which it marks lost and does not quarantine,
       and on a lost one, before the drain and after it; on a quarantined one
       it reports retained. On the live device queue zero's lock is held by the
@@ -1183,7 +1193,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
-      RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176).
+      RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

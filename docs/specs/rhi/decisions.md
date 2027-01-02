@@ -3639,6 +3639,24 @@ the two X11 connections; a destruction over each kind of rejected consuming
 submission; a cleanup refused for memory at an acquire; the detached presenter
 without a borrow; and F1's reset of a fence already unsignalled.
 
+### RHI-D179: An image is never returned twice
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** Vulkan says what an unmapped result of an image's return leaves
+of the image.
+
+RHW9 had a failed step of cleanup made again. For a consuming submission refused
+for memory that is right, since Vulkan leaves its semaphore as it was. An image's
+return has no such failure: `vkReleaseSwapchainImagesKHR` lists a lost surface,
+which retires the generation, and the two results every call may have. After one
+of those nobody knows whether the image went back, and returning an image the
+presenter no longer holds is an error of its own.
+
+So the loss rule every other native call has holds for the steps of cleanup too.
+The acquisitions behind them were waited for already, so they need no batch and
+quarantine nothing in the drain. A destruction keeps RHI-D31: a step it cannot
+discharge on a live device quarantines the device.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

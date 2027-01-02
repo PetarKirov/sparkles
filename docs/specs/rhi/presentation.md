@@ -402,7 +402,17 @@ A failure of the presenter's own cleanup **must** be reported to the
 diagnostic callback, and the presenter **must** retry only the step that
 failed, never one that succeeded: a consuming submission that was rejected
 **must** be submitted again, an accepted one **must** keep its point, and
-an observed one leaves only the image's return outstanding. A step refused for
+an observed one leaves only the image's return outstanding. Only a refusal for
+memory is retried. An unmapped native result of a step, an observation, a wait
+for a present fence and an image's return among them, **must** mark the device
+lost, as RHQ14 maps such a result, and the step is never made again: an
+outcome the call has already decided stands, and RHW7 takes the rest, but for
+a destruction, which quarantines as said below. For an image's return every
+failure but a lost surface counts as unmapped: Vulkan lists none for memory,
+nothing tells whether the image went back, and a second return of it is not
+allowed
+([RHI-D179](./decisions.md#rhi-d179-an-image-is-never-returned-twice)). A step
+refused for
 memory on entry to an acquire stays outstanding, and the acquire **must**
 return `outOfMemory` and request no image. Cleanup,
 retries included, **must** run only inside the presenter's own calls: on
@@ -441,15 +451,17 @@ generations the held leases span. A retired generation's share **may** be
 reused once it has
 neither. Destruction takes a ready borrow (RHW6; without one, RHW7) and, once
 the leases are discarded, **must** discharge every outstanding step;
-a step the driver refuses for memory, in a consuming
-submission or an observation, it retries at once, without sleeping, up to
+a step the driver refuses for memory, in a consuming submission, an
+observation or a wait for a present fence, it retries at once, without
+sleeping, up to
 three times, four attempts in all. While a lost device's drain is not established, a step that
 fails because the device is lost parks with the rest of the presenter's
 native state (RHW7); once the drain is established, it has discharged
 every outstanding step, and destruction releases. Native release begins
 only after every step is discharged, and issues no wait, submission or
 image release of its own. If a step still fails on a
-live device, past those retries or for another reason, the presenter **must** mark the device lost and quarantined
+live device, past those retries or with an unmapped result, the presenter
+**must** mark the device lost and quarantined
 ([RHQ15](./submission.md#_2-device-loss)): the presenter's native state —
 its swapchain, surface, semaphores and fences — and the device's are
 retained for the rest of the process, but for a native release already
