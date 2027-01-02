@@ -139,14 +139,25 @@ makes a program that relies on Vulkan's behaviour wrong everywhere, and the
 debug mode finds it on any backend instead of a crash on Metal. A dispatch
 with no PSO ever bound crashed lavapipe outright.
 
-**RHC5: Suspended render passes.** The segments of one suspended and resumed
-render pass **must** be submitted together, in one submission, in recording
-order, with nothing between them but other segments of the same pass. Each
-segment **must** be begun with the same description — attachments, with their
-mip levels and slices, formats, render area, load and store operations and
-clear values — apart from suspending and resuming; the first does not resume
-and
-the last does not suspend.
+**RHC5: Suspended render passes.** A segment that suspends leaves its render
+pass to the next one, which resumes it. In the one sequence of a submission's
+commands (RHQ2), a segment that suspends **must** be followed at once by one
+that resumes, with no command of any kind between them, and a segment **must**
+resume only so: the first of a pass does not resume, the last does not
+suspend, and no pass is left suspended at the submission's end. The end of one
+command buffer and the beginning of the next are no commands. The two **must**
+have the same description apart from suspending and resuming: the same view
+handles in the same order, the same render area, as RHC3 resolves it, the same
+load and store operations of every aspect the attachments have, and, for each
+of them that is cleared, the same clear value as passed, bit for bit. What
+RHC3 ignores is not compared, and the backend **must** give the driver one
+value for it in every segment.
+
+A submission that breaks these rules is a programmer error, one however many
+of them it breaks, and the debug mode **must** report it at the `submit`,
+before the native call. A `submit` refused for its arguments, or for a buffer
+that failed (RHC11), is not checked for it
+([RHI-D255](./decisions.md#rhi-d255-a-suspended-pass-is-a-chain-in-the-submission)).
 
 _Rationale:_ Vulkan forbids any command between a suspending and a resuming
 segment, a copy included, so a rule that only orders the segments admits a

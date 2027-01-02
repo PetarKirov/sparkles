@@ -5108,6 +5108,26 @@ Metal loads and stores the whole attachment where a pass covers a part (RHB21).
 Those accesses are the backend's to order, or one program would need more
 barriers on Metal than on Vulkan.
 
+### RHI-D255: A suspended pass is a chain in the submission
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHC5.
+
+RHC5 asked for the same description and for nothing between the segments, and did
+not say who notices, when, or what the same means. Only the submission knows the
+order, since the segments may be recorded on several threads, so the check is
+made there, over the flat sequence of its commands.
+
+- The views are compared as handles, in order. Two views of one subresource
+  overlap for RHC3, and Vulkan still asks that a resumed segment's match.
+- The area is compared as resolved, so 0 × 0 equals the extent it stands for.
+- A clear value is compared as passed, before any saturation, by its bits, so a
+  NaN equals itself. Only a clear that is made is compared.
+- A broken chain is the debug mode's to report and no build refuses it. A
+  refusal would make every `submit` walk its passes for an error that a program
+  makes while it is written. It is one error for the submission, since a chain
+  broken once has no reading of what follows.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
