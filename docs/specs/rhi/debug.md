@@ -197,17 +197,21 @@ command, one error a range; an indirect stride RHC6 does not allow, a count of
 records past its limit, and a count or a number of a direct command past
 RHC6's limits, but never what an indirect record holds; a texture copied or
 blitted from or to without
-the usage for it, overlapping copy ranges or ranges of unequal size, a memory
+the usage for it, overlapping memory ranges of a copy or ranges of unequal
+size, a memory
 offset off its multiple, a copy
 row pitch that is not a whole number of texel blocks, is shorter than a row of
 the region or exceeds 2^31 − 1 bytes, a slice pitch that is not a whole
 multiple of the row pitch or is shorter than a slice of the region's rows, a
 pitch that does not narrow to 32 bits, and a copy whose last byte lies past
 its memory range (RHC7); a copy or a blit whose formats, aspects or filter the
-profile does not pair, whose region leaves its mip level, is empty or breaks
-the granule, whose two regions differ in extent, for a texture copy, or, for a
-blit, whose two sides are one subresource (RHG10,
-RHG11); a viewport or a scissor outside RHG13's ranges; a timestamp at `host`,
+profile does not pair; one whose regions or texture types it does not allow,
+one error however many of its rules they break: a region that leaves its mip
+level or its texture's slices, is empty or breaks the granule, two that differ
+in the number of their slices or, for a texture copy, in extent, a 3D texture
+with one that is not, two regions of a copy that share a texel, and two of a
+blit that share a subresource (RHG10, RHG11); a viewport or a scissor outside
+RHG13's ranges; a timestamp at `host`,
 at no stage, at several, or at one its device or its command buffer's queue does not offer,
 or inside a render pass at a stage other than the vertex and fragment stages,
 a stage being one error however many of these rules it breaks, a second

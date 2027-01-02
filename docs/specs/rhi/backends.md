@@ -362,8 +362,11 @@ need that can fail comes before the wait for a drawable. No device has run it.
 
 **RHB19: Copies and blits.** A blit **must** be drawn by a render pass of
 the backend's own, with the positions of
-[RHG11](./SPEC.md#_5-the-portable-profile) and the conversions of RHG12,
-since Metal 4 has no scaled blit. It stays a transfer command of the
+[RHG11](./SPEC.md#_5-the-portable-profile) and the conversions of RHG12, since
+Metal 4 has no scaled blit. It takes a draw for each slice, and between 3D
+textures one for each depth plane of the destination, which samples the source
+as a 3D texture at that plane's position in depth, so that a linear filter
+weighs two planes. It stays a transfer command of the
 contract: every native barrier that stands for a barrier naming `transfer`
 **must** also name the render stages the backend's blits use, on that side,
 and the compute PSO and the descriptor heaps bound before a blit **must**

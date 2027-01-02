@@ -2084,7 +2084,19 @@ directory, produced by the code committed beside it; all were recorded between
     under zero granularity are reported (RHV4); the accepted ones that a queue
     of the device can run are run. A texture copy whose two regions differ in
     extent is reported, and one between mip levels of different sizes, the
-    same extent in both, gives the source's texels. _Pairs:_ every pair of
+    same extent in both, gives the source's texels. So are, each as one error,
+    a copy and a blit of two slices into one, a region that ends one slice
+    past its texture's, one of slice 1 of a 3D texture, one of z from 1 of a
+    2D texture, a copy and a blit between a 3D texture and a 2D array of as
+    many layers, and a blit within one mip level of an array from slices 0 and
+    1 into 1 and 2, whose twin into 2 and 3 is clean; a copy between the same
+    slices is an error where the boxes overlap in slice 1 and clean where they
+    do not. A region that breaks two of these rules is one error (RHG10,
+    RHG11, RHV4, RHI-D262). _Depth:_ where the device reports the uses for 3D
+    textures, a linear blit of a red and a blue plane, 1×1×2, into 1×1×1 gives
+    half of each, a nearest one either plane, one of 1×1×2 into 1×1×4 the
+    CPU's texels, and a copy of planes 1 and 2 to planes 0 and 1 of another
+    texture those planes (RHB19). _Pairs:_ every pair of
     formats in RHG9's table, once as a copy and as a blit under each filter:
     those RHG10 and RHG11 allow give the CPU's texels, a nearest blit any
     texel RHG11 permits at a position on a boundary, and every other one, a

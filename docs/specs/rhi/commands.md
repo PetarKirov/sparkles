@@ -96,8 +96,9 @@ viewport, the scissor, the depth-stencil state and the blend constants to the
 values of [RHG14](./SPEC.md#_5-the-portable-profile). `setViewport`,
 `setScissor`, `setDepthStencil` and `setBlendConstants` **must** have no
 effect outside a render pass. A _render view_ is one mip level and one slice
-of a texture made to be attached, a slice of a 3D texture being one depth
-plane of that level; creating one of anything else **must** return null. Each
+of a texture made to be attached, a slice being an array layer or, here alone
+([RHG10](./SPEC.md#_5-the-portable-profile)), one depth plane of a 3D
+texture's level; creating one of anything else **must** return null. Each
 colour attachment **must** be a view, never null, of a
 format with a colour aspect, and the depth-stencil attachment one of a format
 with a depth or a stencil aspect. No two colour attachments **may** be the

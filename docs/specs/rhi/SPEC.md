@@ -551,7 +551,12 @@ Tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf) of
 23 October 2026.
 
 **RHG10: Regions and copies.** A texture region is a mip level, a run of
-slices, an offset and a non-zero extent, both in texels. In each dimension
+slices, an offset and a non-zero extent, both in texels and in three
+dimensions. Its slices are array layers, a cube's face being one: a 3D texture
+has the one slice 0, and its depth planes are chosen by the offset and the
+extent in z, which for every other texture are 0 and 1. A render view's slice
+of a 3D texture, which is a depth plane ([RHC3](./commands.md#_1-recording)),
+is no region's. In each dimension
 the offset and the extent **must** be multiples of the _granule_: the format's
 block size times the copy granularity of the command buffer's queue, which
 the capability record gives in blocks. The extent alone **may** fall short of
@@ -559,17 +564,26 @@ a multiple, and only where the region ends exactly at the mip level's edge;
 an offset never may. A general and a compute-only queue **must** report a
 granularity of one block. A granularity of zero means that the queue copies
 only whole mip levels: the offset **must** be zero and the extent the
-level's. A region **must** lie within its mip level.
+level's. A region **must** lie within its mip level, and its slices within the
+texture's.
+
+The two textures of a copy or of a blit **must** both be 3D or neither. Vulkan
+copies depth planes into array layers and back, blits them so only with an
+extension no backend requires, and Metal's copy has no such pairing, so a
+program goes through memory, or draws
+([RHI-D262](./decisions.md#rhi-d262-slices-are-layers-and-planes-are-depth)).
 
 A copy between textures **must** have the same format and the same number of
 slices on both sides, in a format RHG9 or the capability record marks as
 copied; it **must** preserve every bit. Its two regions **must** have the same
 extent in texels, which satisfies the granule rule at both mip levels. Those
 levels **may** differ in size, and the two regions **may** lie in one texture,
-where they **must not**
-overlap. A copy to or from memory
-lays the region out as rows of blocks, the first row the region's top row,
-its pitches as [RHC7](./commands.md#_1-recording) says.
+where no texel **may** lie in both: in each subresource that both name,
+whatever its place in each run, their boxes of texels are disjoint. A copy to
+or from memory lays the region out as rows of blocks, the first row the
+region's top row, and a slice pitch apart its slices or, for a 3D texture, its
+depth planes, the lowest first, its pitches as
+[RHC7](./commands.md#_1-recording) says.
 
 _Sources:_ Vulkan's
 [`VkQueueFamilyProperties`](https://docs.vulkan.org/refpages/latest/refpages/source/VkQueueFamilyProperties.html)
@@ -588,13 +602,17 @@ destination too, and both **must** be of one class:
 | unsigned integer colour           | nearest                                             |
 | signed integer colour             | nearest                                             |
 
-No depth or stencil format is blitted. The source and the destination
-**must** be different subresources: a program that scales part of a target
-into itself copies it out first. The texel at `i` of a destination region
-`d` texels wide takes the source at `(i + 0.5) × s / d` texels from the left
-edge of a source region `s` wide, and likewise down. Nearest takes the texel
-that holds that position; on a boundary between two it **may** take either.
-Linear weighs the nearest texels about it, and where a neighbour lies outside
+No depth or stencil format is blitted. The source and the destination **must**
+have no [subresource](./commands.md#_2-synchronization) in common, so a slice
+of one **must not** be any slice of the other, nor one depth plane of a mip
+level the source of another: a program that scales part of a target into
+itself copies it out first. Each slice takes its texels from the slice at the
+same place of the source's run. The texel at `i` of a destination region `d`
+texels wide takes the source at `(i + 0.5) × s / d` texels from the left edge
+of a source region `s` wide, and likewise down and, in a 3D texture, in depth.
+Nearest takes the texel that holds that position; on a boundary between two it
+**may** take either. Linear weighs the nearest texels about it, those of two
+depth planes in a 3D texture among them, and where a neighbour lies outside
 the source region **may** read it or the region's edge texel, but never past
 the mip level's edge. The result is converted to the destination's format
 (RHG12).
@@ -602,8 +620,9 @@ the mip level's edge. The result is converted to the destination's format
 A copy or a blit whose formats RHG10 or RHG11 do not pair, or whose filter
 its class lacks, is a programmer error that every build **must** catch: the
 command records nothing and poisons its command buffer with
-`invalidArgument` ([RHC11](./commands.md#_1-recording)). A bad region or an
-overlap is a programmer error the debug mode reports
+`invalidArgument` ([RHC11](./commands.md#_1-recording)). A region, a pair of
+regions or a pair of texture types that these rules do not allow is a
+programmer error the debug mode reports, one for the command beside any other
 ([RHV4](./debug.md#_2-what-the-debug-mode-checks)).
 
 _Sources:_ Vulkan's

@@ -5245,6 +5245,32 @@ both are the same: none. Every rule read the barrier after that, the one that
 finds the mistake too, so it could not. That one rule now reads what the program
 wrote, and every other what is left.
 
+### RHI-D262: Slices are layers, and planes are depth
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program needs a copy between a 3D texture and an array.
+
+A region had a run of slices and an extent in three dimensions, and a render
+view calls a depth plane a slice, so the planes of a 3D region could be counted
+as either. They are its depth. A region's slices are array layers, of which a 3D
+texture has one, and the positions and the filter of a blit go through the
+planes as they go across and down.
+
+A copy or a blit between a 3D texture and another is not offered. That is this
+library's restriction. Vulkan maps planes to layers in a copy, and in a blit
+only with `maintenance8`, without which a 3D side leaves the other one layer
+([its
+rules](https://docs.vulkan.org/refpages/latest/refpages/source/VkBlitImageInfo2.html)),
+and Metal's copy takes one slice of each side with a size in depth, so a backend
+would have to split it. No program of ours asks for it.
+
+What a blit reads and what it writes are compared as sets of subresources, and
+what a copy does as texels, in every subresource both sides name. Comparing the
+slices pair by pair let a blit read a slice that another pair of it writes.
+
+A command whose regions are wrong is one error, like a pass that RHC3 refuses:
+one bad number breaks several of these rules at once.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
