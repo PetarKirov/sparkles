@@ -589,16 +589,23 @@ The specification is a draft. Its gate requires:
       an Android window that the system withdraws and the claim on it; no verdict on
       R6 and R8. RHI-D290 to RHI-D292, which the author took under the owner's
       delegation, answer them (`rhi-review-a67731d22-astra-52/`).
-- [ ] The fifty-third independent round, of RHI-D290 to RHI-D292.
+- [x] The fifty-third independent round, of RHI-D290 to RHI-D292, at `e07f940f5`
+      (2027-01-02): R1, R2, R4 and R7 ready; R3 not, for a heap made between replay
+      and acceptance, the count of the host's report and oracle 19; R5 not, for what
+      touches an Android window after its callback and a surface's loss across a
+      reattachment; no verdict on R6 and R8. RHI-D293 to RHI-D296, which the author
+      took under the owner's delegation, answer them, RHI-D295 by making Android a
+      slice of its own, R9, which is not cleared (`rhi-review-e07f940f5-astra-53/`).
+- [ ] The fifty-fourth independent round, of RHI-D293 to RHI-D296, without R9.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
 ([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R2, R4
-and R7 are cleared, at `a67731d22`. R3 was cleared at `c2f1d8261`, and waits
-for the verdict on RHI-D290, and R5 at `88024b0e6`, and waits for that on
-RHI-D291 and RHI-D292. R6 and R8 have no verdict, so
-neither is
-cleared to start. The open items above hold only the slices that verdict does
+and R7 are cleared, at `e07f940f5`. R3 was cleared at `c2f1d8261`, and waits
+for the verdict on RHI-D293 and RHI-D294, and R5 at `88024b0e6`, and waits for
+that on RHI-D292, RHI-D295 and RHI-D296. R6, R8 and R9 have no verdict that
+clears them, so none of the three is cleared to start. The open items above
+hold only the slices that verdict does
 not clear, and the traces have their two readings.
 
 ## Slices
