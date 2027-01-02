@@ -3787,7 +3787,8 @@ its own.
 ### RHI-D186: A new surface is checked like the first
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit with** RHW8's modes or RHI-D114.
+its rule for the format made exact by RHI-D194 · **Revisit with** RHW8's modes
+or RHI-D114.
 
 After a lost surface the presenter makes another, and that one **may** offer
 less: Vulkan promises FIFO and colour attachments of every surface, and neither
@@ -3975,6 +3976,18 @@ acquire's `paused` stays, since there the presenter exists already.
 apart: it passed a size without area and knew, or the window shrank between its
 last event and the call, which the callback says and the debug mode, which
 reports only mistakes, does not.
+
+### RHI-D194: A rebuild keeps the format last leased
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D191.
+
+RHI-D186 had a rebuild keep "the format of the leases before", which says
+nothing of a generation that granted none, and left open whether a reattachment
+is a rebuild. What counts is what the program has seen: it made its PSOs for
+the format of its last lease, so a rebuild goes back to that one even past a
+generation in another. After a reattachment the program makes its PSOs anew on
+another device, so the choice starts again from RHW1's list.
 
 ## Open questions
 

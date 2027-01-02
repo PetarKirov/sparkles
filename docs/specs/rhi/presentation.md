@@ -663,8 +663,11 @@ fails the acquire **must** return `unsupported` and name it to the diagnostic
 callback, and **must not** pass the mode to any other query, create a
 swapchain or request an image
 ([RHI-D186](./decisions.md#rhi-d186-a-new-surface-is-checked-like-the-first)).
-It **must** keep the format of the leases before where the surface still
-offers it, and otherwise choose as RHW1 does; each lease names its own.
+It **must** keep the format and colour space of the last lease granted since
+the presenter was created or last reattached, where the surface still offers
+the pair, and otherwise, or before such a lease, choose from RHW1's list, as a
+creation and a reattachment always do; each lease names its own format
+([RHI-D194](./decisions.md#rhi-d194-a-rebuild-keeps-the-format-last-leased)).
 A rebuild that fails, there or at any other step, releases what it made, a
 surface included (RHW1). Where it had not named an old swapchain yet, the
 swapchains and leases from before stay as they were, unless the device or the

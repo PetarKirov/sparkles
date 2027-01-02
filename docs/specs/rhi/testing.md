@@ -1207,7 +1207,11 @@ directory, produced by the code committed beside it; all were recorded between
       space, gives leases of `bgra8Unorm`, and with the first of the four
       withdrawn one by one before a creation, `rgba8Unorm`, `bgra8Srgb` and
       `rgba8Srgb`; a rebuild keeps `rgba8Unorm` when `bgra8Unorm` comes back,
-      and takes `bgra8Unorm` when `rgba8Unorm` is gone; a creation, a rebuild
+      and takes `bgra8Unorm` when `rgba8Unorm` is gone; after a lease of
+      `rgba8Unorm`, a generation of `bgra8Unorm` whose surface is lost before
+      it grants one is followed, on a surface that offers both, by
+      `rgba8Unorm`, and a reattachment there gives `bgra8Unorm` (RHW5,
+      RHI-D194); a creation, a rebuild
       and a reattachment ask for the present mode's minimum and one more, and
       for the maximum where that equals the minimum (RHW1, RHW2, RHI-D191);
       the swapchain is created with a present-mode list naming only that mode,
@@ -1305,7 +1309,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
-      RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187, RHI-D191, RHI-D192, RHI-D193).
+      RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187, RHI-D191, RHI-D192, RHI-D193, RHI-D194).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
