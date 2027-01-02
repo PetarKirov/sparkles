@@ -699,6 +699,9 @@ class RexController
     /// Queues attaching to another session.
     void attachSession(string id)
         => queue(RexCommand(RexCmdKind.attachSession, sessionId: id));
+    /// Whether input is taken: what is typed without a connection is not kept.
+    bool isOnline() const nothrow @nogc => atomicLoad(online) != 0;
+
     /// Raises `signal` after each update from now on.
     void wakes(WakeSignal signal) @system
     {

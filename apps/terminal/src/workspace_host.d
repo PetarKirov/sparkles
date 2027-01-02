@@ -219,7 +219,7 @@ struct WorkspaceHost
     /// Applies what the Rex connections have sent. They raise the host's signal for
     /// each update, which makes the next pass due (`HST23`); a host whose loop does not
     /// notice that comes around every 50 ms while there is a connection.
-    private void pollRex(H)(ref H h) @system
+    void pollRex(H)(ref H h) @system
     {
         import core.time : msecs;
         import sparkles.ui_app.host : canSignal;
@@ -412,8 +412,10 @@ struct WorkspaceHost
     string rexClientId;
     /// The attached session's label.
     string rexSessionLabel;
-    /// Blocks auto-owned or manually released for this connection.
-    private bool[string] rexTakePending, rexDeclinedControl;
+    /// Blocks whose control was asked for on this connection, and those that the user
+    /// released. Neither is taken again by itself: when another client takes control,
+    /// it stays there until the user asks (`TRX9`).
+    private bool[string] rexTakeAsked, rexDeclinedControl;
     /// Map a Rex block id to its workspace pane.
     PaneId[string] rexPane;
     /// The bridge for each remote pane.
@@ -569,7 +571,7 @@ struct WorkspaceHost
             rex.stop();
             rexPane = null;
             rexBridges = null;
-            rexTakePending = null;
+            rexTakeAsked = null;
             rexDeclinedControl = null;
         }
         rex = ctl;
@@ -599,7 +601,7 @@ struct WorkspaceHost
         rexSessionId = null;
         rexSessionLabel = null;
         rexClientId = null;
-        rexTakePending = null;
+        rexTakeAsked = null;
         rexDeclinedControl = null;
         if (hasLocalWorkspace)
         {
@@ -1077,7 +1079,7 @@ struct WorkspaceHost
         }
         if (rexSessionId != view.sessionId)
         {
-            rexTakePending = null;
+            rexTakeAsked = null;
             rexDeclinedControl = null;
         }
         ws = next;
@@ -1125,13 +1127,13 @@ struct WorkspaceHost
                 const blockId = spec.rexBlockId;
                 if (rexClientId.length && spec.rexOwner == rexClientId)
                 {
-                    rexTakePending.remove(blockId);
+                    rexTakeAsked[blockId] = true;
                     rexDeclinedControl.remove(blockId);
                     continue;
                 }
-                if (blockId in rexDeclinedControl || blockId in rexTakePending)
+                if (blockId in rexDeclinedControl || blockId in rexTakeAsked)
                     continue;
-                rexTakePending[blockId] = true;
+                rexTakeAsked[blockId] = true;
                 rex.own(blockId, true);
                 requestPaneResize(blockId, spec.id);
             }
@@ -1305,6 +1307,7 @@ struct WorkspaceHost
                     rexClientId = u.clientId;
                 if (u.sessions.length)
                     rexSessions = u.sessions;
+                rexTakeAsked = null; // a new connection
                 if (u.view.sessionId.length || u.view.windows.length)
                     applyRexView(u.view, true);
                 rexRestorePending = false;
@@ -3774,7 +3777,7 @@ struct WorkspaceHost
                                     if (take)
                                     {
                                         rexDeclinedControl.remove(spec.rexBlockId);
-                                        rexTakePending.remove(spec.rexBlockId);
+                                        rexTakeAsked[spec.rexBlockId] = true;
                                         if (rexClientId.length)
                                             spec.rexOwner = rexClientId;
                                         requestPaneResize(spec.rexBlockId, pane);
@@ -3782,7 +3785,6 @@ struct WorkspaceHost
                                     else
                                     {
                                         rexDeclinedControl[spec.rexBlockId] = true;
-                                        rexTakePending.remove(spec.rexBlockId);
                                         spec.rexOwner = null;
                                     }
                                     surfaces.toast(take ? "Controlling pane" : "Released pane");
@@ -5126,7 +5128,7 @@ version (unittest)
 
 /// The host's part that `pollRex` sees.
 version (unittest)
-private struct SignalledHost
+struct SignalledHost
 {
     import core.time : Duration;
     import sparkles.ui_app.wake : WakeSignal;

@@ -192,7 +192,9 @@ is a `file://` URL or a plain path, and the client **must** store the path. Serv
 and clipboard copies; clipboard reads use `com.superlogical.terminal.clipboard_read`
 or `blob_read` with byte offsets and an 8 MiB cap. Remote control **must** be
 on by default per host (`takeControl`), taking ownership and requesting the
-client's viewport size on connect; turning it off leaves ownership manual.
+client's viewport size on connect; turning it off leaves ownership manual. The
+client **must** ask once per terminal and connection: when another client takes
+control, or the user releases it, it stays so until the user asks.
 When the pending input buffer overflows, the client **must** discard the
 whole unsent batch and notify the user once. A missing key could change the
 command a later Enter would submit.
