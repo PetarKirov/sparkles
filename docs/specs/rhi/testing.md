@@ -544,10 +544,18 @@ directory, produced by the code committed beside it; all were recorded between
     on the GPU and read back exact. Every path ran oracles 1–3; the corpus ran
     only on the Vulkan heap path,
     and the other paths' runs are planned.
-19. **Declaration faults** (planned). Each corpus scenario rerun with one
-    pipeline access declaration removed or narrowed: the debug mode must say
-    the pipeline is undeclared, or miss exactly the hazard the declaration
-    hid, and nothing else (RHV2).
+19. **Declaration faults** (planned). Each corpus scenario rerun with the access
+    declaration of one pipeline narrowed by one access, a write only if it
+    reaches no later root: the debug mode misses exactly the hazard that this
+    access had, and reports nothing else. And rerun with the
+    whole declaration of one pipeline removed: that pipeline has its incomplete
+    coverage, and so has each later one whose root is then in doubt (RHV11); the
+    pairs reported are those of the accesses still entered, no other. With two
+    pipelines, a fill and a copy of what it filled, by two fresh mapped roots that
+    are announced before the one submission, the barrier between them right and the
+    fill's declaration removed, that is two incomplete coverages, no function
+    called for the copy's root, and no pair through its pointers. So it is with the
+    barrier left out, where the hazard of the two is no longer seen (RHV2, RHV11).
 20. **Validation runs.** The functional tests and the painter replay under
     each path's validation of RHV6, as T1 to T3 and T5 ran them, with a
     deliberate error per tool to show the tool is live (RHV6): one the tool
@@ -2382,7 +2390,15 @@ directory, produced by the code committed beside it; all were recorded between
     has its incomplete coverage. With W rejected, which the tracker is told,
     and E waiting for nothing, or with A kept and B made elsewhere after W's
     outcome, the CPU writing B's root in both, it is called once (RHV11,
-    RHI-D293). Two
+    RHI-D293). _The host's report:_ with no host tracking, a submission of its
+    own has one dispatch with a root in a `gpuOnly` heap, which an earlier one
+    wrote and ordered before it; the dispatch declares a read of 8 bytes by a
+    pointer, and a mapped and a `gpuOnly` heap are live besides. Whichever of
+    the two the GPU put into the pointer, it has two reports of incomplete
+    coverage, the pipeline's and the host's, and one, the host's, when it is
+    submitted again. A dispatch whose root there names a texture through a
+    slot and no pointer has the pipeline's alone, and none when it is
+    submitted again (RHV9, RHI-D294). Two
     dispatches of a pending
     submission
     read one root and, through it, one slot, and are ordered by nothing, as

@@ -69,7 +69,10 @@ for a root the GPU wrote, and never under the debug mode's lock
 ([RHI-D281](./decisions.md#rhi-d281-the-debug-mode-s-lock-pins-only-while-held)).
 A declaration is trusted as given: a field of a declared root that the
 declaration leaves out is not tracked, and an access through it is outside the
-debug mode's view, a write elsewhere that it does not mention included.
+debug mode's view. So who declares anything of a pipeline vouches for every
+write of memory that its shaders may make, and **must** say that it writes
+elsewhere where it cannot: after a write that no declaration mentions, the
+replay may read bytes of a later root that the GPU is writing (RHV11).
 
 _Rationale:_ The tracker can only be as sound as the declarations. Typed
 GPU pointers in D roots can derive them; where no typed root exists, the
@@ -303,8 +306,21 @@ with the debug mode. With it selected, the program promises to announce
 each CPU read or write of mapped memory, by range, and the debug mode
 **must** check every announced access against accepted submissions
 ([RHS3, RHS4](./commands.md#_2-synchronization)); an unannounced access is a
-programmer error outside its view. Without it, each submission that reads or
-writes memory the CPU can map **must** get one incomplete-coverage report. The
+programmer error outside its view. An announcement and the access it tells of
+**must** lie on the same side of every `submit` that they could matter to: one
+made after a newer submission for an older write would give back bytes that
+the GPU has written since. Without host tracking, each replayed submission
+that may touch memory the CPU can map **must** get one incomplete-coverage
+report, the _host's_, beside those of its pipelines and however often these
+were used before. It may where an access that the replay enters lies in such
+memory, and where one that the replay cannot place is of a buffer, while a
+heap the CPU can address is live at the `submit`: a draw or a dispatch, not
+empty, whose PSO reads a root and has no declaration, or writes elsewhere, or
+declares a pointer in a root that is not the CPU's (RHV11). What a slot
+reaches is a texture and no such access. The report says that the submission
+may have touched it, and enters nothing into the history
+([RHI-D294](./decisions.md#rhi-d294-the-host-s-report-rests-on-what-is-known)).
+The
 debug mode **must** treat an observation of a point (RHQ4) as known to
 every host thread; handing it from one thread to another is the program's.
 An observation orders host accesses only: a later submission's conflicting

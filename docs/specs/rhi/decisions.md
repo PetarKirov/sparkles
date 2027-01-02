@@ -5959,6 +5959,21 @@ each has its rule:
   submission is replayed (RHQ6).
 - _A lease ends:_ by this submission's own acceptance, or by a loss (RHW2).
 
+### RHI-D294: The host's report rests on what is known
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHV9 or RHI-D290.
+
+Without host tracking a submission that touches memory the CPU can map is told to
+be incomplete, since nobody checks the CPU's side. Behind a pointer that the GPU
+wrote, whether it does is not to be seen. Two runs with the same input to the
+replay would owe different counts. So the report rests on what the replay knows:
+that an access lies there, or that one it cannot place may. It errs towards
+saying it, as incomplete coverage should.
+
+It is one for the submission, and not the pipeline's. That one is said once and
+then spent, while what the CPU does in the meantime differs at each submission.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
