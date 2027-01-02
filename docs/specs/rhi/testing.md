@@ -1309,9 +1309,10 @@ directory, produced by the code committed beside it; all were recorded between
       display, an acquire makes requests answered by `nil` until that
       submission's point is reached during its wait, then releases the
       drawable and leases it, within the same call (RHI-D133). A loss marked
-      by another thread while an acquire of `Duration.max` waits for a
-      held-back answer, for a pause and for a point: each returns `deviceLost`
-      at once, the answer still held back, and no request follows. An answer
+      by another thread while an acquire of `Duration.max` waits, in three
+      runs: for a held-back answer, which stays held back while the acquire
+      returns, and for a pause and for a point, with no request outstanding.
+      Each returns `deviceLost` at once, and no request follows. An answer
       held back 600 ms: budgets of 0, 5 and
       50 ms time out with one request outstanding, and `Duration.max` leases
       the same request's answer, without an unpinned wait. An answer for an
@@ -1324,9 +1325,10 @@ directory, produced by the code committed beside it; all were recorded between
     - _Resize._ With a request held back, an acquire of a new extent sets no
       property, times out, and later sets the size once; on a layer that
       answers `nil` at once at the old size and would give a drawable at the
-      new one, the acquire sets the size after one answer and leases within
-      its budget, and does so too when the answer held back turns out to be
-      `nil`; a lease of the old
+      new one, an acquire of the new size, made with no request outstanding,
+      sets the size after no answer, and one made while a request of the old
+      size is outstanding sets it after exactly one, a drawable or `nil`; each
+      then leases within its budget; a lease of the old
       extent is presented after one of the new; 0 × 0 is `paused` with no
       native call, and a size the layer does not take is `invalidArgument`
       (RHW2, RHI-D121).
@@ -1384,8 +1386,10 @@ directory, produced by the code committed beside it; all were recorded between
       whose channels are each 0 or 1, and each block's centre in the
       screenshot must be nearer its own colour than any other of the eight,
       since the system converts colours for the display. It _fails_ when one
-      of these is false, and is _inconclusive_ when the session was locked or
-      the window covered, or no screenshot could be taken. What bounds the
+      of these is known to be false, whatever else could not be told: a
+      validation error outranks a missing screenshot. Otherwise it is
+      _inconclusive_ when the session was locked or the window covered, or no
+      screenshot could be taken. What bounds the
       layer, the time a `nil` takes and each mode's pacing are recorded and
       decide nothing. Passing gates RHB14's default alone (RHI-D125,
       RHI-D134).
