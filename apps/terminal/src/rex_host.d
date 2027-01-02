@@ -1529,16 +1529,6 @@ class RexController
     scope (exit) ctrl.stop();
     ctrl.start();
 
-    for (const deadline = MonoTime.currTime + 3.seconds; MonoTime.currTime < deadline;)
-    {
-        if (server.dataConnectionCount() >= 1 && server.dataConnectCount() >= 1)
-            break;
-        Thread.sleep(10.msecs);
-    }
-    assert(server.dataConnectionCount() >= 1 && server.dataConnectCount() >= 1);
-    Thread.sleep(60.msecs);
-    assert(server.dataConnectCount() == 1, "a rejected handshake bypassed the retry delay");
-
     bool snapshot;
     for (const deadline = MonoTime.currTime + 5.seconds; MonoTime.currTime < deadline;)
     {
@@ -1550,7 +1540,11 @@ class RexController
         Thread.sleep(10.msecs);
     }
     assert(snapshot, "a snapshot arrived after the rejected handshakes");
-    assert(server.dataConnectCount() >= 3, "each rejected handshake got a fresh ticket");
+    // The server's own times, which a busy machine can only move further apart.
+    const asked = server.dataConnectTimes();
+    assert(asked.length >= 3, "each rejected handshake got a fresh ticket");
+    assert(asked[1] - asked[0] >= 200.msecs, "a rejected handshake bypassed the retry delay");
+    assert(asked[2] - asked[1] >= 400.msecs, "a second rejection did not double the retry delay");
     assert(server.controlConnectionCount() == 1);
 }
 
