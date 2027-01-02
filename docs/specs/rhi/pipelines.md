@@ -147,14 +147,19 @@ one elsewhere **must** fail with `unsupported`),
 one fragment stage, at most eight colour target formats with a blend state
 each, an optional depth-stencil format, rasterization state and a
 primitive topology. The topologies **must** include triangle lists and
-triangle strips.
+triangle strips. The front face, culling and the fields a description leaves
+out are [RHG13 and RHG14](./SPEC.md#_5-the-portable-profile).
 
 _Rationale:_ A quad drawn as a triangle list runs six vertex invocations
 where a strip runs four. That is the leading suspect for the 12–27 % GPU-time
 gap of text-heavy frames on RADV.
 
 **RHP6: Blend constants.** A raster PSO **must** be able to read its blend
-factors' constant colour from dynamic state set while recording.
+factors' constant colour from dynamic state set while recording by
+`setBlendConstants`. The blend factors **must** include the constant colour,
+one minus it, the constant alpha and one minus it. A pass starts with the
+constants at zero ([RHG14](./SPEC.md#_5-the-portable-profile)), so a draw
+before any setter has a defined result.
 
 _Rationale:_ Without it, each blend mode a painter needs costs one PSO per
 target format.

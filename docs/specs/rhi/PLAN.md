@@ -241,7 +241,7 @@ allocator.
 
 ### R2: The Vulkan heap path
 
-**Obligations:** RHG1–RHG8, RHM1–RHM9, RHD1–RHD8, RHP1–RHP7, RHP11–RHP12,
+**Obligations:** RHG1–RHG14, RHM1–RHM9, RHD1–RHD8, RHP1–RHP7, RHP11–RHP12,
 the heap-path buffer half of RHP8, RHC1–RHC11, RHS1–RHS7, RHQ1–RHQ16 except
 the presenter clauses of RHQ5 and RHQ8 (R5), RHB1–RHB2, RHB18, and RHB15 and RHB17 for the heap
 path. **Prerequisites:** R1; RHI-D78 settles the stages and access kinds a
@@ -292,8 +292,10 @@ that call has returned (RHQ10), and a collection whose completion waits
 pins its caller, so no other fiber of its thread enters the queue
 meanwhile (oracle 23's F2, RHI-D97), production use
 further needing the corpus, L2 and L3 on a non-coherent GPU and the
-bound's litmus test on an Arm host in CI, outside these slices; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
-instrumentation and profile conformance (oracles 26, 29 and 30) pass; the layers report
+bound's litmus test on an Arm host in CI, outside these slices; oracle 31's
+rewrite of a slot from one kind to the other reads the new texture; and the
+wire-schema goldens, allocation instrumentation, profile conformance and the
+portable profile (oracles 26, 29, 30 and 32) pass; the layers report
 nothing (RHV6); a minimal painter replays the recorded frames within
 RHB15's tolerance on both drivers, against the reference canvas.
 **Excludes:** presentation, the debug mode, other paths, D shaders that read the descriptor heaps.
@@ -350,21 +352,24 @@ fences (Q3).
 
 ### R6: The emulated Vulkan path
 
-**Obligations:** RHB3–RHB9, RHB16, RHP9, and RHB15, RHB17, RHB18 and
-RHS7 for the emulated path.
+**Obligations:** RHB3–RHB9, RHB16, RHP9, and RHB15, RHB17, RHB18, RHG9–RHG14
+and RHS7 for the emulated path.
 **Prerequisites:** R2; Q3 decides whether it also serves older devices.
 **Acceptance:** the functional tests, the corpus and the painter replay pass
 on KosmicKrisp and on lavapipe forced onto the emulated path, and
-so do the concurrent descriptor copies (oracle 24) and oracle 31's
-rewrite of a slot from one kind to the other. **Excludes:**
+so do the concurrent descriptor copies (oracle 24), oracle 31's rewrite of a
+slot from one kind to the other and the portable profile (oracle 32).
+**Excludes:**
 MoltenVK and pre-1.4 drivers until Q3.
 
 ### R7: Metal 4
 
-**Obligations:** RHB10–RHB14, RHP10, RHB15, RHB17 and RHS7 for Metal, and the
+**Obligations:** RHB10–RHB14, RHB19, RHP10, RHB15, RHB17, RHG9–RHG14 and RHS7
+for Metal, and the
 Metal presenter once Q8 settles its contract. **Prerequisites:** R2, R3, Q8.
-**Acceptance:** the functional tests, the hazard corpus and the painter replay
-pass on an Apple GPU under Metal API and shader validation, the corpus
+**Acceptance:** the functional tests, the portable profile (oracle 32), the
+hazard corpus and the painter replay pass on an Apple GPU under Metal API and
+shader validation, the corpus
 with its barrier chains, barriers that reach earlier submissions and
 waits that reach later ones and another timeline's prefix, and
 observations that certify earlier command buffers, which gates

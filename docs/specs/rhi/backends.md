@@ -56,7 +56,10 @@ rely on the whole scope.
 **RHB2: Mapping.** The root **must** be pushed as an 8-byte push address per
 draw or dispatch. Texture and sampler descriptor heaps **must** be ranges of
 the device's resource and sampler heaps. Copies, index binds and indirect
-commands **must** be device-address commands.
+commands **must** be device-address commands. On both Vulkan paths, a
+barrier's `transfer` stage **must** lower to
+`VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT`, which covers blits and clears as well
+as copies.
 
 **RHB18: A wait's success on Vulkan.** On both Vulkan paths, a
 `vkWaitSemaphores` that returns `VK_SUCCESS` **must** count as reaching its
@@ -257,8 +260,22 @@ narrow; whether an Apple GPU shows the difference is untested. No chain,
 cross-submission barrier or wait has run on Metal; the hazard corpus run
 there gates the backend (R7).
 
-**RHB13: Clip space.** The backend **must** mirror every viewport so that
-clip space and pixel results match the Vulkan backends'.
+**RHB13: Clip space.** The backend **must** mirror every viewport and set
+the front face so that clip space, the front of every triangle and the pixel
+results are those of [RHG13](./SPEC.md#_5-the-portable-profile).
+
+**RHB19: Copies and blits.** A blit **must** be drawn by a render pass of
+the backend's own, with the positions of
+[RHG11](./SPEC.md#_5-the-portable-profile) and the conversions of RHG12,
+since Metal 4 has no scaled blit. It stays a transfer command of the
+contract: every native barrier that stands for a barrier naming `transfer`
+**must** also name the render stages the backend's blits use, on that side,
+and the compute PSO and the descriptor heaps bound before a blit **must**
+still be bound after it ([RHC4](./commands.md#_1-recording)). A texture copy
+between mip levels of different sizes **must** give RHG10's result. Apple's
+page for the Metal 4 copy asks for levels of one size, and its page for the
+older blit encoder's copy does not; where the native copy does not do it,
+the backend copies through scratch memory the pool reserved (RHC11).
 
 ## 4. Choosing a backend and checking parity
 
@@ -297,7 +314,9 @@ channel **may** differ by 1 in 255 in at most 8 pixels of a frame when the
 painter and the reference run different native APIs over the same GPU, or
 shaders from different compilers (Slang and `sparkles:shaders`) whose
 rounding differs. The functional tests' integer and byte results **must** be
-exact. The recorded frames, the reference images, their format and colour
+exact, and their converted, blended and filtered ones within
+[RHG12](./SPEC.md#_5-the-portable-profile)'s tolerance. The recorded frames,
+the reference images, their format and colour
 space **must** be fixed by hash before a replay is compared, and a frame the
 replay omits fails.
 

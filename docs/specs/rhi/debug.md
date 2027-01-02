@@ -142,8 +142,12 @@ in a render pass that relies on a PSO bound before that pass began (RHC4);
 a GPU range that spans two heaps (RHM4), overlapping copy ranges, a copy
 row pitch that is not a whole number of texel blocks or exceeds 2^31 − 1
 bytes, a slice pitch that is not a whole multiple of the row pitch, a
-pitch that does not narrow to 32 bits, and a copy whose last byte lies
-past its memory range (RHC7); a timestamp at a stage its command
+pitch that does not narrow to 32 bits, and a copy whose last byte lies past
+its memory range (RHC7); a copy or a blit whose formats, aspects or filter the
+profile does not pair, whose region leaves its mip level, is empty or breaks
+the granule, or, for a blit, whose two sides are one subresource (RHG10,
+RHG11); a viewport or a scissor outside RHG13's ranges; a timestamp at a stage
+its command
 buffer's queue does not offer, or inside a render pass at a stage other
 than the vertex and fragment stages (RHC8);
 through an exact declaration, a descriptor index at or past its heap's capacity, a slot

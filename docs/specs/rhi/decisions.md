@@ -1980,6 +1980,59 @@ submission to its queue (RHI-D70): a reader placed after B on B's queue
 inherits B's wait, and the case meant to be a hazard is ordered. This
 corrects the last sentence of RHI-D72's account of L3.
 
+### RHI-D105: The portable profile
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a painter needs a format, a pair or a state the profile
+leaves to a query, or R7 measures Metal against it.
+
+Nothing decided which formats, copies and raster states work everywhere, so
+two implementers could differ and both be right. [Section 5 of the
+specification](./SPEC.md#_5-the-portable-profile) decides, from Vulkan's
+required support and Apple's feature tables, and takes the smaller promise
+where they differ. P1's `api.d` and P2's painter were the starting point, and
+each thing kept from them was checked against both:
+
+- **Formats.** P1 declares 47 and P2 uses seven. RHG9 requires those seven,
+  which both APIs guarantee, with an integer and a depth format. Vulkan
+  requires neither filtering nor blending of `rgba32Float`, and Apple7 does
+  not filter it, so both are queried. Vulkan requires one of two
+  depth-stencil formats, and Apple GPUs have only the 32-bit one, so a
+  program asks which.
+- **Copies.** P1 has no copy between textures. Vulkan copies between formats
+  of one size, Metal only between equal formats, so the contract is equal
+  formats. P1's comment on regions, "offsets/extents align … except at mip
+  edges", lets an offset use the edge exception, which Vulkan does not:
+  RHG10 gives it to extents alone.
+- **Blits.** Metal 4 has none, so its backend draws one, which samples the
+  source while it renders to the destination; hence one subresource cannot be
+  both. Vulkan's classes and filters hold on both. An illegal pair poisons
+  the command buffer in every build, since the check is two table reads and
+  its alternative is a driver's undefined behaviour. A linear blit of part of
+  a level may read one texel past the region or clamp, because Vulkan allows
+  both.
+- **Front face.** With `CullMode.counterClockwise`, P1's Vulkan backend flips
+  the native front face, and its Metal backend keeps counter-clockwise and
+  culls front faces. Both remove the same triangles, but the triangles left
+  use the front stencil state on one and the back state on the other. The
+  front is the counter-clockwise side whatever is culled.
+- **Blend constants.** P1 and P2 have none. Metal starts an encoder at zero
+  and Vulkan keeps what was set last, so every pass starts at zero.
+- **Primitive restart.** Metal documents a new primitive at the all-ones index
+  and no way to turn that off, and P1's Vulkan backend enables no restart, so
+  a 16-bit index of 65,535 is a cut on one and a vertex on the other. The
+  contract forbids
+  that index.
+- **Stage `transfer`.** P1 lowers it to Vulkan's copy stage alone, which
+  covers no blit and no clear; RHB2 names the whole transfer stage.
+
+The tolerances are Vulkan's for conversion. For blending and filtering no
+source gives a bound a test could use, so one value further is chosen. R2's
+and R7's runs of oracle 32 check both backends against values a CPU computes,
+not against each other. A multisampled texture, a view in another format, a
+copy of a depth-stencil texture and a format outside the table stay out of
+the profile until a consumer asks.
+
 ### RHI-D112: The range-allocator protocol has one table of prototypes
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·

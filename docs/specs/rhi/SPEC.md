@@ -87,7 +87,9 @@ synchronization](./commands.md), [submission, timelines and device
 loss](./submission.md), [presentation](./presentation.md),
 [backends](./backends.md), the [debug mode](./debug.md) and the [range
 allocators](./range-alloc.md) that manage heap space. Section 4 holds the
-requirements that span them. [`testing.md`](./testing.md) names each oracle
+requirements that span them, and section 5 the portable profile: the formats,
+copies, conversions and raster conventions every device shares.
+[`testing.md`](./testing.md) names each oracle
 and holds the evidence ledger, [`PLAN.md`](./PLAN.md) orders delivery, and
 [`decisions.md`](./decisions.md) records the choices and the open questions.
 
@@ -342,8 +344,9 @@ meet now; a bound on every allocation is measured before it is promised.
 **RHG5: Capabilities are queried, not assumed.** A device **must** report
 its path, its queues, its texture-heap alignment, its copy granularity and
 timestamp valid bits for each queue, its timestamp precision, its root
-alignment, its largest timeline
-step, whether readback memory is cached, its optional formats and features
+alignment, its largest timeline step, its largest two-dimensional texture and
+index value, the uses of every format (RHG9), whether readback memory is
+cached, its optional features
 (mesh shading, 32-bit atomics and `largeIndices` among them) and its limits in one
 capability record, and after a loss whether the drain is established. A
 capability that a backend cannot measure **must** be reported as absent
@@ -358,3 +361,194 @@ looks like a measurement is worse than none.
 fail with `unsupported` when no physical device meets the selected backend's
 requirements ([backends](./backends.md)), and **must** name each missing
 extension or feature of the best candidate to the diagnostic callback.
+
+## 5. The portable profile
+
+The profile is what a program may rely on without a query, and what a test
+may expect without running another backend first. Each rule is the smaller of
+what Vulkan 1.4 requires of every device and what Metal 4 documents for
+Apple7, its oldest GPU family; the sources stand under each rule, and
+[RHI-D105](./decisions.md#rhi-d105-the-portable-profile) says what was chosen
+between them.
+
+**RHG9: Required formats.** Every device **must** support the uses marked
+here, for two-dimensional textures of at least 8,192 texels a side, their mip
+levels and their array slices:
+
+| Format                                            | Sampled | Filtered | Colour target | Blended | Storage | Depth target | Stencil target | Copied | Blitted |
+| ------------------------------------------------- | ------- | -------- | ------------- | ------- | ------- | ------------ | -------------- | ------ | ------- |
+| `r8Unorm`, `rgba8Srgb`, `bgra8Unorm`, `bgra8Srgb` | yes     | yes      | yes           | yes     | query   | —            | —              | yes    | yes     |
+| `rgba8Unorm`, `rgba16Float`                       | yes     | yes      | yes           | yes     | yes     | —            | —              | yes    | yes     |
+| `rgba32Float`                                     | yes     | query    | yes           | query   | yes     | —            | —              | yes    | yes     |
+| `r32Uint`                                         | yes     | —        | yes           | —       | yes     | —            | —              | yes    | yes     |
+| `d16Unorm`                                        | yes     | query    | —             | —       | —       | yes          | —              | yes    | —       |
+| one of `d24UnormS8Uint` and `d32FloatS8Uint`      | query   | query    | —             | —       | —       | yes          | yes            | —      | —       |
+
+The capability record **must** report every cell marked _query_, which of the
+two depth-stencil formats the device has, and the same uses for every other
+format and texture type of the API (RHG5). A dash is a use no device offers
+through this API.
+_Filtered_ is sampling with a linear minification, magnification or mip
+filter. _Storage_ is reading, or writing, in a shader; doing both to one
+texture in one command is a use of its own, always queried. A texture has one
+sample: the contract has no multisampled textures. A texture or a PSO that
+asks for a use its format lacks **must** be refused, the texture as
+[RHM7](./memory.md#_2-texture-heaps-and-placement) refuses an unsupported
+description and the PSO by a null result; sampling an unfiltered format with
+a linear filter is a programmer error.
+
+_Sources:_ Vulkan's [required format
+support](https://docs.vulkan.org/spec/latest/chapters/formats.html#features-required-format-support)
+and [required limits](https://docs.vulkan.org/spec/latest/chapters/limits.html#limits-minmax);
+the Apple7 column of Apple's [Metal Feature Set
+Tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf) of
+23 October 2026.
+
+**RHG10: Regions and copies.** A texture region is a mip level, a run of
+slices, an offset and a non-zero extent, both in texels. In each dimension
+the offset and the extent **must** be multiples of the _granule_: the format's
+block size times the copy granularity of the command buffer's queue, which
+the capability record gives in blocks. The extent alone **may** fall short of
+a multiple, and only where the region ends exactly at the mip level's edge;
+an offset never may. A general and a compute-only queue **must** report a
+granularity of one block. A granularity of zero means that the queue copies
+only whole mip levels: the offset **must** be zero and the extent the
+level's. A region **must** lie within its mip level.
+
+A copy between textures **must** have the same format and the same number of
+slices on both sides, in a format RHG9 or the capability record marks as
+copied; it **must** preserve every bit. Its two mip levels **may** differ in
+size, and its two regions **may** lie in one texture, where they **must not**
+overlap. A copy to or from memory
+lays the region out as rows of blocks, the first row the region's top row,
+its pitches as [RHC7](./commands.md#_1-recording) says.
+
+_Sources:_ Vulkan's
+[`VkQueueFamilyProperties`](https://docs.vulkan.org/refpages/latest/refpages/source/VkQueueFamilyProperties.html)
+and [`VkImageCopy2`](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageCopy2.html);
+Metal's [texture copy](<https://developer.apple.com/documentation/metal/mtl4computecommandencoder/copy(sourcetexture:sourceslice:sourcelevel:sourceorigin:sourcesize:destinationtexture:destinationslice:destinationlevel:destinationorigin:)>),
+which needs one format and one sample count.
+
+**RHG11: Blits.** A blit scales one region into another with as many slices,
+each within its mip level and neither mirrored. The source **must** be marked
+as blitted, the
+destination too, and both **must** be of one class:
+
+| Class                             | Filters                                             |
+| --------------------------------- | --------------------------------------------------- |
+| normalized, sRGB and float colour | nearest; linear where the source format is filtered |
+| unsigned integer colour           | nearest                                             |
+| signed integer colour             | nearest                                             |
+
+No depth or stencil format is blitted. The source and the destination
+**must** be different subresources: a program that scales part of a target
+into itself copies it out first. The texel at `i` of a destination region
+`d` texels wide takes the source at `(i + 0.5) × s / d` texels from the left
+edge of a source region `s` wide, and likewise down. Nearest takes the texel
+that holds that position; on a boundary between two it **may** take either.
+Linear weighs the nearest texels about it, and where a neighbour lies outside
+the source region **may** read it or the region's edge texel, but never past
+the mip level's edge. The result is converted to the destination's format
+(RHG12).
+
+A copy or a blit whose formats RHG10 or RHG11 do not pair, or whose filter
+its class lacks, is a programmer error that every build **must** catch: the
+command records nothing and poisons its command buffer with
+`invalidArgument` ([RHC11](./commands.md#_1-recording)). A bad region or an
+overlap is a programmer error the debug mode reports
+([RHV4](./debug.md#_2-what-the-debug-mode-checks)).
+
+_Sources:_ Vulkan's
+[`vkCmdBlitImage2`](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdBlitImage2.html)
+and [`VkBlitImageInfo2`](https://docs.vulkan.org/refpages/latest/refpages/source/VkBlitImageInfo2.html);
+Metal 4's [compute
+encoder](https://developer.apple.com/documentation/metal/mtl4computecommandencoder)
+has no scaled blit, so the backend draws one
+([RHB19](./backends.md#_3-metal-4)).
+
+**RHG12: Conversion and rounding.** A shader output, a blended result, a
+clear value and a blit **must** be converted to the format they are written
+in so:
+
+| Destination | Conversion                                                                        | A test allows                                   |
+| ----------- | --------------------------------------------------------------------------------- | ----------------------------------------------- |
+| normalized  | clamped to 0–1, then one of the two nearest values of the format; 0 and 1 exactly | one value apart; none for 0 and 1               |
+| sRGB        | clamped, colour encoded, alpha as normalized                                      | one value apart; none for 0 and 1               |
+| float       | one of the two nearest values; NaN and values past the largest are unspecified    | the two nearest; none for a representable input |
+| integer     | exact; a blit clamps to the destination's range                                   | none                                            |
+
+Sampling an sRGB texture **must** decode colour to linear before filtering, a
+blit **must** read its source as sampling does, and blending on an sRGB target
+**must** happen in linear values. A blended
+or linearly filtered result **may** be one value further apart, for the
+arithmetic before the conversion; a test of a linear filter uses positions
+whose weights are multiples of 1/16, the coarsest step Vulkan allows, and a
+test of a nearest blit positions at least 1/8 of a texel from a boundary.
+Copies convert nothing.
+
+_Sources:_ Vulkan's [floating-point to normalized
+conversion](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html#fundamentals-fpfixedconv),
+[floating-point format
+conversion](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html#fundamentals-fp-conversion)
+and
+[blending](https://docs.vulkan.org/spec/latest/chapters/framebuffer.html#framebuffer-blending).
+Its rules are looser than a test needs for blending and filtering, and Apple
+publishes no bound there, so the one value further is chosen here.
+
+**RHG13: Raster conventions.** On every path:
+
+- The image's origin is its top-left corner, x to the right and y down, in
+  viewports, scissors, regions and texture coordinates alike. Row 0 of a
+  copied region is its top row, and texture coordinate (0, 0) is the corner
+  of texel (0, 0).
+- Clip space has x = −w at the viewport's left edge and y = −w at its top.
+  Depth runs from z = 0, which maps to the viewport's minimum depth, to
+  z = w, its maximum; primitives are clipped to that range.
+- A viewport has a positive width and height, and depths with
+  0 ≤ minimum ≤ maximum ≤ 1. A scissor is not empty and lies within the
+  render area. Either broken is a programmer error.
+- The front of a triangle is the side whose vertices run counter-clockwise
+  in the image as displayed. `CullMode` names the winding it removes, and
+  culling **must not** change which side is the front: the front and back
+  stencil states and a shader's front-facing input follow the winding alone.
+- A pixel is covered when its centre is inside the triangle. A centre on an
+  edge that two triangles share is covered by exactly one of them, which one
+  being unspecified.
+- Indices are 16 or 32 bits wide. A 32-bit index **must not** exceed the
+  reported largest index value, at least 2^24 − 1. The all-ones index of
+  either width **must not** be used: Metal always starts a new primitive at
+  it, and the contract has no primitive restart.
+- Flat shader inputs **must** be equal at the vertices of a primitive, since
+  which vertex provides one is unspecified.
+
+_Sources:_ Vulkan's [polygon
+rasterization](https://docs.vulkan.org/spec/latest/chapters/primsrast.html#primsrast-polygons-basic),
+[viewport](https://docs.vulkan.org/refpages/latest/refpages/source/VkViewport.html)
+and [limits](https://docs.vulkan.org/spec/latest/chapters/limits.html#limits-maxDrawIndexedIndexValue);
+Metal's
+[viewport](<https://developer.apple.com/documentation/metal/mtlrendercommandencoder/setviewport(_:)>),
+[scissor](<https://developer.apple.com/documentation/metal/mtl4rendercommandencoder/setscissorrect(_:)>),
+[winding](<https://developer.apple.com/documentation/metal/mtlrendercommandencoder/setfrontfacing(_:)>),
+whose own default is clockwise, and [indexed
+draws](<https://developer.apple.com/documentation/metal/mtlrendercommandencoder/drawindexedprimitives(type:indexcount:indextype:indexbuffer:indexbufferoffset:)>).
+
+**RHG14: State at the start of a pass.** `beginRenderPass` **must** set, in
+every segment of a suspended pass too, whatever the command buffer set
+before:
+
+| State                   | Value                                          |
+| ----------------------- | ---------------------------------------------- |
+| viewport                | the whole render area, depth 0 to 1            |
+| scissor                 | the whole render area                          |
+| depth and stencil state | no depth test, no depth write, no stencil test |
+| blend constants         | 0, 0, 0, 0                                     |
+
+A raster PSO description that leaves a field out means: cull nothing, no
+depth bias, no blending, every component written.
+
+_Sources:_ Metal starts an encoder with [blend constants of
+zero](<https://developer.apple.com/documentation/metal/mtlrendercommandencoder/setblendcolor(red:green:blue:alpha:)>);
+Vulkan's [dynamic blend
+constants](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdSetBlendConstants.html)
+have no value until set and otherwise outlive a pass, so that backend sets
+them.

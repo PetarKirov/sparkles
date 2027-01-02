@@ -88,9 +88,10 @@ byte would forbid.
 
 **RHC3: Render passes.** `beginRenderPass` **must** take at least one
 attachment and at most eight colour attachments, and **must** set the
-viewport and scissor to the whole render area and the depth-stencil state to
-its default. `setViewport`, `setScissor` and `setDepthStencil` **must** have
-no effect outside a render pass.
+viewport, the scissor, the depth-stencil state and the blend constants to the
+values of [RHG14](./SPEC.md#_5-the-portable-profile). `setViewport`,
+`setScissor`, `setDepthStencil` and `setBlendConstants` **must** have no
+effect outside a render pass.
 
 **RHC4: PSO binding across a render pass.** A render pass boundary **must**
 end the current PSO selection. A draw or dispatch **must** be preceded by a
@@ -173,11 +174,11 @@ instance, which every path honours.
 **RHC7: Copies.** The command set **must** include copies from memory to
 memory, from memory to a texture region and from a texture region to memory,
 each with byte offsets and pitches, and a copy and a scaled blit from one
-texture region to another, with nearest or linear filtering. A texture
-region's offset and extent **must** be multiples of the copy granularity of
-the command buffer's queue,
-except at a mip level's edge. The source and destination of one copy
-**must not** overlap. A row pitch **must** be a whole number of the
+texture region to another, with nearest or linear filtering. Which formats a
+copy and a blit pair, what region each takes, in which units, and what becomes
+of any other are [RHG10 and RHG11](./SPEC.md#_5-the-portable-profile). The
+source and destination of one copy **must not** overlap. A row pitch **must**
+be a whole number of the
 format's texel blocks and hold a row of the region's blocks, and a slice
 pitch a whole multiple of the row pitch that holds a slice of its rows; a
 pitch that is not is a programmer error, which the backend **must not**
@@ -188,8 +189,7 @@ and the last byte the copy touches **must** lie within its memory range,
 computed with 64-bit arithmetic; the backend **must** check each, and a
 pitch that breaks one is a programmer error. A memory offset **must** be a multiple of the
 block size, and also of 4 on a copy-only queue and, on every queue, for a
-depth or stencil format. A blit **must** filter linearly only formats the capability record
-reports filterable.
+depth or stencil format.
 
 _Rationale:_ Effects read scratch targets as textures, and text-lab's loupe
 scales a region of the frame; without a texture copy each costs a round trip
