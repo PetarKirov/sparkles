@@ -4602,6 +4602,34 @@ presenter, and a few never had. P1 now asks for the whole of what the page says:
 That no lock of a queue is held across the query of a surface's extent is asked
 by no requirement, and so by no test.
 
+### RHI-D230: The lists' lock decides nothing
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a backend keeps something a call cannot do without behind that
+lock.
+
+RHG3 lets a backend lock the device's own lists under the rules of its other
+locks, and RHW2 gives a result only to a wait for queue zero's. So an acquire
+with a timeout of zero and an image ready could have answered `timeout` for a
+lock the page need not mention, and a destruction whose wait a loss ends still
+had a record to park.
+
+The lock gives no result now. A call that may not wait, or whose wait has ended,
+goes on without it: an acquire can reach its surface through the presenter, and
+a destruction can mark a record made with the presenter as parked. The
+timeout and the loss end a wait for this lock as they end any other.
+
+### RHI-D231: A destruction's own failure marks both at once
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D179.
+
+RHQ14 marks the device lost for an unmapped result, and RHW9 quarantines it
+where a destruction meets one. A destruction that made the first mark and then
+asked whether the device was live would park a state whose use nothing can
+prove finished. Lost and quarantined are one mark there. A loss somebody else
+marked before it parks, and a quarantine retains, as RHW7's table says.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

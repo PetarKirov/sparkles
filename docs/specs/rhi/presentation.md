@@ -661,9 +661,12 @@ every outstanding step, and destruction releases. Native release begins
 only after every step is discharged, and issues no wait, submission or
 image release of its own. If a step still fails on a device that the reading
 after it finds live, past those retries or with an unmapped result, the
-presenter
-**must** mark the device lost and quarantined
-([RHQ15](./submission.md#_2-device-loss)): the presenter's native state —
+presenter **must** mark the device lost and quarantined at once, by one mark,
+and only a loss marked before that, never the failure's own, has the
+destruction park or retain as RHW7 says
+([RHQ15](./submission.md#_2-device-loss),
+[RHI-D231](./decisions.md#rhi-d231-a-destruction-s-own-failure-marks-both-at-once)):
+the presenter's native state —
 its swapchain, surface, semaphores and fences — and the device's are
 retained for the rest of the process, but for a native release already
 begun (RHW7), and the window **must** stay alive as long. A step the window

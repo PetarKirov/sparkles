@@ -267,8 +267,12 @@ contained ([SYG1, SYG3](../base/sync/primitives.md#_5-guarded-data)),
 and bare where that data holds a mutable indirection and declares no
 containment, as a native queue handle, the retire queue or RHB9's view tables
 may. A backend **may** hold one more lock, over the device's own lists, to
-which every rule here applies; a wait for one
-that counts against a timeout
+which every rule here applies. That lock gives no call a result of its own: a
+call that cannot get it at once goes on without it, or waits for it as far as
+these rules let it and then goes on, and it **must not** be held across a
+native call that can wait
+([RHI-D230](./decisions.md#rhi-d230-the-lists-lock-decides-nothing)). A wait
+for one of these locks that counts against a timeout
 ([RHW2](./presentation.md#requirements)) **must** use its deadline form
 (SYM3), except when the time the timeout leaves exceeds the room left on the
 clock (`MonoTime`), its range less its reading, which the check compares in
