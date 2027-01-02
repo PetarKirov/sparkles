@@ -388,9 +388,13 @@ struct RenderTarget
             vk.device.destroyRenderPass(vk.device.device, renderPass, null);
             renderPass = null;
         }
+        // Nothing to rebind: whoever goes by `views` has to `create` again.
+        views = null;
+        framebuffers = null;
     }
 
-    /// Views and framebuffers only — the render pass outlives a resize.
+    /// Views and framebuffers only — the render pass outlives a resize. Their
+    /// places stay, which say that there is a target to rebind.
     private void destroyViews(Context)(ref Context vk) @system nothrow
     {
         foreach (ref fb; framebuffers)
@@ -714,6 +718,12 @@ version (unittest)
     private extern (C) VkResult failCreateImageView(VkDevice, const(VkImageViewCreateInfo)*,
         const(VkAllocationCallbacks)*, VkImageView*) nothrow @nogc
         => VkResult.VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    private extern (C) VkResult makeRenderPass(VkDevice, const(VkRenderPassCreateInfo)*,
+        const(VkAllocationCallbacks)*, VkRenderPass* made) nothrow @nogc
+    {
+        *made = cast(VkRenderPass) cast(void*) 3;
+        return VkResult.VK_SUCCESS;
+    }
     private extern (C) void countDestroyRenderPass(VkDevice, VkRenderPass,
         const(VkAllocationCallbacks)*) nothrow @nogc
     {
@@ -745,9 +755,16 @@ version (unittest)
     FailingViews.renderPassesDestroyed = 0;
     assert(t.rebind(vk, sc).hasError);
     assert(t.renderPass !is null && FailingViews.renderPassesDestroyed == 0);
+    assert(t.views.length == 2, "still a target to rebind");
 
+    // A rebind of what a failed `create` left would draw without a pass.
+    vk.device.createRenderPass = &makeRenderPass;
     RenderTarget fresh;
-    vk.dynamicRendering = true;
-    assert(RenderTarget.create(fresh, vk, sc).hasError);
-    assert(fresh.views.length == 2 && fresh.views[0] is null);
+    foreach (dynamic; [false, true])
+    {
+        vk.dynamicRendering = dynamic;
+        assert(RenderTarget.create(fresh, vk, sc).hasError);
+        assert(fresh.renderPass is null && fresh.views.length == 0);
+    }
+    assert(FailingViews.renderPassesDestroyed == 1);
 }
