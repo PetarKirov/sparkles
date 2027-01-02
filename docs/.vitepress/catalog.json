@@ -874,6 +874,19 @@
     "title": "sparkles:rhi"
   },
   {
+    "category": "tooling",
+    "id": "libs/rhi-oracle",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/rhi-oracle).",
+    "tags": ["Internal"],
+    "title": "sparkles:rhi-oracle"
+  },
+  {
     "category": "ui",
     "id": "libs/text-buffer",
     "kind": "library",

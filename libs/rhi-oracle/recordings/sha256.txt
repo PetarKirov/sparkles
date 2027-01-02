@@ -1,0 +1,39 @@
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): gallery-decoration dccb62f06907715e34b245f9c75f658f793fb5a280257f552fe628c95e009689
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): gallery-overlays 9c8f433ce3b4005ec165735310e257b44bb07a585902847f9ec6b30f4375ecb6
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): gallery-primitives 25b51bdd5abe21a0f359d25d592e816772ac8d90b21812579975d794984fa030
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): gallery-table 2d3a8054baf56e58b901456e0b1a2ade73ac5c5429b48f94fce9d33647663dc7
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): source-view f587cc0e98226f8a8b4d9e2447d957d66a5336e84c3e46f5b408ab2e5de069db
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): source-view-2 d3ce344fde6f4a7d9309705e75206c911b5853674e1fd95cd5f89075353f45b1
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): synthetic 609788e4e6a0645867f2255dea30e22a7a52412779c8e685361b93fa32a97620
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): terminal 6e1dad29d7aa0fa14397b840e01eeb9ca5c14f65886365ca71d6508cd7d3c189
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): text-demos-bubbles bb6517c6199bbc033eb4b4fff3d5b28201e946f06648d3095b988500ec2a1d65
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): text-demos-editorial 8c12d3325d7f03370383d0eeab07349994fe5744555cf09c8d244fe42c508fce
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): text-demos-richtext 3bfa1156020b44f7c07809db0b66de7d71f6d9571ab2329fce4d6f7cb475ad8a
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): text-lab 4773e66908ae507799cc8780786e36a5192f5e85a5b1ba996adae9c1ad26d23e
+drawn AMD Radeon RX 9070 XT (RADV GFX1201): text-lab-noloupe a405e265c466c8e490dfa9fa07481c0deb9e07c04c0f2bdcebcb1ffdd4d54145
+recording gallery-decoration 69aa935d824d71fa3233bac01322f2d090efae736d2fc828805ef63c76a93350
+recording gallery-overlays e0c56abdc48c5b4f60fdc3bf8edc6d82dc0c906f65ef5b68f89ba96a5ff68719
+recording gallery-primitives 0ebd62d7a80a3770a3f034a08563c2c406f83cdc58f4018cbfe273946039d36e
+recording gallery-table 41c159cce97f04b286226fe86aa4d839131ddbf0a13eaa1df0b2e888ef4bbfb6
+recording source-view 078732370638951f8ce91950755188fdac133dfa163102a0efe58c65e035fb7f
+recording source-view-2 c9530cef6aac963aa222ca8a9626732c1f371e628000d1ddb15866ea507119ae
+recording synthetic 5d0bac89bf67b032db4ba3840be2ffebfa52ab887b4cdf9bf74a16508c425541
+recording terminal 3e31bb79cda3d937eedb9fa1339c8843e9bd781dfb56ae847c45c3cd8af1a06e
+recording text-demos-bubbles cfb998edc3ece124dad2eb55fc9cb89725fb19a4712a07bf28c4f0d055340a9f
+recording text-demos-editorial 7ca011451c5dc5ce1d24fe019c4771b2f0c50f50e91662079a7023f75a8d6027
+recording text-demos-richtext 29482f2fa168aa09f8762b94894c619bd6565aefd3beb40073b62bdf46a683af
+recording text-lab 4f9629272f39906a492a92209d40e93a6d5abf37d749b684b304560f830830a0
+recording text-lab-noloupe 95d445cd631ec3879cf70f4c15a2154aceb2e682cbb865727956e642157990e3
+drawn llvmpipe (LLVM 21.1.8, 256 bits): gallery-decoration e2ab0cd1189ae69ef194043c875c12514b233c15a1b969a4520baca2cb88ff9e
+drawn llvmpipe (LLVM 21.1.8, 256 bits): gallery-overlays 6497803b21eb1ef2467949e579fc73aeb2ec78d4d7677cbc891a9bc4482218e1
+drawn llvmpipe (LLVM 21.1.8, 256 bits): gallery-primitives 00de6faec1fd5f12081cb344090d3d4c5b4e726716e8c4ec46ad1c5e1a050c9a
+drawn llvmpipe (LLVM 21.1.8, 256 bits): gallery-table 43d3f5a0a099f39c05f7a3cbe6345912046f67bb92936cecc320025e5f3767ea
+drawn llvmpipe (LLVM 21.1.8, 256 bits): source-view 15651f47dc81a46ed5d0cd0f78050f15cb6fb7c605767dbe127c0b32283dcdb9
+drawn llvmpipe (LLVM 21.1.8, 256 bits): source-view-2 5545b14bd26d9a42a6408fc2665b155898f275d19be2e98dbbf590e7f91044d8
+drawn llvmpipe (LLVM 21.1.8, 256 bits): synthetic 8845b86b992bc2bd522ab05dda0e92278f430b9846ae75666672b1013d3f2b3b
+drawn llvmpipe (LLVM 21.1.8, 256 bits): terminal 8c533b107525299a3e1d75447c2e8c461657a730dd3fbf18c2f71478bd9f57da
+drawn llvmpipe (LLVM 21.1.8, 256 bits): text-demos-bubbles c93579abdf269a459b64e3125fd1d04d05681f43ec87df63d49ed3b3e873f83a
+drawn llvmpipe (LLVM 21.1.8, 256 bits): text-demos-editorial ccfa59b214f70b7b0ecff8e0b1771f8c39ea45644a00a49f61185088d3ad8bbf
+drawn llvmpipe (LLVM 21.1.8, 256 bits): text-demos-richtext 7dd13b737bd5518e4cdde67eb3da801d928614d5148a24120e05a57f50c2e5ed
+drawn llvmpipe (LLVM 21.1.8, 256 bits): text-lab af83ea6ddff26afb62257e4a9f73a9ef5e8c511905fef8c9e1d611ee9399193d
+drawn llvmpipe (LLVM 21.1.8, 256 bits): text-lab-noloupe a4fe89d2eccd8917d84a55d7fa20b7d50495a488d19f483f7893610e2a9696af
