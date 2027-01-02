@@ -40,3 +40,34 @@ struct ShaderAbiRoot
     uint samplerBase;
     uint padding[2];
 };
+
+struct SceneVertex
+{
+    float4 position;
+    float4 color;
+};
+
+struct SceneRoot
+{
+    SceneVertex* vertices;
+    uint padding[2];
+    float4 tint;
+};
+
+struct SlotsRoot
+{
+    float4* output;
+    uint slot;
+    uint sampler;
+    uint use;
+    uint padding[3];
+    float4 value;
+};
+
+struct AtomicsRoot
+{
+    uint* words;
+    uint* previous;
+    uint invocations;
+    uint padding;
+};

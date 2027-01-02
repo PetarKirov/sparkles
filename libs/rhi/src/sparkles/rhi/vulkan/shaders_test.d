@@ -5,7 +5,8 @@ those against the interface of the heap path
 
 The Slang sources are in `test/shaders`, with the SPIR-V beside them, so that
 the tests need no shader compiler. `roots.slang` there is generated from the
-structs below. After a change of either, write both anew, which needs `slangc`:
+structs below. After a change of either, write both anew, which needs `slangc`; a
+new module starts as an empty file, since this file imports it:
 
 ---
 SPARKLES_RHI_WRITE_SHADERS=1 dub test :rhi -- -i rhi.shaders.current
@@ -74,8 +75,54 @@ struct ShaderAbiRoot
     uint[2] padding;
 }
 
+/// A corner of a scene's triangle.
+struct SceneVertex
+{
+    Float4 position; /// In clip space.
+    Float4 color;
+}
+
+/// A scene's. Instance `i` starts at vertex `3 * i`.
+struct SceneRoot
+{
+    GpuPointer!SceneVertex vertices;
+    uint[2] padding;
+    Float4 tint; /// Multiplies every colour.
+}
+
+/// What `slots` does with a slot of the texture heap.
+enum SlotUse : uint
+{
+    load, /// Reads texel (0, 0) as sampled.
+    sample, /// Samples half-way across.
+    loadStorage, /// Reads texel (0, 0) as storage.
+    store, /// Writes `value` there.
+    loadWhole, /// Reads it as unsigned integers, and gives their bits.
+    storeWhole, /// Writes the bits of `value`.
+}
+
+/// ditto
+struct SlotsRoot
+{
+    GpuPointer!Float4 output;
+    uint slot;
+    uint sampler;
+    uint use;
+    uint[3] padding;
+    Float4 value;
+}
+
+/// Where `atomics` works.
+struct AtomicsRoot
+{
+    GpuPointer!uint words; /// One for each operation.
+    GpuPointer!uint previous; /// For each operation, what each invocation got.
+    uint invocations;
+    uint padding;
+}
+
 /// Every root.
-alias Roots = AliasSeq!(RootData, RootDataGenerate, ShaderAbiRoot); /// ditto
+alias Roots = AliasSeq!(RootData, RootDataGenerate, ShaderAbiRoot, SceneRoot, SlotsRoot, AtomicsRoot); /// ditto
 
 static foreach (Root; Roots)
     mixin assertWire!Root;
@@ -104,6 +151,12 @@ immutable Module[] modules = [
     Module("mesh.task", "mesh", "taskMain", "amplification", Uint32x3(1, 1, 1)),
     Module("mesh.mesh", "mesh", "meshMain", "mesh", Uint32x3(1, 1, 1)),
     Module("mesh.frag", "mesh", "fragmentMain", "fragment"),
+    Module("scene.vert", "scene", "vertexMain", "vertex"),
+    Module("scene.frag", "scene", "fragmentMain", "fragment"),
+    Module("scene_two.frag", "scene", "twoTargets", "fragment"),
+    Module("scene_whole.frag", "scene", "wholeNumbers", "fragment"),
+    Module("slots.comp", "slots", "computeMain", "compute", Uint32x3(1, 1, 1)),
+    Module("atomics.comp", "atomics", "computeMain", "compute", Uint32x3(64, 1, 1)),
 ];
 
 /// The SPIR-V of `name`.
@@ -255,6 +308,7 @@ private struct Declared
     bool[uint] readOnly;
     const(uint)[][] variables; /// Type, result, storage class.
     const(uint)[][] chains; /// The pointer arithmetic: type, result, base, element.
+    const(uint)[][] atomics; /// Type, result, pointer, scope, semantics.
 
     this(const(ubyte)[] code)
     {
@@ -268,6 +322,7 @@ private struct Declared
             case 43: constants[o[1]] = o[2]; break;
             case 59, 4418: variables ~= o; break; // OpVariable, OpUntypedVariableKHR
             case 67, 70: chains ~= o; break; // OpPtrAccessChain, OpInBoundsPtrAccessChain
+            case 229: .. case 242: atomics ~= o; break;
             case 71:
                 if (o[1] == 6) strides[o[0]] = o[2];
                 if (o[1] == 11) builtIns[o[0]] = o[2];
@@ -349,7 +404,8 @@ private string auditError(Root)(const(ubyte)[] code)
 
     // Shader, Int64, DrawParameters, PhysicalStorageBufferAddresses, MeshShadingEXT,
     // ShaderNonUniform, the two DescriptorHeapEXT uses.
-    static immutable uint[] allowed = [1, 11, 4427, 5347, 5283, 5301, 4473, 5128];
+    // StorageImageRead- and -WriteWithoutFormat.
+    static immutable uint[] allowed = [1, 11, 55, 56, 4427, 5347, 5283, 5301, 4473, 5128];
     auto m = Declared(code);
     foreach (c; m.capabilities)
         if (!allowed.canFind(c))
@@ -381,6 +437,9 @@ private string auditError(Root)(const(ubyte)[] code)
         default:
             return text("storage class ", v[2]);
         }
+    foreach (a; m.atomics) // device scope, relaxed (RHP12)
+        if (m.constants[a[3]] != 1 || m.constants[a[4]] != 0)
+            return "an atomic of another scope or order";
     // An index is a 32-bit unsigned one, and the element operand a signed one:
     // the portable range is where both agree with 64-bit arithmetic (RHM7).
     foreach (c; m.chains)
@@ -411,7 +470,8 @@ private string auditError(Root)(const(ubyte)[] code)
             ["root_data_storage.comp", "RootData"],
             ["root_data_generate.comp", "RootDataGenerate"], ["shader_abi.comp", "ShaderAbiRoot"],
             ["solid.vert", "void"], ["solid.frag", "void"], ["mesh.task", "void"], ["mesh.mesh", "void"],
-            ["mesh.frag", "void"]))
+            ["mesh.frag", "void"], ["scene.vert", "SceneRoot"], ["scene.frag", "void"], ["scene_two.frag", "void"],
+            ["scene_whole.frag", "void"], ["slots.comp", "SlotsRoot"], ["atomics.comp", "AtomicsRoot"]))
         assert(auditError!(mixin(test[1]))(binary!(test[0])) is null,
             test[0] ~ ": " ~ auditError!(mixin(test[1]))(binary!(test[0])));
 }
