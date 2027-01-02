@@ -17,7 +17,7 @@ swapchain images, so it belongs here rather than in an example.
 module sparkles.vulkan.enumerate;
 
 import sparkles.vulkan.vulkan_c;
-import sparkles.vulkan.result : isSuccess;
+import sparkles.vulkan.result : check, isSuccess, VkExpected;
 
 /**
 Run a two-call Vulkan enumeration and return the result as a slice.
@@ -62,6 +62,82 @@ T[] queryVkList(T, Fn, Args...)(scope Fn fn, Args args) @system
         // shrink between calls); trust the second count, not the buffer.
         return items[0 .. count];
     }
+}
+
+/**
+$(LREF queryVkList) for a caller that has to tell a failure from an empty
+list: the command's own `VkResult` is the error, where the other returns
+`null` for both. A list that grows between the two calls (`VK_INCOMPLETE`) is
+asked for again, so the slice is the whole list.
+
+---
+auto formats = tryQueryVkList!VkSurfaceFormatKHR(
+    inst.getPhysicalDeviceSurfaceFormatsKHR, gpu, surface);
+if (formats.hasError && formats.error == VkResult.VK_ERROR_SURFACE_LOST_KHR)
+    // … a new surface, not another format …
+---
+*/
+VkExpected!(T[]) tryQueryVkList(T, Fn, Args...)(scope Fn fn, Args args) @system
+if (is(typeof(fn(args, (uint*).init, (T*).init)) == VkResult))
+{
+    while (true)
+    {
+        uint count;
+        const counted = fn(args, &count, null);
+        if (!isSuccess(counted) || count == 0)
+            return check(counted, cast(T[]) null);
+
+        auto items = new T[count];
+        const filled = fn(args, &count, items.ptr);
+        if (filled != VkResult.VK_INCOMPLETE)
+            return check(filled, isSuccess(filled) ? items[0 .. count] : null);
+    }
+}
+
+@("vulkan.enumerate.tryQueryVkList.tellsAFailureFromAnEmptyList")
+@system unittest
+{
+    // A failure of either call is its own result; an empty list is none.
+    static VkResult failsAt(int call, uint* count, int* items) @system
+    {
+        *count = 2;
+        return (items is null) == (call == 1)
+            ? VkResult.VK_ERROR_SURFACE_LOST_KHR : VkResult.VK_SUCCESS;
+    }
+
+    static VkResult empty(int, uint* count, int*) @system
+    {
+        *count = 0;
+        return VkResult.VK_SUCCESS;
+    }
+
+    assert(tryQueryVkList!int(&failsAt, 1).error == VkResult.VK_ERROR_SURFACE_LOST_KHR);
+    assert(tryQueryVkList!int(&failsAt, 2).error == VkResult.VK_ERROR_SURFACE_LOST_KHR);
+    auto none = tryQueryVkList!int(&empty, 0);
+    assert(!none.hasError && none.value.length == 0);
+}
+
+@("vulkan.enumerate.tryQueryVkList.asksAgainForAListThatGrew")
+@system unittest
+{
+    static uint offered;
+    offered = 1;
+    static VkResult grows(int, uint* count, int* items) @system
+    {
+        if (items is null)
+        {
+            *count = offered;
+            offered = 3; // one more mode, or two, before the second call
+            return VkResult.VK_SUCCESS;
+        }
+        const room = *count;
+        *count = room < offered ? room : offered;
+        foreach (i; 0 .. *count)
+            items[i] = cast(int) i + 1;
+        return room < offered ? VkResult.VK_INCOMPLETE : VkResult.VK_SUCCESS;
+    }
+
+    assert(tryQueryVkList!int(&grows, 0).value == [1, 2, 3]);
 }
 
 @("vulkan.enumerate.handlesBothEnumeratorShapes")
@@ -128,4 +204,5 @@ T[] queryVkList(T, Fn, Args...)(scope Fn fn, Args args) @system
     }
 
     assert(queryVkList!float(&shrinks, 0) == [7.0f, 8.0f]);
+    assert(tryQueryVkList!float(&shrinks, 0).value == [7.0f, 8.0f]);
 }
