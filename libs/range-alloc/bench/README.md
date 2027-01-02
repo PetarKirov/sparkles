@@ -35,7 +35,8 @@ $SPARKLES_REAL_DUB build -c ral16 -b checked --compiler=ldc2
 ```
 
 `checked` keeps assertions live. The program measures in 15 processes, one after
-another on the CPU it is given (`--processes` sets how many). In each, a net
+another on the CPU it is given (`--processes` sets how many, before the first
+starts), and prints the ratios of each. In each, a net
 figure is the median of seven replays less the median of the same language's
 loop over no allocator. The instructions are the same in every process, and each
 process must meet the bound on them. The time depends on which physical pages a

@@ -1,302 +1,307 @@
-RAL16, five runs of ral16 --cpu 7 in a row, 2027-01-02, AMD Ryzen 9 7940HX, load average 4.6-8.2 from other work.
+RAL16, five runs of ral16 --cpu 7 in a row, 2027-01-02, AMD Ryzen 9 7940HX, load average 2.2-2.6 from other work.
 LDC 1.43.0 -O3 -mcpu=native, assertions live; clang 21.1.8 -O3 -march=native; NoGraphicsAPI ffd9f2ab.
 
 === Run 1 of 5, ral16 --cpu 7
 
-CPU 7, 15 processes of 7 replays a loop, D LDC 2113; load 4.58 11.16 14.23
+CPU 7, 15 processes of 7 replays a loop, D LDC 2113; load 2.63 4.69 6.22
 
-net time against the C++ allocator's, by process:
-process  textures     roots     slots     mixed
-1           0.905     0.977     0.680     0.937
-2           0.853     1.020     0.775     0.965
-3           0.933     0.986     0.871     0.961
-4           0.916     0.986     0.897     0.942
-5           0.908     0.946     0.708     0.963
-6           0.888     0.954     0.784     0.930
-7           0.906     0.907     0.747     0.965
-8           0.865     1.180     0.783     0.950
-9           0.881     1.052     0.744     0.937
-10          0.882     0.992     0.755     1.670
-11          0.877     0.926     0.819     0.892
-12          0.827     0.872     0.783     0.905
-13          0.889     0.865     0.862     0.881
-14          0.900     1.132     0.739     0.940
-15          0.850     0.877     0.750     0.942
+net figures against the C++ allocator's, by process:
+process            textures               roots               slots               mixed
+            instr      time     instr      time     instr      time     instr      time
+1           0.874     0.923     0.872     0.999     0.877     0.737     0.821     0.936
+2           0.874     0.908     0.872     0.892     0.877     0.683     0.821     0.932
+3           0.874     0.870     0.872     0.965     0.877     0.736     0.821     0.939
+4           0.874     0.916     0.872     0.937     0.877     0.697     0.821     0.933
+5           0.874     0.887     0.872     0.934     0.877     0.697     0.821     0.932
+6           0.874     0.878     0.872     0.970     0.877     0.699     0.821     0.931
+7           0.874     0.874     0.872     0.950     0.877     0.718     0.821     0.930
+8           0.874     0.915     0.872     0.951     0.877     0.688     0.821     0.934
+9           0.874     0.918     0.872     0.949     0.877     0.709     0.821     0.934
+10          0.874     0.900     0.872     0.950     0.877     0.732     0.821     0.932
+11          0.874     0.891     0.872     0.959     0.877     0.709     0.821     0.932
+12          0.874     0.894     0.872     0.930     0.877     0.694     0.821     0.944
+13          0.874     0.916     0.872     0.988     0.877     0.727     0.821     0.935
+14          0.874     0.897     0.872     0.961     0.877     0.706     0.821     0.939
+15          0.874     0.896     0.872     0.918     0.877     0.701     0.821     0.937
 
 textures: 512 MiB heap, 64 KiB granule, 16-2048 px RGBA8 textures, ~70 % live, 200000 operations, C++ placements 0xb734b3eb077c00eb
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      11.03      124.0      48.8    1.393    0.013
-C++, the loop alone      1.47        5.6       6.5    0.355    0.002
-D TlsfHeap              10.01      113.7      44.2    1.015    0.016
-D, the loop alone        1.65       10.2       7.3    0.451    0.002
+C++ RangeAllocator      10.15      124.0      48.4    1.403    0.012
+C++, the loop alone      1.37        5.6       6.5    0.354    0.002
+D TlsfHeap               9.38      113.7      44.1    1.014    0.015
+D, the loop alone        1.53       10.2       7.2    0.451    0.002
 bookkeeping: 163840 bytes, RAL15 allows 163840; 163856 in leaves of 4096 granules
 
 roots: 64 MiB heap, 16 B granule, 48-64 B roots and 1-16 KiB instance arrays, 1000000 operations, C++ placements 0x1ad14e9b020c29b6
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      11.49      119.5      50.9    3.349    0.185
-C++, the loop alone      1.54        5.6       6.9    0.355    0.005
-D TlsfHeap              11.44      109.5      50.3    2.583    0.288
-D, the loop alone        1.81       10.2       8.1    0.450    0.005
+C++ RangeAllocator      10.27      119.5      48.7    3.358    0.149
+C++, the loop alone      1.43        5.6       6.8    0.354    0.005
+D TlsfHeap               9.98      109.5      47.1    2.582    0.282
+D, the loop alone        1.62       10.2       7.6    0.451    0.004
 bookkeeping: 18874368 bytes, RAL15 allows 18874368; 4399104 in leaves of 4096 granules
 
 slots: 65 536 descriptor slots, one each, ~30 000 live, 1000000 operations, C++ placements 0xe2ef2038977de33e
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      10.16      114.2      46.1    2.386    0.649
-C++, the loop alone      1.00        5.7       4.5    0.356    0.003
-D TlsfHeap               8.50      105.6      37.5    1.916    0.334
-D, the loop alone        1.38       10.4       6.2    0.454    0.004
+C++ RangeAllocator       9.65      114.2      45.8    2.384    0.652
+C++, the loop alone      0.91        5.7       4.3    0.357    0.003
+D TlsfHeap               7.27      105.6      34.0    1.913    0.327
+D, the loop alone        1.12       10.4       5.3    0.454    0.003
 bookkeeping: 2359296 bytes, RAL15 allows 2359296; 2244736 in leaves of 4096 granules
 
 mixed: 256 MiB heap, 256 B granule, 256 B-8 MiB log-uniform, ~85 % live, 300000 operations, C++ placements 0xa045f9be8047887a
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      23.55      159.9     105.7    0.652    0.016
-C++, the loop alone      2.01        5.6       9.0    0.354    0.002
-D TlsfHeap              23.00      136.8     102.1    1.813    0.244
-D, the loop alone        2.24       10.1      10.0    0.451    0.002
+C++ RangeAllocator      22.04      159.9     105.1    0.634    0.014
+C++, the loop alone      1.89        5.6       9.0    0.354    0.001
+D TlsfHeap              20.89      136.8      99.5    1.798    0.234
+D, the loop alone        2.05       10.1       9.8    0.450    0.001
 bookkeeping: 4718592 bytes, RAL15 allows 4718592; 4720640 in leaves of 4096 granules
 
-RAL16 textures: pass; net instructions 0.874x (0.874 to 0.874, each <= 0.95), net time 0.888x (0.827 to 0.933, median <= 1.0), failures 9 vs 9, 0 placements differ
-RAL16 roots: pass; net instructions 0.872x (0.872 to 0.872, each <= 0.95), net time 0.977x (0.865 to 1.180, median <= 1.0), failures 0 vs 0, 0 placements differ
-RAL16 slots: pass; net instructions 0.877x (0.877 to 0.877, each <= 0.95), net time 0.775x (0.680 to 0.897, median <= 1.0), failures 0 vs 0, 0 placements differ
-RAL16 mixed: pass; net instructions 0.821x (0.821 to 0.821, each <= 0.95), net time 0.942x (0.881 to 1.670, median <= 1.0), failures 2058 vs 2058, 0 placements differ
+RAL16 textures: pass; net instructions 0.874x (0.874 to 0.874, each <= 0.95), net time 0.897x (0.870 to 0.923, median <= 1.0), failures 9 vs 9, 0 placements differ
+RAL16 roots: pass; net instructions 0.872x (0.872 to 0.872, each <= 0.95), net time 0.950x (0.892 to 0.999, median <= 1.0), failures 0 vs 0, 0 placements differ
+RAL16 slots: pass; net instructions 0.877x (0.877 to 0.877, each <= 0.95), net time 0.706x (0.683 to 0.737, median <= 1.0), failures 0 vs 0, 0 placements differ
+RAL16 mixed: pass; net instructions 0.821x (0.821 to 0.821, each <= 0.95), net time 0.934x (0.930 to 0.944, median <= 1.0), failures 2058 vs 2058, 0 placements differ
 RAL16: holds on every trace
 
 === Run 2 of 5, ral16 --cpu 7
 
-CPU 7, 15 processes of 7 replays a loop, D LDC 2113; load 5.16 10.96 14.12
+CPU 7, 15 processes of 7 replays a loop, D LDC 2113; load 2.60 4.62 6.18
 
-net time against the C++ allocator's, by process:
-process  textures     roots     slots     mixed
-1           0.890     0.949     0.867     0.953
-2           0.921     0.842     0.794     0.900
-3           0.891     1.031     0.738     0.927
-4           0.898     0.856     0.769     0.902
-5           0.935     0.957     0.768     0.927
-6           0.865     0.913     0.772     0.943
-7           0.890     0.935     0.748     0.959
-8           0.858     1.018     0.823     0.946
-9           0.951     0.866     0.761     1.075
-10          0.823     1.015     0.759     0.939
-11          0.895     1.024     0.731     0.959
-12          0.914     0.985     0.698     0.960
-13          0.829     0.893     0.686     0.961
-14          0.904     1.062     0.755     0.946
-15          0.887     1.041     0.723     0.921
+net figures against the C++ allocator's, by process:
+process            textures               roots               slots               mixed
+            instr      time     instr      time     instr      time     instr      time
+1           0.874     0.923     0.872     0.935     0.877     0.665     0.821     0.936
+2           0.874     0.913     0.872     0.940     0.877     0.974     0.821     0.936
+3           0.874     0.915     0.872     0.941     0.877     0.779     0.821     0.934
+4           0.874     0.892     0.872     0.952     0.877     0.719     0.821     0.935
+5           0.874     0.930     0.872     0.939     0.877     0.708     0.821     0.935
+6           0.874     0.945     0.872     1.000     0.877     0.713     0.821     0.929
+7           0.874     0.935     0.872     0.894     0.877     0.726     0.821     1.029
+8           0.874     0.919     0.872     1.025     0.877     0.718     0.821     0.931
+9           0.874     0.886     0.872     0.979     0.877     0.843     0.821     1.007
+10          0.874     0.941     0.872     1.060     0.877     0.768     0.821     0.936
+11          0.874     0.916     0.872     0.960     0.877     0.732     0.821     0.928
+12          0.874     0.886     0.872     0.960     0.877     0.723     0.821     0.932
+13          0.874     0.931     0.872     0.979     0.877     0.708     0.821     0.933
+14          0.874     0.943     0.872     0.918     0.877     0.767     0.821     0.940
+15          0.874     0.883     0.872     0.993     0.877     0.716     0.821     0.935
 
 textures: 512 MiB heap, 64 KiB granule, 16-2048 px RGBA8 textures, ~70 % live, 200000 operations, C++ placements 0xb734b3eb077c00eb
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      12.07      124.0      50.8    1.625    0.015
-C++, the loop alone      1.54        5.6       6.7    0.359    0.003
-D TlsfHeap              10.98      113.7      47.0    1.192    0.018
-D, the loop alone        1.83       10.2       7.9    0.457    0.003
+C++ RangeAllocator       9.97      124.0      46.7    1.394    0.012
+C++, the loop alone      1.37        5.6       6.5    0.355    0.002
+D TlsfHeap               9.46      113.7      44.3    1.018    0.015
+D, the loop alone        1.52       10.2       7.2    0.451    0.002
 bookkeeping: 163840 bytes, RAL15 allows 163840; 163856 in leaves of 4096 granules
 
 roots: 64 MiB heap, 16 B granule, 48-64 B roots and 1-16 KiB instance arrays, 1000000 operations, C++ placements 0x1ad14e9b020c29b6
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      12.43      119.5      53.3    3.435    0.241
-C++, the loop alone      1.66        5.6       7.4    0.357    0.005
-D TlsfHeap              12.17      109.5      52.9    2.742    0.378
-D, the loop alone        2.09       10.2       8.8    0.458    0.006
+C++ RangeAllocator      10.26      119.5      48.5    3.343    0.153
+C++, the loop alone      1.44        5.6       6.8    0.354    0.005
+D TlsfHeap              10.00      109.5      47.1    2.581    0.285
+D, the loop alone        1.63       10.2       7.7    0.451    0.005
 bookkeeping: 18874368 bytes, RAL15 allows 18874368; 4399104 in leaves of 4096 granules
 
 slots: 65 536 descriptor slots, one each, ~30 000 live, 1000000 operations, C++ placements 0xe2ef2038977de33e
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      11.11      114.2      48.1    2.443    0.761
-C++, the loop alone      1.26        5.7       5.5    0.363    0.005
-D TlsfHeap               9.41      105.6      40.4    1.977    0.408
-D, the loop alone        1.83       10.4       7.9    0.464    0.007
+C++ RangeAllocator       9.46      114.2      45.1    2.386    0.645
+C++, the loop alone      0.93        5.7       4.4    0.357    0.003
+D TlsfHeap               7.31      105.6      34.1    1.913    0.326
+D, the loop alone        1.16       10.4       5.5    0.454    0.003
 bookkeeping: 2359296 bytes, RAL15 allows 2359296; 2244736 in leaves of 4096 granules
 
 mixed: 256 MiB heap, 256 B granule, 256 B-8 MiB log-uniform, ~85 % live, 300000 operations, C++ placements 0xa045f9be8047887a
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      26.08      159.9     112.9    1.471    0.018
-C++, the loop alone      2.14        5.6       9.3    0.362    0.002
-D TlsfHeap              25.32      136.8     108.9    2.314    0.253
-D, the loop alone        2.38       10.1      10.3    0.460    0.003
+C++ RangeAllocator      22.16      159.9     105.2    0.631    0.015
+C++, the loop alone      1.89        5.6       9.0    0.354    0.001
+D TlsfHeap              20.99      136.8      99.6    1.803    0.234
+D, the loop alone        2.06       10.1       9.8    0.450    0.002
 bookkeeping: 4718592 bytes, RAL15 allows 4718592; 4720640 in leaves of 4096 granules
 
-RAL16 textures: pass; net instructions 0.874x (0.874 to 0.874, each <= 0.95), net time 0.891x (0.823 to 0.951, median <= 1.0), failures 9 vs 9, 0 placements differ
-RAL16 roots: pass; net instructions 0.872x (0.872 to 0.872, each <= 0.95), net time 0.957x (0.842 to 1.062, median <= 1.0), failures 0 vs 0, 0 placements differ
-RAL16 slots: pass; net instructions 0.877x (0.877 to 0.877, each <= 0.95), net time 0.759x (0.686 to 0.867, median <= 1.0), failures 0 vs 0, 0 placements differ
-RAL16 mixed: pass; net instructions 0.821x (0.821 to 0.821, each <= 0.95), net time 0.946x (0.900 to 1.075, median <= 1.0), failures 2058 vs 2058, 0 placements differ
+RAL16 textures: pass; net instructions 0.874x (0.874 to 0.874, each <= 0.95), net time 0.919x (0.883 to 0.945, median <= 1.0), failures 9 vs 9, 0 placements differ
+RAL16 roots: pass; net instructions 0.872x (0.872 to 0.872, each <= 0.95), net time 0.960x (0.894 to 1.060, median <= 1.0), failures 0 vs 0, 0 placements differ
+RAL16 slots: pass; net instructions 0.877x (0.877 to 0.877, each <= 0.95), net time 0.723x (0.665 to 0.974, median <= 1.0), failures 0 vs 0, 0 placements differ
+RAL16 mixed: pass; net instructions 0.821x (0.821 to 0.821, each <= 0.95), net time 0.935x (0.928 to 1.029, median <= 1.0), failures 2058 vs 2058, 0 placements differ
 RAL16: holds on every trace
 
 === Run 3 of 5, ral16 --cpu 7
 
-CPU 7, 15 processes of 7 replays a loop, D LDC 2113; load 8.15 11.39 14.22
+CPU 7, 15 processes of 7 replays a loop, D LDC 2113; load 2.61 4.52 6.13
 
-net time against the C++ allocator's, by process:
-process  textures     roots     slots     mixed
-1           0.929     0.893     0.731     0.959
-2           0.887     0.873     0.730     0.911
-3           0.870     0.886     0.719     0.995
-4           0.851     0.895     0.741     0.923
-5           0.882     0.898     0.872     0.966
-6           0.910     0.881     0.739     0.942
-7           0.870     0.880     0.676     0.945
-8           0.873     1.018     0.760     0.947
-9           0.941     0.891     0.773     0.953
-10          0.909     0.920     0.764     0.906
-11          0.975     0.907     0.770     0.934
-12          0.910     0.963     0.719     1.046
-13          0.901     1.007     0.793     0.939
-14          0.880     0.949     0.737     0.943
-15          0.908     0.902     0.709     0.939
+net figures against the C++ allocator's, by process:
+process            textures               roots               slots               mixed
+            instr      time     instr      time     instr      time     instr      time
+1           0.874     0.921     0.872     0.926     0.877     0.772     0.821     0.910
+2           0.874     0.929     0.872     0.932     0.877     0.724     0.821     0.937
+3           0.874     0.880     0.872     0.948     0.877     0.764     0.821     0.935
+4           0.874     0.912     0.872     0.949     0.877     0.723     0.821     0.934
+5           0.874     0.901     0.872     0.975     0.877     0.717     0.821     0.967
+6           0.874     0.875     0.872     0.962     0.877     0.713     0.821     0.940
+7           0.874     0.933     0.872     0.966     0.877     0.752     0.821     0.938
+8           0.874     0.884     0.872     0.923     0.877     0.709     0.821     0.937
+9           0.874     0.896     0.872     0.952     0.877     0.734     0.821     0.940
+10          0.874     0.929     0.872     0.962     0.877     0.737     0.821     0.900
+11          0.874     0.927     0.872     0.950     0.877     0.728     0.821     0.932
+12          0.874     0.879     0.872     0.951     0.877     0.728     0.821     0.938
+13          0.874     0.916     0.872     0.930     0.877     0.722     0.821     0.938
+14          0.874     1.010     0.872     0.956     0.877     0.772     0.821     0.931
+15          0.874     0.927     0.872     0.949     0.877     0.730     0.821     0.936
 
 textures: 512 MiB heap, 64 KiB granule, 16-2048 px RGBA8 textures, ~70 % live, 200000 operations, C++ placements 0xb734b3eb077c00eb
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      11.52      124.0      49.9    1.499    0.014
-C++, the loop alone      1.52        5.6       6.6    0.355    0.002
-D TlsfHeap              10.79      113.7      46.3    1.074    0.018
-D, the loop alone        1.74       10.2       7.5    0.452    0.003
+C++ RangeAllocator      10.03      124.0      46.6    1.383    0.012
+C++, the loop alone      1.37        5.6       6.5    0.354    0.002
+D TlsfHeap               9.40      113.7      44.1    1.017    0.015
+D, the loop alone        1.52       10.2       7.2    0.451    0.002
 bookkeeping: 163840 bytes, RAL15 allows 163840; 163856 in leaves of 4096 granules
 
 roots: 64 MiB heap, 16 B granule, 48-64 B roots and 1-16 KiB instance arrays, 1000000 operations, C++ placements 0x1ad14e9b020c29b6
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      12.25      119.5      52.9    3.408    0.235
-C++, the loop alone      1.64        5.6       7.2    0.359    0.005
-D TlsfHeap              11.52      109.5      49.8    2.655    0.347
-D, the loop alone        1.95       10.2       8.3    0.454    0.006
+C++ RangeAllocator      10.23      119.5      48.6    3.342    0.168
+C++, the loop alone      1.43        5.6       6.8    0.354    0.005
+D TlsfHeap               9.97      109.5      47.1    2.582    0.282
+D, the loop alone        1.61       10.2       7.6    0.451    0.004
 bookkeeping: 18874368 bytes, RAL15 allows 18874368; 4399104 in leaves of 4096 granules
 
 slots: 65 536 descriptor slots, one each, ~30 000 live, 1000000 operations, C++ placements 0xe2ef2038977de33e
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      10.51      114.2      46.1    2.410    0.695
-C++, the loop alone      1.13        5.7       4.9    0.358    0.003
-D TlsfHeap               8.74      105.6      37.6    1.935    0.363
-D, the loop alone        1.54       10.4       6.7    0.455    0.005
+C++ RangeAllocator       9.41      114.2      44.9    2.385    0.650
+C++, the loop alone      0.91        5.7       4.3    0.357    0.003
+D TlsfHeap               7.31      105.6      34.3    1.913    0.328
+D, the loop alone        1.11       10.4       5.3    0.454    0.003
 bookkeeping: 2359296 bytes, RAL15 allows 2359296; 2244736 in leaves of 4096 granules
 
 mixed: 256 MiB heap, 256 B granule, 256 B-8 MiB log-uniform, ~85 % live, 300000 operations, C++ placements 0xa045f9be8047887a
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      24.57      159.9     106.7    0.769    0.016
-C++, the loop alone      2.08        5.6       9.2    0.356    0.002
-D TlsfHeap              24.06      136.8     103.6    1.956    0.245
-D, the loop alone        2.32       10.1      10.0    0.452    0.002
+C++ RangeAllocator      22.01      159.9     105.0    0.634    0.015
+C++, the loop alone      1.88        5.6       9.0    0.354    0.001
+D TlsfHeap              20.89      136.8      99.6    1.805    0.235
+D, the loop alone        2.05       10.1       9.8    0.450    0.001
 bookkeeping: 4718592 bytes, RAL15 allows 4718592; 4720640 in leaves of 4096 granules
 
-RAL16 textures: pass; net instructions 0.874x (0.874 to 0.874, each <= 0.95), net time 0.901x (0.851 to 0.975, median <= 1.0), failures 9 vs 9, 0 placements differ
-RAL16 roots: pass; net instructions 0.872x (0.872 to 0.872, each <= 0.95), net time 0.898x (0.873 to 1.018, median <= 1.0), failures 0 vs 0, 0 placements differ
-RAL16 slots: pass; net instructions 0.877x (0.877 to 0.877, each <= 0.95), net time 0.739x (0.676 to 0.872, median <= 1.0), failures 0 vs 0, 0 placements differ
-RAL16 mixed: pass; net instructions 0.821x (0.821 to 0.821, each <= 0.95), net time 0.943x (0.906 to 1.046, median <= 1.0), failures 2058 vs 2058, 0 placements differ
+RAL16 textures: pass; net instructions 0.874x (0.874 to 0.874, each <= 0.95), net time 0.916x (0.875 to 1.010, median <= 1.0), failures 9 vs 9, 0 placements differ
+RAL16 roots: pass; net instructions 0.872x (0.872 to 0.872, each <= 0.95), net time 0.950x (0.923 to 0.975, median <= 1.0), failures 0 vs 0, 0 placements differ
+RAL16 slots: pass; net instructions 0.877x (0.877 to 0.877, each <= 0.95), net time 0.728x (0.709 to 0.772, median <= 1.0), failures 0 vs 0, 0 placements differ
+RAL16 mixed: pass; net instructions 0.821x (0.821 to 0.821, each <= 0.95), net time 0.937x (0.900 to 0.967, median <= 1.0), failures 2058 vs 2058, 0 placements differ
 RAL16: holds on every trace
 
 === Run 4 of 5, ral16 --cpu 7
 
-CPU 7, 15 processes of 7 replays a loop, D LDC 2113; load 7.86 11.17 14.11
+CPU 7, 15 processes of 7 replays a loop, D LDC 2113; load 2.37 4.40 6.07
 
-net time against the C++ allocator's, by process:
-process  textures     roots     slots     mixed
-1           0.910     1.012     0.896     0.957
-2           0.895     0.915     0.720     0.933
-3           0.954     0.976     0.713     0.957
-4           0.874     0.986     0.721     0.933
-5           0.905     0.961     1.107     0.996
-6           0.875     0.991     0.769     0.929
-7           0.932     0.976     0.810     0.964
-8           1.006     0.963     0.741     0.927
-9           0.897     1.016     0.722     0.934
-10          0.914     0.934     0.741     0.936
-11          0.902     0.967     0.971     0.927
-12          0.914     1.117     0.820     0.940
-13          0.913     0.958     0.741     0.943
-14          0.909     0.957     0.850     0.938
-15          0.912     0.948     0.818     0.929
+net figures against the C++ allocator's, by process:
+process            textures               roots               slots               mixed
+            instr      time     instr      time     instr      time     instr      time
+1           0.874     0.899     0.872     0.945     0.877     0.703     0.821     0.932
+2           0.874     0.921     0.872     1.041     0.877     0.748     0.821     0.929
+3           0.874     0.924     0.872     0.983     0.877     0.807     0.821     0.935
+4           0.874     0.924     0.872     0.943     0.877     0.715     0.821     0.930
+5           0.874     0.913     0.872     0.962     0.877     0.783     0.821     0.940
+6           0.874     0.950     0.872     0.913     0.877     0.712     0.821     0.934
+7           0.874     0.906     0.872     0.946     0.877     0.728     0.821     0.941
+8           0.874     0.894     0.872     0.919     0.877     0.731     0.821     0.933
+9           0.874     0.892     0.872     0.949     0.877     0.726     0.821     0.924
+10          0.874     0.914     0.872     0.988     0.877     0.706     0.821     0.926
+11          0.874     0.935     0.872     0.983     0.877     0.740     0.821     0.923
+12          0.874     1.032     0.872     0.919     0.877     0.715     0.821     0.934
+13          0.874     0.918     0.872     0.967     0.877     0.779     0.821     0.937
+14          0.874     0.921     0.872     0.982     0.877     0.756     0.821     0.936
+15          0.874     0.915     0.872     0.945     0.877     0.733     0.821     0.935
 
 textures: 512 MiB heap, 64 KiB granule, 16-2048 px RGBA8 textures, ~70 % live, 200000 operations, C++ placements 0xb734b3eb077c00eb
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      10.83      124.0      47.1    1.390    0.013
-C++, the loop alone      1.49        5.6       6.5    0.355    0.002
-D TlsfHeap              10.16      113.7      44.1    1.019    0.016
-D, the loop alone        1.66       10.2       7.3    0.451    0.002
+C++ RangeAllocator       9.92      124.0      46.6    1.388    0.012
+C++, the loop alone      1.37        5.6       6.5    0.354    0.002
+D TlsfHeap               9.39      113.7      44.2    1.018    0.015
+D, the loop alone        1.53       10.2       7.2    0.451    0.002
 bookkeeping: 163840 bytes, RAL15 allows 163840; 163856 in leaves of 4096 granules
 
 roots: 64 MiB heap, 16 B granule, 48-64 B roots and 1-16 KiB instance arrays, 1000000 operations, C++ placements 0x1ad14e9b020c29b6
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      11.23      119.5      49.3    3.344    0.176
-C++, the loop alone      1.55        5.6       6.8    0.355    0.004
-D TlsfHeap              11.18      109.5      48.6    2.581    0.284
-D, the loop alone        1.78       10.2       7.7    0.450    0.005
+C++ RangeAllocator      10.20      119.5      48.3    3.338    0.158
+C++, the loop alone      1.43        5.6       6.8    0.354    0.004
+D TlsfHeap               9.97      109.5      47.2    2.580    0.286
+D, the loop alone        1.61       10.2       7.6    0.451    0.004
 bookkeeping: 18874368 bytes, RAL15 allows 18874368; 4399104 in leaves of 4096 granules
 
 slots: 65 536 descriptor slots, one each, ~30 000 live, 1000000 operations, C++ placements 0xe2ef2038977de33e
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      10.22      114.2      45.3    2.385    0.647
-C++, the loop alone      1.01        5.7       4.4    0.356    0.003
-D TlsfHeap               8.36      105.6      36.7    1.913    0.333
-D, the loop alone        1.26       10.4       5.5    0.454    0.003
+C++ RangeAllocator       9.46      114.2      45.1    2.385    0.655
+C++, the loop alone      0.91        5.7       4.3    0.357    0.003
+D TlsfHeap               7.34      105.6      34.5    1.913    0.326
+D, the loop alone        1.12       10.4       5.3    0.454    0.003
 bookkeeping: 2359296 bytes, RAL15 allows 2359296; 2244736 in leaves of 4096 granules
 
 mixed: 256 MiB heap, 256 B granule, 256 B-8 MiB log-uniform, ~85 % live, 300000 operations, C++ placements 0xa045f9be8047887a
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      23.85      159.9     105.0    0.642    0.016
-C++, the loop alone      2.04        5.6       9.0    0.354    0.001
-D TlsfHeap              22.70      136.8      99.5    1.799    0.235
-D, the loop alone        2.21       10.1       9.7    0.450    0.002
+C++ RangeAllocator      22.03      159.9     105.1    0.642    0.015
+C++, the loop alone      1.87        5.6       9.0    0.354    0.001
+D TlsfHeap              20.86      136.8      99.5    1.803    0.234
+D, the loop alone        2.04       10.1       9.8    0.450    0.001
 bookkeeping: 4718592 bytes, RAL15 allows 4718592; 4720640 in leaves of 4096 granules
 
-RAL16 textures: pass; net instructions 0.874x (0.874 to 0.874, each <= 0.95), net time 0.910x (0.874 to 1.006, median <= 1.0), failures 9 vs 9, 0 placements differ
-RAL16 roots: pass; net instructions 0.872x (0.872 to 0.872, each <= 0.95), net time 0.967x (0.915 to 1.117, median <= 1.0), failures 0 vs 0, 0 placements differ
-RAL16 slots: pass; net instructions 0.877x (0.877 to 0.877, each <= 0.95), net time 0.769x (0.713 to 1.107, median <= 1.0), failures 0 vs 0, 0 placements differ
-RAL16 mixed: pass; net instructions 0.821x (0.821 to 0.821, each <= 0.95), net time 0.936x (0.927 to 0.996, median <= 1.0), failures 2058 vs 2058, 0 placements differ
+RAL16 textures: pass; net instructions 0.874x (0.874 to 0.874, each <= 0.95), net time 0.918x (0.892 to 1.032, median <= 1.0), failures 9 vs 9, 0 placements differ
+RAL16 roots: pass; net instructions 0.872x (0.872 to 0.872, each <= 0.95), net time 0.949x (0.913 to 1.041, median <= 1.0), failures 0 vs 0, 0 placements differ
+RAL16 slots: pass; net instructions 0.877x (0.877 to 0.877, each <= 0.95), net time 0.731x (0.703 to 0.807, median <= 1.0), failures 0 vs 0, 0 placements differ
+RAL16 mixed: pass; net instructions 0.821x (0.821 to 0.821, each <= 0.95), net time 0.934x (0.923 to 0.941, median <= 1.0), failures 2058 vs 2058, 0 placements differ
 RAL16: holds on every trace
 
 === Run 5 of 5, ral16 --cpu 7
 
-CPU 7, 15 processes of 7 replays a loop, D LDC 2113; load 7.52 10.99 14.01
+CPU 7, 15 processes of 7 replays a loop, D LDC 2113; load 2.16 4.29 6.02
 
-net time against the C++ allocator's, by process:
-process  textures     roots     slots     mixed
-1           0.904     0.980     0.825     0.927
-2           0.904     0.980     0.836     0.937
-3           0.903     0.961     0.858     0.938
-4           0.904     0.937     0.786     0.936
-5           0.908     1.016     0.731     0.942
-6           0.913     0.966     0.933     0.928
-7           0.903     0.916     0.706     0.932
-8           0.899     0.924     0.802     0.926
-9           0.896     0.926     0.754     0.928
-10          0.914     0.940     0.796     0.928
-11          0.902     1.019     0.713     0.957
-12          0.906     0.982     0.721     0.935
-13          1.040     0.965     0.753     0.934
-14          0.907     0.942     0.841     0.930
-15          0.902     0.974     0.773     0.930
+net figures against the C++ allocator's, by process:
+process            textures               roots               slots               mixed
+            instr      time     instr      time     instr      time     instr      time
+1           0.874     0.951     0.872     0.947     0.877     0.711     0.821     0.940
+2           0.874     0.863     0.872     0.932     0.877     0.743     0.821     0.924
+3           0.874     0.929     0.872     0.937     0.877     0.729     0.821     0.935
+4           0.874     0.952     0.872     0.951     0.877     0.713     0.821     0.947
+5           0.874     0.925     0.872     0.938     0.877     0.737     0.821     0.934
+6           0.874     0.927     0.872     0.959     0.877     0.697     0.821     0.937
+7           0.874     0.977     0.872     0.988     0.877     0.754     0.821     0.961
+8           0.874     0.922     0.872     0.977     0.877     0.740     0.821     0.937
+9           0.874     0.920     0.872     0.965     0.877     0.746     0.821     0.934
+10          0.874     0.943     0.872     0.959     0.877     0.711     0.821     0.933
+11          0.874     0.929     0.872     0.967     0.877     0.749     0.821     0.939
+12          0.874     0.915     0.872     0.993     0.877     0.790     0.821     0.940
+13          0.874     0.924     0.872     0.971     0.877     0.729     0.821     0.930
+14          0.874     0.932     0.872     0.964     0.877     0.776     0.821     0.936
+15          0.874     0.853     0.872     0.938     0.877     0.705     0.821     0.935
 
 textures: 512 MiB heap, 64 KiB granule, 16-2048 px RGBA8 textures, ~70 % live, 200000 operations, C++ placements 0xb734b3eb077c00eb
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      10.45      124.0      47.0    1.388    0.013
-C++, the loop alone      1.43        5.6       6.5    0.354    0.002
-D TlsfHeap               9.79      113.7      44.0    1.017    0.015
-D, the loop alone        1.61       10.2       7.3    0.451    0.002
+C++ RangeAllocator       9.88      124.0      46.6    1.386    0.012
+C++, the loop alone      1.37        5.6       6.5    0.354    0.002
+D TlsfHeap               9.38      113.7      44.3    1.020    0.015
+D, the loop alone        1.51       10.2       7.2    0.451    0.002
 bookkeeping: 163840 bytes, RAL15 allows 163840; 163856 in leaves of 4096 granules
 
 roots: 64 MiB heap, 16 B granule, 48-64 B roots and 1-16 KiB instance arrays, 1000000 operations, C++ placements 0x1ad14e9b020c29b6
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      10.88      119.5      48.6    3.344    0.158
-C++, the loop alone      1.50        5.6       6.8    0.355    0.004
-D TlsfHeap              10.73      109.5      47.5    2.582    0.283
-D, the loop alone        1.71       10.2       7.7    0.450    0.005
+C++ RangeAllocator      10.23      119.5      48.6    3.337    0.154
+C++, the loop alone      1.43        5.6       6.8    0.354    0.005
+D TlsfHeap               9.97      109.5      47.3    2.580    0.286
+D, the loop alone        1.61       10.2       7.6    0.451    0.005
 bookkeeping: 18874368 bytes, RAL15 allows 18874368; 4399104 in leaves of 4096 granules
 
 slots: 65 536 descriptor slots, one each, ~30 000 live, 1000000 operations, C++ placements 0xe2ef2038977de33e
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator       9.81      114.2      44.4    2.386    0.653
-C++, the loop alone      0.97        5.7       4.4    0.356    0.003
-D TlsfHeap               8.09      105.6      36.6    1.914    0.328
-D, the loop alone        1.14       10.4       5.2    0.454    0.003
+C++ RangeAllocator       9.45      114.2      45.0    2.386    0.649
+C++, the loop alone      0.91        5.7       4.3    0.357    0.003
+D TlsfHeap               7.30      105.6      34.3    1.912    0.328
+D, the loop alone        1.12       10.4       5.3    0.454    0.003
 bookkeeping: 2359296 bytes, RAL15 allows 2359296; 2244736 in leaves of 4096 granules
 
 mixed: 256 MiB heap, 256 B granule, 256 B-8 MiB log-uniform, ~85 % live, 300000 operations, C++ placements 0xa045f9be8047887a
 an operation               ns      instr    cycles      L1d      LLC
-C++ RangeAllocator      23.14      159.9     105.0    0.638    0.015
-C++, the loop alone      1.97        5.6       9.0    0.354    0.001
-D TlsfHeap              21.84      136.8      99.5    1.800    0.235
-D, the loop alone        2.13       10.1       9.7    0.450    0.002
+C++ RangeAllocator      21.97      159.9     105.1    0.633    0.014
+C++, the loop alone      1.88        5.6       9.0    0.354    0.001
+D TlsfHeap              20.83      136.8      99.5    1.807    0.235
+D, the loop alone        2.04       10.1       9.8    0.450    0.002
 bookkeeping: 4718592 bytes, RAL15 allows 4718592; 4720640 in leaves of 4096 granules
 
-RAL16 textures: pass; net instructions 0.874x (0.874 to 0.874, each <= 0.95), net time 0.904x (0.896 to 1.040, median <= 1.0), failures 9 vs 9, 0 placements differ
-RAL16 roots: pass; net instructions 0.872x (0.872 to 0.872, each <= 0.95), net time 0.965x (0.916 to 1.019, median <= 1.0), failures 0 vs 0, 0 placements differ
-RAL16 slots: pass; net instructions 0.877x (0.877 to 0.877, each <= 0.95), net time 0.786x (0.706 to 0.933, median <= 1.0), failures 0 vs 0, 0 placements differ
-RAL16 mixed: pass; net instructions 0.821x (0.821 to 0.821, each <= 0.95), net time 0.932x (0.926 to 0.957, median <= 1.0), failures 2058 vs 2058, 0 placements differ
+RAL16 textures: pass; net instructions 0.874x (0.874 to 0.874, each <= 0.95), net time 0.927x (0.853 to 0.977, median <= 1.0), failures 9 vs 9, 0 placements differ
+RAL16 roots: pass; net instructions 0.872x (0.872 to 0.872, each <= 0.95), net time 0.959x (0.932 to 0.993, median <= 1.0), failures 0 vs 0, 0 placements differ
+RAL16 slots: pass; net instructions 0.877x (0.877 to 0.877, each <= 0.95), net time 0.737x (0.697 to 0.790, median <= 1.0), failures 0 vs 0, 0 placements differ
+RAL16 mixed: pass; net instructions 0.821x (0.821 to 0.821, each <= 0.95), net time 0.936x (0.924 to 0.961, median <= 1.0), failures 2058 vs 2058, 0 placements differ
 RAL16: holds on every trace

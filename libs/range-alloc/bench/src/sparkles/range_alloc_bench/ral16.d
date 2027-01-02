@@ -5,8 +5,9 @@
 range-alloc-ral16 [--cpu N] [--processes N] [--runs N] [--traces NAME,…]
 ---
 
-Starts itself fifteen times, one process after another, each pinned to the same
-CPU. Each replays every trace through both allocators and both empty loops, in
+Starts itself `--processes` times (15 by default, a number fixed before the
+first), one process after another, each pinned to the same CPU, and prints each
+one's ratios. Each replays every trace through both allocators and both empty loops, in
 turn, seven times. Every process must keep every bound but time's, which is on
 the median over the processes ($(MREF sparkles,range_alloc_bench,verdict)).
 
@@ -57,10 +58,13 @@ int main(string[] args)
 
     writefln("CPU %s, %s processes of %s replays a loop, D %s %s; load %s", cpu, processes, runs, __VENDOR__,
         __VERSION__, load);
-    writefln("\nnet time against the C++ allocator's, by process:");
+    writefln("\nnet figures against the C++ allocator's, by process:");
     writef("%-7s", "process");
     foreach (name; names)
-        writef(" %9s", name);
+        writef(" %19s", name);
+    writef("\n%-7s", "");
+    foreach (_; names)
+        writef(" %9s %9s", "instr", "time");
     writeln();
     auto traces = new Result[][](names.length);
     foreach (p; 0 .. processes)
@@ -76,7 +80,7 @@ int main(string[] args)
         foreach (i, ref r; results)
         {
             traces[i] ~= r;
-            writef(" %9.3f", r.timeRatio);
+            writef(" %9.3f %9.3f", r.instructionRatio, r.timeRatio);
         }
         writeln();
         stdout.flush();
