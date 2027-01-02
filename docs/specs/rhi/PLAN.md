@@ -176,13 +176,19 @@ The specification is a draft. Its gate requires:
       RHI-D161 rewrote or added in P1, six groups of variants about slices, a
       lost surface and the last reading of the loss mark, was read at
       `bf2e828bd` by both (`rhi-review-bf2e828bd-astra-25/`,
-      `rhi-review-bf2e828bd-traces/`), who agree (RHI-D167). The item stays
-      open, for P1 and so for R5, for what RHI-D162 to RHI-D164 add: the
-      borrow's leg on Weston, with its failures and its destructions; a loss
-      and a quarantine while a present waits for the reserved queue's held
-      lock; a present that fails to enqueue while the loss is marked; and the
-      recorded deadlines of a lock, at the end of the clock's range too. F1 is
-      unchanged in substance. Oracle 33, which stands for
+      `rhi-review-bf2e828bd-traces/`), who agree (RHI-D167). What RHI-D162 to
+      RHI-D164 added, four groups about the borrow, a present's lock, a failed
+      enqueue and the deadlines, was read at `62facbc59` by both
+      (`rhi-review-62facbc59-astra-26/`, `rhi-review-62facbc59-traces/`), who
+      agree (RHI-D172). The item stays open, for P1 and F1 and so for R5, for
+      what RHI-D168 to RHI-D171 rewrite or add: a destruction without a borrow
+      on a live device while queue zero's lock is held, over a lease and over
+      a rejected consuming submission; a lock's last finite deadline and the
+      clock's two last readings; the drain's leg, with each acquisition no
+      queue waited for; an image's return that waits for a ready borrow; a
+      borrow that has ended or belongs to another connection; the calls
+      without a borrow before the drain and under quarantine; and, in F1, the
+      fence reset without a ready borrow. Oracle 33, which stands for
       P1
       and F1 on
       Metal and is no trace of oracle 23, needs no second reading, though both
@@ -313,10 +319,18 @@ The specification is a draft. Its gate requires:
       R8. The decisions RHI-D162 to RHI-D164, which the author took under the
       owner's delegation, answer the findings, and RHI-D167 the readings of the
       traces (`rhi-review-bf2e828bd-astra-25/`).
-- [ ] The twenty-sixth independent round, of the RHI-D162 to RHI-D167
-      amendment, with a verdict for R5, a confirmation that R1, whose wording
-      RHI-D165 and RHI-D166 change, and R7 stay ready, and a reading of P1's
-      variants named above.
+- [x] The twenty-sixth independent round, of the RHI-D162 to RHI-D167
+      amendment, at `62facbc59` (2027-01-02), by astra, with three blocking
+      findings: R1, R2, R3, R4 and R7 ready; R5 not ready, for a slice cut to
+      the one reading a lock takes for no deadline, for a destruction without a
+      borrow that could wait before it marked the loss, and for an acquisition
+      that no queue waited for and the drain therefore missed; no verdict on R6
+      and R8. The decisions RHI-D168 to RHI-D171, which the author took under
+      the owner's delegation, answer the findings, and RHI-D172 the readings of
+      the traces (`rhi-review-62facbc59-astra-26/`).
+- [ ] The twenty-seventh independent round, of the RHI-D168 to RHI-D172
+      amendment, with a verdict for R5, a confirmation that R1, R2, R3, R4 and
+      R7 stay ready, and a reading of the variants of P1 and F1 named above.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too

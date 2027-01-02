@@ -3485,6 +3485,28 @@ that they had to assume. Each has its words now:
   rejected one is not attempted whatever the borrow, and an uncertain one is
   device lost.
 
+### RHI-D172: Two readings at 62facbc59
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `62facbc59` the variants of P1 that
+RHI-D167 had left unread, each before seeing the other's answers and neither
+blind. They agree on all four groups: the borrow's leg, a loss and a quarantine
+while a present waits for the reserved queue's lock, a present that fails to
+enqueue while the loss is marked, and the recorded deadlines. Three of the
+verdicts they agreed on have changed since. A destruction without a borrow on a
+live device parks and no longer retains (RHI-D169), the end of the clock's range
+is a tick earlier (RHI-D168), and both asked for the lock order the page
+assumed (RHI-D171).
+
+Nobody has read the variants as they now stand: that destruction with queue
+zero's lock held, over a lease and over a rejected consumer; the last finite
+deadline and the two last readings; the drain's leg; an image's return that
+waits for a ready borrow; a borrow that ended or belongs elsewhere; the calls
+without a borrow before the drain and under quarantine; and F1's fence reset
+without a borrow.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
