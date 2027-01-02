@@ -175,10 +175,12 @@ for eight.
 mesh stage where the capability record reports mesh shading (creation with
 one elsewhere **must** fail with `unsupported`),
 one fragment stage (creation without one **must** fail with
-`invalidArgument`), at most eight colour target formats with a blend state
-each, an optional depth-stencil format, rasterization state and a
-primitive topology. The topologies **must** include triangle lists and
-triangle strips. The front face, culling and the fields a description leaves
+`invalidArgument`), at most eight colour target formats with a blend state and
+a write mask each, an optional depth-stencil format, rasterization state and a
+primitive topology. A write mask's four low bits choose red, green, blue and
+alpha, in that order from the lowest, and its other bits **must** be zero. The
+topologies **must** include triangle lists and triangle strips. The front
+face, culling and the fields a description leaves
 out are [RHG13 and RHG14](./SPEC.md#_5-the-portable-profile).
 
 _Rationale:_ A quad drawn as a triangle list runs six vertex invocations

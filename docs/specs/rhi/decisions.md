@@ -5123,7 +5123,7 @@ made there, over the flat sequence of its commands.
 - The area is compared as resolved, so 0 × 0 equals the extent it stands for.
 - A clear value is compared as passed, before any saturation, by its bits, so a
   NaN equals itself. Only a clear that is made is compared.
-- A broken chain is the debug mode's to report and no build refuses it. A
+- A broken chain is the debug mode's to report and no build need refuse it. A
   refusal would make every `submit` walk its passes for an error that a program
   makes while it is written. It is one error for the submission, since a chain
   broken once has no reading of what follows.
@@ -5136,8 +5136,9 @@ made there, over the flat sequence of its commands.
 Nothing said that a pass's view, a PSO or a texture must be of the recording's
 device. It is a precondition of every call, like a live handle, and not a new
 refusal: a comparison for each object of each command buys nothing for a program
-with one device. The debug mode compares, and reports one error a call. Where a
-build refuses already, in `submit` and for a texture's heap, that stays. A GPU
+with one device. The debug mode compares, and reports one error a call. What
+`submit` refuses stays refused, and a build **may** refuse more, as R2 does a
+texture heap of another device. A GPU
 range names no object: RHM4 judges its address by the heaps of the device.
 
 ### RHI-D257: What every argument may be
@@ -5311,6 +5312,33 @@ Vulkan counts from the view's, so slices 1 to 6 are a cube there, of faces from
 two of the texture's. The page names a slice of a cube array as a face of a
 cube, so a view keeps the texture's cubes. A program that wants others makes the
 texture so. A region and a render view still take any slice.
+
+### RHI-D266: Where a general rule met a special one
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a round finds another.
+
+RHG1's rules for every argument were read against each requirement with a case
+of its own, and each oracle that says "every", "only", "all" or "never" against
+its requirement. These disagreed:
+
+- "A command that names a null handle poisons" counted a pass without a
+  depth-stencil attachment.
+- A retire queue took a release offered after a loss was observed, while a call
+  that starts then does nothing (RHQ5). It refuses it, and the program keeps
+  what it can now destroy itself. A free of R4's allocators goes the same way
+  before the drain, and after it frees at once, as RHM10 said.
+- Oracle 30 let no refused argument but a size reach the driver, and counted
+  among its cases arguments that are valid, queries that decide the refusal, and
+  a null device. It tells the three apart.
+- RHC10 forbids a shader the whole texture its pass attaches, and no page said
+  that the debug mode does not report it for another mip level, which conflicts
+  with nothing.
+- A write mask is a byte with four bits that mean something.
+- "Present wait" in RHW6 was no call of the interface.
+- A command or a point that breaks several rules for one thing, its regions, its
+  access kinds, its signalled value, is one error, as for a pass and a
+  timestamp's stage.
 
 ## Open questions
 

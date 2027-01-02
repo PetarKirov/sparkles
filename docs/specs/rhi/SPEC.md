@@ -234,8 +234,10 @@ presenter's calls, follows these rules
 - _Null._ A null handle, or an empty heap, is what a failed creation gives.
   Destroying one does nothing. A command that names one is a programmer error
   and **must** poison its command buffer with `invalidArgument`, but for a
-  setter outside a render pass, which has no effect at all
-  ([RHC3](./commands.md#_1-recording)). Any other call that names one **must** do
+  setter outside a render pass, which has no effect at all, and for a pass's
+  depth-stencil view, which a null one leaves out
+  ([RHC3](./commands.md#_1-recording)). Any other call that names one **must**
+  do
   nothing and fail, with `invalidArgument`, null or `false`.
 - _Zero._ To ask for nothing is no error: a copy of no slots, a reservation of
   nothing, or an _empty command_. A command is empty when a count that the

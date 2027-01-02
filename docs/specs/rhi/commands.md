@@ -101,7 +101,8 @@ of a texture made to be attached, a slice being an array layer or, here alone
 texture's level; creating one of anything else **must** return null. Each
 colour attachment **must** be a view, never null, of a
 format with a colour aspect, and the depth-stencil attachment one of a format
-with a depth or a stencil aspect. No two colour attachments **may** be the
+with a depth or a stencil aspect, or null where the pass has none. No two
+colour attachments **may** be the
 same [subresource](#_2-synchronization), through one view or two, so neither
 two depth planes of one 3D mip level
 ([RHI-D253](./decisions.md#rhi-d253-what-a-subresource-is)). The render
@@ -215,9 +216,12 @@ buffer **must** carry into another. Two draws of one render pass **must not** ma
 (RHS1) other than through the pass's attachment operations, which
 rasterization order keeps (RHS2), and no draw **may** sample, read or write as
 storage a texture its pass attaches, a depth attachment no draw writes
-included, since the pass's end writes it (RHC3). A program that
-needs either ends the pass, records a barrier and begins a pass that loads
-the attachments.
+included, since the pass's end writes it (RHC3). That last rule is for the
+whole texture, its other mip levels and slices too, and is the program's to
+keep: the debug mode reports of it only what conflicts with the pass's own
+accesses (RHV3), a read of an attached subresource among them, and nothing of
+another subresource. A program that needs either ends the pass, records a
+barrier and begins a pass that loads the attachments.
 
 **RHC6: Addresses in commands.** Indexed draws **must** take their indices,
 and indirect draws and dispatches their arguments, as GPU ranges. A range

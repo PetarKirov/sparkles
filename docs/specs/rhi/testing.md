@@ -261,10 +261,12 @@ directory, produced by the code committed beside it; all were recorded between
    recording's device is clean: a pass that attaches a live view of the other
    one's, a `bindPso`, a `setDepthStencil`, a copy from its texture and, in the
    model, a descriptor's write of its texture and a copy of slots between the
-   two devices' heaps. The pass with that view and nine attachments in all is
-   two, and with two such views one (RHG1, RHI-D256). A command of each kind
-   that names an object is given a null one: each is one error, and a setter
-   outside a pass two, the place's being the other. A direct draw of three
+   two devices' heaps. The pass with that view and nine colour attachments is
+   two, and with two such views, of different subresources, one (RHG1,
+   RHI-D256). A command of each kind that names an object is given a null one:
+   each is one error, and a setter outside a pass two, the place's being the
+   other; a pass with colour attachments and a null depth-stencil view is
+   clean (RHC3). A direct draw of three
    16-bit indices in a range of six bytes is clean with a first index of 0 and
    flagged with 1, and with 2^32 − 1; an indirect one over the same range, its
    record in `gpuOnly` memory written by a dispatch with either first index,
@@ -401,8 +403,12 @@ directory, produced by the code committed beside it; all were recorded between
     RHQ10 states, and a join runs exactly the releases due. A query that
     fails, with `deviceLost` or `outOfMemory`, on one timeline must leave no
     release that already ran on another in the queue, and the collection
-    returns that value. The same scripts
-    on a real device, and on an injected-lost one, check RHQ12. A retire
+    returns that value. The same scripts on a real device, and on an
+    injected-lost one, check RHQ12. A release offered after its `submit`
+    returned and after the loss was observed is refused with `false`, its two
+    actions never run by the queue, before the drain, after it and under
+    quarantine, while one queued before the loss runs as RHQ12 says (RHQ10,
+    RHI-D266). A retire
     call that queues a texture and two slots that name it, against a queue,
     and then a slot allocator, with room for one slot less than it needs, must
     return `false`, queue none of them and leave the texture, its views and
@@ -1969,7 +1975,8 @@ directory, produced by the code committed beside it; all were recorded between
     array layer 1 in the second gives no failure, with two depth planes of one
     3D mip level (RHC3, RHI-D248, RHI-D250, RHI-D253), each command that names
     an object given a null one, but for a setter outside a pass, which changes
-    nothing (RHG1, RHI-D257), a pass begun
+    nothing, and for a null depth-stencil view beside a colour attachment,
+    which leaves that attachment out (RHG1, RHC3, RHI-D257), a pass begun
     inside another, an `endRenderPass` outside any, a pass left open at `end`, a
     segment that suspends included, where no native end is made (RHC10, RHI-D251), a
     second timestamp in one slot and one in a slot the pool
@@ -2009,12 +2016,23 @@ directory, produced by the code committed beside it; all were recorded between
     chain with a dispatch of no workgroups between its segments; one with a
     `setScissor` there has the error of its place alone. A submission
     of a broken chain with a poisoned buffer in it returns that buffer's value
-    and adds no error (RHC5, RHI-D255). Each creation, each write and copy of
-    descriptors and each call on a queue or a timeline is given a null handle, a
-    size of zero, an index one past the last, an offset whose sum with the size
-    wraps and a size past every limit, one at a time: each returns what RHG1
-    says, with no API error but a `submit`'s, and only the last may reach the
-    driver (RHI-D257). A texture description whose memory
+    and adds no error (RHC5, RHI-D255). _Arguments:_ each creation, each write
+    and copy of descriptors and each call on a queue or a timeline is given,
+    one at a time and where it has such an argument, what it must refuse: a
+    null handle that it names, a size of zero that RHG1 does not allow, an
+    index one past the last, an offset whose sum with the size wraps, and a
+    size past every limit. Each returns what RHG1 or its own requirement says,
+    with no API error but a `submit`'s; no native call carries the bad
+    argument or makes what was refused, but that the driver **may** be the one
+    to refuse the size past every limit, and that native queries of limits and
+    of memory requirements are allowed. Apart from these run the values that
+    only look wrong, which succeed and call the driver as any other: no
+    general queues asked for, which opens one, a reservation of nothing, a
+    copy of no slots and a level count of zero in a slot. What RHG1 makes a
+    precondition, a null object that the call is made on, a destroyed handle
+    and a value its type does not name, is no case here, and that no native
+    call is made at all is checked where a requirement says so (RHG1,
+    RHI-D257). A texture description whose memory
     requirements exclude the texture heap's memory; and each feature RHB1 and
     RHB16 require hidden in turn: each is refused as the requirement says, and
     never run. Each of RHB1's five optional features hidden

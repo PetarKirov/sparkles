@@ -166,8 +166,10 @@ drain is established, and every point as reached once it is, so that the
 deferred frees run at the drain: the allocators' completion calls
 `collect` ([RAL10](./range-alloc.md#_3-combinators)), which destroys each
 queued texture's views, then the texture, and the textures before their heaps
-(RHG4), and a free retired after the
-drain takes effect at once. Under quarantine the allocators' abandonment
+(RHG4), and a free retired after the drain takes effect at once. A free called
+between the observation of the loss and the drain is refused like any
+retirement (RHQ10), everything staying the caller's, and **may** be called
+again after the drain. Under quarantine the allocators' abandonment
 (RHQ10, RHQ15) calls `abandonAll`, so no extent returns to its parent, and
 the texture space's abandon hook destroys the host-side state of each queued
 texture's views and then of the texture. Both the texture space and the slot

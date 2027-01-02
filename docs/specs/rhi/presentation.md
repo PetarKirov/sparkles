@@ -806,8 +806,8 @@ release the layer only once every submission that used one of its drawables has
 been observed complete, or the drain is established.
 
 **RHW6: Display borrowing.** Every presenter call that may touch the window
-system's connection — creation, acquire, present, present wait,
-reattachment and destruction — **must** take the borrow of that connection as
+system's connection — creation, acquire, present, reattachment and destruction
+— **must** take the borrow of that connection as
 a parameter when the window system requires one. Wayland and AppKit require
 one; X11, Win32 and Android do not, and no presenter call there takes one, so
 that a destruction on a live device there is always RHW9's. A _connection_ is

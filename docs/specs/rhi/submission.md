@@ -510,7 +510,12 @@ retired only after that call has returned, even when its point is
 observed earlier (RHQ16). Retiring **must**
 either queue every release of one call or none, and a call the queue cannot
 hold, or with a release that has no completion, **must** return `false` and
-leave the releases the caller's. A queue **must** hold none when it is
+leave the releases the caller's. So **must** every call that starts after a
+loss of the device has been observed (RHQ5), whatever it retires: RHQ12 speaks
+of the releases the queue holds by then. The program then frees what it kept
+once the drain is established, or destroys it at once, which RHQ8 defers
+([RHI-D266](./decisions.md#rhi-d266-where-a-general-rule-met-a-special-one)).
+A queue **must** hold none when it is
 destroyed. A collection
 **must** query each timeline at most once, take the releases it finds due
 out of the queue before running any, run them in the order they were
