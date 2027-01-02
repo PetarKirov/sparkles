@@ -333,6 +333,29 @@ static foreach (gpu; EnumMembers!Gpu)
         }
     }
 
+/// A struct may point to one like itself, and a shader reads what is behind:
+/// here the other of two that point to each other (RHP3, RHI-D246).
+static foreach (gpu; EnumMembers!Gpu)
+    @("rhi.vulkan.ported.chain." ~ __traits(identifier, gpu))
+    @system unittest
+    {
+        import sparkles.rhi.vulkan.shaders_test : ChainLink, ChainRoot;
+
+        auto k = Kit.make(gpu);
+        auto pso = k.pso(ComputePsoDesc(ShaderStage(binary!"chain.comp", "chainMain", Uint32x3(1, 1, 1))));
+        enum from = 1024;
+        const ulong[2] at = [k.upload.address + from, k.upload.address + from + 256];
+        *cast(ChainLink*) &k.upload.cpu[from] = ChainLink(GpuPointer!ChainLink(at[1]), 0x1234_5678);
+        *cast(ChainLink*) &k.upload.cpu[from + 256] = ChainLink(GpuPointer!ChainLink(at[0]), 0x9abc_def0);
+        *cast(ChainRoot*) k.upload.cpu = ChainRoot(GpuPointer!ChainLink(at[0]), GpuPointer!uint(k.back.address));
+        k.run((c) {
+            bindPso(c, pso);
+            dispatch(c, k.upload.address, Uint32x3(1, 1, 1));
+            barrier(c, Stage.compute, Access.shaderWrite, Stage.host, Access.hostRead);
+        });
+        assert(cast(const(uint)[]) k.back.cpu[0 .. 12] == [0x1234_5678, 0x9abc_def0, 0x1234_5678]);
+    }
+
 /// Words at indices from 2^31 up, by the module compiled for them, where a heap
 /// holds so many: 8 GiB (RHP11). `rhi.shaders.indices` checks the arithmetic of
 /// both modules everywhere.

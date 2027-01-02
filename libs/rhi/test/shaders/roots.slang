@@ -87,6 +87,19 @@ struct StepsRoot
     uint padding;
 };
 
+struct ChainLink
+{
+    ChainLink* next;
+    uint value;
+    uint padding;
+};
+
+struct ChainRoot
+{
+    ChainLink* first;
+    uint* output;
+};
+
 struct CorpusRoot
 {
     uint* source;

@@ -139,6 +139,21 @@ struct StepsRoot
     uint padding;
 }
 
+/// A struct that points to one like itself (RHP3).
+struct ChainLink
+{
+    GpuPointer!ChainLink next;
+    uint value;
+    uint padding;
+}
+
+/// What `chain` follows, and where it puts what it meets.
+struct ChainRoot
+{
+    GpuPointer!ChainLink first;
+    GpuPointer!uint output;
+}
+
 /// The corpus's, for all of its shaders.
 struct CorpusRoot
 {
@@ -153,7 +168,7 @@ struct CorpusRoot
 }
 
 /// Every root.
-alias Roots = AliasSeq!(RootData, RootDataGenerate, ShaderAbiRoot, SceneRoot, SlotsRoot, AtomicsRoot, StepsRoot,
+alias Roots = AliasSeq!(RootData, RootDataGenerate, ShaderAbiRoot, SceneRoot, SlotsRoot, AtomicsRoot, StepsRoot, ChainRoot,
     CorpusRoot, PainterRoot, BenchQuadRoot, BenchInstancedRoot);
 
 static foreach (Root; Roots)
@@ -191,6 +206,7 @@ immutable Module[] modules = [
     Module("atomics.comp", "atomics", "computeMain", "compute", Uint32x3(64, 1, 1)),
     Module("steps.comp", "steps", "stepMain", "compute", Uint32x3(1, 1, 1)),
     Module("steps_large.comp", "steps", "largeMain", "compute", Uint32x3(1, 1, 1)),
+    Module("chain.comp", "chain", "chainMain", "compute", Uint32x3(1, 1, 1)),
     Module("corpus_fill.comp", "corpus", "fillMain", "compute", Uint32x3(64, 1, 1)),
     Module("corpus_copy.comp", "corpus", "copyMain", "compute", Uint32x3(64, 1, 1)),
     Module("corpus_mark.comp", "corpus", "markMain", "compute", Uint32x3(64, 1, 1)),
@@ -534,7 +550,7 @@ private string auditError(Root)(const(ubyte)[] code)
             ["solid.vert", "void"], ["solid.frag", "void"], ["mesh.task", "void"], ["mesh.mesh", "void"],
             ["mesh.frag", "void"], ["scene.vert", "SceneRoot"], ["scene.frag", "void"], ["scene_two.frag", "void"],
             ["scene_whole.frag", "void"], ["slots.comp", "SlotsRoot"], ["atomics.comp", "AtomicsRoot"],
-            ["steps.comp", "StepsRoot"], ["steps_large.comp", "StepsRoot"],
+            ["steps.comp", "StepsRoot"], ["steps_large.comp", "StepsRoot"], ["chain.comp", "ChainRoot"],
             ["corpus_fill.comp", "CorpusRoot"], ["corpus_copy.comp", "CorpusRoot"],
             ["corpus_mark.comp", "CorpusRoot"], ["corpus_take.comp", "CorpusRoot"],
             ["corpus_sample.comp", "CorpusRoot"], ["corpus_mark.vert", "CorpusRoot"], ["corpus_full.vert", "void"],
