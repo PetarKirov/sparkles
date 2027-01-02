@@ -4114,6 +4114,31 @@ decision (RHW7): it answers once whether the window may go.
   submission leaves `none`, accepted or refused for memory; the drain then
   covers the acquisition where it was refused (RHW7).
 
+### RHI-D202: A far value may be refused early
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a driver of a supported device reports a small
+`maxTimelineSemaphoreValueDifference`.
+
+Vulkan holds the value of every signal and every wait of a submission within
+`maxTimelineSemaphoreValueDifference` of the semaphore's current value and of
+every outstanding wait and signal (VUID-VkSubmitInfo2-semaphore-03883 and
+03884). Two things followed that RHQ3 did not say. A wait for a point long
+reached is held to the limit too, and is refused like a far signal. And a
+backend has to know which waits are still outstanding, which it learns only by
+observing them: a record of every wait would grow without limit, and one of
+fixed size keeps the lowest value of a group until the whole group has been
+observed complete. It is never too high, so nothing past the limit reaches the
+driver, but it can be too low and refuse a legal value.
+
+RHQ3 allows that from half the step on, measured from the lowest value waited
+for since the host last knew of no pending wait, so a program that keeps within
+half the step is never refused. The review of R2's code measured such refusals
+at 60 % of a lowered limit (`rhi-review-d18302b22-r2a-code/`, G-4). It is no
+programmer error, since the program cannot see the record, and the debug mode,
+which reports errors, stays silent. The drivers at hand report `UINT64_MAX`,
+which no value comes near.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

@@ -1472,14 +1472,24 @@ directory, produced by the code committed beside it; all were recorded between
     signals value 1 while another queue tries to signal 2 on the same
     timeline: the debug mode reports it at the second submission. Values that
     do not increase, values one past `maxTimelineStep` from the current
-    value, from a value still pending or from a value still waited for, and waits for points no accepted
-    submission signals and not yet reached are each reported; values
+    value, from a value still pending or from a value still waited for, a wait
+    for a reached point one past `maxTimelineStep` behind the current value,
+    and waits for points no accepted submission signals and not yet reached
+    are each reported, and refused with `invalidArgument` without the debug
+    mode too; values
     exactly `maxTimelineStep` away and a wait for the initial value are not
     (RHQ3, RHV4). The distances are checked with `maxTimelineStep` lowered to
     2^31 − 1, since the owned drivers report `UINT64_MAX` and no value of RHQ3
     lies that far away; that the record reports the driver's true limit is
     checked apart, and no submission the debug mode reports is sent to the
-    driver (RHI-D111). A retiring allocator's returned point is checked at the
+    driver (RHI-D111). With the current value 2, a submission that waited for
+    1 complete but not observed, and one that waits for 2 held back by the
+    event, a submission signalling half of
+    `maxTimelineStep` past 1 is accepted, and one signalling exactly
+    `maxTimelineStep` past 2 is accepted or refused with `invalidArgument`,
+    and not reported; refused, it is accepted once both have been observed
+    complete (RHQ3, RHI-D202). A retiring allocator's returned point is
+    checked at the
     submission that waits for it, against new signals too: with
     `maxTimelineStep` L = 2^31 − 1, the timeline's current value 2 and the
     last retirement at 1, a submission signalling L + 2 while waiting for

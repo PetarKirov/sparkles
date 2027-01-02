@@ -213,8 +213,9 @@ a shader write an exact declaration places over the index data or
 indirect arguments of its own command (commands section 2), the same with a
 conservative declaration being a possible hazard (RHV8); a barrier naming a
 stage and access pair RHS1 does not allow;
-a signal of another queue's timeline, a value that does not increase, a
-value farther than `maxTimelineStep` from the timeline's current value or
+a signal of another queue's timeline, a value that does not increase, a value
+signalled or waited for farther than `maxTimelineStep` from the timeline's
+current value or
 from a value still pending on it or still waited for, or a
 wait for a point that no accepted submission signals and that is not
 already reached (RHQ3); on a live device, a handle of an ended lease recorded,

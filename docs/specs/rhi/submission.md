@@ -63,12 +63,17 @@ submission **must** signal a value greater than every value earlier
 submissions to it signalled, and greater than the timeline's initial value.
 The backend **must** signal a queue's timelines in submission order, so that
 a reached value `n` certifies that every submission that signalled a value
-up to `n` has completed. A pending value **must not** differ from the
-timeline's current value, or from any value an accepted submission still
-waits for or signals, by more than the capability `maxTimelineStep`, and a timeline whose next value
-would pass `2^63 − 1` **must** be replaced. A submission **may** wait only
-for points that an accepted submission (RHQ14) signals, or that are already
-reached.
+up to `n` has completed. A pending value, and one a submission waits for,
+reached or not, **must not** differ from the timeline's current value, or from
+any value the submission itself or an accepted one still waits for or signals,
+by more than the capability `maxTimelineStep`, and a timeline whose next value
+would pass `2^63 − 1` **must** be replaced. A submission **may** wait only for
+points that an accepted submission (RHQ14) signals, or that are already
+reached. While a wait for a timeline may be pending, a backend **may** also
+refuse with `invalidArgument` a value more than half of `maxTimelineStep` past
+the lowest value waited for since the host last observed every such wait
+complete; that is no programmer error
+([RHI-D202](./decisions.md#rhi-d202-a-far-value-may-be-refused-early)).
 
 _Rationale:_ With two queues signalling one timeline, a short job at 2 can
 complete before a long reader at 1, and a program waiting for 1 then frees
