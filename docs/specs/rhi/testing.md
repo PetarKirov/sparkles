@@ -281,8 +281,10 @@ directory, produced by the code committed beside it; all were recorded between
     loses the device (RHW9); a
     cleanup failure followed by a paused acquire makes no native call, and
     the next acquire that is not paused retries only the failed step on
-    entry, waits for its consuming point within the acquire's timeout and
-    releases the image before requesting another, which stays done whatever
+    entry, waits, where the presenter holds more images than its bound and the
+    program's leases alone do not, for its consuming point within the
+    acquire's timeout and releases the image before requesting another, which
+    stays done whatever
     that acquire returns, while an image presented and awaiting its present
     fence does not count as held (RHW2); a presenter
     destroyed on a live device with a cleanup still refused for memory, or
@@ -957,6 +959,20 @@ directory, produced by the code committed beside it; all were recorded between
       callback told, with no image requested and no batch owed to the drain
       for it. Once the proofs of one frame are let through, the next acquire
       makes no set and reuses that frame's (RHG8, RHW2, RHW5, RHW9, RHI-D217).
+      Of a retired swapchain that a creation has named, the last frame is
+      observed complete and its fence withheld, the request of the acquire
+      that made the new swapchain having timed out without an image. With an
+      image of the new one ready, an acquire of 50 ms looks at the fence once,
+      asks for no wait for it and grants a lease; a loss marked 10 ms after
+      its entry ends that lease, and the drain submits one batch, for it. With
+      the fence never let through, each of several frames in a row is granted
+      at once, its record of waits naming neither the fence nor a frame's
+      point, and the old swapchain stays. In the twin the creation that named
+      the old swapchain failed, so none can grant: the acquire of 50 ms waits
+      for the fence, in requests that come to no more than the 50 ms, and
+      returns `timeout`, and with the fence let through 10 ms after its entry
+      it releases the old swapchain, creates one and grants a lease (RHW2,
+      RHW5, RHI-D218).
       The borrow's leg runs on Weston, with the event
       loop's read
       of
@@ -1103,9 +1119,9 @@ directory, produced by the code committed beside it; all were recorded between
       (`Deadline.at`) is asked and does not answer "never" (`isNever`) for
       any; with a reading at either of the two last ticks the lock is tried
       without blocking, and so it is, on either backend, for a timeout of zero
-      (RHG3, RHI-D164, RHI-D168). An acquire, a cleanup's
-      wait
-      and a recovery's wait for a present fence that start with `Duration.max`
+      (RHG3, RHI-D164, RHI-D168). An acquire, a cleanup's wait for the point
+      of a discarded lease in a recovery and a recovery's wait for a present
+      fence that start with `Duration.max`
       and nothing to wait for before them each record the cap of their own
       native call as the converted value, and the slice's 250 ms as the
       argument: the acquire `UINT64_MAX`,
@@ -1115,8 +1131,9 @@ directory, produced by the code committed beside it; all were recorded between
       surface changes. Each is observed through what the test build records
       for every native wait, since a call that returns at once cannot reveal
       it (RHW2, RHQ9, RHI-D99). In four runs an acquire with `Duration.max`
-      waits for an image, for a consuming submission's point, for the
-      recovery's present fence and for queue zero's lock, which stays missing
+      waits for an image, for a consuming submission's point in a recovery,
+      for the recovery's present fence and for queue zero's lock, which stays
+      missing
       or held: another thread marks a loss after the first slice, and
       quarantines the device too in a second variant of each, and the acquire
       returns `deviceLost` once the slice then in progress, or the next one
@@ -1434,7 +1451,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
       RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
-      RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217).
+      RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

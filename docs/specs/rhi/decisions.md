@@ -4394,6 +4394,28 @@ A failure gives what one in a rebuild gives, since the same objects are made.
 What the cycle's submission and its destruction need is reserved with the set,
 and both still allocate nothing.
 
+### RHI-D218: A usable swapchain waits for no retired one
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+adds to RHI-D209 · **Revisit if** retired swapchains are seen to pile up.
+
+An acquire with a budget could spend it on the proofs of a retired generation
+while the new swapchain had an image ready, or look once and go on. RHW5 is
+retirement without waiting. In a resize every frame retires a swapchain, and a
+window that is hidden may never signal its last fence, so the wait would cost
+each frame its whole budget and gain it nothing.
+
+So the cleanup waits only for what can change the result. The proofs of a
+retired generation do so when nothing can grant until it is gone: the surface is
+lost, or the presenter recovers. A consuming submission's point also does when
+its image is the one past the bound. What a look misses stays due, and a later
+call looks again. Queue zero's lock is apart: without it the cleanup ends and
+the acquire returns `timeout`, so giving it up early gains nothing.
+
+The cost is memory: a retired swapchain stays until a later call finds its
+proofs, as it did for an acquire with a timeout of zero. RHW2 states the choice
+as a table, RHI-D209's two conditions its first rows.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

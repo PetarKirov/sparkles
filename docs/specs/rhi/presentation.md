@@ -210,13 +210,9 @@ a rule it refers to, ends an acquire early.
 1. _Checks._ RHW6's, with its results. Then a passed size without area is
    `paused`.
 2. _Cleanup._ The first three phases of RHW9's cleanup: submissions, points and
-   returns. Its waits, with no lock held, ask for at most what is left of the
-   timeout. They ask for nothing, in step 3 neither, where on entry the
-   program's own leases of the swapchain that can then still grant, if there is
-   one, alone exceed that one's bound below, or, on a surface not lost, its
-   leases alone keep step 4 at `timeout`; whatever is not there at once has
-   then run out, a lock included
-   ([RHI-D209](./decisions.md#rhi-d209-a-cleanup-s-waits-are-chosen-on-entry)).
+   returns. What its waits, made with no lock held, and those of step 3 ask for
+   is in the table after this list
+   ([RHI-D218](./decisions.md#rhi-d218-a-usable-swapchain-waits-for-no-retired-one)).
    A wait for a point or a present fence that runs out leaves its step due, and
    the cleanup goes on. The first step refused for memory ends the cleanup,
    step 3 included, with `outOfMemory`, and a wait for queue zero's lock that
@@ -271,6 +267,19 @@ a rule it refers to, ends an acquire early.
    generation; surface lost, which retires every generation of the surface; or
    `outOfMemory`. Any other native result marks the device lost.
 
+The cleanup's waits are chosen on entry, by the first row that holds then
+([RHI-D209](./decisions.md#rhi-d209-a-cleanup-s-waits-are-chosen-on-entry)).
+Each asks for at most what is left of the timeout, or for nothing: what is not
+there at once has then run out.
+
+| On entry                                                                                     | Queue zero's lock | The points of step 2 | The proofs of step 3 |
+| -------------------------------------------------------------------------------------------- | ----------------- | -------------------- | -------------------- |
+| a swapchain can still grant, and the program's own leases of it alone exceed its bound below | nothing           | nothing              | nothing              |
+| the surface is not lost, and the program's own leases alone keep step 4 at `timeout`         | nothing           | nothing              | nothing              |
+| a swapchain can still grant, and the presenter holds more of its images than that bound      | what is left      | what is left         | nothing              |
+| a swapchain can still grant, or step 6 is still to name one                                  | what is left      | nothing              | nothing              |
+| none of these, as where the surface is lost or the presenter recovers (RHW5)                 | what is left      | what is left         | what is left         |
+
 An image is _held_ from its native
 acquisition until it is presented or released to the swapchain, and a result
 that acquires nothing starts no signal cycle (RHW9). Every creation of a
@@ -296,7 +305,8 @@ found, the call **must** read the loss mark, and a loss ends the waiting, so
 that a mark or a quarantine ends a blocked call within one slice (RHQ5), a
 destruction then parking or retaining its state (RHW7). A slice that ends with
 nothing reached is no `timeout` of the call until the timeout itself is used
-up, but where step 2 asks for nothing. The native present takes no timeout and
+up, but at the cleanup's lock where the table asks for nothing. The native
+present takes no timeout and
 is
 not cut ([RHI-D159](./decisions.md#rhi-d159-a-presenter-waits-in-slices)). A
 slice of the wait for the lock is made by the lock's deadline form
