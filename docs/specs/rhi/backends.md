@@ -341,7 +341,10 @@ take no rectangle. Where a render area is smaller than an attachment, the backen
 **must** load and store that attachment whole, whatever its operations, and
 make a clear by a draw that covers the render area alone, ahead of the
 program's first, with a pipeline made before recording. The state of RHG14
-**must** hold after it. A pass over the whole attachment **must** keep the
+**must** hold after it. The loads and stores this adds are no accesses of the
+program's, whose barriers are written for RHC3's, so the backend **must** make
+its native barriers cover them where the program names `colorWrite` or
+`depthStencilWrite` alone. A pass over the whole attachment **must** keep the
 native actions. A depth-stencil state **must** have, from its creation
 ([RHP7](./pipelines.md#_2-pipeline-state)), what a pass without one of its
 aspects needs, since Metal's validation refuses a test of an aspect the pass

@@ -76,7 +76,8 @@ their commands, the declared shader accesses, and the host accesses
 announced (RHV9) — keyed by device, heap and placement, with a texture's
 [subresources](./commands.md#_2-synchronization) tracked apart. It **must**
 apply the dependency rules of
-[RHS1 and RHS5](./commands.md#_2-synchronization) as stated: on one queue,
+[RHS1, RHS2 and RHS5](./commands.md#_2-synchronization) as stated: on one
+queue,
 carrying its earlier submissions' accesses forward so that a barrier of a
 later submission orders them; across queues, carrying each submission's
 predecessors only along the waits it and earlier submissions to its queue
@@ -107,7 +108,8 @@ would subsume, **must** be reported once the outcome is known, and then only
 if it holds. A point seen reached makes the outcome known: accepted
 ([RHI-D142](./decisions.md#rhi-d142-history-waits-for-the-outcome)). It
 **must** report every
-conflicting pair that no chain of barriers and waits orders, grouped into one
+conflicting pair that neither a chain of barriers and waits nor RHS2's
+dependency within a pass orders, grouped into one
 diagnostic per pair of commands, but for a pair whose earlier access was
 subsumed, as defined below, before the later one was replayed: the write that
 subsumed it conflicts with the later access over the same bytes, and that pair

@@ -5088,6 +5088,26 @@ The aspects are one because a pass always attaches both, and a Vulkan device may
 write one while it stores the other (`separateDepthStencilAttachmentAccess` is
 false on any device that does not say otherwise).
 
+### RHI-D254: A pass orders its own attachment accesses
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHS2.
+
+RHC3 made the load or the clear and the store accesses of their own, and RHS2
+ordered only draws. A pass that clears, stores and draws nothing was then a pair
+of writes that nothing orders and no barrier may order. Vulkan orders the three
+for each attachment, and Metal does inside one encoder, so the contract gives
+that dependency and the debug mode finds no pair there.
+
+Outside the pass RHS1 holds to the letter. A barrier before a pass that loads
+and stores names the read and the write. Vulkan would take the read alone, since
+the load orders the store after it. To allow that, the tracker would need a rule
+for a chain through an access, and the barrier costs the same either way.
+
+Metal loads and stores the whole attachment where a pass covers a part (RHB21).
+Those accesses are the backend's to order, or one program would need more
+barriers on Metal than on Vulkan.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

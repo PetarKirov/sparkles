@@ -116,9 +116,9 @@ discard leaves it undefined. None of them **may** change a texel outside the
 render area. They are made once in a suspended pass (RHC5), as its first
 segment begins and as its last ends, and those of an aspect the format lacks
 are ignored, with its clear value. For the rules of section 2 a load is a
-read, and every
-other one, a store included, a write, of the whole attachment in `colorOutput`
-or `depthStencilTests`. A depth or stencil test of an aspect the pass lacks
+read, and every other one, a store included, a write, of the whole subresource
+in `colorOutput` or `depthStencilTests`, a draw or none (RHS2). A depth or
+stencil test of an aspect the pass lacks
 counts as switched off, and with the depth test off no depth is written
 ([RHI-D250](./decisions.md#rhi-d250-what-a-pass-does-to-its-attachments)).
 
@@ -381,8 +381,8 @@ of one command to one byte or texel, one of them a write, **must** both be
 atomics of
 [RHP12](./pipelines.md#_1-shader-binaries) at device scope; any other such
 pair is a programmer error with an undefined result, which no conformance
-test executes. Attachment operations are the exception, ordered by
-rasterization order (RHS2). One invocation's own accesses are
+test executes. Attachment accesses are the exception, ordered by rasterization
+order (RHS2). One invocation's own accesses are
 ordered in program order, so an in-place update such as `x[i] += v[i]` is
 legal. A shader write of one command that overlaps the index data or the
 indirect arguments the same command reads (RHC6) is a programmer error with
@@ -433,10 +433,22 @@ that the first cover the second rejected 1,118 of 1,476 two-barrier
 programs Vulkan orders
 ([RHI-D56](./decisions.md#rhi-d56-a-barrier-chain-needs-intersecting-scopes-as-in-vulkan)).
 
-**RHS2: No barrier inside a render pass.** A barrier recorded inside a
-render pass is a programmer error on every backend, and the debug mode
-**must** report it. The colour and depth attachments of one pass are
-ordered across its draws by the rasterization order of the native API.
+**RHS2: Inside a render pass.** A barrier recorded inside a render pass is a
+programmer error on every backend, and the debug mode **must** report it.
+Within one render pass, all its segments included (RHC5), an implicit
+dependency orders, for each attachment, the operation that begins the pass,
+the draws' accesses to the attachment in rasterization order, and the
+operation that ends it, each with its writes visible to the next, whether or
+not a draw comes between. It orders no shader, index or indirect access.
+
+An access outside the pass is ordered against each of these by RHS1 and RHS5.
+A barrier before a pass that loads and stores a colour attachment therefore
+makes an earlier write visible to `colorRead` for the load and to `colorWrite`
+for the store, and one before a pass that clears and stores it to `colorWrite`
+alone; one after the pass makes the store's `colorWrite` visible.
+`depthStencilRead` and `depthStencilWrite` serve the depth-stencil attachment
+in the same way
+([RHI-D254](./decisions.md#rhi-d254-a-pass-orders-its-own-attachment-accesses)).
 
 **RHS3: Results for the CPU.** For the CPU to read data a submission wrote,
 the submission **must** end the writes with `barrier(…, Stage.host,
