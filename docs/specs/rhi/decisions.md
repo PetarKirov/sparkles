@@ -2464,6 +2464,27 @@ as Vulkan's and Metal's copies do, and only a blit scales. And the combined
 depth-stencil format is not copied (RHG9), so a test reads the stencil through
 a pass that tests it.
 
+### RHI-D127: A broken variant never runs on a driver
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHV5.
+
+Oracle 4 ran the corpus's broken variants, and the eligibility rules let them,
+on the ground that a missing barrier is a race and breaks no other rule. A
+race is enough: Vulkan's memory model requires that an application's execution
+has none
+([data race](https://docs.vulkan.org/spec/latest/appendices/memorymodel.html#memory-model-access-data-race)),
+and a program with one has no defined result on any driver. Passing acceptance
+cannot rest on a run that the API forbids. Every broken program therefore
+takes the library's real path up to a hook before the native call, on every
+backend, and the correct twins alone run.
+
+Nothing a slice accepts is lost: the debug mode reports before the native call
+(RHV3), and the driver's part was only ever to corrupt or not. P3's measured
+corruption stays as the reason the corpus exists. A layer's own liveness is
+shown by an error it reports while recording; GPU-assisted validation reports
+only from running work, and no check here makes it report.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

@@ -290,8 +290,8 @@ variant and the trace models S1–S5, L2, L3 and the submission half of F1
 (oracle 23) pass on each driver their eligibility records name
 ([testing](./testing.md#where-each-check-can-run), RHI-D111) — a multi-queue
 trace natively on RADV and through the model on lavapipe —
-their broken twins classified by the
-CPU model, since the debug mode comes in R3; the corpus and P1's upload
+their broken twins classified by the CPU model and never run on a driver
+(RHI-D127), since the debug mode comes in R3; the corpus and P1's upload
 tests are migrated first (oracle 4), its debug-mode half running in R3;
 barriers on compute-only and copy-only queues lower only the stages and
 access kinds their queue offers, clean under validation (oracle 25,
@@ -331,7 +331,8 @@ RHB15's tolerance on both drivers, against the reference canvas.
 RHC4, RHS2 and RHG4. **Prerequisites:** R2. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
-programmer error is reported (each broken variant by the kind of report the
+programmer error, captured before the native call and never run (RHI-D127), is
+reported (each broken variant by the kind of report the
 corpus records for it, a hazard or, for a missing initialization, an API
 error; each programmer error in one diagnostic) and every correct program is
 clean

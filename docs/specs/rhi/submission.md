@@ -377,7 +377,19 @@ publishes its status, so that a destroy, a failed drain and quarantine can
 be raced against each (RHQ16). They **must** also record the timeout argument
 of every native wait the library makes that takes one, and beside it the
 remaining timeout it was converted from, so that a test can check the
-conversion (RHW2, RHI-D99, RHI-D109).
+conversion (RHW2, RHI-D99, RHI-D109), and each taking and each release of a
+lock the library holds (RHG3), with its thread and its place among the native
+calls, so that a test can show which lock a native call was made under (RHW6).
+
+Test builds **must** also be able to capture submissions: from the moment a
+test asks, a `submit` **must** do everything it does otherwise, its replay and
+its reservations included, make no native call in place of the last one,
+record what it would have passed, and, unless it was rejected before, report
+the outcome of an accepted submission, whose point an observation finds
+reached when the test says so. A device so used makes no native submission
+again. Where a test asks for it, native recording, pool resets and
+destructions are captured in the same way
+([RHI-D127](./decisions.md#rhi-d127-a-broken-variant-never-runs-on-a-driver)).
 
 _Rationale:_ No software driver loses a device, and a real GPU hang on a
 workstation resets the display too. Without injection the loss path is

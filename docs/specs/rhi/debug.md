@@ -207,8 +207,14 @@ incomplete-coverage reports the scenario's recorded expected coverage
 lists. On a programmer-error corpus — one program per error RHV4 lists, each
 with a correct twin that differs only in that error — it **must** report
 each error in one diagnostic, at the offending command, and be clean on the
-twins. Each run **must** record, per driver and scenario, whether the
-scenario ran, was skipped, or could not run there.
+twins. No broken variant and no program with a programmer error **may** run on
+a driver: each goes through the library's real recording, tracker and
+submission, up to the hook that captures the native call
+([RHQ9](./submission.md#_2-device-loss),
+[RHI-D127](./decisions.md#rhi-d127-a-broken-variant-never-runs-on-a-driver)).
+Each run **must** record, per driver and scenario, whether the correct variant
+ran, was skipped, or could not run there, and that each broken one was
+captured.
 
 ## 3. The validation layers
 
