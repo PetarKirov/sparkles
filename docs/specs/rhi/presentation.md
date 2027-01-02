@@ -196,9 +196,12 @@ counts there (RHI-D114).
 If waiting for the lock uses the whole budget, the acquire **must** return
 `timeout`, make no native acquire and keep the cleanup outstanding for its
 next call. A native acquire with a zero timeout that reports the image not
-ready **must** return `timeout`. The presenter **must** make every
-layout transition the native swapchain needs itself, out of sight of the
-program (RHS6).
+ready **must** return `timeout`. The presenter **must** make every layout
+transition the native swapchain needs itself, out of sight of the program
+(RHS6). A presenter created to allow copies from a lease **must** create its
+swapchains unclipped, so that a copy reads what the program drew where another
+window covers it too
+([RHI-D153](./decisions.md#rhi-d153-a-lease-that-can-be-copied-owns-its-pixels)).
 
 _On Metal_, `nextDrawable` takes no timeout: it blocks for up to one second and
 then returns `nil`. The presenter therefore has a thread of its own, the

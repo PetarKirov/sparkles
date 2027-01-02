@@ -385,7 +385,11 @@ pause a waiter after the driver returns and a native callback before it
 publishes its status, so that a destroy, a failed drain and quarantine can
 be raced against each (RHQ16), and to withhold from the library, each until
 the test lets it through, a present fence's signalled status and a value a
-timeline has reached (RHW5). They **must** also record the timeout argument
+timeline has reached (RHW5). What is withheld is withheld from every way the
+library learns of it, a query of the fence or the counter and a native wait
+alike: a wait for it is not satisfied and takes its timeout, which is no
+success that a counter fails to confirm (RHB18). They **must** also record the
+timeout argument
 of every native wait the library makes that takes one, and beside it the
 remaining timeout it was converted from, so that a test can check the
 conversion (RHW2, RHI-D99, RHI-D109), and each taking and each release of a

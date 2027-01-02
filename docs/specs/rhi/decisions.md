@@ -3033,6 +3033,21 @@ Oracle 30 allowed no scratch memory at any of its three pitches, where RHB19
 forbids staging only above Metal's limit. At and below it the test now asks for
 pitches the native copy takes and for equal bytes.
 
+### RHI-D153: A lease that can be copied owns its pixels
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a presenter needs copies and clipping at once.
+
+P1 reads back what it drew into a lease. Vulkan promises those pixels only for
+a swapchain created with
+[`clipped`](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html)
+off: with it on, a pixel under another window reads back as anything, and a
+fragment shader need not run for it. A test alone cannot ask for that, and a
+program that copies its frame would meet the same hole, so RHW2 has the
+presenter create its swapchains unclipped when it was created to allow copies,
+and leaves it the choice otherwise. `sparkles:vulkan-wsi` creates them clipped
+today and has to offer the other. A Metal drawable's texture has no such rule.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
