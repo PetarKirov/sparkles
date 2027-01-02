@@ -84,8 +84,8 @@ private template JsonLeafAdmission(V, Root, size_t site, string path)
     enum node = walk.node!site;
     static assert(node.kind != NodeKind.converted,
         "wired.config: WireConvert is unsupported at " ~ Root.stringof ~ "." ~ path);
-    static assert(node.policy.field.onInvalid != WireInvalid.useDefault,
-        "wired.config: WireOptional useDefault is unsupported at "
+    static assert(node.policy.field.onInvalid == WireInvalid.reject,
+        "wired.config: WireOptional onInvalid is unsupported at "
             ~ Root.stringof ~ "." ~ path);
     static if (is(V == Nullable!Contained, Contained))
         enum bool JsonLeafAdmission = JsonLeafAdmission!(Contained, Root,
@@ -107,8 +107,8 @@ private template JsonSchemaAdmission(S, Root = S, size_t site = 0, string path =
             alias V = ConfigFieldType!(S, name);
             enum child = walk.child!(site, ordinal);
             enum childPath = path.length ? path ~ "." ~ name : name;
-            static assert(walk.node!child.policy.field.onInvalid != WireInvalid.useDefault,
-                "wired.config: WireOptional useDefault is unsupported at "
+            static assert(walk.node!child.policy.field.onInvalid == WireInvalid.reject,
+                "wired.config: WireOptional onInvalid is unsupported at "
                     ~ Root.stringof ~ "." ~ childPath);
             static if (ConfigIsSection!(S, name))
                 static assert(JsonSchemaAdmission!(V, Root, child, childPath));

@@ -44,6 +44,7 @@ enum WireInvalid
 {
     reject,     /// a malformed present value is a decode error (the default)
     useDefault, /// fall back to the field's default value
+    nullIsAbsent, /// a null counts as a missing key; any other malformed value is an error
 }
 
 /// `SumType` decode disambiguation strategy, selected via $(LREF WireMatch).
