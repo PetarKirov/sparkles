@@ -173,7 +173,8 @@ An error the driver reports later for accepted work (Metal's commit
 feedback) **must** mark the device lost. A native result that is neither
 success, a memory failure nor device loss — `VK_ERROR_UNKNOWN`,
 `VK_ERROR_VALIDATION_FAILED`, or any result the backend does not map —
-**must** mark the device lost and be reported as `deviceLost`, uncertain,
+**must**, but for `waitIdle`'s native wait (RHQ6), mark the device lost and be
+reported as `deviceLost`, uncertain,
 subject to that same rule. So **must** one met in a native call the library
 makes to prepare the submission, such as the reset of its present fence
 ([RHW9](./presentation.md#requirements)): the native submission is then not

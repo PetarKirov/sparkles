@@ -3827,6 +3827,21 @@ answer, or one that was not true:
   `invalidArgument` of any extent the window system does not take, until the
   program passes the size without area and gets `paused`.
 
+### RHI-D188: What round 29's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D180.
+
+- A rejected submission's presentation is not attempted even where another
+  thread observes a loss meanwhile (RHW9, RHI-D171).
+- A discard's result is decided by its own consuming submission. A loss found
+  while it does older work leaves `none`, and the next call returns
+  `deviceLost`.
+- It is a cleanup step's refusal for memory that ends a call's cleanup. The
+  native present's own refusal is an outcome, and the cleanup follows it.
+- RHQ14's rule for an unmapped native result excepts `waitIdle`'s native wait,
+  as RHQ6 had it.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

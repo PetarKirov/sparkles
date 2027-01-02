@@ -798,8 +798,9 @@ directory, produced by the code committed beside it; all were recorded between
       callback told, and submits no older one (RHW9, RHI-D180); with two
       discarded leases, A and B, whose consuming submissions were both
       rejected, an acquire whose first resubmission, A's, is refused returns
-      `outOfMemory` without trying B's, and a destruction without a
-      borrow, made next, leaves two batches to the drain (RHW9, RHI-D181);
+      `outOfMemory` without trying B's, and a destruction given no borrow
+      where one is required, made next, leaves two batches to the drain (RHW9,
+      RHI-D181);
       both presenters run
       on the connection's owner thread, and a call from another thread is
       refused with `invalidArgument` before any native call, on a lost device
@@ -1153,9 +1154,9 @@ directory, produced by the code committed beside it; all were recorded between
       swapchain is destroyed without an acquire or a consuming submission, and
       the old lease can still be presented or discarded; while it is held,
       each further acquire returns `timeout` and creates nothing, and in
-      another run, with a second lease of that swapchain discarded and its
-      consuming submission rejected, one refused for memory again returns
-      `outOfMemory`; after it is
+      another run, with a second lease of that swapchain then discarded, after
+      the rebuild that failed, and its consuming submission rejected, one
+      refused for memory again returns `outOfMemory`; after it is
       presented, and the present enqueued, an acquire of 50 ms returns
       `timeout`, with no creation either, while the present fence's status is
       withheld though the submission is observed, and in another run while the

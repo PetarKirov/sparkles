@@ -350,7 +350,7 @@ and, apart from it, the outcome of the presentation, one of these:
 | suboptimal                | enqueued, and the swapchain no longer matches the surface exactly                                     | never    |
 | out of date, surface lost | the window system took the present and rejected it                                                    | never    |
 | failed to enqueue         | the native present failed for memory and queued nothing                                               | never    |
-| not attempted             | the borrow was not ready (RHW6), or the submission was rejected                                       | returned |
+| not attempted             | the borrow was not ready (RHW6), or the submission was rejected, whatever loss is observed meanwhile  | returned |
 | device lost               | the device was lost; an unmapped native result of the present gives it too, and marks the device lost | returned |
 
 An accepted submission's completion point **must** be returned whatever the
@@ -471,13 +471,15 @@ whose accepted frame leaves its render-finished semaphore to the presenter,
 found; only a step that failed or is outstanding is left to a later one. A
 discard of a held lease on a live device **must** return `none` once the lease
 is handed back, its consuming submission refused for memory included, and
-`deviceLost` if that submission finds or marks a loss; the lease has ended
-either way. Every discard, and every present whose submission was accepted, an
+`deviceLost` if that submission finds or marks a loss; a loss found after that
+leaves `none`, and the lease has ended either way. Every discard, and every
+present whose submission was accepted, an
 enqueued one too, **must** then, its own outcomes decided and the device still
 live, take on the older steps that need no wait for a point: submit a rejected
 consuming submission again, poll the points of the accepted, and return the
-images of those reached, where RHW6 allows it. The first refusal for memory,
-of its own consuming submission too, ends that call's cleanup, and what
+images of those reached, where RHW6 allows it. The first cleanup step refused
+for memory, its own consuming submission included, ends that call's cleanup,
+and what
 becomes of an older step changes no outcome of the call. A present whose
 submission was rejected takes on none
 ([RHI-D180](./decisions.md#rhi-d180-what-a-present-and-a-discard-owe-the-older-work)).
