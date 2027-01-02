@@ -2550,7 +2550,7 @@ state a maximum. By the time the count is read, naming the old swapchain has
 retired it. So the reservation has two steps, and the promise holds for the
 first alone. The second fails only for a driver that makes more images than it
 was asked for and a host out of memory at that moment; the unused swapchain
-goes, older leases keep their rights, and the next acquire starts afresh.
+goes, older leases keep their rights, and later acquires recover (RHI-D139).
 
 Capping what the presenter acquires at the smaller reservation would have
 avoided the second step, and would also have changed the bound of RHW2 into
@@ -2717,6 +2717,28 @@ back the wait RHI-D130 removed.
 What a `submit` of such a recording returns stays undefined, as for any
 programmer error. Its tests check the one report and that nothing reached the
 driver.
+
+### RHI-D139: Recovery waits for the old swapchains
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the drivers are seen to accept a second swapchain beside a
+retired one.
+
+RHI-D131 let the next acquire create a swapchain that names none while an old
+lease kept its retired swapchain alive. Naming a retired swapchain is invalid
+([`VkSwapchainCreateInfoKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html),
+01933), and for a null old handle
+[`vkCreateSwapchainKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkCreateSwapchainKHR.html)
+requires `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` while the window "is already
+associated with a Vulkan swapchain", without excepting a retired one. So the
+presenter cannot count on that creation, and waits until the window has no
+swapchain at all.
+
+The wait costs nothing in the ordinary case, where a live swapchain is named
+and replaced at once. It needs a failed creation with a lease held, and there
+the program has a frame in hand to present or discard. The answer is `timeout`,
+which every program already handles by asking again, and not `outOfMemory`,
+which would say that something failed anew.
 
 ## Open questions
 

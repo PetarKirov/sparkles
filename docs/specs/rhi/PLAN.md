@@ -380,8 +380,8 @@ timeout, compared with the room left on the clock and converted without
 wrapping, RHI-D109 what P1 bounds and only records, RHI-D110 each failure to
 prepare the present fence, RHI-D114 what a lease allows once its generation
 has retired, RHI-D130 and RHI-D138 what its end does to recordings, RHI-D131
-when the
-cleanup memory is reserved, and RHI-D137 that it starts initialized.
+when the cleanup memory is reserved, RHI-D137 that it starts initialized, and
+RHI-D139 how an acquire recovers once no swapchain is current.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an

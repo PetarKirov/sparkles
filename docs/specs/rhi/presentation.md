@@ -351,8 +351,8 @@ has read the image count, and before the new swapchain grants a lease, it
 **must** grow that share to fit; a failure there destroys the new swapchain,
 of which no image was acquired, and is `outOfMemory` too. The old swapchain is
 then retired (RHW5) and grants no lease, those already held keep what RHW5
-gives them, and the next acquire creates a swapchain that names none; a
-presenter's creation fails and a reattachment leaves the presenter detached.
+gives them, and the next acquires recover as RHW5 says; a presenter's creation
+fails and a reattachment leaves the presenter detached.
 So destruction never fails for want of the library's memory, however many
 generations the held leases span. A retired generation's share **may** be
 reused once it has
@@ -430,12 +430,31 @@ acquire does, depend on why the generation retired
 
 | The generation retired because                  | The lease                                                                                                                                                      | The next acquire that is not paused                                                                                                                                                                             |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| it is out of date, or the swapchain was rebuilt | **may** be presented or discarded; a present's outcome is whatever the window system answers, out of date included, and says nothing of the current generation | creates a swapchain that names the old one as `oldSwapchain`, and requests an image of it                                                                                                                       |
+| it is out of date, or the swapchain was rebuilt | **may** be presented or discarded; a present's outcome is whatever the window system answers, out of date included, and says nothing of the current generation | creates a swapchain that names the old one as `oldSwapchain`, and requests an image of it; where a creation already named it, recovers as below                                                                 |
 | the surface is lost                             | **must** be discarded: presenting it is refused with `invalidArgument`, nothing submitted and the lease held                                                   | runs its cleanup, returns surface lost and requests no image until every lease of that surface has ended and its swapchains **may** be destroyed; it then releases them and the surface, and creates both again |
 
 Creating a swapchain retires the one it names even when the creation fails, or
-when the new swapchain is destroyed for want of memory (RHW9), so the next
-attempt **must** name none. An out of date or suboptimal answer to a
+when the new swapchain is destroyed for want of memory (RHW9). The presenter
+then has no current swapchain, no retired one **may** be named again, and a
+creation that names none can be refused while the window still has one, so it
+**must** recover in this order
+([RHI-D139](./decisions.md#rhi-d139-recovery-waits-for-the-old-swapchains)):
+
+1. The leases of the retired swapchains keep what the table gives them, and the
+   presenter serves them as before.
+2. While the program holds such a lease, an acquire that is not paused runs its
+   cleanup without waiting, creates nothing and returns `timeout`, since only
+   the program can end the lease.
+3. Once it holds none, the acquire waits, within its budget, for the
+   observations and the present fences that let every retired swapchain of the
+   surface be destroyed. If the budget ends first it returns `timeout`, and the
+   next acquire goes on from there.
+4. It destroys them all, and only then creates a swapchain that names none and
+   requests an image of it. A creation that fails now leaves the same state,
+   with nothing left to wait for.
+
+A surface found lost in this state follows the table's second row instead. An
+out of date or suboptimal answer to a
 lease of a retired generation **must not** retire the current one; a lost
 surface retires every generation of that surface.
 
