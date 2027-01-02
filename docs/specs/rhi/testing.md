@@ -319,7 +319,13 @@ directory, produced by the code committed beside it; all were recorded between
    initialized is flagged once, as an API error, at each first use apart: a
    sampled read, a storage write, a full and a partial copy to it, a copy from
    it, a blit, and a render pass that loads, clears or discards it; the twins
-   initialize it and add the barrier that follows (RHM8, RHI-D108). A render
+   initialize it and add the barrier that follows (RHM8, RHI-D108). Texture O
+   is initialized, then N over its bytes, then O again, and a copy reads O, a
+   barrier before each: one API error, at O's second initialization, which is
+   the use that RHM9 forbids, and none more at the copy; its twin destroys O
+   once the submissions before are observed complete, creates another texture
+   over those bytes and initializes and copies that one, and is clean.
+   A render
    pass whose beginning needs more than the pool's reservation has left, with
    a draw in it and, after it, a copy from a texture with no live view that
    nothing else names, is clean, `end` returning `outOfMemory`, and so is the
@@ -336,7 +342,13 @@ directory, produced by the code committed beside it; all were recorded between
    device lost by injection, a PSO that only a recorded command buffer uses,
    and one that only a pending submission uses, are destroyed clean; the same
    on a live device is flagged, and a texture destroyed before its view is
-   flagged on both (RHG4, RHV4). With a `submit` paused after its native call,
+   flagged on both (RHG4, RHV4). On a live device a PSO, a depth-stencil
+   state, a render view and a descriptor heap, in four runs, are each
+   destroyed after the `end` of a recording whose commands name them and
+   before its `submit`: each is one API error, at the destruction, and the
+   `submit`, captured, adds none; destroyed after the pool's reset instead,
+   the recording never submitted, each is clean (RHC2, RHG7). With a `submit`
+   paused after its native call,
    its point observed by another thread, a reset of its pool and a destruction
    of its timeline, of a timeline it only waits for and of its pool are each
    flagged once, and clean once it has returned; so is a timeline destroyed
