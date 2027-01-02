@@ -2485,6 +2485,20 @@ corruption stays as the reason the corpus exists. A layer's own liveness is
 shown by an error it reports while recording; GPU-assisted validation reports
 only from running work, and no check here makes it report.
 
+### RHI-D128: A use by a submit in progress is reported
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHG7 or RHQ16.
+
+RHG7 keeps what a `submit` names in use until the call returns, even when its
+point was observed before. RHV4 listed only uses by pending submissions and by
+recordings, and no reset of a pool, so the same program was wrong by one page
+and unreported by the other, and two checkers could both claim to conform.
+RHV4 now lists every hold RHG7 names, on a live device, for a pool's reset as
+for a destruction. Two holds on one object are still one mistake at one call,
+so they
+give one report.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

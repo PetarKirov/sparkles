@@ -297,8 +297,9 @@ waiting for both
 
 **RHG4: Immediate destruction.** Destroying a heap, texture, view, pipeline,
 depth-stencil state, descriptor heap, timeline or command pool **must**
-release it at once. Destroying an object while a pending submission or a
-recorded command buffer not yet discarded still uses it, or before the
+release it at once. Destroying an object while a pending submission, a
+`submit` in progress or a recorded command buffer not yet discarded still uses
+it (RHG7), or before the
 objects made from it (views before their texture, textures before their
 texture heap), is a programmer error. On a lost device pending and
 recorded uses no longer forbid it, and the native release waits for the

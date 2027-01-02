@@ -169,9 +169,16 @@ kind of its last write (RHD8); a slot or memory written by the CPU while an acce
 reads it (RHD4, RHS4); a texture that a command or an exact declaration uses
 before its `initializeTexture`, at the first such use: a shader read or write,
 a copy or a blit from it or to it, whole or partial, and a render pass that
-attaches it, whether it loads, clears or discards (RHM8); an object destroyed
-on a live device while a pending submission, or a recorded command buffer not
-yet discarded, uses it (RHG4, RHG7); an object destroyed before an object made
+attaches it, whether it loads, clears or discards (RHM8); on a live device, an
+object destroyed, a command pool included, or a command pool reset, while one
+of these still uses it: a recorded command buffer not yet discarded, but for
+the pool it came from, a submission accepted and not observed complete, or a
+`submit` that names it and has not returned, whether or not its point was
+observed; or, for a timeline, a thread waiting for it, a release a retire
+queue holds at one of its points, or a presenter that keeps it; a timeline
+named only by a wait is named like any other, and the error is one report
+however many of them hold (RHC1, RHG4, RHG7, RHQ16); an
+object destroyed before an object made
 from it, on a live and on a lost device (RHG4); a misaligned root, or a null
 root for a PSO that reads one (RHP11);
 a shader write an exact declaration places over the index data or
