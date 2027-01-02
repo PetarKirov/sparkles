@@ -3236,7 +3236,9 @@ borrow can block for ever in the driver, on the read the loop still holds; and
 preparing it inside would bring back the wait and the callbacks. So it keeps
 what it cannot release. Parking has a later release on a lost device. A live
 one has none, and the existing rule for a cleanup that cannot be discharged,
-quarantine, is the only safe end. A program avoids it by making the borrow
+quarantine, is the only safe end. (RHI-D169 supersedes this: the destruction
+marks the device lost first and parks.) A program avoids it by making the
+borrow
 ready first, and learns of a failure there before it destroys anything.
 
 On Metal nothing changes: there is nothing to make ready, and the row for a
@@ -3448,11 +3450,9 @@ program's, so the program sees admission closed as before. It needs no memory
 of its own: on a lost device the record for that image's consuming submission
 has no other use.
 
-The discussion names a second remedy, a fence given to the acquire. Waiting
-for it
-proves that the window system is done with the image. Whether it also proves the
-semaphore's own signal finished the specification does not say, so the presenter
-does not rest on it.
+The discussion names a second remedy, a fence given to the acquire. The
+presenter gives the acquire a semaphore alone and has a queue wait for it, so
+one mechanism serves the frame, a discard and the drain.
 
 Where the driver answers a batch with neither success, a memory failure nor a
 loss, nobody knows whether the semaphore is waited for, and a second wait could
@@ -3578,6 +3578,28 @@ it would lose the device, for a lack of preparation that X11 does not have.
 
 An empty connection succeeds because a program that ends a connection cannot
 be expected to know whether anything of it was parked.
+
+### RHI-D176: What round 27's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D171.
+
+Two readers of `c11bb0687` agreed on every verdict of oracle 23 they derived,
+and again named what they had to assume. Each has its words now:
+
+- A present consumes its own frame's render-finished semaphore in the same
+  call, as a discard does its acquisition's. Left to a later call, the semaphore
+  would have nothing to observe there. Both also do the older cleanup that needs
+  no wait, so that a program that only presents does not pile it up.
+- An acquire whose cleanup is refused for memory returns `outOfMemory` and
+  requests no image. Going on would take another image while the presenter
+  cannot give one back.
+- The present fence is reset in every present that gets that far. Vulkan allows
+  the reset of an unsignalled fence that nothing uses, and a skipped call would
+  make the failures of RHI-D110 depend on what came before.
+- A destruction without a borrow reads the device's state where it parks, and a
+  detached presenter has nothing to park and no device to mark.
+- A timeout of zero asks for no wait, so the clock's range does not concern it.
 
 ## Open questions
 

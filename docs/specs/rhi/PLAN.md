@@ -505,7 +505,8 @@ destruction does without it, and RHI-D170 what the drain waits for once a
 device has a presenter, and RHI-D171 the order of a present's locks and where
 cleanup waits for a borrow, RHI-D173 and RHI-D174 what an unknown wait ends in
 and which step gives `waitIdle`'s result, and RHI-D175 which window systems
-require a borrow and how a parked release names its connection. RHI-D170, with
+require a borrow and how a parked release names its connection, and RHI-D176
+when a present and an acquire do the presenter's cleanup. RHI-D170, with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
 the means to go there and wait again when it marks the loss itself, and

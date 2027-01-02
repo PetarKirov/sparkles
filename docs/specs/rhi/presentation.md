@@ -386,8 +386,10 @@ drain established, as RHW5 and RHW7 require. It certifies nothing about the
 contents of any memory, and
 is no observation
 ([RHQ4](./submission.md#_1-queues-and-submissions)).
-The presenter **must** prepare the present fence — reset it, unarmed —
-before the submission is accepted, and a reset is never counted as arming the
+The presenter **must** prepare the present fence — reset it, unarmed — before
+the submission is accepted, in every present that gets that far, with a ready
+borrow or without and even where the fence is already unsignalled, and a reset
+is never counted as arming the
 fence. A memory failure there **must** reject the submission with
 `outOfMemory`, the lease held and nothing submitted, as in the table's first
 row. Any other
@@ -400,14 +402,22 @@ A failure of the presenter's own cleanup **must** be reported to the
 diagnostic callback, and the presenter **must** retry only the step that
 failed, never one that succeeded: a consuming submission that was rejected
 **must** be submitted again, an accepted one **must** keep its point, and
-an observed one leaves only the image's return outstanding. Cleanup,
+an observed one leaves only the image's return outstanding. A step refused for
+memory on entry to an acquire stays outstanding, and the acquire **must**
+return `outOfMemory` and request no image. Cleanup,
 retries included, **must** run only inside the presenter's own calls: on
 entry to an acquire that is not paused (RHW2), and in a present, a discard
 and the presenter's destruction; a paused acquire **must not** make a
 native call and retries nothing. The consuming submissions belong to no
 job: cancelling a job does not stop them
-([RHQ11](./submission.md#_3-retiring-and-joining)). A discard **must**
-submit its consuming submission itself. Presenter creation **must** reserve
+([RHQ11](./submission.md#_3-retiring-and-joining)). A discard, and a present
+whose accepted frame leaves its render-finished semaphore to the presenter,
+**must** make that consuming submission in the same call, unless a loss is
+found; only a step that failed or is outstanding is left to a later one. Both
+**must** also take on the older steps that need no wait for a point: submit a
+rejected one again, poll the points of the accepted, and return the images of
+those reached, where RHW6 allows it. What becomes of an older step changes no
+outcome of theirs. Presenter creation **must** reserve
 the library's memory that its destruction's consuming submissions need
 (RHQ14), or `waitIdle`'s batches in their place (RHW7): one for each image the
 presenter can hold at once, which for one swapchain is its image bound (RHW2)
@@ -667,9 +677,10 @@ one. A creation that then fails returns what a presenter's creation returns
 for that failure (RHW1, RHW9), releases whatever it already created and leaves
 the presenter _detached_, with no native
 state and its window alive: a detached presenter makes no native call,
-its acquire, present and discard return `deviceLost` as on the lost
-device, `releaseParkedPresenters` finds nothing of it, its destruction
-releases its host-side state and reports released, and a later
+its acquire, present and discard return `deviceLost` as on the lost device,
+`releaseParkedPresenters` finds nothing of it, its destruction releases its
+host-side state and reports released, without a ready borrow too and with no
+device marked lost, and a later
 reattachment tries again. Leases of the
 lost device **must** be invalid after the loss. The program **must** reattach or
 destroy every presenter attached to a lost device before destroying that
@@ -682,9 +693,11 @@ before or after the loss was observed, provided the loss is observed
 before its native release begins, **must** release only its host-side state
 and _park_ its native state with the device, and the window **must** stay
 alive while that
-state is parked. Destruction decides once, when its native release
-begins and from the device's state read then, whether it releases or
-parks; a loss observed between that read and the first native release call
+state is parked. Destruction decides once, when its native release begins, or
+would if it had one, and from the device's state read then, whether it
+releases, parks or retains; a quarantine after that reading turns what it
+parked into retained state and leaves its answer as it was; a loss observed
+between that read and the first native release call
 counts as observed after the decision, and native release calls cannot
 fail, so no presenter's state is split between the two. A native release
 that began before the loss was observed **must** complete, under

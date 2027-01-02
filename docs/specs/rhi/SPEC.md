@@ -250,7 +250,8 @@ ticks before adding the two, so that no sum wraps. That range ends at the last
 deadline the lock treats as one, tick `long.max - 1`, since `MonoTime.max`
 itself means no deadline to `sparkles.base.sync`
 ([RHI-D168](./decisions.md#rhi-d168-the-clock-ends-at-the-last-finite-deadline)).
-That wait **must**
+A timeout of zero tries the lock without waiting, whatever
+the clock reads, and is never compared. That wait **must**
 use the form without a deadline, so the longest timeout (`Duration.max`)
 waits and never returns `timeout` at once, and it counts as requesting
 what the timeout leaves, and leaves what remains of the timeout when it

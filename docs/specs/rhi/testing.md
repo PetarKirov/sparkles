@@ -629,7 +629,11 @@ directory, produced by the code committed beside it; all were recorded between
       Success: the native submission is made and
       the outcomes are RHQ14's and RHW9's. Each is made with a ready borrow
       and with none, which changes only a success's presentation, to not
-      attempted. A memory failure: no native submission, the submission
+      attempted, and the cleanup that follows from it, and each again with the
+      fence unsignalled from the start, after an earlier reset whose
+      submission was rejected: the reset is called every time. A memory
+      failure (`VK_ERROR_OUT_OF_DEVICE_MEMORY`): no native submission, the
+      submission
       rejected with `outOfMemory`, the presentation not attempted, the
       lease held and no fence armed; the retry succeeds, and under a
       cancellation the job does not retry and the lease is discarded.
@@ -775,9 +779,14 @@ directory, produced by the code committed beside it; all were recorded between
       submission is then rejected,
       followed by a pause, leaves the cleanup outstanding until the next
       acquire that is not paused, and one whose consuming submission is
-      accepted at once leaves only the image's return, which waits for a
-      later presenter call to observe that submission's point, an
-      observation P1 includes; both presenters run
+      accepted at once leaves only the image's return, which waits for a later
+      presenter call with a ready borrow, after an observation of that
+      submission's point, which P1 includes; an acquire whose resubmission of
+      a rejected one is refused for memory again, with an image free and its
+      budget unspent, returns `outOfMemory` and requests no image, and the
+      next acquire, present or discard submits it once more, and no call after
+      it does;
+      both presenters run
       on the connection's owner thread, and a call from another thread is
       refused with `invalidArgument` before any native call, on a lost device
       too, where it is not `deviceLost`; on the owner thread of a device whose
@@ -806,9 +815,13 @@ directory, produced by the code committed beside it; all were recorded between
       presented once a borrow is ready again, and after a present its point
       and outcome, while the borrow it had ended is not ready in any later
       call, nor is a copy of it kept from an earlier loan or one of another
-      connection. A present given none submits and is not attempted; a second
-      one, and then a discard, made once the first one's consuming submission
-      is observed, leave its image unreturned, and the next acquire with a
+      connection. For the next case the swapchain has at least two images more
+      than its mode's minimum (RHW2), and the program holds three leases
+      before it takes the connection back. A present given none submits, its
+      consuming submission included, and is not attempted; a second one, and
+      then a discard, made once a `waitIdle` that returned `none` has observed
+      the first one's consuming submission, leave its image unreturned, and
+      the next acquire with a
       ready borrow returns it once and waits for no semaphore twice
       (RHI-D171). A
       destruction given none makes no call into the window system and reports
@@ -816,9 +829,13 @@ directory, produced by the code committed beside it; all were recorded between
       and on a lost one, before the drain and after it; on a quarantined one
       it reports retained. On the live device queue zero's lock is held by the
       contended-retry leg's native connection from before the destruction to
-      after its return, once with a lease held and once with a consuming
-      submission outstanding that was rejected: the record shows no attempt at
-      a lock, no submission, no wait and no image returned (RHI-D169).
+      after its return, once with a lease held, once with the rejected
+      consuming submission of a discarded lease outstanding and once with that
+      of a present given no borrow: the record shows no attempt at a lock, no
+      submission, no wait and no image returned, and the drain later submits
+      one batch in each of the first two and none in the third (RHI-D169,
+      RHI-D173). A detached presenter destroyed without one reports released,
+      and no device is marked lost.
       Afterwards
       `releaseParkedPresenters` returns `invalidArgument` and releases nothing
       without a ready borrow, before the drain, after it and under quarantine,
@@ -891,7 +908,8 @@ directory, produced by the code committed beside it; all were recorded between
       that tick as their deadline, and the lock's own conversion
       (`Deadline.at`) is asked and does not answer "never" (`isNever`) for
       any; with a reading at either of the two last ticks the lock is tried
-      without blocking (RHG3, RHI-D164, RHI-D168). An acquire, a cleanup's
+      without blocking, and so it is, on either backend, for a timeout of zero
+      (RHG3, RHI-D164, RHI-D168). An acquire, a cleanup's
       wait
       and a recovery's wait for a present fence that start with `Duration.max`
       and nothing to wait for before them each record the cap of their own
@@ -1165,7 +1183,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
-      RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175).
+      RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1627,12 +1645,14 @@ directory, produced by the code committed beside it; all were recorded between
       the destruction before the drain, and released with it after; retained
       with the rest, the layer included, under quarantine, where the record
       shows no native release at all (RHQ15, RHI-D141). No drawable, set or
-      layer is released early. On a live device, destroyed with a request
-      outstanding, a free answer is released at once and a used one after its
+      layer is released early. On a live device, destroyed with a ready borrow
+      and a request outstanding, a free answer is released at once and a used
+      one after its
       submission is observed. The same thread serves the presenter
       through every reattachment, a failed one included, and each destruction,
       and nothing else, joins it (RHW5, RHW7, RHB17, RHI-D133).
-    - _Destruction on a live device_ with leases of two generations held: the
+    - _Destruction on a live device_, with a ready borrow and leases of two
+      generations held: the
       drawables are released, nothing is submitted, and their handles are an
       ended lease's (RHI-D117); a pass recorded with one, its pool kept,
       delays neither this nor a discard, is clean when the pool is reset and
