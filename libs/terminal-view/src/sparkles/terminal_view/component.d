@@ -755,6 +755,15 @@ struct TerminalView
         return true;
     }
 
+    /// ditto, drawn with `fonts`, as `open` takes them.
+    version (TerminalViewRaylib)
+    bool openRemote(FontSet* fonts, ushort cols, ushort rows) @system
+    {
+        this.fonts = fonts;
+        s.fontSize = fonts.size;
+        return openRemote(cols, rows, fonts.cellW(), fonts.cellH(), drawsPixels: true);
+    }
+
     private void applyPendingRemote() @system
     {
         if (pendingRemoteSnapshot.length)
@@ -1305,7 +1314,7 @@ struct TerminalView
                 {
                     auto c = h.canvas;
                     ok = opts.remote
-                        ? openRemote(cast(ushort) paneCols, cast(ushort) paneRows, c.fonts.cellW(), c.fonts.cellH(), true)
+                        ? openRemote(c.fonts, cast(ushort) paneCols, cast(ushort) paneRows)
                         : open(c.fonts, cast(ushort) paneCols, cast(ushort) paneRows);
                 }
             }
