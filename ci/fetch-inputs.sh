@@ -38,8 +38,11 @@ case ${1:?$usage} in
         first = [ "llvm-sparkles" ];
         nodes = map (name: inputs.${name}) first ++ builtins.attrValues (removeAttrs inputs first);
         hashes =
-          builtins.filter (hash: hash != null) (map (node: node.locked.narHash or null) nodes)
-          ++ map (pin: (read "nix/${pin}-pin.json").hash) [ "test-runner" "shader-compile" ];
+          builtins.filter (hash: hash != null) (
+            map (node: node.locked.narHash or null) nodes
+            # A pin that names no revision has no hash.
+            ++ map (pin: (read "nix/${pin}-pin.json").hash) [ "test-runner" "shader-compile" ]
+          );
       in
       map (hash: (derivation {
         name = "source";
