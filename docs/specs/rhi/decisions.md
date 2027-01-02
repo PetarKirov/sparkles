@@ -3730,6 +3730,31 @@ refusal against a lost surface and against the recovery's `timeout`; and, in F1,
 a reservation that fails before the reset and a `waitIdle` that fails on a live
 device.
 
+### RHI-D184: One order for the steps of a cleanup
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D181.
+
+RHI-D181 stops an acquire's cleanup at the first refusal, and no page said
+which step comes first. With one consuming submission to make again and another
+lease's image to return, a driver that refuses the first for memory and answers
+the second with `VK_ERROR_UNKNOWN` left a live device and `outOfMemory` in one
+implementation and a lost device in the other.
+
+The steps now go in phases: submissions, points, returns, retirement. A
+submission comes first because nothing else can follow for its lease until it
+is made, and because a refusal there is the mildest failure a cleanup can meet,
+so the presenter meets it before it does what can lose the device. Within a
+phase the oldest acquisition is first. Presents, discards, destructions and the
+drain's batches keep the same order, so one record of native calls is right for
+each.
+
+Two more results follow from the order. The extent is judged after the cleanup,
+so a refused step comes before the extent's `invalidArgument`: the
+cleanup is owed whatever the program asks for. And once a surface is known to
+be lost, its other images are not returned, since the destruction of its
+swapchains takes them and a second answer would say nothing new.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

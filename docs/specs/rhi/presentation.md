@@ -412,14 +412,27 @@ a destruction, which quarantines as said below. For an image's return every
 failure but a lost surface counts as unmapped: Vulkan lists none for memory,
 nothing tells whether the image went back, and a second return of it is not
 allowed
-([RHI-D179](./decisions.md#rhi-d179-an-image-is-never-returned-twice)). The
-first step refused for memory on entry to an acquire **must** end its cleanup
-at once: the steps done stay done, the others outstanding, and no image is
-requested. Of the results that then compete, an acquire **must** return the
-first of these: what RHW6's checks give, and `deviceLost` for a loss found
-since; surface lost, on a surface known to be lost whose swapchains RHW5 does
-not yet let it destroy; `outOfMemory`; `timeout`
+([RHI-D179](./decisions.md#rhi-d179-an-image-is-never-returned-twice)). A call
+**must** take the steps due in phases: the consuming submissions to be made,
+then the observations of the points and the waits for them, then the images'
+returns, then the checks and waits that let a generation go (RHW5). Within a
+phase it **must** go by the order of the acquisitions, across generations. An
+acquire has all four; a present and a discard have the first three, without a
+wait, after their own consuming submission; a destruction has all four, and
+the consuming submissions of the leases it discards take their places in the
+first
+([RHI-D184](./decisions.md#rhi-d184-one-order-for-the-steps-of-a-cleanup)).
+The first step refused for memory on entry to an acquire **must** end its
+cleanup at once: the steps done stay done, the others outstanding, and no
+image is requested. The extent is judged only after the cleanup, before
+anything is reserved or created for it. Of the results that then compete, an
+acquire **must** return the first of these: what RHW6's checks give, and
+`deviceLost` for a loss found since; surface lost, on a surface known to be
+lost whose swapchains RHW5 does not yet let it destroy; `outOfMemory` of a
+step; `timeout`, of a step's wait for a lock or of RHW5's recovery;
+`invalidArgument` for the extent
 ([RHI-D181](./decisions.md#rhi-d181-the-first-refusal-ends-an-acquire-s-cleanup)).
+What creating a swapchain or requesting an image gives comes after them all.
 Cleanup,
 retries included, **must** run only inside the presenter's own calls: on
 entry to an acquire that is not paused (RHW2), and in a present, a discard
@@ -480,8 +493,10 @@ live device, past those retries or with an unmapped result, the presenter
 ([RHQ15](./submission.md#_2-device-loss)): the presenter's native state —
 its swapchain, surface, semaphores and fences — and the device's are
 retained for the rest of the process, but for a native release already
-begun (RHW7), and the window **must** stay alive as long. A step the window system answers with out of
-date or surface lost is discharged by retiring the generation (RHW5).
+begun (RHW7), and the window **must** stay alive as long. A step the window
+system answers with out of date or surface lost is discharged by retiring the
+generation (RHW5), and once a surface is known to be lost no other image of it
+is returned, since its swapchains' destruction takes them all.
 Leases are counted by serial, so a later acquire of the same image
 starts a new cycle.
 
@@ -792,7 +807,9 @@ alone changes none of this, since the accepted frame before it covers the
 acquisition. `waitIdle` **must** then take these steps
 ([RHI-D173](./decisions.md#rhi-d173-an-unknown-wait-stays-unknown)):
 
-1. For each uncovered acquisition, make one native submission to queue zero, of
+1. For each uncovered acquisition, one presenter after another in the order of
+   their creation and each one's in the order of the acquisitions (RHW9), make
+   one native submission to queue zero, of
    one batch that waits for its semaphore, in every stage
    (`VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT`), and does nothing else. Accepted,
    or answered with a device loss, it leaves the acquisition covered, is never
