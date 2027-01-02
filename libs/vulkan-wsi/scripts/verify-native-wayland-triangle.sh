@@ -65,7 +65,7 @@ VK_LAYER_VALIDATE_SYNC=1 WAYLAND_DISPLAY=sparkles-weston-x11 \
   VK_DRIVER_FILES="$lavapipe" \
   "$triangle" --frames 150 --resize-stress --validation --no-color
 EOF
-env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1280x800x24" \
+env -u WAYLAND_DISPLAY xvfb-run -d -s "-screen 0 1280x800x24" \
   bash "$work/present.sh" | tee "$work/present.log"
 grep -q 'framesPresented: 150' "$work/present.log"
 grep -qE '(, |^)0 over 100 ms' "$work/present.log"

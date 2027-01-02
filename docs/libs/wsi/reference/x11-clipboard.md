@@ -40,7 +40,7 @@ that a subsequent read completes without stale callbacks or protocol errors:
 
 ```bash
 dub build --single libs/wsi/examples/x11-clipboard-probe.d -b checked --compiler=ldc2
-xvfb-run -a libs/wsi/build/wsi-x11-clipboard-probe
+xvfb-run -d libs/wsi/build/wsi-x11-clipboard-probe
 ```
 
 The editor's private-provider probe additionally changes ownership eight times

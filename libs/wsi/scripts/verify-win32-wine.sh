@@ -25,7 +25,7 @@ mkdir "$work/runtime"
 chmod 700 "$work/runtime"
 env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$work/runtime" \
   WINEPREFIX="$work/wine" WINEDEBUG=-all \
-  xvfb-run -a wine "$exe" \
+  xvfb-run -d wine "$exe" \
   | tee "$work/output.log"
 grep -q '^ok: Win32 WSI conformance (18 checked, 4 skipped)' "$work/output.log"
 grep -q '^ok: Win32 text commit + IMM32 composition round trip' "$work/output.log"

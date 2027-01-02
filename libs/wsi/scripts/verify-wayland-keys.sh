@@ -97,7 +97,7 @@ smoke_pid=""
 EOF
 echo ">> chording through Xvfb -> Weston -> wl_keyboard ..."
 lane_status=0
-env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1280x800x24" \
+env -u WAYLAND_DISPLAY xvfb-run -d -s "-screen 0 1280x800x24" \
   bash "$work/lane.sh" || lane_status=$?
 cat "$work/smoke.log" 2>/dev/null || true
 test "$lane_status" -eq 0

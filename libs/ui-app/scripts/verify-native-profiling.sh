@@ -37,7 +37,7 @@ grep -q '"name":"shown"' "$work/wayland.json"
 grep -q '"name":"frame 119"' "$work/wayland.json"
 
 echo ">> X11: a resize-stressed run ..."
-XDG_RUNTIME_DIR="$work" timeout 120 xvfb-run -a "$lab" --window-system x11 \
+XDG_RUNTIME_DIR="$work" timeout 120 xvfb-run -d "$lab" --window-system x11 \
   --debug "resize-stress,frames=120,frame-trace=$work/x11.json" 2>"$work/x11.log" >/dev/null
 grep 'native window' "$work/x11.log"
 grep -q 'native window frames: 120 frames: .*hitch' "$work/x11.log"

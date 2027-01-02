@@ -19,7 +19,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY \
 grep -q '^SKIP: no X11 display' "$work/skip.log"
 
 echo ">> creating a Vulkan surface against Xvfb ..."
-env -u WAYLAND_DISPLAY xvfb-run -a \
+env -u WAYLAND_DISPLAY xvfb-run -d \
   "$repo/libs/vulkan-wsi/examples/build/vulkan_wsi_native_x11_surface_smoke" \
   | tee "$work/output.log"
 grep -q '^ok: X11 native handles -> Vulkan surface' "$work/output.log"

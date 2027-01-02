@@ -42,7 +42,7 @@ mkdir "$work/runtime"
 chmod 700 "$work/runtime"
 env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$work/runtime" \
   WINEPREFIX="$work/wine" WINEDEBUG=-all \
-  xvfb-run -a wine "$work/vulkan-wsi-win32-surface.exe" \
+  xvfb-run -d wine "$work/vulkan-wsi-win32-surface.exe" \
   | tee "$work/output.log"
 grep -q '^ok: Win32 native handles -> Vulkan surface -> present device' \
   "$work/output.log"

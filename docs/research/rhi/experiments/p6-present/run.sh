@@ -30,7 +30,7 @@ cd "$here"
 present_x11() { # name, p6 options...
     local name=$1; shift
     local fb; fb=$(mktemp -d)
-    env -u WAYLAND_DISPLAY VK_DRIVER_FILES="$(icd lvp)" xvfb-run -a -s "-screen 0 1024x768x24 -fbdir $fb" \
+    env -u WAYLAND_DISPLAY VK_DRIVER_FILES="$(icd lvp)" xvfb-run -d -s "-screen 0 1024x768x24 -fbdir $fb" \
         bash -c "timeout 120 '$p6' present --backend x11 --shot '$out/$name-readback.png' --hold-ms 1500 $* > '$out/$name.txt' 2>&1 &
             pid=\$!
             for i in \$(seq 300); do grep -q HOLDING '$out/$name.txt' 2>/dev/null && break; sleep 0.1; done
@@ -62,7 +62,7 @@ present_weston() { # driver, name, p6 options...
     else
         # Software Weston (pixman) inside Xvfb, as libs/vulkan-wsi's
         # verify-native-wayland-triangle.sh runs it.
-        env -u WAYLAND_DISPLAY VK_DRIVER_FILES="$(icd lvp)" xvfb-run -a -s "-screen 0 1280x800x24" bash -c "
+        env -u WAYLAND_DISPLAY VK_DRIVER_FILES="$(icd lvp)" xvfb-run -d -s "-screen 0 1280x800x24" bash -c "
             export XDG_RUNTIME_DIR='$rt'
             weston --backend=x11 --socket=p6 --width=1024 --height=768 --idle-time=0 --debug \
                 --log='$rt/weston.log' 2>/dev/null &
