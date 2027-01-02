@@ -680,9 +680,13 @@ creation and a reattachment always do; each lease names its own format
 A rebuild that fails, there or at any other step, releases what it made, a
 surface included (RHW1). Where it had not named an old swapchain yet, the
 swapchains and leases from before stay as they were, unless the device or the
-surface is lost, and the next acquire that
-is not paused tries the rebuild again, from the creation of the surface if
-there is none. A rebuild that finds the window in use by another owner's
+surface is lost. On a live device the next acquire that is not paused tries
+the rebuild again, from the creation of the surface if there is none, where
+one is still needed: for a surface lost, a swapchain out of date or already
+named by a creation, or an image extent (RHW3) that the swapchain does not
+have. Otherwise it uses the swapchain it has
+([RHI-D199](./decisions.md#rhi-d199-a-rebuild-is-retried-while-it-is-needed)).
+A rebuild that finds the window in use by another owner's
 swapchain (RHW1) **must** treat its surface as lost: the device stays live,
 and each later acquire follows the table's second row, until one finds the
 window free

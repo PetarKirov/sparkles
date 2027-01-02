@@ -1181,7 +1181,9 @@ directory, produced by the code committed beside it; all were recorded between
       own (RHW3) and does not change, while an older lease is held, a rebuild
       whose first reservation fails returns `outOfMemory` with no native
       creation, and the old lease can be presented, and then the old
-      swapchain, asked at its own extent again, grants another; with every
+      swapchain, asked at its own extent again with the failure still armed,
+      grants another of the same generation, with no creation asked for (RHW5,
+      RHI-D199); with every
       earlier frame of the old swapchain observed complete and its present
       fence seen signalled, so that only the held lease is left, the new
       swapchain's enumeration giving one image more than was asked for, by
@@ -1260,7 +1262,8 @@ directory, produced by the code committed beside it; all were recorded between
       while an older lease is held, returns surface lost, that lease can then
       only be discarded, and the acquires after it go on as after a lost
       surface (RHW5, RHI-D185); a memory failure of a rebuild's first query
-      leaves the old swapchain granting leases at its own extent;
+      leaves the old swapchain granting leases of its generation at its own
+      extent;
       the twins present A with a
       submission that is rejected once and then retried, and discard A; in
       each, A's swapchain is destroyed only after A has ended and RHW5's
@@ -1324,7 +1327,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
       RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
-      RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198).
+      RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

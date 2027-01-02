@@ -4065,6 +4065,19 @@ then makes a presenter, whose acquires are `paused` until the program passes an
 area, as they are for any presenter. The callback names the extent in every
 refusal, since the program cannot otherwise tell which of the two it was.
 
+### RHI-D199: A rebuild is retried while it is needed
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D139.
+
+RHW5 had the next acquire try a failed rebuild again, while P1 had it grant from
+the old swapchain once the window was back at the old extent. Both follow from
+one question, whether the swapchain at hand can serve the acquire: a rebuild for
+a size nobody asks for any more would replace a good swapchain, or fail again
+for memory in its place. An out-of-date swapchain, a lost surface and a
+predecessor that a creation has named can serve nobody, so their rebuild is
+always tried again.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
