@@ -358,7 +358,7 @@ private:
 
 /// The contract's stages and kinds a native barrier's side covers, which the
 /// forward tables give one at a time.
-Command contractOf(ref const NativeCommand native)
+package(sparkles.rhi) Command contractOf(ref const NativeCommand native)
 {
     static Stage stages(ulong mask)
     {
