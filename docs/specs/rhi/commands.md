@@ -215,10 +215,15 @@ runs.
 
 **RHC8: Timestamps.** `writeTimestamp` **must** write a GPU time, in ticks of
 the capability's timestamp period, no earlier than the completion of the
-selected stage of all prior commands. The selected stage **must** be one
-the command buffer's queue offers ([section 3](#_3-stages-and-access-kinds)),
-so a compute-only queue selects no vertex or fragment stage; any other is
-a programmer error the debug mode **must** report. Inside a render pass
+selected stage of every earlier command of its command buffer. The stage is a
+lower bound: the time
+**may** be that of any later moment, so a program **must not** read it as the
+moment the stage ended. The selection **must** be one stage the command
+buffer's queue offers ([section 3](#_3-stages-and-access-kinds)) other than
+`host`, or `allCommands`, which stands for every stage that queue offers, so a
+compute-only queue selects no vertex or fragment stage; any other, `host`, no
+stage or a set of several included, is a programmer error the debug mode
+**must** report. Inside a render pass
 only the vertex and fragment stages **may** be selected, and any other
 there is a programmer error the debug mode **must** report too (RHV4). A timestamp slot **must** read back
 as absent, never as a time, when the driver did not write it in the
@@ -229,18 +234,32 @@ count is not zero; a
 difference of two times **must** be taken modulo that width. Times **may**
 be compared only within one queue and one precision class (RHC9).
 
+A backend **must** lower the grouped stages to the last native stage they
+hold: on Vulkan `depthStencilTests` to `LATE_FRAGMENT_TESTS`, `transfer` to
+`ALL_TRANSFER` and `allCommands` to `ALL_COMMANDS`, every other stage to the
+one of its name. Metal's marker outside a render pass takes no stage: it
+follows all earlier work of its command buffer, and so bounds every stage;
+inside one, `vertex` and `fragment` are the native stages
+([RHI-D113](./decisions.md#rhi-d113-a-timestamp-s-stage-is-a-lower-bound)).
+
 **RHC9: Timestamp precision.** The capability record **must** report, per
 path, one of two precision classes for timestamps outside and inside render
 passes, and a program **must not** compare times across classes:
 
 | Path            | Outside a render pass                              | Inside a render pass                                       |
 | --------------- | -------------------------------------------------- | ---------------------------------------------------------- |
-| Vulkan heap     | _stage_: at the selected stage                     | _stage_                                                    |
+| Vulkan heap     | _stage_: no earlier than the selected stage        | _stage_                                                    |
 | Vulkan emulated | _stage_                                            | _stage_; KosmicKrisp writes zero for most entries (absent) |
 | Metal           | _boundary_: a command-buffer marker, with no stage | _stage_, vertex or fragment only; some entries unwritten   |
 
-_Rationale:_ Metal records stageless markers outside render passes, so its
-times there only bound the work. Two drivers left render-pass entries
+_Rationale:_ Vulkan takes one stage and lets an implementation write the time
+at any logically later one
+([vkCmdWriteTimestamp2](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdWriteTimestamp2.html),
+`VUID-vkCmdWriteTimestamp2-stage-03859`), and Metal's in-pass marker may
+include later related stages
+([writeTimestamp](<https://developer.apple.com/documentation/metal/mtl4rendercommandencoder/writetimestamp(granularity:after:counterheap:index:)>)).
+Metal records stageless markers outside render passes, so its times there only
+bound the work. Two drivers left render-pass entries
 unwritten or zero: Metal, and KosmicKrisp, which wrote zero for both
 in-pass timestamps in 199 of 200 runs of a probe and failed P1's
 render-continuation test in 10 of 40 runs. An unwritten entry reported as

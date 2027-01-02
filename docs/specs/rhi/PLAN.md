@@ -257,8 +257,8 @@ completions, RHI-D91 the preemption bound F1 runs at, RHI-D100 the
 complete search it requires, RHI-D101 that the search be exhaustive, and
 RHI-D92 what the bound's litmus test must show, and
 RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
-inside a render pass at a stage other than vertex or fragment, is a
-programmer error.
+inside a render pass at a stage other than vertex or fragment, is a programmer
+error, and RHI-D113 that its stage is a lower bound and never `host`.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus

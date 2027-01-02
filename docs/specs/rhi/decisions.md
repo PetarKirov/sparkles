@@ -2145,6 +2145,25 @@ submission signals (RHQ3), for none. It answers for the last extent handed out
 or
 grown, so the allocator keeps one word and not a table of live extents.
 
+### RHI-D113: A timestamp's stage is a lower bound
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a backend can report the stage a time was taken at.
+
+RHC9 called a time "at the selected stage", which no API promises: Vulkan may
+write it at any logically later stage, and Metal's in-pass marker may include
+later related work. RHC8 therefore promises a time no earlier than the stage's
+completion, and tests check which selections are accepted and that no stale
+time is read, never which stage a time fell in.
+
+Three things follow. Section 3 lets every queue offer `host`, but host work is
+no command, so it is never selectable. Vulkan takes one native stage, so a
+grouped stage lowers to its last one, the only choice that bounds the whole
+group; `depthStencilTests` is thus `LATE_FRAGMENT_TESTS`. And the bound covers
+the earlier commands of one command buffer: Vulkan's reaches back in
+submission order, but Metal's document speaks of the command buffer alone
+([writeTimestamp](<https://developer.apple.com/documentation/metal/mtl4commandbuffer/writetimestamp(counterheap:index:)>)).
+
 ### RHI-D114: A lease outlives its generation
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
