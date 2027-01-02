@@ -107,6 +107,7 @@ import sparkles.event_horizon.loop : DefaultLoop;
 import sparkles.event_horizon.op : Completion;
 import sparkles.input.events : KeyAction, PointerButton;
 import sparkles.input.pointer : PointerShape;
+import sparkles.wsi.connection : ConnectionId, requiresBorrow;
 import sparkles.wsi.events;
 import sparkles.wsi.types;
 
@@ -248,6 +249,16 @@ ConformanceOutcome checkWsiConformance(Backend, Hooks)(ref Backend wsi,
                 assert(false, what);
         }
     }
+
+    // Property: a backend names its connection before it has any window, and
+    // the handles of its windows name the same one.
+    static if (namesItsConnection!Backend)
+    {
+        const connection = checkConnectionValue(wsi);
+        ++outcome.checked;
+    }
+    else
+        ++outcome.skipped;
 
     // Property: creation reaches ready with the requested logical size and a
     // positive physical size.
@@ -399,6 +410,10 @@ ConformanceOutcome checkWsiConformance(Backend, Hooks)(ref Backend wsi,
             "handle query failed with something other than unsupported");
         ++outcome.checked;
     }
+
+    static if (namesItsConnection!Backend)
+        assert(wsi.nativeHandles(id).value.connection == connection,
+            "a window's handles name another connection than its backend does");
 
     // Property: an out-of-band resize is reported as an ordered
     // SurfaceMetricsChangedEvent, never silently absorbed.
@@ -941,6 +956,38 @@ private void observeCommit(Backend, Hooks)(ref Backend wsi, ref Hooks hooks,
         }).hasError, "committed text is readable during its drain");
 }
 
+private enum namesItsConnection(Backend) =
+    is(typeof((ref Backend b) => b.connection()))
+        || is(typeof((ref Backend b) => b.beginNativeIo()));
+
+// What `connection`, or a borrow, has to be on every backend.
+private ConnectionId checkConnectionValue(Backend)(ref Backend wsi)
+{
+    static if (is(typeof(wsi.beginNativeIo())))
+    {
+        auto made = wsi.beginNativeIo();
+        assert(!made.hasError, "the connection could not be borrowed");
+        const value = made.value;
+        assert(value.ready && value.readyFor(value.id));
+        assert(requiresBorrow(value.id.backend), "a needless borrow");
+        assert(wsi.beginNativeIo().error.kind == WsiErrorKind.reentrant,
+            "a second borrow was made while one was out");
+        assert(!wsi.endNativeIo(value).hasError);
+        assert(!value.ready, "the borrow outlived its end");
+        assert(wsi.endNativeIo(value).error.kind == WsiErrorKind.invalidArgument);
+    }
+    else
+    {
+        auto made = wsi.connection();
+        assert(!made.hasError, "the backend does not name its connection");
+        const value = made.value;
+        assert(value.ready && value.readyFor(value.id));
+        assert(!requiresBorrow(value.id.backend), "a token where a borrow is needed");
+        assert(wsi.connection().value == value);
+    }
+    return value.id;
+}
+
 @("wsi.conformance.recordingBackendPassesTheValueContract")
 @system
 unittest
@@ -972,5 +1019,5 @@ unittest
     auto hooks = RecordingHooks(&wsi);
     const outcome = checkWsiConformance(wsi, loop, hooks,
         "sparkles:wsi recording conformance");
-    assert(outcome.checked == 6 && outcome.skipped == 16);
+    assert(outcome.checked == 6 && outcome.skipped == 17);
 }

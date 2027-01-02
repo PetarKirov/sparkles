@@ -847,7 +847,7 @@ jobs:
         shell: bash
         run: |
           dub run --single --compiler=ldc2 libs/wsi/examples/win32-hosted-smoke.d | tee smoke.log
-          grep -q '^ok: Win32 WSI conformance (18 checked, 4 skipped)' smoke.log
+          grep -q '^ok: Win32 WSI conformance (19 checked, 4 skipped)' smoke.log
           grep -q '^ok: Win32 text commit' smoke.log
 
       - name: Build & run OS-API windowing example and demos (Win32)

@@ -222,10 +222,11 @@ Wayland obeys the prepare-read protocol exactly: dispatch pending events, prepar
 read, flush requests, let Event Horizon wait, then read and dispatch; cancellation
 cancels the prepared read. A writable poll is armed only while `wl_display_flush`
 reports backpressure. A renderer API may itself read the shared display: such calls
-run inside the owner-thread `beginNativeIo`/`endNativeIo` pair, which synchronously
-cancels and reaps the prepared poll before lending the display and restores it after.
-Holding a prepared read across a Mesa Vulkan WSI round trip deadlocks because neither
-reader can make progress; raw-handle stability alone is not sufficient synchronization.
+run inside the owner-thread `beginNativeIo`/`endNativeIo` pair (§8.1), which
+synchronously cancels and reaps the prepared poll before lending the display and
+restores it after. Holding a prepared read across a Mesa Vulkan WSI round trip
+deadlocks because neither reader can make progress; raw-handle stability alone is not
+sufficient synchronization.
 
 ### 4.2 Windows
 
@@ -624,6 +625,7 @@ struct NativeHandles
 {
     DisplayHandle display;
     WindowHandle window;
+    ConnectionId connection; // which connection the window belongs to
 }
 ```
 
@@ -636,6 +638,43 @@ variant is queryable only after `ready` and until destruction begins. Backends m
 new variants only in a versioned API change; field reinterpretation is forbidden.
 On Wayland, any consumer that may dispatch or round-trip the display—including a
 Vulkan ICD—must additionally hold the backend's owner-thread native-I/O borrow.
+
+### 8.1 Connection values
+
+Every backend gives out, on its owner thread and with no window needed, a value that
+names its connection: `NativeConnection`. Only a backend can make one. It says without
+a wait whether it is `ready`, and `id` is the connection's `ConnectionId`, which the
+window's `NativeHandles.connection` equals. An id is never used again, where a later
+connection can get a closed one's address. Every copy of a value stops being ready
+together, for good, and a thread that is not the owner never finds one ready.
+
+| Backend        | Connection                   | The value comes from      | It is ready until           |
+| -------------- | ---------------------------- | ------------------------- | --------------------------- |
+| Wayland        | the `wl_display`             | `beginNativeIo`, a borrow | `endNativeIo`, or the close |
+| AppKit         | the main thread              | `beginNativeIo`, a borrow | `endNativeIo`, or the close |
+| X11            | the XCB connection           | `connection`, a token     | the close                   |
+| Win32, Android | the thread owning the window | `connection`, a token     | the close                   |
+
+"The close" is the start of it. A close may run callbacks of the program's, and one
+that asks for a value there gets the error `closed`.
+
+`requiresBorrow` tells the two kinds apart. The borrow is the program's call: the
+backend never makes one for a renderer, and one is out at a time.
+
+- **Making a borrow on Wayland cancels the loop's read of the display**, which waits
+  without a deadline and runs the callbacks of whatever else completes. While it does,
+  such a callback is refused a borrow, a close, and every command that touches the
+  display, with `reentrant`. One that stops the event loop does not keep the borrow
+  from being made: the stop stays requested. The pair may not be called from a
+  completion callback, and no callback may destroy the WSI that is running it.
+- **Ending it always ends it.** `endNativeIo` takes the borrow it ends; given any other
+  value it changes nothing and fails with `invalidArgument`. When the loop's read then
+  cannot start again the borrow is over all the same, and the error reports the read,
+  which the next window command or pair of these calls tries again.
+- **On AppKit** nothing is prepared or restored, and neither call waits or runs a
+  callback. The borrow shows that the main thread lends the layer now.
+- While a connection is lent nothing reads its windows' events, so a program ends the
+  borrow before it waits.
 
 ## 9. Platform contracts
 
@@ -765,6 +804,13 @@ also owns the backend-neutral `CommandPool`, `FrameSync`, and `Swapchain`, inclu
 acquire decisions, resize decisions, and deferred retirement. `sparkles:ui-sdl3` consumes those types
 through compatibility re-exports rather than maintaining a second policy. WSI itself
 contains no Vulkan type.
+
+`presentFrame` runs the program's `record` between the acquire and the submit. When it
+fails, or ends the borrow, the frame's slot is submitted all the same and only the
+present is left out, so no later call waits for that frame. Its image stays acquired
+until the program rebuilds the swapchain, which is what it does next. When a submit
+fails, the later calls repeat it without commands before they wait, and return its error
+at once while it keeps failing.
 
 Skia Graphite sits above those seams:
 

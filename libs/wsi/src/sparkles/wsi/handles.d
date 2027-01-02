@@ -2,6 +2,8 @@
 module sparkles.wsi.handles;
 
 import std.sumtype : SumType;
+
+import sparkles.wsi.connection : ConnectionId;
 public import std.sumtype : match;
 
 @safe:
@@ -49,6 +51,10 @@ struct NativeHandles
 {
     DisplayHandle display;
     WindowHandle window;
+    /// The connection the window belongs to, which outlasts the addresses
+    /// above: what a `NativeConnection` is matched against. Not `valid` in
+    /// handles that no backend gave out.
+    ConnectionId connection;
 }
 
 @("wsi.handles.backendVariantsCannotBeConfused")

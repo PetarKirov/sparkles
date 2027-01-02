@@ -74,6 +74,7 @@ import sparkles.event_horizon.errors : IoErrorStage, IoResult, OpKind, ioErr,
 import sparkles.event_horizon.loop : DefaultLoop, RunStatus;
 import sparkles.input.events : KeyAction, Mods, PointerButton;
 import sparkles.wsi.clipboard;
+import sparkles.wsi.connection : ConnectionLender, NativeConnection;
 import sparkles.wsi.events;
 import sparkles.wsi.handles;
 import sparkles.wsi.history : PointerSample;
@@ -841,6 +842,7 @@ struct AndroidWsi
     private Pool!(WindowId, Slot, maxWindows) windows_;
     private EventQueue!maxEvents events_;
     private ulong nextSequence_ = 1;
+    private ConnectionLender lender_; // what `connection` names
     private DefaultLoop* loop_;
     private bool open_;
     private bool closed_;
@@ -891,6 +893,7 @@ struct AndroidWsi
         wsi.owner_ = pthread_self();
         wsi.scale_ = densityScale(activity);
         wsi.open_ = true;
+        wsi.lender_.open(BackendKind.android);
         return wsiOk();
     }
 
@@ -1080,6 +1083,27 @@ struct AndroidWsi
         return wsiOk(DisplayHandle(AndroidDisplayHandle(activity_)));
     }
 
+    /**
+    The value that names this connection, with or without a window: a token,
+    `ready` on this thread until the backend closes. Android
+    lends nothing, the surface being the activity's: there is
+    nothing to begin and nothing to end (`requiresBorrow`).
+    */
+    WsiResult!NativeConnection connection()
+    {
+        auto owner = requireOwner!NativeConnection(WsiOperation.queryHandle);
+        if (owner.hasError)
+            return owner;
+        if (!lender_.isOpen)
+            return androidFailure!NativeConnection(WsiOperation.queryHandle,
+                "WSI is closed", WsiErrorKind.closed);
+        auto token = lender_.token;
+        if (!token.ready)
+            return androidFailure!NativeConnection(WsiOperation.queryHandle,
+                "no memory for the connection's token", WsiErrorKind.capacity);
+        return wsiOk(token);
+    }
+
     WsiResult!NativeHandles nativeHandles(WindowId id)
     {
         auto checked = checkedSlot(id, WsiOperation.queryHandle);
@@ -1089,6 +1113,7 @@ struct AndroidWsi
             return androidFailure!NativeHandles(WsiOperation.queryHandle,
                 "the activity has no surface now", WsiErrorKind.unavailable);
         NativeHandles handles;
+        handles.connection = lender_.id;
         handles.display = DisplayHandle(AndroidDisplayHandle(activity_));
         handles.window = WindowHandle(AndroidWindowHandle(surface_));
         return wsiOk(handles);
@@ -1258,6 +1283,7 @@ struct AndroidWsi
     {
         if (closed_)
             return;
+        lender_.close();
         if (textInput_)
             onTyped(null);
         foreach (h; clipboard_.transfers.byLive)
@@ -2042,3 +2068,23 @@ private WsiResult!T androidFailure(T)(WsiOperation operation,
     scope const(char)[] diagnostic, WsiErrorKind kind = WsiErrorKind.nativeFailure)
     => wsiErr!T(wsiError(kind, operation, BackendKind.android,
         diagnostic: diagnostic));
+
+@("wsi.android.connection.isATokenUntilTheBackendCloses")
+@system unittest
+{
+    // No activity: the token is about the backend's own state.
+    auto wsi = new AndroidWsi;
+    assert(wsi.connection().error.kind == WsiErrorKind.closed, "not open yet");
+    wsi.open_ = true;
+    wsi.owner_ = pthread_self();
+    wsi.lender_.open(BackendKind.android);
+
+    auto token = wsi.connection();
+    assert(!token.hasError && token.value.ready);
+    assert(token.value.id.backend == BackendKind.android);
+    assert(wsi.connection().value == token.value);
+
+    wsi.close();
+    assert(!token.value.ready);
+    assert(wsi.connection().error.kind == WsiErrorKind.closed);
+}

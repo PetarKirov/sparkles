@@ -95,7 +95,10 @@ VulkanWsiResult!void checkSurfaceConformance(Backend, Hooks)(ref Backend wsi,
     // every ICD call — creation and destruction alike.
     enum hasBorrow = is(typeof(wsi.beginNativeIo()));
     static if (hasBorrow)
-        assert(!wsi.beginNativeIo().hasError);
+    {
+        auto borrow = wsi.beginNativeIo();
+        assert(!borrow.hasError);
+    }
     VulkanContext vk;
     auto broughtUp = VulkanContext.create(vk, handles,
         ContextRequest(applicationName: applicationName,
@@ -108,10 +111,13 @@ VulkanWsiResult!void checkSurfaceConformance(Backend, Hooks)(ref Backend wsi,
         assert(vk.device.device !is null);
         assert(vk.queue !is null);
         assert(vk.queueFamily != uint.max);
+        static if (hasBorrow)
+            assert(borrow.value.readyFor(vk.connection),
+                "the surface is on another connection than the borrow");
         vk.destroy();
     }
     static if (hasBorrow)
-        assert(!wsi.endNativeIo().hasError);
+        assert(!wsi.endNativeIo(borrow.value).hasError);
     if (broughtUp.hasError)
     {
         assert(!wsi.destroyWindow(id).hasError);

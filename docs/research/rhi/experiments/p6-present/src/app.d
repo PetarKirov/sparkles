@@ -334,6 +334,7 @@ int presentOn(Backend)(ref Backend wsi, ref DefaultLoop loop, in PresentOptions 
     else
         auto io = null;
     bool held;
+    NativeConnection borrow; // while `held`
     writefln("backend: %s", Backend.stringof);
 
     WindowConfig config;
@@ -349,10 +350,10 @@ int presentOn(Backend)(ref Backend wsi, ref DefaultLoop loop, in PresentOptions 
     void pump(Duration timeout)
     {
         static if (wayland)
-            if (held) wsi.endNativeIo();
+            if (held) wsi.endNativeIo(borrow);
         tickNative(wsi, loop, timeout);
         static if (wayland)
-            if (held) wsi.beginNativeIo();
+            if (held) borrow = wsi.beginNativeIo().value;
         wsi.drain((WindowEvent event) {
             if (event.window != window) return;
             event.payload.match!(
@@ -380,9 +381,9 @@ int presentOn(Backend)(ref Backend wsi, ref DefaultLoop loop, in PresentOptions 
     bool bringUp()
     {
         const t0 = MonoTime.currTime;
-        static if (wayland) wsi.beginNativeIo();
+        static if (wayland) auto lent = wsi.beginNativeIo().value;
         const init = createDevice(DeviceDesc(presentation: true));
-        static if (wayland) wsi.endNativeIo();
+        static if (wayland) wsi.endNativeIo(lent);
         if (init.error != GpuError.none) return false;
         device = cast(Device*) init.device;
         if (Presenter.create(presenter, device, handles.value, PresenterDesc(format: wantFormat,
@@ -457,7 +458,7 @@ int presentOn(Backend)(ref Backend wsi, ref DefaultLoop loop, in PresentOptions 
     static if (wayland)
         if (o.borrowFrame)
         {
-            wsi.beginNativeIo();
+            borrow = wsi.beginNativeIo().value;
             held = true;
         }
     PhysicalSize[2] sizes = [PhysicalSize(640, 400), PhysicalSize(800, 520)];
@@ -619,7 +620,7 @@ int presentOn(Backend)(ref Backend wsi, ref DefaultLoop loop, in PresentOptions 
     static if (wayland)
         if (held)
         {
-            wsi.endNativeIo();
+            wsi.endNativeIo(borrow);
             held = false;
         }
     if (o.shot.length && lastPixels.length)

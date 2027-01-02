@@ -13,16 +13,18 @@ once the frame will be submitted (`FrameSync`). Here they are written once.
 
 What stays the program's: what a frame records (the `record` callback), what
 size it asks for, and when it rebuilds — `presentFrame` reports a stale swapchain and
-leaves the rebuild to the caller, who knows the size. A window system whose
-connection the presentation engine borrows (Wayland: `sparkles:wsi` pauses its
-own dispatch) is passed as `io`, anything with `beginNativeIo` and
-`endNativeIo`; the swapchain's own calls are bracketed with them.
+leaves the rebuild to the caller, who knows the size. So is lending the window
+system's connection to the driver, where that needs it (Wayland, AppKit:
+`requiresBorrow`): the program makes the borrow (`beginNativeIo`), passes it to
+both calls, and ends it after them. Neither begins or ends one, and neither
+touches the surface without one that is ready and the surface's own.
 */
 module sparkles.vulkan_wsi.presenter;
 
 import core.time : Duration, MonoTime;
 
 import sparkles.base.expected : err, ok;
+import sparkles.test_runner.attributes : serial;
 
 import sparkles.vulkan;
 import sparkles.vulkan_wsi.commands : CommandPool;
@@ -30,6 +32,8 @@ import sparkles.vulkan_wsi.error : PresentationResult;
 import sparkles.vulkan_wsi.frame : decideAcquire, FrameSync;
 import sparkles.vulkan_wsi.swapchain : anyPresentMode, Swapchain, SwapchainResize;
 import sparkles.vulkan_wsi.triangle : RenderTarget;
+import sparkles.wsi.connection : ConnectionId, NativeConnection, requiresBorrow;
+import sparkles.wsi.types : BackendKind;
 
 /// What one $(LREF presentFrame) came to.
 struct FrameResult
@@ -266,11 +270,17 @@ struct Presenter
 
     One that fails may have replaced the swapchain and not what belongs to it.
     The next call then rebuilds, `force` or not.
+
+    `borrow` is the program's, as in $(LREF presentFrame). Without it nothing
+    happens but an error.
     */
-    PresentationResult!SwapchainResize rebuild(Context, Size, Io = typeof(null))(ref Context vk,
+    PresentationResult!SwapchainResize rebuild(Context, Size)(ref Context vk,
         in Size size, bool force = false, in Size minAlloc = Size.init,
-        VkPresentModeKHR presentMode = anyPresentMode, bool growOnly = false, Io io = null) @system
+        VkPresentModeKHR presentMode = anyPresentMode, bool growOnly = false,
+        in NativeConnection borrow = NativeConnection.init) @system
     {
+        if (!isLent(vk, borrow))
+            return err!SwapchainResize(notLent);
         auto started = MonoTime.currTime;
         auto settled = sync.settle(vk);
         if (settled.hasError)
@@ -281,19 +291,14 @@ struct Presenter
             return err!SwapchainResize("vkWaitForFences: " ~ describeResult(waited.error));
 
         started = MonoTime.currTime;
-        if (auto failed = borrow(io))
-            return err!SwapchainResize(failed);
         const before = swapchain.handle;
         auto updated = Swapchain.recreate(swapchain, vk, size, force || _unfinished, minAlloc,
             presentMode, growOnly);
         if (swapchain.handle !is before)
             _unfinished = true;
-        auto returned = giveBack(io);
         timing.create = MonoTime.currTime - started;
         if (updated.hasError)
             return updated;
-        if (returned)
-            return err!SwapchainResize(returned);
         if (updated.value != SwapchainResize.rebuilt)
             return updated;
 
@@ -344,29 +349,26 @@ struct Presenter
     }
 }
 
-// The window system's connection, lent to the presentation engine and taken
-// back: a failure's diagnostic, or null.
-private string borrow(Io)(Io io) @system
-{
-    static if (is(Io == typeof(null)))
-        return null;
-    else
-    {
-        auto r = io.beginNativeIo();
-        return r.hasError ? "native I/O: " ~ r.error.diagnostic[].idup : null;
-    }
-}
+private enum notLent = "the window system's connection is not lent to this surface: "
+    ~ "pass the borrow that `beginNativeIo` made";
 
-/// ditto
-private string giveBack(Io)(Io io) @system
+// Whether the driver may use the connection of `vk`'s surface now: `borrow` is
+// ready and that connection's own, or the window system lends nothing and the
+// program passed nothing. A context that does not say which window system its
+// surface is on (SDL's) needs no borrow.
+private bool isLent(Context)(ref Context vk, in NativeConnection borrow)
 {
-    static if (is(Io == typeof(null)))
-        return null;
-    else
+    static if (is(typeof(vk.backend) : BackendKind))
     {
-        auto r = io.endNativeIo();
-        return r.hasError ? "native I/O: " ~ r.error.diagnostic[].idup : null;
+        if (!requiresBorrow(vk.backend) && !borrow.id.valid)
+            return true;
+        static if (is(typeof(vk.connection) : ConnectionId))
+            return borrow.readyFor(vk.connection);
+        else
+            return borrow.ready && borrow.id.backend == vk.backend;
     }
+    else
+        return true;
 }
 
 /**
@@ -384,10 +386,33 @@ Where the device has `VK_KHR_present_wait` (`vk.presentWait`), the present
 carries `presenter.presentWait.idFor(frame)` — `frame + 1` for a program's
 frame numbers from 0 — reported as `presentId`, and every frame then polls,
 without waiting, which presents completed (`presenter.presentWait`).
+
+`borrow` is the program's, where the surface's window system needs one
+(`requiresBorrow`), held from before this call until after it: acquiring and
+presenting use the connection, and so does the poll. Without the borrow of the
+surface's own connection, a frame that could be drawn is an error instead, and
+nothing else happens. A window system that lends nothing needs none; the token
+that it gives out (`connection`) may be passed, and is then checked the same way.
+
+$(B When `record` fails), or ends the borrow, or closes the window system whose
+token was passed, the frame is not presented and the error says why. Its slot
+is submitted all the same (empty, if `record` failed), so later calls do not
+wait for it. Its image stays acquired, though, so $(B the program rebuilds
+next): `Presenter.rebuild` with `force`, once it has a borrow again. Going on
+without that runs out of images.
+
+$(B When `vkQueueSubmit` fails), of that empty submit too, its error is the one
+returned; after a failed `record` the text has both. The answer is the same
+rebuild. Every later call submits the slot again before it waits for it, and
+returns the error at once while that fails.
+
+A `record` that closes the window system has to destroy the presenter and the
+surface first, as anywhere else. Nothing of theirs is then touched again, and
+the call fails, with `record`'s own error if it gave one.
 */
-PresentationResult!FrameResult presentFrame(alias record, Context, Io = typeof(null))(
+PresentationResult!FrameResult presentFrame(alias record, Context)(
     ref Presenter presenter, ref Context vk, ref CommandPool pool, bool block = true,
-    Io io = null, ulong frame = 0) @system
+    in NativeConnection borrow = NativeConnection.init, ulong frame = 0) @system
 {
     with (presenter)
     {
@@ -395,6 +420,8 @@ PresentationResult!FrameResult presentFrame(alias record, Context, Io = typeof(n
         timing.waitFrame = timing.acquire = timing.record = timing.present = Duration.zero;
         if (!ready)
             return ok!string(result);
+        if (!isLent(vk, borrow))
+            return err!FrameResult(notLent);
 
         auto started = MonoTime.currTime;
         // First, by itself: a submit that fails again is not the wait failing.
@@ -421,12 +448,8 @@ PresentationResult!FrameResult presentFrame(alias record, Context, Io = typeof(n
 
         uint image;
         started = MonoTime.currTime;
-        if (auto failed = borrow(io))
-            return err!FrameResult(failed);
         result.acquired = vk.device.acquireNextImageKHR(vk.device.device, swapchain.handle,
             block ? ulong.max : 0, sync.imageAvailable, null, &image);
-        if (auto failed = giveBack(io))
-            return err!FrameResult(failed);
         timing.acquire = MonoTime.currTime - started;
         if (result.acquired == VkResult.VK_SUBOPTIMAL_KHR)
             ++stats.acquireSuboptimal;
@@ -446,24 +469,45 @@ PresentationResult!FrameResult presentFrame(alias record, Context, Io = typeof(n
         if (begun.hasError)
             return err!FrameResult("vkResetFences: " ~ describeResult(begun.error));
 
+        const drawnInto = swapchain.handle;
         started = MonoTime.currTime;
         auto recorded = record(image);
         timing.record = MonoTime.currTime - started;
+        // `record` runs the program's code, which may have destroyed what the
+        // frame was for. Nothing waits for its slot then.
+        const gone = swapchain.handle !is drawnInto;
         if (recorded.hasError)
+        {
+            // The acquire's semaphore and the slot's fence are owed a submit,
+            // and the command buffer may not be fit for one.
+            if (!gone)
+            {
+                auto freed = sync.submitNothing(vk, image);
+                if (freed.hasError)
+                    return err!FrameResult("vkQueueSubmit: " ~ describeResult(freed.error)
+                        ~ ", after `record` failed: " ~ recorded.error);
+                sync.advance();
+            }
             return err!FrameResult(recorded.error);
+        }
+        if (gone)
+            return err!FrameResult("`record` destroyed the swapchain it drew into");
         auto submitted = sync.submit(vk, pool.buffers[sync.frame], image);
         if (submitted.hasError)
             return err!FrameResult("vkQueueSubmit: " ~ describeResult(submitted.error));
+        // Only the present needs the connection, which `record` may have
+        // ended or closed: the work is in, and the present is left out.
+        if (!isLent(vk, borrow))
+        {
+            sync.advance();
+            return err!FrameResult(notLent);
+        }
 
         started = MonoTime.currTime;
-        if (auto failed = borrow(io))
-            return err!FrameResult(failed);
         const tagged = canWaitForPresent(vk, swapchain.presentId2);
         const presentId = tagged ? presentWait.idFor(frame) : 0;
         swapchain.epoch = ++sync.epoch;
         auto shown = swapchain.present(vk, image, sync.renderFinished(image), presentId);
-        if (auto failed = giveBack(io))
-            return err!FrameResult(failed);
         timing.present = MonoTime.currTime - started;
         static if (is(typeof(vk.presentWait) : bool))
         {
@@ -743,7 +787,7 @@ version (unittest)
 @("vulkan_wsi.presenter.aSubmitThatFailsMakesNobodyWait")
 @system unittest
 {
-    import std.algorithm.searching : startsWith;
+    import std.algorithm.searching : endsWith, startsWith;
     import std.conv : text;
 
     // No memory for a frame's submit: nothing signals its slot's fence, and
@@ -769,6 +813,14 @@ version (unittest)
     assert(p.sync.waitAll(vk).error == VkResult.VK_ERROR_OUT_OF_HOST_MEMORY);
     assert(p.sync.finishedWithin(vk, 0).error == VkResult.VK_ERROR_OUT_OF_HOST_MEMORY);
     assert(submitsToFail == 0 && !wouldHang);
+    assert(!p.sync.waitAll(vk).hasError && !wouldHang && unsignalledFences.length == 0);
+
+    // The same for the empty submit after a `record` that failed, whose error
+    // does not hide that one.
+    auto fails(uint) => err!void("no glyphs");
+    submitsToFail = 1;
+    auto both = p.presentFrame!fails(vk, pool).error.text;
+    assert(both.startsWith("vkQueueSubmit") && both.endsWith("no glyphs"));
     assert(!p.sync.waitAll(vk).hasError && !wouldHang && unsignalledFences.length == 0);
 }
 
@@ -940,7 +992,7 @@ version (unittest)
     fenceAnswer = acquireAnswer = presentAnswer = waitAnswer = VkResult.VK_SUCCESS;
     shownUpTo = presentWaits = 0;
 
-    auto first = p.presentFrame!record(vk, pool, true, null, 0);
+    auto first = p.presentFrame!record(vk, pool, true, NativeConnection.init, 0);
     assert(!first.hasError && first.value.presented && first.value.presentId == 1);
     assert(presentedId == 1 && p.presentWait.completed == 0 && p.presentWait.outstanding == 1);
 
@@ -948,13 +1000,13 @@ version (unittest)
     // complete at once, and only the newest is the one to read.
     shownUpTo = 6;
     const before = MonoTime.currTime;
-    auto sixth = p.presentFrame!record(vk, pool, true, null, 5);
+    auto sixth = p.presentFrame!record(vk, pool, true, NativeConnection.init, 5);
     assert(sixth.value.presentId == 6 && presentedId == 6);
     assert(p.presentWait.completed == 6 && p.presentWait.outstanding == 0);
     assert(p.presentWait.completedAt >= before);
 
     // A frame number that would not increase still gets an increasing id.
-    auto again = p.presentFrame!record(vk, pool, true, null, 2);
+    auto again = p.presentFrame!record(vk, pool, true, NativeConnection.init, 2);
     assert(again.value.presentId == 7 && p.presentWait.outstanding == 1);
 
     // Polled directly, with a sink: nothing new until it is shown.
@@ -966,7 +1018,7 @@ version (unittest)
     assert(p.presentWait.pollCompleted(vk, &sink) == 1 && seen[0] == 7 && count == 1);
 
     // A lost surface drops what is outstanding; a rebuilt swapchain too.
-    p.presentFrame!record(vk, pool, true, null, 10);
+    p.presentFrame!record(vk, pool, true, NativeConnection.init, 10);
     waitAnswer = VkResult.VK_ERROR_SURFACE_LOST_KHR;
     assert(p.presentWait.pollCompleted(vk) == 0 && p.presentWait.outstanding == 0);
     waitAnswer = VkResult.VK_SUCCESS;
@@ -1052,4 +1104,305 @@ version (unittest)
     assert(wait.waitForNewest(vk, 20.msecs) && lastBlockingTimeout == 20_000_000);
     assert(presentWaits == 0);
     lastBlockingTimeout = 0;
+}
+
+@("vulkan_wsi.presenter.asksForTheBorrowItsWindowSystemNeeds")
+@system unittest
+{
+    // A surface on a window system that lends its connection, and the
+    // values no backend makes: nothing may be called without the borrow.
+    static struct LentVk
+    {
+        FrameVk base;
+        alias base this;
+        BackendKind backend;
+    }
+    LentVk vk;
+    vk.backend = BackendKind.wayland;
+    Presenter p;
+    CommandPool pool;
+    readyPresenter(p, vk.base, pool);
+    size_t recorded;
+    auto record(uint) { ++recorded; return ok!string(); }
+    fenceAnswer = acquireAnswer = presentAnswer = VkResult.VK_SUCCESS;
+    acquires = resets = submits = 0;
+
+    assert(p.presentFrame!record(vk, pool).hasError);
+    vk.backend = BackendKind.appkit;
+    assert(p.presentFrame!record(vk, pool).hasError);
+    assert(acquires == 0 && resets == 0 && submits == 0 && recorded == 0);
+
+    // Where nothing is lent, nothing is asked for.
+    vk.backend = BackendKind.x11;
+    auto shown = p.presentFrame!record(vk, pool);
+    assert(!shown.hasError && shown.value.presented && recorded == 1);
+
+    // No commands behind this one: the refusal comes before any is called.
+    import sparkles.vulkan_wsi.context : VulkanContext;
+    import sparkles.wsi.types : PhysicalSize;
+
+    VulkanContext context;
+    context.backend = BackendKind.wayland;
+    Presenter unbuilt;
+    assert(unbuilt.rebuild(context, PhysicalSize(64, 64), true).hasError);
+    assert(unbuilt.stats == PresentStats.init);
+}
+
+version (unittest) version (linux)
+{
+    // Fences that behave: a reset takes the signal away, a submit gives it
+    // back at once, and a wait without a limit for one that nobody will signal
+    // is reported instead of made. Submits and presents are counted.
+    private bool[void*] unsignalled;
+    private bool waitsForEver;
+    private uint drawnSubmits, emptySubmits, presents;
+
+    private extern (C) nothrow
+    {
+        VkResult honestWait(VkDevice, uint count, const(VkFence)* fences, VkBool32, ulong timeout)
+        {
+            foreach (fence; fences[0 .. count])
+                if (cast(void*) fence in unsignalled)
+                {
+                    waitsForEver |= timeout == ulong.max;
+                    return VkResult.VK_TIMEOUT;
+                }
+            return VkResult.VK_SUCCESS;
+        }
+
+        VkResult honestReset(VkDevice, uint count, const(VkFence)* fences)
+        {
+            foreach (fence; fences[0 .. count])
+                unsignalled[cast(void*) fence] = true;
+            return VkResult.VK_SUCCESS;
+        }
+
+        VkResult honestSubmit(VkQueue, uint, const(VkSubmitInfo)* info, VkFence fence)
+        {
+            assert(info.waitSemaphoreCount == 1, "the acquire's semaphore is waited for");
+            ++(info.commandBufferCount ? drawnSubmits : emptySubmits);
+            assert(info.signalSemaphoreCount == info.commandBufferCount,
+                "nobody would wait for the semaphore of an empty submit");
+            unsignalled.remove(cast(void*) fence);
+            return VkResult.VK_SUCCESS;
+        }
+
+        VkResult countedPresent(VkQueue, const(VkPresentInfoKHR)*)
+        {
+            ++presents;
+            return VkResult.VK_SUCCESS;
+        }
+    }
+
+    // A context that says whose borrow its surface needs, as
+    // `VulkanContext` does, with the fences above.
+    private struct SurfaceVk
+    {
+        FrameVk base;
+        alias base this;
+        BackendKind backend;
+        ConnectionId connection;
+
+        this(NativeConnection of)
+        {
+            backend = of.id.backend;
+            connection = of.id;
+            base.device.waitForFences = &honestWait;
+            base.device.resetFences = &honestReset;
+            base.device.queueSubmit = &honestSubmit;
+            base.device.queuePresentKHR = &countedPresent;
+            fenceAnswer = acquireAnswer = presentAnswer = waitAnswer = VkResult.VK_SUCCESS;
+            unsignalled = null;
+            waitsForEver = false;
+            drawnSubmits = emptySubmits = presents = 0;
+        }
+    }
+
+    // A Wayland backend of the program's, on a socket pair whose other end
+    // never answers: a real connection to borrow, and no display server.
+    // `WAYLAND_SOCKET` is process-wide, so its tests are `@serial`.
+    private struct Lending
+    {
+        import sparkles.event_horizon.loop : DefaultLoop;
+        import sparkles.wsi.platform.wayland : WaylandWsi;
+
+        DefaultLoop loop;
+        WaylandWsi wsi; // closes before the loop does
+        int peer = -1;
+
+        @disable this(this);
+
+        // Null without an event loop on this host.
+        static Lending* open() @system
+        {
+            import core.stdc.stdio : snprintf;
+            import core.sys.posix.stdlib : setenv, unsetenv;
+            import core.sys.posix.sys.socket : AF_UNIX, SOCK_STREAM, socketpair;
+            import sparkles.event_horizon.loop : LoopConfig;
+
+            auto made = new Lending;
+            if (DefaultLoop.create(made.loop, LoopConfig()).hasError)
+                return null;
+            int[2] ends;
+            assert(socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0);
+            made.peer = ends[1];
+            char[12] number = 0;
+            snprintf(number.ptr, number.length, "%d", ends[0]);
+            setenv("WAYLAND_SOCKET", number.ptr, 1); // the client takes the descriptor
+            auto opened = WaylandWsi.open(made.wsi, made.loop);
+            unsetenv("WAYLAND_SOCKET");
+            assert(!opened.hasError);
+            return made;
+        }
+
+        void close() @system
+        {
+            import core.sys.posix.unistd : posixClose = close;
+
+            cast(void) wsi.close();
+            if (peer >= 0)
+                posixClose(peer);
+            peer = -1;
+        }
+    }
+}
+
+version (linux)
+@("vulkan_wsi.presenter.takesOnlyTheBorrowOfItsOwnConnection")
+@serial @system unittest
+{
+    import sparkles.test_runner.skip : skipTest;
+
+    auto own = Lending.open(), other = Lending.open();
+    if (own is null || other is null)
+        skipTest("no event loop on this host");
+    scope (exit)
+    {
+        own.close();
+        other.close();
+    }
+    auto borrow = own.wsi.beginNativeIo().value;
+    auto foreign = other.wsi.beginNativeIo().value;
+    assert(borrow.ready && foreign.ready);
+
+    auto vk = SurfaceVk(borrow);
+    Presenter p;
+    CommandPool pool;
+    readyPresenter(p, vk.base, pool);
+    auto record(uint) => ok!string();
+    acquires = 0;
+    assert(p.presentFrame!record(vk, pool, borrow: foreign).error == notLent);
+    assert(acquires == 0 && drawnSubmits == 0);
+    assert(p.presentFrame!record(vk, pool, borrow: borrow).value.presented);
+
+    // A surface that names no connection is nobody's, so no borrow is its.
+    vk.connection = ConnectionId.init;
+    assert(p.presentFrame!record(vk, pool, borrow: borrow).error == notLent);
+
+    // A window system that lends nothing asks for nothing, but a token that is
+    // passed has to be the connection's.
+    vk.backend = BackendKind.x11;
+    vk.connection = borrow.id;
+    assert(p.presentFrame!record(vk, pool).value.presented);
+    assert(p.presentFrame!record(vk, pool, borrow: borrow).value.presented);
+    assert(p.presentFrame!record(vk, pool, borrow: foreign).error == notLent);
+}
+
+version (linux)
+@("vulkan_wsi.presenter.aFrameThatEndsInRecordLeavesThePresenterUsable")
+@serial @system unittest
+{
+    import sparkles.base.expected : err;
+    import sparkles.test_runner.skip : skipTest;
+
+    auto own = Lending.open();
+    if (own is null)
+        skipTest("no event loop on this host");
+    scope (exit) own.close();
+    auto borrow = own.wsi.beginNativeIo().value;
+    auto vk = SurfaceVk(borrow);
+    Presenter p;
+    CommandPool pool;
+    readyPresenter(p, vk.base, pool);
+
+    // The slots in turn, twice each: whatever a frame left behind would be
+    // waited for when its slot comes round.
+    void nextFramesAreShown()
+    {
+        auto record(uint) => ok!string();
+        const before = presents;
+        foreach (_; 0 .. 4)
+            assert(p.presentFrame!record(vk, pool, borrow: borrow).value.presented);
+        assert(!waitsForEver && presents == before + 4);
+    }
+
+    // `record` ends the borrow: its work goes in, and only the present is left
+    // out.
+    auto ends(uint)
+    {
+        assert(!own.wsi.endNativeIo(borrow).hasError);
+        return ok!string();
+    }
+
+    auto ended = p.presentFrame!ends(vk, pool, borrow: borrow);
+    assert(ended.error == notLent);
+    assert(drawnSubmits == 1 && emptySubmits == 0 && presents == 0);
+    borrow = own.wsi.beginNativeIo().value;
+    nextFramesAreShown();
+
+    // `record` fails: its commands are not submitted, and nothing is owed.
+    drawnSubmits = presents = 0;
+    auto fails(uint) => err!void("no glyphs");
+    auto failed = p.presentFrame!fails(vk, pool, borrow: borrow);
+    assert(failed.error == "no glyphs");
+    assert(drawnSubmits == 0 && emptySubmits == 1 && presents == 0);
+    nextFramesAreShown();
+}
+
+version (linux)
+@("vulkan_wsi.presenter.aRecordThatClosesTheWindowSystemIsTheLastCall")
+@serial @system unittest
+{
+    import sparkles.base.expected : err, ok;
+    import sparkles.test_runner.skip : skipTest;
+
+    auto own = Lending.open();
+    if (own is null)
+        skipTest("no event loop on this host");
+    scope (exit) own.close();
+    auto borrow = own.wsi.beginNativeIo().value;
+    auto vk = SurfaceVk(borrow);
+    Presenter p;
+    CommandPool pool;
+    bool complain;
+    auto closes(uint)
+    {
+        // The order a program closes in: what presents, then the window system.
+        p.sync.destroy(vk);
+        p.sync = FrameSync.init;
+        p.swapchain = Swapchain.init;
+        cast(void) own.wsi.close();
+        return complain ? err!void("the window was closed") : ok!string();
+    }
+
+    // On a window system that lends its connection and on one that does not,
+    // whether or not `record` calls it a failure.
+    foreach (backend; [BackendKind.wayland, BackendKind.x11])
+        foreach (says; [false, true])
+        {
+            readyPresenter(p, vk.base, pool);
+            if (!borrow.ready)
+            {
+                own.close();
+                own = Lending.open();
+                borrow = own.wsi.beginNativeIo().value;
+            }
+            vk = SurfaceVk(borrow);
+            vk.backend = backend;
+            complain = says;
+            auto last = p.presentFrame!closes(vk, pool,
+                borrow: backend == BackendKind.x11 ? NativeConnection.init : borrow);
+            assert((last.error == "the window was closed") == says);
+            assert(drawnSubmits == 0 && emptySubmits == 0 && presents == 0 && !p.ready);
+        }
 }

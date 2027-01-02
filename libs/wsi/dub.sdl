@@ -14,6 +14,7 @@ lflags "-framework" "AppKit" "-framework" "CoreFoundation" "-framework" "Uniform
 importPaths "src"
 sourcePaths "src"
 
+dependency "sparkles:test-attributes" path="../.."
 dependency "sparkles:base" path="../.."
 // math depends on `sparkles:base` alone, so this edge closes no cycle.
 dependency "sparkles:math" path="../.."

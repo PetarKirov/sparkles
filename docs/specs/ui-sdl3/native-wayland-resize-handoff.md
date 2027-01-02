@@ -554,7 +554,7 @@ This is the first real codegen+ImportC job in-tree. The research example **stops
 > deliberately supersedes its “keep `sparkles:vulkan` platform-free” recommendation:
 > target-gated platform declarations/dispatch now live in `sparkles:vulkan`, while all
 > WSI handle policy and surface ownership live in `sparkles:vulkan-wsi`. The latter
-> also brackets Mesa calls with `WaylandWsi.beginNativeIo`/`endNativeIo`; otherwise the
+> also takes the borrow a program makes of `WaylandWsi` (`beginNativeIo`/`endNativeIo`) around Mesa calls; otherwise the
 > ICD can deadlock against Event Horizon's outstanding prepared read.
 
 `sparkles:vulkan` is deliberately platform-free:

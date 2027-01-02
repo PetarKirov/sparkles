@@ -251,7 +251,7 @@ private RunExpected!void drive(in NativeWaylandTriangle options) @system
             apiVersion: apiVersion13,
             validation: options.validation,
             debugLabels: true));
-    auto returned = wsi.endNativeIo();
+    auto returned = wsi.endNativeIo(borrowed.value);
     if (broughtUp.hasError)
         return skipRun("cannot bring up Vulkan", describe(broughtUp.error));
     if (returned.hasError)
@@ -274,14 +274,21 @@ private RunExpected!void drive(in NativeWaylandTriangle options) @system
 
     MonoTime lastResize = MonoTime.currTime;
 
-    // The swapchain's own calls borrow the Wayland connection from the WSI.
+    // The swapchain's own calls use the Wayland connection, which the WSI
+    // lends them for as long as they take.
     Expected!(SwapchainResize, string) rebuild(bool force = false)
     {
         if (metrics.suspended)
             return ok!string(SwapchainResize.paused);
         trace(i"creating/rebuilding swapchain");
+        auto borrow = wsi.beginNativeIo();
+        if (borrow.hasError)
+            return err!SwapchainResize(describe(borrow.error));
         auto updated = presenter.rebuild(vk, metrics.physicalSize, force, PhysicalSize.init,
-            preferred, false, &wsi);
+            preferred, false, borrow.value);
+        auto ended = wsi.endNativeIo(borrow.value);
+        if (ended.hasError && !updated.hasError)
+            return err!SwapchainResize(describe(ended.error));
         if (!updated.hasError && updated.value == SwapchainResize.rebuilt)
         {
             lastResize = MonoTime.currTime;
@@ -351,13 +358,19 @@ private RunExpected!void drive(in NativeWaylandTriangle options) @system
         const extent = drawableExtent(presenter.swapchain, metrics.physicalSize);
         const view = triangleView(extent);
         trace(i"drawing a frame");
+        auto borrow = wsi.beginNativeIo();
+        if (borrow.hasError)
+            return failRun(describe(borrow.error));
         auto shown = presenter.presentFrame!((uint image) {
             collectGpu(presenter.sync.frame);
             return record(vk, commands, pipeline, presenter.target, presenter.swapchain,
                 presenter.sync.frame, image, extent, view[], &gpu);
-        })(vk, commands, true, &wsi, presenter.stats.framesPresented);
+        })(vk, commands, true, borrow.value, presenter.stats.framesPresented);
+        auto ended = wsi.endNativeIo(borrow.value);
         if (shown.hasError)
             return failRun(shown.error);
+        if (ended.hasError)
+            return failRun(describe(ended.error));
         if (shown.value.stale)
         {
             ++outOfDate;

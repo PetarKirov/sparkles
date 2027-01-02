@@ -40,7 +40,9 @@ import sparkles.event_horizon.errors : IoErrorStage, IoResult, OpKind,
     ioErr, ioOk;
 import sparkles.event_horizon.loop : DefaultLoop, RunStatus;
 import sparkles.event_horizon.op : Completion, OpHandle, OpPollAdd, PollEvents;
+import sparkles.test_runner.attributes : serial;
 import sparkles.wsi.clipboard;
+import sparkles.wsi.connection : ConnectionLender, NativeConnection;
 import sparkles.wsi.events;
 import sparkles.wsi.handles;
 import sparkles.wsi.history : PointerSample;
@@ -202,7 +204,10 @@ struct WaylandWsi
     private bool pollArmed_;
     private bool pollCompleted_;
     private bool preparedRead_;
-    private bool nativeIoBorrowed_;
+    private ConnectionLender lender_; // what `beginNativeIo` lends
+    // A cancellation is driving the loop: a callback it runs may not start
+    // another, nor take what it is about to hand out.
+    private bool cancelling_;
     private bool detaching_;
     private int pollResult_;
 
@@ -228,6 +233,7 @@ struct WaylandWsi
         wsi.ownerThread_ = pthread_self();
         wsi.open_ = true;
         wsi.loop_ = &loop;
+        wsi.lender_.open(BackendKind.wayland);
         wsi.registry_ = wl_display_get_registry(wsi.display_);
         if (wsi.registry_ is null
             || wl_registry_add_listener(wsi.registry_,
@@ -658,6 +664,7 @@ struct WaylandWsi
                 "wl_surface is not configured yet",
                 WsiErrorKind.unavailable);
         NativeHandles handles;
+        handles.connection = lender_.id;
         handles.display = DisplayHandle(WaylandDisplayHandle(display_));
         handles.window = WindowHandle(WaylandWindowHandle(slot.surface));
         return wsiOk(handles);
@@ -670,36 +677,67 @@ struct WaylandWsi
     Vulkan surface capability and swapchain calls are the motivating consumer:
     Mesa may perform a private Wayland round trip. Leaving WSI's
     `wl_display_prepare_read` outstanding would make that round trip wait on a
-    read the scheduler cannot complete until the call returns. Calls must be
-    paired with $(LREF endNativeIo) on this owner thread.
+    read the scheduler cannot complete until the call returns. The value handed
+    out is for those calls, which can ask it whether it is `ready`: it is until
+    $(LREF endNativeIo).
+
+    $(B It can wait, and it runs other callbacks.) Ending the event loop's
+    read of the display is a cancellation (`EventLoop.cancelAndWait`), which
+    drives the loop without a deadline until the kernel confirms it, and
+    dispatches whatever else completes meanwhile. Such a callback cannot borrow
+    a second time: `beginNativeIo`, and every command that touches the display,
+    answers it with `reentrant`. One that calls `EventLoop.stop` does not keep
+    the borrow from being made; the stop stays requested, for whoever drives
+    the loop next. This may not itself be called from a completion callback.
+
+    While the connection is lent nobody reads the events of its windows, and
+    none of them ends an idle wait: end the borrow before waiting. When this
+    fails nothing is lent.
     */
-    WsiResult!void beginNativeIo()
+    WsiResult!NativeConnection beginNativeIo()
     {
-        auto owner = requireOwner!void(WsiOperation.queryHandle);
+        auto owner = requireOwner!NativeConnection(WsiOperation.queryHandle);
         if (owner.hasError)
             return owner;
-        if (nativeIoBorrowed_)
-            return waylandFailure!void(WsiOperation.queryHandle, 0,
+        if (!lender_.isOpen)
+            return waylandFailure!NativeConnection(WsiOperation.queryHandle, 0,
+                "WSI is closed", WsiErrorKind.closed);
+        if (lender_.lent)
+            return waylandFailure!NativeConnection(WsiOperation.queryHandle, 0,
                 "Wayland native I/O is already borrowed",
                 WsiErrorKind.reentrant);
         auto paused = pausePoll();
         if (paused.hasError)
-            return paused;
-        nativeIoBorrowed_ = true;
-        return wsiOk();
+            return wsiErr!NativeConnection(paused.error);
+        auto borrow = lender_.lend();
+        if (!borrow.ready)
+        {
+            cast(void) prepareAndArm();
+            return waylandFailure!NativeConnection(WsiOperation.queryHandle, 0,
+                "no memory for the borrow", WsiErrorKind.capacity);
+        }
+        return wsiOk(borrow);
     }
 
-    /// Re-arm Event Horizon after $(LREF beginNativeIo).
-    WsiResult!void endNativeIo()
+    /**
+    Ends `borrow` ($(LREF beginNativeIo)) and starts the event loop's read of
+    the display again. The borrow is over, in every copy of it, even when that
+    then fails: the error says that the loop does not read the display, which
+    the next window command or pair of these calls tries again. This waits for
+    nothing and runs no callback of the loop's. Given anything but the borrow
+    that is out (one that ended, another connection's) it does nothing and
+    fails with `invalidArgument`.
+    */
+    WsiResult!void endNativeIo(in NativeConnection borrow)
     {
         auto owner = requireOwner!void(WsiOperation.queryHandle);
         if (owner.hasError)
             return owner;
-        if (!nativeIoBorrowed_)
+        if (!lender_.lentAs(borrow))
             return waylandFailure!void(WsiOperation.queryHandle, 0,
-                "Wayland native I/O is not borrowed",
+                "not this connection's native I/O borrow, or it has ended",
                 WsiErrorKind.invalidArgument);
-        nativeIoBorrowed_ = false;
+        lender_.end();
         return prepareAndArm();
     }
 
@@ -743,13 +781,15 @@ struct WaylandWsi
             return owner;
         if (loop_ is null)
             return wsiOk();
+        if (cancelling_)
+            return whileCancelling(WsiOperation.attach);
         detaching_ = true;
         // The repeat timer's completion borrows this struct; reap it before
         // the loop reference goes away, like the display poll below.
         repeatKey_ = noRepeatKey;
         if (repeatInFlight_)
         {
-            auto reaped = loop_.cancelAndWait(repeatTimer_);
+            auto reaped = reap(repeatTimer_);
             repeatInFlight_ = false;
             if (reaped.hasError)
                 return waylandFailure!void(WsiOperation.attach,
@@ -768,6 +808,8 @@ struct WaylandWsi
         auto owner = requireOwner!void(WsiOperation.close);
         if (owner.hasError)
             return owner;
+        if (cancelling_)
+            return whileCancelling(WsiOperation.close);
         closeNow();
         return hasStickyError_ ? wsiErr!void(stickyError_) : wsiOk();
     }
@@ -777,6 +819,8 @@ struct WaylandWsi
     {
         if (closed_ || !open_)
             return;
+        // A borrow still out ends with the connection it names.
+        lender_.close();
         // The clipboard's pipes are polled by the loop; close them while
         // it is still attached.
         closeClipboard();
@@ -791,16 +835,41 @@ struct WaylandWsi
         open_ = false;
     }
 
+    /// Closes. Not from a callback that one of this struct's own calls runs:
+    /// that call still uses the struct when the callback returns. There `close`
+    /// refuses with `reentrant`, which a destructor cannot.
     ~this()
     {
+        assert(!cancelling_, "destroyed by a callback of its own cancellation");
         closeNow();
     }
 
+    // Cancels an operation whose callback borrows this struct and waits until
+    // it is over, running whatever else completes. Every cancellation goes
+    // through here: `cancelling_` is set before the loop is driven, so a
+    // callback of the program's cannot borrow the display, or cancel or arm
+    // the read of it, under the cancellation that called it.
+    private IoResult!void reap(OpHandle op) nothrow
+    {
+        const outer = cancelling_; // a callback may close a clipboard pipe
+        cancelling_ = true;
+        scope (exit)
+            cancelling_ = outer;
+        return loop_.cancelAndWait(op);
+    }
+
+    private static WsiResult!void whileCancelling(WsiOperation operation)
+        => waylandFailure!void(operation, 0,
+            "called from a callback that a cancellation of this WSI runs",
+            WsiErrorKind.reentrant);
+
     private WsiResult!void pausePoll()
     {
+        if (cancelling_)
+            return whileCancelling(WsiOperation.attach);
         if (pollArmed_)
         {
-            auto cancelled = loop_.cancelAndWait(pollHandle_);
+            auto cancelled = reap(pollHandle_);
             if (cancelled.hasError)
                 return waylandFailure!void(WsiOperation.attach,
                     cancelled.error.code,
@@ -818,7 +887,7 @@ struct WaylandWsi
 
     private WsiResult!void prepareAndArm()
     {
-        if (detaching_ || nativeIoBorrowed_ || loop_ is null)
+        if (detaching_ || lender_.lent || loop_ is null)
             return wsiOk();
         if (hasStickyError_)
             return wsiErr!void(stickyError_);
@@ -1589,7 +1658,7 @@ struct WaylandWsi
     {
         if (pipe.armed && loop_ !is null)
         {
-            const reaped = loop_.cancelAndWait(pipe.handle);
+            const reaped = reap(pipe.handle);
             pipe.armed = false;
             if (reaped.hasError)
                 remember(wsiError(WsiErrorKind.nativeFailure, WsiOperation.command,
@@ -4670,4 +4739,259 @@ private ptrdiff_t writeWithoutSigpipe(int fd, const(void)* bytes, size_t length)
     assert(WaylandWsi.physicalAt(LogicalPosition(400.75, 10), 2) == PhysicalPosition(801, 20));
     assert(WaylandWsi.physicalAt(LogicalPosition(400.75, 10), 1) == PhysicalPosition(400, 10));
     assert(WaylandWsi.physicalAt(LogicalPosition(-0.5, 3), 1) == PhysicalPosition(-1, 3));
+}
+
+version (unittest)
+{
+    import core.stdc.stdio : snprintf;
+    import core.sys.posix.stdlib : setenv, unsetenv;
+    import core.sys.posix.sys.socket : AF_UNIX, SOCK_STREAM, socketpair;
+
+    import sparkles.event_horizon.loop : LoopConfig;
+    import sparkles.event_horizon.op : OpCallback, OpNop;
+
+    // A backend on one end of a socket pair, with a compositor at the other
+    // that never answers: enough for everything about the connection itself.
+    // `WAYLAND_SOCKET` is process-wide, so its tests are `@serial`.
+    private struct MuteCompositor
+    {
+        DefaultLoop loop;
+        WaylandWsi wsi; // closes before the loop does
+        int peer = -1;
+
+        @disable this(this);
+
+        // Null without an event loop on this host.
+        static MuteCompositor* open(uint opSlots = 0) @system
+        {
+            auto test = new MuteCompositor;
+            LoopConfig config = { opSlots: opSlots };
+            if (DefaultLoop.create(test.loop, config).hasError)
+                return null;
+            int[2] ends;
+            assert(socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0);
+            test.peer = ends[1];
+            char[12] number = 0;
+            snprintf(number.ptr, number.length, "%d", ends[0]);
+            setenv("WAYLAND_SOCKET", number.ptr, 1); // the client takes the descriptor
+            auto opened = WaylandWsi.open(test.wsi, test.loop);
+            unsetenv("WAYLAND_SOCKET");
+            assert(!opened.hasError);
+            return test;
+        }
+
+        void close() @system
+        {
+            cast(void) wsi.close();
+            if (peer >= 0)
+                posixClose(peer);
+            peer = -1;
+        }
+    }
+}
+
+@("wsi.wayland.beginNativeIo.handsOutABorrowThatEndsOnce")
+@serial @system unittest
+{
+    import sparkles.test_runner.skip : skipTest;
+
+    auto test = MuteCompositor.open();
+    if (test is null)
+        skipTest("no event loop on this host");
+    scope (exit) test.close();
+    ref wsi = test.wsi;
+    assert(wsi.pollArmed_);
+
+    auto first = wsi.beginNativeIo();
+    assert(!first.hasError && first.value.ready);
+    assert(!wsi.pollArmed_ && !wsi.preparedRead_ && test.loop.inFlight == 0,
+        "the loop no longer reads the display");
+    assert(first.value.id.backend == BackendKind.wayland);
+    assert(wsi.beginNativeIo().error.kind == WsiErrorKind.reentrant);
+    assert(first.value.ready, "a refused second borrow leaves the first alone");
+
+    // A command made meanwhile must not start the read again.
+    assert(!wsi.prepareAndArm().hasError && !wsi.pollArmed_);
+
+    assert(!wsi.endNativeIo(first.value).hasError);
+    assert(!first.value.ready && wsi.pollArmed_);
+    assert(wsi.endNativeIo(first.value).error.kind == WsiErrorKind.invalidArgument);
+
+    // An ended borrow cannot end, or stand for, the next one.
+    auto second = wsi.beginNativeIo();
+    assert(second.value.ready && !first.value.ready);
+    assert(wsi.endNativeIo(first.value).error.kind == WsiErrorKind.invalidArgument);
+    assert(wsi.endNativeIo(NativeConnection.init).error.kind
+        == WsiErrorKind.invalidArgument);
+    assert(second.value.ready && !wsi.pollArmed_);
+
+    // Closing ends the borrow that is still out.
+    assert(!wsi.close().hasError);
+    assert(!second.value.ready);
+    assert(wsi.endNativeIo(second.value).error.kind == WsiErrorKind.invalidArgument);
+    assert(wsi.beginNativeIo().error.kind == WsiErrorKind.closed);
+}
+
+@("wsi.wayland.beginNativeIo.borrowsNameTheirOwnConnection")
+@serial @system unittest
+{
+    import sparkles.test_runner.skip : skipTest;
+
+    auto one = MuteCompositor.open();
+    if (one is null)
+        skipTest("no event loop on this host");
+    scope (exit) one.close();
+    auto two = MuteCompositor.open();
+    if (two is null)
+        skipTest("no event loop on this host");
+    scope (exit) two.close();
+
+    auto a = one.wsi.beginNativeIo(), b = two.wsi.beginNativeIo();
+    assert(a.value.ready && b.value.ready && a.value.id != b.value.id);
+    assert(one.wsi.endNativeIo(b.value).error.kind == WsiErrorKind.invalidArgument);
+    assert(a.value.ready && b.value.ready);
+    assert(!one.wsi.endNativeIo(a.value).hasError);
+    assert(!a.value.ready && b.value.ready);
+    assert(!two.wsi.endNativeIo(b.value).hasError);
+}
+
+@("wsi.wayland.beginNativeIo.refusesACallbackOfItsOwnCancellation")
+@serial @system unittest
+{
+    import sparkles.test_runner.skip : skipTest;
+
+    static struct Seen
+    {
+        MuteCompositor* test;
+        int calls;
+        WsiErrorKind borrow, command, close;
+    }
+
+    // Everything a callback could try while the borrow is being prepared. It
+    // stops the loop too, which must not keep the cancellation from ending.
+    static void onNop(void* ctx, ref Completion) nothrow
+    {
+        auto seen = cast(Seen*) ctx;
+        ref wsi = seen.test.wsi;
+        ++seen.calls;
+        try
+        {
+            seen.borrow = wsi.beginNativeIo().error.kind;
+            seen.command = wsi.pausePoll().error.kind;
+            seen.close = wsi.close().error.kind;
+        }
+        catch (Exception)
+            assert(0);
+        seen.test.loop.stop();
+    }
+
+    auto test = MuteCompositor.open();
+    if (test is null)
+        skipTest("no event loop on this host");
+    scope (exit) test.close();
+    auto seen = Seen(test);
+    assert(!test.loop.submit(OpNop(), cast(OpCallback) &onNop, &seen).hasError);
+
+    auto borrow = test.wsi.beginNativeIo();
+    assert(seen.calls == 1, "the cancellation ran the callback");
+    assert(seen.borrow == WsiErrorKind.reentrant
+        && seen.command == WsiErrorKind.reentrant
+        && seen.close == WsiErrorKind.reentrant);
+    assert(!borrow.hasError && borrow.value.ready);
+    assert(!test.wsi.cancelling_);
+    assert(test.loop.runOnce().value == RunStatus.stopped, "the stop is not lost");
+    assert(!test.wsi.endNativeIo(borrow.value).hasError);
+}
+
+@("wsi.wayland.endNativeIo.endsTheBorrowWhenTheReadCannotStart")
+@serial @system unittest
+{
+    import sparkles.test_runner.skip : skipTest;
+
+    static void onNop(void*, ref Completion) nothrow @nogc {}
+
+    auto test = MuteCompositor.open(opSlots: 4);
+    if (test is null)
+        skipTest("no event loop on this host");
+    scope (exit) test.close();
+    ref wsi = test.wsi;
+    auto borrow = wsi.beginNativeIo();
+    assert(!borrow.hasError);
+    // Leave the loop no slot for the poll.
+    while (!test.loop.submit(OpNop(), &onNop, null).hasError) {}
+
+    assert(wsi.endNativeIo(borrow.value).hasError);
+    assert(!borrow.value.ready && !wsi.lender_.lent && !wsi.pollArmed_);
+    assert(wsi.endNativeIo(borrow.value).error.kind == WsiErrorKind.invalidArgument);
+
+    // With room again, the next pair starts the read.
+    while (test.loop.inFlight != 0)
+        assert(!test.loop.runOnce().hasError);
+    borrow = wsi.beginNativeIo();
+    assert(!borrow.hasError && borrow.value.ready);
+    assert(!wsi.endNativeIo(borrow.value).hasError && wsi.pollArmed_);
+}
+
+@("wsi.wayland.close.lendsNothingToACallbackItRuns")
+@serial @system unittest
+{
+    import sparkles.test_runner.skip : skipTest;
+
+    static struct Seen
+    {
+        MuteCompositor* test;
+        WsiErrorKind borrow;
+    }
+
+    static void onNop(void* ctx, ref Completion) nothrow
+    {
+        auto seen = cast(Seen*) ctx;
+        try
+            seen.borrow = seen.test.wsi.beginNativeIo().error.kind;
+        catch (Exception)
+            assert(0);
+    }
+
+    auto test = MuteCompositor.open();
+    if (test is null)
+        skipTest("no event loop on this host");
+    scope (exit) test.close();
+    auto seen = Seen(test);
+    assert(!test.loop.submit(OpNop(), cast(OpCallback) &onNop, &seen).hasError);
+    assert(!test.wsi.close().hasError);
+    assert(seen.borrow == WsiErrorKind.closed);
+}
+
+@("wsi.wayland.destructor.refusesACallbackOfItsOwnCancellation")
+@system unittest
+{
+    import core.exception : AssertError;
+    import std.exception : assertThrown;
+
+    // Only the check: the struct is never open, so nothing is torn down.
+    auto wsi = new WaylandWsi;
+    wsi.cancelling_ = true;
+    assertThrown!AssertError(wsi.__xdtor());
+    wsi.cancelling_ = false;
+}
+
+@("wsi.wayland.nativeHandles.nameTheConnectionThatIsLent")
+@serial @system unittest
+{
+    import sparkles.test_runner.skip : skipTest;
+
+    auto test = MuteCompositor.open();
+    if (test is null)
+        skipTest("no event loop on this host");
+    scope (exit) test.close();
+    ref wsi = test.wsi;
+    // A window as the backend keeps one, without the compositor's half.
+    const id = wsi.windows_.reserve().value;
+    wsi.windows_[id].ready = true;
+    scope (exit) wsi.windows_.clear();
+
+    const handles = wsi.nativeHandles(id).value;
+    auto borrow = wsi.beginNativeIo().value;
+    assert(handles.connection.valid && borrow.readyFor(handles.connection));
+    assert(!wsi.endNativeIo(borrow).hasError);
 }

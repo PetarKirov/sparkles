@@ -121,6 +121,14 @@ unittest
         loop.runHostedOnce(wsi, 100.msecs).value;
     }
 
+    // The main thread lends its layer for the whole run: AppKit has nothing
+    // to restore in between.
+    auto borrowed = wsi.beginNativeIo();
+    assert(!borrowed.hasError);
+    const borrow = borrowed.value;
+    scope (exit)
+        cast(void) wsi.endNativeIo(borrow);
+
     VulkanContext vk;
     auto up = VulkanContext.create(vk, wsi.nativeHandles(window).value,
         ContextRequest(applicationName: "sparkles:vulkan-wsi AppKit frames",
@@ -144,7 +152,9 @@ unittest
         commands.destroy(vk);
         presenter.destroy(vk);
     }
-    auto rebuild(bool force) => presenter.rebuild(vk, metrics.physicalSize, force);
+    auto rebuild(bool force) => presenter.rebuild(vk, metrics.physicalSize, force,
+        PhysicalSize.init, borrow: borrow);
+    assert(presenter.rebuild(vk, metrics.physicalSize).hasError, "a rebuild without the borrow");
     auto built = rebuild(false);
     assert(!built.hasError, built.hasError ? built.error : "");
     assert(!createTestPattern(pipeline, vk, presenter.swapchain, presenter.target.renderPass).hasError);
@@ -161,7 +171,7 @@ unittest
         auto context = FrameContext(resolution: [extent.width, extent.height], frameCount: presented);
         auto shown = presenter.presentFrame!((uint image) => record(vk, commands, pipeline,
             presenter.target, presenter.swapchain, presenter.sync.frame, image, extent,
-            (cast(const(void)*) &context)[0 .. context.sizeof]))(vk, commands);
+            (cast(const(void)*) &context)[0 .. context.sizeof]))(vk, commands, borrow: borrow);
         assert(!shown.hasError, shown.hasError ? shown.error : "");
         if (shown.value.presented)
             ++presented;

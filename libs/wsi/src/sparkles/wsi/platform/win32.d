@@ -38,6 +38,7 @@ import sparkles.event_horizon.errors : IoErrorStage, IoResult, OpKind, ioErr,
 import sparkles.input.events : KeyAction, Mods, PointerButton;
 import sparkles.input.pointer : PointerShape;
 import sparkles.wsi.clipboard;
+import sparkles.wsi.connection : ConnectionLender, NativeConnection;
 import sparkles.wsi.events;
 import sparkles.wsi.handles;
 import sparkles.wsi.history : PointerSample;
@@ -123,6 +124,7 @@ struct Win32Wsi
     private Pool!(WindowId, Slot, maxWindows) windows_;
     private EventQueue!maxEvents events_;
     private ulong nextSequence_ = 1;
+    private ConnectionLender lender_; // what `connection` names
     private bool open_;
     private bool closed_;
     private bool hasStickyError_;
@@ -164,6 +166,7 @@ struct Win32Wsi
         if (helper.hasError)
             return helper;
         wsi.open_ = true;
+        wsi.lender_.open(BackendKind.win32);
         return wsiOk();
     }
 
@@ -353,6 +356,27 @@ struct Win32Wsi
         return wsiOk(DisplayHandle(Win32DisplayHandle(cast(void*) instance_)));
     }
 
+    /**
+    The value that names this connection, with or without a window: a token,
+    `ready` on this thread until the backend closes. Win32 lends
+    nothing, the connection being the thread that owns the windows: there is
+    nothing to begin and nothing to end (`requiresBorrow`).
+    */
+    WsiResult!NativeConnection connection()
+    {
+        auto owner = requireOwner!NativeConnection(WsiOperation.queryHandle);
+        if (owner.hasError)
+            return owner;
+        if (!lender_.isOpen)
+            return win32Failure!NativeConnection(WsiOperation.queryHandle, 0,
+                "WSI is closed", WsiErrorKind.closed);
+        auto token = lender_.token;
+        if (!token.ready)
+            return win32Failure!NativeConnection(WsiOperation.queryHandle, 0,
+                "no memory for the connection's token", WsiErrorKind.capacity);
+        return wsiOk(token);
+    }
+
     WsiResult!NativeHandles nativeHandles(WindowId id)
     {
         auto slot = checkedSlot(id, WsiOperation.queryHandle);
@@ -360,6 +384,7 @@ struct Win32Wsi
             return wsiErr!NativeHandles(slot.error);
 
         NativeHandles handles;
+        handles.connection = lender_.id;
         handles.display = DisplayHandle(Win32DisplayHandle(cast(void*) instance_));
         handles.window = WindowHandle(Win32WindowHandle(
             cast(void*) windows_.at(slot.value).hwnd));
@@ -468,6 +493,7 @@ struct Win32Wsi
     {
         if (closed_ || !open_)
             return;
+        lender_.close();
         foreach (h; clipboard_.transfers.byLive)
             clipboard_.end(h, TransferStatus.failed);
         // An own offer still on the clipboard is rendered in full by
@@ -2089,4 +2115,24 @@ private WsiResult!T win32Failure(T)(WsiOperation operation, long nativeCode,
     assert(exact.value.value == 5 && exact.exact);
     assert(Win32Wsi.mapValidatedUtf16Offset(wide, Utf16Offset(size_t.max),
         MapAffinity.before).value.value == 6);
+}
+
+@("wsi.win32.connection.isATokenUntilTheBackendCloses")
+@system unittest
+{
+    // No window: the token is about the backend's own state.
+    auto wsi = new Win32Wsi;
+    assert(wsi.connection().error.kind == WsiErrorKind.closed, "not open yet");
+    wsi.open_ = true;
+    wsi.ownerThread_ = GetCurrentThreadId();
+    wsi.lender_.open(BackendKind.win32);
+
+    auto token = wsi.connection();
+    assert(!token.hasError && token.value.ready);
+    assert(token.value.id.backend == BackendKind.win32);
+    assert(wsi.connection().value == token.value);
+
+    cast(void) wsi.close();
+    assert(!token.value.ready);
+    assert(wsi.connection().error.kind == WsiErrorKind.closed);
 }

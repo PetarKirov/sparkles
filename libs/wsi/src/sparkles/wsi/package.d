@@ -10,6 +10,7 @@ module sparkles.wsi;
 public import sparkles.wsi.clipboard;
 public import sparkles.wsi.clipboard_conformance;
 public import sparkles.wsi.conformance;
+public import sparkles.wsi.connection;
 public import sparkles.wsi.event_log;
 public import sparkles.wsi.event_stats;
 public import sparkles.wsi.events;

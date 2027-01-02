@@ -31,6 +31,7 @@ import sparkles.input.pointer : PointerShape;
 import sparkles.base.buffer : InlineBuffer, UniqueBuffer;
 import sparkles.base.text.cstring : hasInteriorNul;
 import sparkles.wsi.clipboard;
+import sparkles.wsi.connection : ConnectionLender, NativeConnection;
 import sparkles.wsi.events;
 import sparkles.wsi.handles;
 import sparkles.wsi.history : PointerSample;
@@ -89,6 +90,7 @@ struct X11Wsi
     private Pool!(WindowId, Slot, maxWindows) windows_;
     private EventQueue!maxEvents events_;
     private ulong nextSequence_ = 1;
+    private ConnectionLender lender_; // what `connection` names
     private bool open_;
     private bool closed_;
     private bool hasStickyError_;
@@ -172,6 +174,7 @@ struct X11Wsi
         wsi.openClipboard();
         wsi.ownerThread_ = pthread_self();
         wsi.open_ = true;
+        wsi.lender_.open(BackendKind.x11);
         return wsiOk();
     }
 
@@ -940,6 +943,27 @@ struct X11Wsi
         return wsiOk(DisplayHandle(X11DisplayHandle(connection_, null, bootstrap_.screenIndex)));
     }
 
+    /**
+    The value that names this connection, with or without a window: a token,
+    `ready` on this thread until the backend closes. X11 lends its
+    connection to nobody, since XCB lets several readers share it: there is
+    nothing to begin and nothing to end (`requiresBorrow`).
+    */
+    WsiResult!NativeConnection connection()
+    {
+        auto owner = requireOwner!NativeConnection(WsiOperation.queryHandle);
+        if (owner.hasError)
+            return owner;
+        if (!lender_.isOpen)
+            return x11Failure!NativeConnection(WsiOperation.queryHandle, 0,
+                "WSI is closed", WsiErrorKind.closed);
+        auto token = lender_.token;
+        if (!token.ready)
+            return x11Failure!NativeConnection(WsiOperation.queryHandle, 0,
+                "no memory for the connection's token", WsiErrorKind.capacity);
+        return wsiOk(token);
+    }
+
     WsiResult!NativeHandles nativeHandles(WindowId id)
     {
         auto checked = checkedSlot(id, WsiOperation.queryHandle);
@@ -948,6 +972,7 @@ struct X11Wsi
         ref slot = windows_.at(checked.value);
 
         NativeHandles handles;
+        handles.connection = lender_.id;
         handles.display = DisplayHandle(X11DisplayHandle(connection_, null,
             bootstrap_.screenIndex));
         handles.window = WindowHandle(X11WindowHandle(slot.window,
@@ -1224,6 +1249,7 @@ struct X11Wsi
     {
         if (closed_ || !open_)
             return;
+        lender_.close();
         auto detached = detach();
         if (detached.hasError)
             remember(detached.error);
@@ -2541,4 +2567,100 @@ unittest
     assert(X11Wsi.keyIsDownIn(keys, 200));
     X11Wsi.setKeyDownIn(keys, 200, false);
     assert(!X11Wsi.keyIsDownIn(keys, 200));
+}
+
+@("wsi.x11.connection.isATokenUntilTheBackendCloses")
+@system unittest
+{
+    assert((new X11Wsi).connection().error.kind == WsiErrorKind.closed, "not open yet");
+    auto wsi = serverless();
+
+    auto token = wsi.connection();
+    assert(!token.hasError && token.value.ready);
+    assert(token.value.id.backend == BackendKind.x11);
+    assert(wsi.connection().value == token.value);
+
+    cast(void) wsi.close();
+    assert(!token.value.ready);
+    assert(wsi.connection().error.kind == WsiErrorKind.closed);
+}
+
+version (unittest)
+{
+    // A backend with no X server behind it: enough for its own state.
+    private X11Wsi* serverless() @system
+    {
+        auto wsi = new X11Wsi;
+        wsi.open_ = true;
+        wsi.ownerThread_ = pthread_self();
+        wsi.lender_.open(BackendKind.x11);
+        return wsi;
+    }
+}
+
+@("wsi.x11.nativeHandles.nameTheConnectionOfTheToken")
+@system unittest
+{
+    auto wsi = serverless();
+    scope (exit) cast(void) wsi.close();
+    const id = wsi.windows_.reserve().value;
+    scope (exit) wsi.windows_.clear(); // no window of a server's to destroy
+
+    const handles = wsi.nativeHandles(id).value;
+    assert(handles.connection.valid && wsi.connection().value.readyFor(handles.connection));
+}
+
+@("wsi.x11.connection.isClosedToACallbackTheCloseRuns")
+@system unittest
+{
+    import core.time : minutes;
+
+    import sparkles.event_horizon.loop : LoopConfig;
+    import sparkles.event_horizon.op : Completion, OpCallback, OpNop;
+    import sparkles.test_runner.skip : skipTest;
+
+    // `close` cancels the poll of the display, and a callback that is ready
+    // runs then. The connection is as good as gone, whatever it asks for.
+    static struct Seen
+    {
+        X11Wsi* wsi;
+        int calls;
+        bool failed;
+        WsiErrorKind kind;
+        NativeConnection token;
+    }
+
+    static void onNop(void* ctx, ref Completion) nothrow
+    {
+        auto seen = cast(Seen*) ctx;
+        ++seen.calls;
+        try
+        {
+            auto asked = seen.wsi.connection();
+            seen.failed = asked.hasError;
+            if (asked.hasError)
+                seen.kind = asked.error.kind;
+            else
+                seen.token = asked.value;
+        }
+        catch (Exception)
+            assert(0);
+    }
+
+    static void onPoll(void*, ref Completion) nothrow @nogc {}
+
+    auto loop = new DefaultLoop;
+    if (DefaultLoop.create(*loop, LoopConfig()).hasError)
+        skipTest("no event loop on this host");
+    auto wsi = serverless();
+    // Any operation stands for the poll: what matters is that it is cancelled.
+    wsi.loop_ = loop;
+    wsi.pollHandle_ = loop.submitAfter(1.minutes, &onPoll, null).value;
+    wsi.pollArmed_ = true;
+    auto seen = Seen(wsi);
+    assert(!loop.submit(OpNop(), cast(OpCallback) &onNop, &seen).hasError);
+
+    assert(!wsi.close().hasError);
+    assert(seen.calls == 1, "the close ran the callback");
+    assert(seen.failed && seen.kind == WsiErrorKind.closed && !seen.token.ready);
 }

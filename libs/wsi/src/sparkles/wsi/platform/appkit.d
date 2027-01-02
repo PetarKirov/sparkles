@@ -34,7 +34,9 @@ import core.time : Duration, MonoTime, msecs;
 import sparkles.event_horizon.loop : DefaultLoop;
 import sparkles.event_horizon.errors : IoErrorStage, IoResult, OpKind, ioErr,
     ioOk;
+import sparkles.test_runner.attributes : serial, ThreadAffinity;
 import sparkles.wsi.clipboard;
+import sparkles.wsi.connection : ConnectionLender, NativeConnection;
 import sparkles.wsi.events;
 import sparkles.wsi.handles;
 import sparkles.wsi.history : PointerSample;
@@ -798,6 +800,7 @@ struct AppKitWsi
     private CFFileDescriptorRef kqueueDescriptor_;
     private CFRunLoopSourceRef kqueueSource_;
     private bool completionReady_;
+    private ConnectionLender lender_; // what `beginNativeIo` lends
 
     /** Opens the AppKit adapter on the process main thread. */
     static WsiResult!void open(out AppKitWsi wsi,
@@ -845,6 +848,7 @@ struct AppKitWsi
                 "NSPasteboard.generalPasteboard returned nil");
 
         wsi.open_ = true;
+        wsi.lender_.open(BackendKind.appkit);
         activeOwner = &wsi;
         return wsiOk();
     }
@@ -1179,11 +1183,55 @@ struct AppKitWsi
         ref slot = windows_.at(checked.value);
 
         NativeHandles handles;
+        handles.connection = lender_.id;
         handles.display = DisplayHandle(AppKitDisplayHandle(
             cast(void*) application_));
         handles.window = WindowHandle(AppKitWindowHandle(
             cast(void*) slot.window, cast(void*) slot.view, cast(void*) slot.layer));
         return wsiOk(handles);
+    }
+
+    /**
+    Lends the main thread's windows and their layers to a renderer, and hands
+    out the borrow: a value its calls can be given and can ask whether it is
+    `ready`, which it is until $(LREF endNativeIo). Nothing has to be
+    prepared, so it waits for nothing and runs no callback; what it shows is
+    that the main thread, AppKit's only connection, lends the layer now.
+    `reentrant` while a borrow is out.
+    */
+    WsiResult!NativeConnection beginNativeIo()
+    {
+        auto owner = requireOwner!NativeConnection(WsiOperation.queryHandle);
+        if (owner.hasError)
+            return owner;
+        if (!lender_.isOpen)
+            return appKitFailure!NativeConnection(WsiOperation.queryHandle, 0,
+                "WSI is closed", WsiErrorKind.closed);
+        if (lender_.lent)
+            return appKitFailure!NativeConnection(WsiOperation.queryHandle, 0,
+                "AppKit native I/O is already borrowed",
+                WsiErrorKind.reentrant);
+        auto borrow = lender_.lend();
+        if (!borrow.ready)
+            return appKitFailure!NativeConnection(WsiOperation.queryHandle, 0,
+                "no memory for the borrow", WsiErrorKind.capacity);
+        return wsiOk(borrow);
+    }
+
+    /// Ends `borrow` ($(LREF beginNativeIo)), in every copy of it. Given
+    /// anything but the borrow that is out it does nothing and fails with
+    /// `invalidArgument`.
+    WsiResult!void endNativeIo(in NativeConnection borrow)
+    {
+        auto owner = requireOwner!void(WsiOperation.queryHandle);
+        if (owner.hasError)
+            return owner;
+        if (!lender_.lentAs(borrow))
+            return appKitFailure!void(WsiOperation.queryHandle, 0,
+                "not AppKit's native I/O borrow, or it has ended",
+                WsiErrorKind.invalidArgument);
+        lender_.end();
+        return wsiOk();
     }
 
     /** Drains AppKit's queued NSEvents without blocking. */
@@ -1288,6 +1336,7 @@ struct AppKitWsi
     {
         if (closed_ || !open_)
             return;
+        lender_.close();
         closeClipboard();
         foreach (h; windows_.byLive)
             destroySlot(h.index, true);
@@ -2749,4 +2798,30 @@ unittest
     assert(AppKitWsi.firstScalar("\xC0\xAF") == dchar.init);
     assert(AppKitWsi.firstScalar("\xED\xA0\x80") == dchar.init);
     assert(AppKitWsi.firstScalar("\xF4\x90\x80\x80") == dchar.init);
+}
+
+@("wsi.appkit.beginNativeIo.handsOutABorrowThatEndsOnce")
+@serial(threadAffinity: ThreadAffinity.mainThread)
+@system unittest
+{
+    // No window server: the borrow is about the backend's own state.
+    AppKitWsi wsi; // not `new`: its TypeInfo names classes only Objective-C has
+    assert(wsi.beginNativeIo().error.kind == WsiErrorKind.closed, "not open yet");
+    wsi.open_ = true;
+    wsi.lender_.open(BackendKind.appkit);
+
+    auto first = wsi.beginNativeIo();
+    assert(!first.hasError && first.value.ready);
+    assert(first.value.id.backend == BackendKind.appkit);
+    assert(wsi.beginNativeIo().error.kind == WsiErrorKind.reentrant);
+    assert(!wsi.endNativeIo(first.value).hasError && !first.value.ready);
+    assert(wsi.endNativeIo(first.value).error.kind == WsiErrorKind.invalidArgument);
+
+    // An ended borrow cannot end the next one; closing does.
+    auto second = wsi.beginNativeIo();
+    assert(wsi.endNativeIo(first.value).error.kind == WsiErrorKind.invalidArgument);
+    assert(second.value.ready && second.value.id == first.value.id);
+    wsi.lender_.close();
+    assert(!second.value.ready);
+    wsi.open_ = false; // nothing of AppKit's to close
 }

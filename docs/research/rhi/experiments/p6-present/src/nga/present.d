@@ -42,6 +42,7 @@ import sparkles.vulkan.vulkan_c;
 import sparkles.vulkan_wsi.frame : decideAcquire;
 import sparkles.vulkan_wsi.surface : createNativeSurface;
 import sparkles.vulkan_wsi.swapchain : Swapchain, SwapchainResize;
+import sparkles.wsi.connection : NativeConnection;
 import sparkles.wsi.handles : NativeHandles;
 import sparkles.wsi.types : PhysicalSize;
 
@@ -254,7 +255,8 @@ struct Presenter
         p.wsi.presentWait = state.presentWait;
         p.wsi.presentWait2 = false; // vulkan-wsi's present-id-2 path is not used here
 
-        if (!borrow(io)) return GpuError.driverError;
+        auto lent = borrow(io);
+        if (!lent.held) return GpuError.driverError;
         auto surface = createNativeSurface(p.wsi.instance, handles);
         VkBool32 presentable = VK_FALSE;
         if (!surface.hasError)
@@ -263,7 +265,7 @@ struct Presenter
             p.wsi.instance.getPhysicalDeviceSurfaceSupportKHR(state.physicalDevice,
                 state.queues[0].familyIndex, p.wsi.surface, &presentable);
         }
-        giveBack(io);
+        giveBack(io, lent.value);
         if (surface.hasError)
         {
             if (errorCallback) errorCallback("vkCreate*SurfaceKHR failed for the window.", false);
@@ -363,11 +365,12 @@ struct Presenter
                     return AcquireResult(status);
             }
             uint image;
-            if (!borrow(io)) return AcquireResult(PresentStatus.failed);
+            auto lent = borrow(io);
+            if (!lent.held) return AcquireResult(PresentStatus.failed);
             trace("acquire: vkAcquireNextImageKHR");
             const VkResult result = wsi.device.acquireNextImageKHR(d.device, sc.handle, timeoutNs,
                 c.acquired, null, &image);
-            giveBack(io);
+            giveBack(io, lent.value);
             if (result == VK_ERROR_DEVICE_LOST)
             {
                 markLost(*d);
@@ -506,11 +509,12 @@ struct Presenter
             pSwapchains: &handle,
             pImageIndices: &index,
         };
-        if (!borrow(io)) return GpuError.driverError;
+        auto lent = borrow(io);
+        if (!lent.held) return GpuError.driverError;
         trace("present: vkQueuePresentKHR");
         const VkResult result = wsi.device.queuePresentKHR(wsi.queue, &info);
         trace("present: returned");
-        giveBack(io);
+        giveBack(io, lent.value);
         // As the original: the present is pending whatever it returned — its
         // semaphore wait was queued, and the fence reports its end.
         c.presentPending = result != VK_ERROR_DEVICE_LOST;
@@ -561,9 +565,10 @@ struct Presenter
         // On Wayland the wait reads the display (presentation feedback):
         // without the borrow it blocks behind sparkles:wsi's prepared read,
         // forever. Found the hard way: a `--pace wait` run hung on RADV.
-        if (!borrow(io)) return GpuError.driverError;
+        auto lent = borrow(io);
+        if (!lent.held) return GpuError.driverError;
         const VkResult result = wsi.device.waitForPresentKHR(d.device, sc.handle, id, timeoutNs);
-        giveBack(io);
+        giveBack(io, lent.value);
         if (result == VK_TIMEOUT)
             return GpuError.timeout;
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
@@ -597,10 +602,10 @@ struct Presenter
             destroyImages(r);
         retiredCount = 0;
         destroyImages(current);
-        borrow(io);
+        auto lent = borrow(io);
         sc.destroy(wsi);
         if (wsi.surface) wsi.instance.destroySurfaceKHR(d.instance, wsi.surface, null);
-        giveBack(io);
+        giveBack(io, lent.value);
         wsi.surface = null;
         d = null;
     }
@@ -678,7 +683,8 @@ private:
         const room = roomToRetire();
         if (room != PresentStatus.ok)
             return room;
-        if (!borrow(io)) return PresentStatus.failed;
+        auto lent = borrow(io);
+        if (!lent.held) return PresentStatus.failed;
         sc.epoch = generation; // stamps the handle `recreate` retires
         {
             VkSurfaceCapabilitiesKHR caps;
@@ -713,7 +719,7 @@ private:
             failure = again.hasError ? again.error : null;
             rebuilt = !again.hasError;
         }
-        giveBack(io);
+        giveBack(io, lent.value);
         if (!rebuilt)
         {
             if (failure.length && errorCallback)
@@ -844,28 +850,37 @@ private void trace(const(char)* what) nothrow @nogc
 
 // The window system's connection, lent to the driver and taken back.
 // (`sparkles:wsi`'s borrow is not `nothrow`; a failure is a failed borrow.)
-private bool borrow(Io)(Io io) nothrow
+private Lent borrow(Io)(Io io) nothrow
 {
     static if (is(Io == typeof(null)))
-        return true;
+        return Lent(true);
     else
     {
-        if (io is null) return true; // the caller holds the borrow
+        if (io is null) return Lent(true); // the caller holds the borrow
         try
-            return !io.beginNativeIo().hasError;
+        {
+            auto made = io.beginNativeIo();
+            return made.hasError ? Lent(false) : Lent(true, made.value);
+        }
         catch (Exception)
-            return false;
+            return Lent(false);
     }
 }
 
+private struct Lent
+{
+    bool held;
+    NativeConnection value; // for `giveBack`, where `borrow` made one
+}
+
 /// ditto
-private void giveBack(Io)(Io io) nothrow
+private void giveBack(Io)(Io io, in NativeConnection lent) nothrow
 {
     static if (!is(Io == typeof(null)))
     {
         if (io is null) return;
         try
-            io.endNativeIo();
+            io.endNativeIo(lent);
         catch (Exception) {}
     }
 }

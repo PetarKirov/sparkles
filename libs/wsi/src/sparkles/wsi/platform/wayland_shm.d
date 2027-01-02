@@ -69,9 +69,12 @@ struct ShmPainter
         auto surface = queried.value.window.match!(
             (in WaylandWindowHandle handle) => cast(wl_surface*) handle.surface,
             (_) => null);
-        if (display is null || surface is null || wsi.beginNativeIo().hasError)
+        if (display is null || surface is null)
             return false;
-        scope (exit) cast(void) wsi.endNativeIo();
+        auto borrow = wsi.beginNativeIo();
+        if (borrow.hasError)
+            return false;
+        scope (exit) cast(void) wsi.endNativeIo(borrow.value);
         if (shm is null && !bind(display))
             return false;
 
@@ -116,9 +119,10 @@ struct ShmPainter
     {
         if (shm is null && previous is null)
             return;
-        if (wsi.beginNativeIo().hasError)
+        auto borrow = wsi.beginNativeIo();
+        if (borrow.hasError)
             return;
-        scope (exit) cast(void) wsi.endNativeIo();
+        scope (exit) cast(void) wsi.endNativeIo(borrow.value);
         if (previous !is null)
             wl_buffer_destroy(previous);
         if (shm !is null)

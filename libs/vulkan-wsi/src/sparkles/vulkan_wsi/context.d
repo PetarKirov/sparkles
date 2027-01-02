@@ -15,7 +15,7 @@ import sparkles.vulkan;
 import sparkles.vulkan_wsi.device : VulkanDevice;
 import sparkles.vulkan_wsi.error;
 import sparkles.vulkan_wsi.surface;
-import sparkles.wsi : NativeHandles;
+import sparkles.wsi : ConnectionId, NativeHandles;
 
 @safe:
 
@@ -24,15 +24,18 @@ The Vulkan objects whose selection depends on a native surface.
 
 The window/display remain owned by `sparkles:wsi`. This object owns the Vulkan
 surface and destroys it before the instance, so WSI must outlive the context.
-On Wayland, creation and every surface/swapchain query must run between
-`WaylandWsi.beginNativeIo` and `WaylandWsi.endNativeIo`: Vulkan drivers may
-perform a private round trip on the shared display.
+On Wayland and AppKit, creation and every surface and swapchain call must run
+while the program holds the WSI's borrow (`beginNativeIo`, `endNativeIo`): on
+Wayland, Vulkan drivers may perform a private round trip on the shared display.
 */
 struct VulkanContext
 {
     VulkanDevice base;
     alias base this;
     VkSurfaceKHR surface;
+    /// The connection of the surface's window (`NativeHandles.connection`):
+    /// whose borrow its calls need, where the window system lends one.
+    ConnectionId connection;
 
     @disable this(this);
 
@@ -63,6 +66,7 @@ struct VulkanContext
             return vulkanWsiErr!void(madeSurface.error);
         }
         context.surface = madeSurface.value;
+        context.connection = handles.connection;
 
         // The device is chosen for this surface: its queue must present to it.
         auto madeDevice = context.base.selectAndCreateDevice(request,

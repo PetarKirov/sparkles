@@ -14,7 +14,7 @@ import sparkles.vulkan;
 import sparkles.vulkan_wsi.device : VulkanDevice;
 import sparkles.vulkan_wsi.error;
 import sparkles.vulkan_wsi.surface : createNativeSurface;
-import sparkles.wsi : NativeHandles;
+import sparkles.wsi : BackendKind, ConnectionId, NativeHandles;
 
 @safe:
 
@@ -23,6 +23,9 @@ struct WindowSurface
 {
     private VulkanDevice* owner_;
     VkSurfaceKHR surface;
+    /// The connection of the surface's window (`NativeHandles.connection`):
+    /// whose borrow its calls need, where the window system lends one.
+    ConnectionId connection;
 
     @disable this(this);
 
@@ -44,6 +47,7 @@ struct WindowSurface
             return vulkanWsiErr!void(made.error);
         s.owner_ = &device;
         s.surface = made.value;
+        s.connection = handles.connection;
         VkBool32 presentable;
         if (device.instance.getPhysicalDeviceSurfaceSupportKHR(device.physicalDevice,
                 device.queueFamily, s.surface, &presentable) < 0 || !presentable)
@@ -67,6 +71,7 @@ struct WindowSurface
     // The device's members, as the swapchain and its companions read them.
     ref inout(DeviceCommands) device() inout return pure nothrow @nogc => owner_.device;
     ref inout(InstanceCommands) instance() inout return pure nothrow @nogc => owner_.instance;
+    BackendKind backend() const pure nothrow @nogc => owner_.backend;
     VkPhysicalDevice physicalDevice() pure nothrow @nogc => owner_.physicalDevice;
     VkQueue queue() pure nothrow @nogc => owner_.queue;
     uint queueFamily() const pure nothrow @nogc => owner_.queueFamily;

@@ -225,13 +225,20 @@ private RunExpected!void drive(in NativeAppKitTriangle options) @system
 
     MonoTime lastResize = MonoTime.currTime;
 
+    // The swapchain's own calls use the window's layer, which the main thread
+    // lends them for as long as they take.
     Expected!(SwapchainResize, string) rebuild(bool force = false)
     {
         if (metrics.suspended)
             return ok!string(SwapchainResize.paused);
         trace(i"creating/rebuilding swapchain");
+        auto borrow = wsi.beginNativeIo();
+        if (borrow.hasError)
+            return err!SwapchainResize(describe(borrow.error));
+        scope (exit)
+            cast(void) wsi.endNativeIo(borrow.value);
         auto updated = presenter.rebuild(vk, metrics.physicalSize, force, PhysicalSize.init,
-            preferred, false);
+            preferred, false, borrow.value);
         if (!updated.hasError && updated.value == SwapchainResize.rebuilt)
         {
             lastResize = MonoTime.currTime;
@@ -301,11 +308,15 @@ private RunExpected!void drive(in NativeAppKitTriangle options) @system
         const extent = drawableExtent(presenter.swapchain, metrics.physicalSize);
         const view = triangleView(extent);
         trace(i"drawing a frame");
+        auto borrow = wsi.beginNativeIo();
+        if (borrow.hasError)
+            return failRun(describe(borrow.error));
         auto shown = presenter.presentFrame!((uint image) {
             collectGpu(presenter.sync.frame);
             return record(vk, commands, pipeline, presenter.target, presenter.swapchain,
                 presenter.sync.frame, image, extent, view[], &gpu);
-        })(vk, commands, true, null, presenter.stats.framesPresented);
+        })(vk, commands, true, borrow.value, presenter.stats.framesPresented);
+        cast(void) wsi.endNativeIo(borrow.value);
         if (shown.hasError)
             return failRun(shown.error);
         if (shown.value.stale)

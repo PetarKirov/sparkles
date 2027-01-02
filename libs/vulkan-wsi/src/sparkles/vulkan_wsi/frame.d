@@ -388,7 +388,8 @@ struct FrameSync
 
     Call once the acquire has succeeded and $(LREF waitForImage) has returned —
     past this point the fence is unsignalled, so the frame $(I must) reach a
-    submit or the slot deadlocks. One that fails counts: $(LREF settle).
+    submit or the slot deadlocks: $(LREF submitNothing) for one given up on.
+    One that fails counts: $(LREF settle).
     */
     VkExpected!void beginFrame(Context)(ref Context vk, uint imageIndex)
         @system nothrow
@@ -420,6 +421,22 @@ struct FrameSync
         auto signal = _renderFinished[imageIndex];
         auto buffer = cmd;
         auto submitted = submitSlot(vk, _frame, (&buffer)[0 .. 1], (&signal)[0 .. 1]);
+        if (!submitted.hasError) noteSubmit(imageIndex);
+        return submitted;
+    }
+
+    /**
+    Submits the frame that $(LREF beginFrame) began without drawing it, for a
+    frame given up on: no commands run, and nothing is left to present. The
+    slot's wait for its acquire ends and its fence signals, as after
+    $(LREF submit), so the slot can go round again. The image stays acquired:
+    only a new swapchain brings it back.
+    */
+    VkExpected!void submitNothing(Context)(ref Context vk, uint imageIndex)
+        @system nothrow
+    in (imageIndex < _renderFinished.length, "image index is out of range")
+    {
+        auto submitted = submitSlot(vk, _frame, null, null);
         if (!submitted.hasError) noteSubmit(imageIndex);
         return submitted;
     }

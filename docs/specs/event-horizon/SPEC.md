@@ -2870,8 +2870,9 @@ only while flush is backpressured. Both synchronous detach paths call
 `cancelAndWait` before the native connection and callback context can be destroyed.
 The same cancellation barrier temporarily lends Wayland's shared display to renderer
 APIs such as Mesa Vulkan WSI: `beginNativeIo` cancels the outstanding prepared read,
-the foreign call may round-trip on the owner thread, and `endNativeIo` restores the
-prepare/read poll. A raw handle does not authorize two simultaneous display readers.
+hands out a borrow that is ready until `endNativeIo`, the foreign call may round-trip on
+the owner thread meanwhile, and `endNativeIo` restores the prepare/read poll. A raw
+handle does not authorize two simultaneous display readers.
 
 ### 15.2 Wake, pace, hand off
 

@@ -1159,6 +1159,10 @@
         "collapsed": true,
         "items": [
           {
+            "text": "Native connections",
+            "link": "/libs/wsi/reference/native-connections"
+          },
+          {
             "text": "X11 clipboard transfers",
             "link": "/libs/wsi/reference/x11-clipboard"
           }

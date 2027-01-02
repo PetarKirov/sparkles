@@ -2232,10 +2232,10 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
     {
         static if (__traits(hasMember, Wsi, "beginNativeIo"))
         {
-            const held = !wsi.beginNativeIo().hasError;
+            auto borrow = wsi.beginNativeIo();
             scope (exit)
-                if (held)
-                    cast(void) wsi.endNativeIo();
+                if (!borrow.hasError)
+                    cast(void) wsi.endNativeIo(borrow.value);
         }
         work();
     }
@@ -2359,10 +2359,11 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
     {
         static if (__traits(hasMember, Wsi, "beginNativeIo"))
         {
-            if (wsi.beginNativeIo().hasError)
+            auto borrow = wsi.beginNativeIo();
+            if (borrow.hasError)
                 return false;
             scope (exit)
-                cast(void) wsi.endNativeIo();
+                cast(void) wsi.endNativeIo(borrow.value);
         }
         return work();
     }
@@ -3555,20 +3556,23 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
                 return true;
             }
             static if (__traits(hasMember, Wsi, "beginNativeIo"))
-                if (wsi.beginNativeIo().hasError)
+            {
+                auto borrow = wsi.beginNativeIo();
+                if (borrow.hasError)
                 {
                     lc.frameDone(FrameResult.again, now());
                     if (!pollNow())
                         break;
                     continue;
                 }
+            }
             FrameOutcome outcome;
             bool shotArmed; // this pass draws the scripted shot's frame
             {
                 // Ended however the frame ends, a throw included.
                 static if (__traits(hasMember, Wsi, "beginNativeIo"))
                     scope (exit)
-                        cast(void) wsi.endNativeIo();
+                        cast(void) wsi.endNativeIo(borrow.value);
                 // A swapchain with room shows only the window's corner of it.
                 // Without the crop the whole image would show, its undrawn
                 // rest too: the frame is not presented, and the swapchain is
