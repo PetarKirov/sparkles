@@ -602,15 +602,15 @@ The specification is a draft. Its gate requires:
       R6, R8 and R9. RHI-D297, which the author took under the owner's delegation,
       answers it, and RHI-D298 a question of R3's builder
       (`rhi-review-57cec07d2-astra-54/`).
-- [ ] The fifty-fifth independent round, of RHI-D297 and RHI-D298.
+- [x] The fifty-fifth independent round, of RHI-D297 and RHI-D298, at `f2d80b9a5`
+      (2027-01-02): R1 to R5 and R7 ready, no blocking finding; no verdict on R6, R8
+      and R9 (`rhi-review-f2d80b9a5-astra-55/`).
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R2, R4,
-R5 and R7 are cleared, at `57cec07d2`, R5 without Android's presentation. R3
-was cleared at `c2f1d8261`, and waits for the verdict on RHI-D297 and
-RHI-D298. R6, R8 and R9 have no verdict that
-clears them, so none of the three is cleared to start. The open items above
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1 to
+R5 and R7 are cleared, at `f2d80b9a5`, R5 without Android's presentation.
+R6, R8 and R9 have no verdict that clears them, so none of the three is cleared to start. The open items above
 hold only the slices that verdict does
 not clear, and the traces have their two readings.
 
@@ -773,7 +773,7 @@ that needs a presenter, which comes with it (R5): ended leases, the owner
 thread, a window's second presenter, presenter state left at a device's
 destruction, and `releaseParkedPresenters` as a quiesced operation.
 **Status:** stage A, the tracker with the pipeline access declarations and the
-reports, is built on the branch `feat/rhi-debug` at `15487bf85` and in review,
+reports, is built on the branch `feat/rhi-debug` at `51e55577b` and in review,
 with RHI-D273 to RHI-D284, RHI-D290, RHI-D293, RHI-D294, RHI-D297 and RHI-D298
 to follow; the
 programmer-error corpus

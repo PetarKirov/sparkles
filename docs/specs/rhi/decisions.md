@@ -5488,7 +5488,8 @@ of those stages chains with the wait. A barrier to `HOST_READ` makes
 [what is available in the device's domain](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-dependencies-available-and-visible)
 available to the host's, whichever queue wrote it, so its own source access
 adds nothing. With no stage before it, or with the host's alone, which a wait does
-not reach, it chains with nothing.
+not reach, it does not chain with that wait, though it may with a barrier before it
+that names `host` (RHS1).
 
 What the CPU observes is the point of the barrier's submission. The writer's
 point says only that the write is over. Metal has one queue, and so the case
@@ -6057,8 +6058,9 @@ all that the device wrote before it
 the wait comes before every stage of the submissions from there on, since the
 backend waits in all of them, and a barrier from one of those stages chains with it
 and makes what is available to the device available to the host. A barrier whose
-effective stages hold none that the wait reaches, which are all but `host`, chains
-with nothing, and one before the wait has only RHS1. RHI-D58's observation, which
+effective stages hold none that the wait reaches, which are all but `host`, does
+not chain with that wait, and one before it has only RHS1, as has the first by a
+barrier that names `host`. RHI-D58's observation, which
 orders no device work, is not such a wait.
 
 On Metal the wait is a producer barrier of its own over every stage, with full
