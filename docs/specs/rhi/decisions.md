@@ -3802,6 +3802,10 @@ that knows it. A rebuild on the surface the presenter already has makes the
 same check, since a surface's answers **may** change while it lives; it has no
 surface of its own to release, and the old swapchain stays.
 
+The surface's formats are checked too, and the format of the leases before is
+kept where it is still offered, so that a program's PSOs go on fitting. Where
+it is not, the lease names another, as it names its extent.
+
 ### RHI-D187: What the presenter's table of states left open
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·

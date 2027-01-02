@@ -1198,8 +1198,9 @@ directory, produced by the code committed beside it; all were recorded between
       RHW5's proofs have arrived, and then grants a lease on a new surface,
       after the swapchains and the old surface are destroyed (RHW5, RHI-D136);
       with that new surface listing FIFO alone for a presenter created with
-      mailbox, and in another run without transfer-source usage for one
-      created to allow copies, the acquire returns `unsupported`, the callback
+      mailbox, in another run without transfer-source usage for one created to
+      allow copies, and in a third with no format the profile attaches, the
+      acquire returns `unsupported`, the callback
       told which, with no query given the mode, no swapchain and no image
       requested, the surface is released and the device live; the next
       acquire, the capability still missing, does the same with another

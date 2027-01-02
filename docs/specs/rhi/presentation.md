@@ -46,7 +46,9 @@ mode reports it. A device **must** never own a window.
 
 _On Vulkan_, the predicates are these. A presenter **must** fail with
 `unsupported` when
-queue zero cannot present to the window's surface, when no complete pair
+queue zero cannot present to the window's surface, when the surface offers no
+format [RHG9](./SPEC.md#_5-the-portable-profile) makes a colour target, when
+no complete pair
 of maintenance extensions is present — `VK_KHR_swapchain_maintenance1` on
 the device with `VK_KHR_surface_maintenance1` on the instance, or the
 predecessors `VK_EXT_swapchain_maintenance1` with
@@ -609,13 +611,16 @@ creation that names none can be refused while the window still has one, so it
    `outOfMemory`, leaves the same state, with nothing left to wait for.
 
 Every rebuild **must** first check, on the surface it will use, a new one
-included, what a creation checks there: that queue zero can present to it
-(RHW1), that it offers the promised mode (RHW8) and, if the presenter was
+included, what a creation checks there: that queue zero can present to it and
+it offers a usable format (RHW1), that it offers the promised mode (RHW8) and,
+if the presenter was
 created to allow copies, that its images can be copied from (RHW2). Where one
 fails the acquire **must** return `unsupported` and name it to the diagnostic
 callback, and **must not** pass the mode to any other query, create a
 swapchain or request an image
 ([RHI-D186](./decisions.md#rhi-d186-a-new-surface-is-checked-like-the-first)).
+It **must** keep the format of the leases before where the surface still
+offers it; each lease names its own.
 A rebuild that fails, there or at any other step, **must** release what it
 made, a surface included. Where it had not named an old swapchain yet, the
 swapchains and leases from before stay as they were, and the next acquire that
