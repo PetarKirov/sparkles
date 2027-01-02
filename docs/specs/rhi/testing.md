@@ -1691,8 +1691,15 @@ directory, produced by the code committed beside it; all were recorded between
     all but one row of texels, or a dispatch that declares its write
     conservatively, B with C then a possible hazard. With A filling two array
     layers by one copy and B all of one of them, A with C is reported
-    whichever
-    of the two C reads (RHV3, RHI-D275). A
+    whichever of the two C reads (RHV3, RHI-D275). On queue 0, A writes bytes
+    0 to 3 of a heap, and B, after a barrier, copies a 1×2 `rgba8Unorm`
+    texture into a range of 16 bytes from byte 0; C on queue 1, waiting for
+    nothing, reads four bytes, each case a run of its own. With a row pitch of
+    4 in B, C from byte 0 is one hazard, B with C, and from byte 12 none; with
+    a pitch of 8, C from byte 4 is none, and from byte 0 two, A with C and B
+    with C. With a pitch of 4, A writing bytes 12 to 15 instead and C reading
+    them, A with C is the one hazard. A range that ends with B's last row is
+    long enough, and one a byte shorter is an error (RHC7, RHV3, RHI-D279). A
     compute write, a barrier to the vertex stage and a draw whose PSO has a
     vertex and a fragment shader, with the read declared for the vertex
     stage alone and then for the fragment stage alone: clean, then one

@@ -5564,6 +5564,22 @@ blend uses the destination whatever the factors, and that is the one definition.
 What a write mask keeps, the draw has to leave as it was, so it depends on it in
 the same way. A test that is on reads, whatever it compares.
 
+### RHI-D279: A copy accesses the bytes of its rows
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHC7 or RHI-D275.
+
+A copy between memory and a texture is given a range, which bounds it, and a row
+and a slice pitch. To one reading it accesses the range, and to another the rows.
+The first finds a hazard in bytes that nobody writes, or, if it counts a copy
+without gaps as a write of all the range, ends an older write in the unused
+tail. So the rows are what it accesses, as the records are of an indirect
+command (RHI-D260). The range is still what the length is checked against.
+
+It is one access, and RHI-D275 holds for it whole: without gaps it ends what lies
+in the bytes it writes, and with gaps it ends nothing, not even inside one
+row. The tracker may keep it as a start, two pitches and two counts.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

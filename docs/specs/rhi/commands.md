@@ -319,7 +319,12 @@ texels and the slice pitch in rows **must** fit in 32 bits, the slice pitch
 counted in texel rows, its rows of blocks multiplied by the block height,
 and the last byte the copy touches **must** lie within its memory range,
 computed with 64-bit arithmetic; the backend **must** check each, and a pitch
-that breaks one is the same error, with the same result. A memory offset
+that breaks one is the same error, with the same result. For the rules of
+section 2 the copy's access to memory is to the bytes of the region's rows of
+blocks, all in one access: not to those that the pitches leave between rows or
+slices, nor to the rest of the range it is given
+([RHI-D279](./decisions.md#rhi-d279-a-copy-accesses-the-bytes-of-its-rows)). A
+memory offset
 **must** be a multiple of the
 block size, and also of 4 on a copy-only queue and, on every queue, for a
 depth or stencil format.

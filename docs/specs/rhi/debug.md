@@ -136,8 +136,9 @@ the entry too — or until the heap is destroyed, which
 over several subresources for all of them. These leave none of what they write
 as it was: an initialization; an operation that ends a render pass, whatever
 its render area ([RHC3](./commands.md#_1-recording));
-a copy or a blit to whole mip levels; a copy to memory, unless it leaves out
-bytes between rows or slices; and a shader's write, by its
+a copy or a blit to whole mip levels; a copy to memory, over the bytes it
+writes, unless there is a gap between its rows or slices (RHC7); and a
+shader's write, by its
 declaration, when that is exact. A copy or a blit to a part of a mip level and
 a draw's write of an attachment subsume nothing, and an access through another
 texture over the same bytes is subsumed only by a write of every subresource
