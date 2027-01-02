@@ -2193,7 +2193,12 @@ directory, produced by the code committed beside it; all were recorded between
     (RHV2, RHV8, RHI-D35). A draw declared conservatively over slots
     [0, 4096) of a heap that has written only some of them, one destroyed
     texture's slot among the rest, gives possible hazards and no API error;
-    the same draw declared exactly over a written slot is clean (RHV4).
+    the same draw declared exactly over a written slot is clean (RHV4). A
+    dispatch whose root holds a pointer, declared exactly to be read and
+    written for 64 bytes, into a destroyed heap, and one to the last 32 bytes
+    of a live one, are each one API error, and one possible hazard declared
+    conservatively, captured; with no bytes declared, or a null pointer, each
+    is clean (RHV4, RHV8, RHI-D276).
 32. **The portable profile** (planned). Every expected value is computed on
     the CPU from [section 5 of the
     specification](./SPEC.md#_5-the-portable-profile), and every path runs

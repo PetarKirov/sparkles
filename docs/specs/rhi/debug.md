@@ -231,7 +231,11 @@ at no stage, at several, or at one its device or its command buffer's queue does
 or inside a render pass at a stage other than the vertex and fragment stages,
 a stage being one error however many of these rules it breaks, a second
 timestamp in one slot of a recording, or one in a slot its pool lacks (RHC8);
-through an exact declaration, a slot read with no heap of its kind set, a
+through an exact declaration, a pointer whose declared bytes lie in no live
+heap of the device or span two (RHP11), one error a pointer however many
+stages read or write through it, a null one or one of no bytes reaching
+nothing ([RHI-D276](./decisions.md#rhi-d276-a-declared-pointer-into-no-heap)),
+a slot read with no heap of its kind set, a
 descriptor index at or past its heap's capacity, a slot
 never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
 use of a slot that does not match the

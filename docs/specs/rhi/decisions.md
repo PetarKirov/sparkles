@@ -5509,6 +5509,22 @@ An entry is one access with all it touches, and leaves the history whole or not
 at all. Splitting it would spare a report here and there, and cost an entry for
 each overwritten piece.
 
+### RHI-D276: A declared pointer into no heap
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D35.
+
+RHP11 keeps an access within the heap its pointer points into, and RHV4's list
+did not name a declared pointer that leaves it. It does now, under the rule of
+RHI-D35 that every other declared access follows: an API error where the
+declaration is exact, since the shader does make the access, and a possible
+hazard where it is conservative, since it may not. That is one fault known with
+more or less certainty, not two kinds for one.
+
+A null pointer is how a root says that it has nothing there, and is read as
+reaching nothing, whatever is declared. So a shader that follows one is outside
+the debug mode's view.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
