@@ -550,14 +550,23 @@ The specification is a draft. Its gate requires:
       under the owner's delegation, answer them, with what a reading of the
       general rules and the oracles against each requirement found besides
       (`rhi-review-247598a65-astra-46/`).
-- [ ] The forty-seventh independent round, of RHI-D259 to RHI-D266.
+- [x] The forty-seventh independent round, of RHI-D259 to RHI-D266, at `04878c821`
+      (2027-01-02): R1, R4 and R5 ready; R2, R3 and R7 not, for tests whose setup
+      breaks another rule, of a dispatch between two segments, of a full pool inside
+      a pass and of a position on a boundary, and, R3, for the index bytes of a draw
+      with a count of zero and two points of one submission that are too far apart;
+      no verdict on R6 and R8. RHI-D267 to RHI-D269, which the author took under the
+      owner's delegation, answer them, with what a walk through every test changed
+      since the forty-fourth round found besides
+      (`rhi-review-04878c821-astra-47/`).
+- [ ] The forty-eighth independent round, of RHI-D267 to RHI-D269 and the changed
+      tests.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
 ([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4 and
-R5 are cleared, at `247598a65`; RHI-D266 adds to R4 what a free between a loss
-and its drain returns, which the next round reads too. R2, R3 and R7 were
-cleared at `63350f74c`, and wait for the verdict on RHI-D259 to RHI-D266. R6
+R5 are cleared, at `04878c821`. R2, R3 and R7 were cleared at `63350f74c`, and
+wait for the verdict on RHI-D259 to RHI-D269. R6
 and R8 have no verdict, so neither is cleared to start. The open items above
 hold only the slices that
 verdict does not clear, and the traces have their two readings.
@@ -634,7 +643,8 @@ how a pass orders its own accesses and its segments follow each other, what
 every argument may be, and where a mesh draw's stages stand, and RHI-D259 to
 RHI-D266 what an empty command records, how a barrier and a region are judged,
 which size a workgroup has, how far a timeline goes, where a cube's view
-starts and what a retire queue refuses.
+starts and what a retire queue refuses, and RHI-D267 and RHI-D268 what a count
+of zero asks of a range and which values a submission may wait for.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
@@ -690,8 +700,9 @@ RHI-D155, RHI-D242, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and
 RHI-D255 to RHI-D257 which commands of a poisoned recording are checked and
 which errors are reported, and how often, RHI-D253, RHI-D254 and RHI-D258 what
 the tracker keeps apart and what orders it, RHI-D259 to RHI-D262, RHI-D264 and
-RHI-D266 what it enters for an empty and an indirect command and how it judges
-a barrier, a region and a signal, and RHI-D195 that an overflow
+RHI-D266 to RHI-D269 what it enters for an empty and an indirect command and
+for a broken chain and how it judges a barrier, a region, a range and a
+submission's points, and RHI-D195 that an overflow
 buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
@@ -836,7 +847,7 @@ RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
 RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
 the parts every backend shares, and RHI-D235, RHI-D237 to RHI-D239, RHI-D241, RHI-D242,
 RHI-D244, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and RHI-D253 to
-RHI-D266 as for R2, RHI-D263 being most of all this slice's, and RHI-D252 and
+RHI-D268 as for R2, RHI-D263 being most of all this slice's, and RHI-D252 and
 RHI-D257 as for R5. The backend reports mesh shading only where a device takes
 RHC6's counts. Where Apple's documents settle that it does not, no draw is
 made to find out. Elsewhere a run of its own, under validation, draws
