@@ -494,15 +494,21 @@ The specification is a draft. Its gate requires:
       took under the owner's delegation, answers the notes with changes to
       tests and wording only, and RHI-D234 records the readings of the traces
       (`rhi-review-d4c4701ba-astra-39/`).
+- [ ] The fortieth independent round, a short one that confirms the RHI-D235 to
+      RHI-D238 amendment for R2 and R7. Building R2 and reviewing its code
+      (`rhi-review-2f1b41421-r2b-code-a/`, `rhi-review-2f1b41421-r2b-code-b/`)
+      asked for it, and the author took the decisions under the owner's
+      delegation.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
 ([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1 to R5
-and R7 are cleared, at `d4c4701ba`, and the commits after it change tests and
-wording only. R6 and R8 have no verdict, so neither is cleared to start. The
-open items above hold only the slices that verdict does not clear, and the
-traces a
-slice relies on still need their two readings.
+and R7 are cleared, at `d4c4701ba`. RHI-D233 and RHI-D234, after it, change
+tests and wording only. RHI-D235 to RHI-D238 amend what R2 and R7 must do, and
+add one error to those R3's debug mode reports; the fortieth round is to confirm
+them. R6 and R8 have no verdict, so neither is cleared to start. The open items
+above hold only the slices that verdict does not clear, and the traces a slice
+relies on still need their two readings.
 
 ## Slices
 
@@ -567,10 +573,10 @@ inside a render pass at a stage other than vertex or fragment, is a programmer
 error, RHI-D113 that its stage is a lower bound and never `host`, RHI-D143
 what its tests can hold and probe, RHI-D150 and RHI-D189 which value each
 failure gives, RHI-D195 what a pool past its reservation hands out, RHI-D202
-when a far timeline value is refused early, and RHI-D151 that a dropped
-command uses nothing. **Deliverable:**
-`sparkles:rhi` with the
-Vulkan heap path, written to the
+when a far timeline value is refused early, RHI-D151 that a dropped command
+uses nothing, and RHI-D235 to RHI-D238 how far a blend may be off and what
+R2's code asked of clears, shader capabilities, refusals and pointees.
+**Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
 variant and the trace models S1–S5, L2, L3 and the submission half of F1
@@ -761,7 +767,7 @@ the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
 RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
 RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
-the parts every backend shares.
+the parts every backend shares, and RHI-D235, RHI-D237 and RHI-D238 as for R2.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and
 shader validation, the corpus
