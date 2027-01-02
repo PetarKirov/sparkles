@@ -191,7 +191,11 @@ a Boolean operation, `false`, and
 `nothrow @nogc`. Detail beyond the value **may** go to the diagnostic
 callback. Where a call returns a handle and these pages name a value for its
 failure, the handle is null and the callback's message **must** name the
-value.
+value. A creation on a live device that has several faults **may** give the
+value these pages name for any one of them, `unsupported` or `invalidArgument`
+alike; an attempt of a presenter (RHW1) keeps the order its own requirements
+state
+([RHI-D241](./decisions.md#rhi-d241-a-creation-with-several-faults-may-name-any)).
 
 Every build **must** refuse two kinds of programmer error. One is a wrong
 argument of a submission: a completion point or a wait RHQ3 does not allow, or

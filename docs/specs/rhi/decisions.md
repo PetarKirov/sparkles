@@ -4829,6 +4829,21 @@ sees what a module declares and not where it came from. The report therefore
 names the capability, the path and, on the heap path, the disabled feature, all
 of which it knows, and lets the reader conclude the rest.
 
+### RHI-D241: A creation with several faults may name any
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program has to act on the first of two faults.
+
+A raster PSO with a mesh stage on a device without mesh shading and without a
+fragment stage has to fail with `unsupported` and with `invalidArgument` at
+once. So has one without a fragment stage that asks for an unavailable clamp of
+its depth bias. An order among the two values would have both backends order
+all their checks, a Metal archive's included, for a description that fails
+either way. RHG1 therefore allows any value that applies, for every creation. A
+test of one value gives a description with that fault alone. Presenters are
+apart, since their values tell a program what to do next and RHW1, RHW2 and
+RHW7 order them already. So is a lost device, where RHQ6 decides.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
