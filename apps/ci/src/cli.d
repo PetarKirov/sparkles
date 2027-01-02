@@ -410,8 +410,8 @@ struct PipelineCommand
         @(Option(`job`, description: "The build job's id, as the plan names it: `x86_64-linux 1`."))
         string job;
 
-        @(Option(`max-jobs`, description: "Each `nix build`'s --max-jobs (default: auto)."))
-        string maxJobs = "auto";
+        @(Option(`max-jobs`, description: "Each `nix build`'s --max-jobs (default: 1, what the plan's claims count)."))
+        string maxJobs = "1";
 
         RunExpected!void run()
         {

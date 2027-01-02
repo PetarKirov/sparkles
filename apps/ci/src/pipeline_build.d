@@ -287,7 +287,7 @@ RunExpected!void runLocalNixBuilds(string repoRoot, string historyRemote)
     foreach (ref job; made.value.jobs)
         if (job.group == buildGroup && job.system == system)
         {
-            const built = runPipelineBuild(path, job.id, job.facts.get("maxParallelBuilds", "1"));
+            const built = runPipelineBuild(path, job.id, "1"); // one derivation each (CIP29)
             if (built.hasError)
                 failed ~= job.id;
         }
