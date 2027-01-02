@@ -5286,6 +5286,21 @@ another number of invocations than the shader was written for, so the creation
 fails. A program that means to run on Metal therefore states every size, and
 Vulkan checks it against the module.
 
+### RHI-D264: The largest value of a timeline
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHQ3.
+
+RHQ3 said that a timeline whose next value would pass 2^63 − 1 is replaced, and
+no page said what happens to one that is not: the debug mode's list had a value
+that does not increase and one too far away, and a signal one past the limit is
+neither. The limit now bounds the initial value and every signal, in every build
+like the rest of RHQ3.
+
+It does not bound a host wait. Waiting for a value that never comes is what a
+timeout is for, and refusing it would give one more result to a call that can
+already say `timeout`.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

@@ -1768,7 +1768,18 @@ directory, produced by the code committed beside it; all were recorded between
     2^31 − 1, since the owned drivers report `UINT64_MAX` and no value of RHQ3
     lies that far away; that the record reports the driver's true limit is
     checked apart, and no submission the debug mode reports is sent to the
-    driver (RHI-D111). With L for that lowered step, each in a run of its own:
+    driver (RHI-D111). With M for 2^63 − 1, a timeline created at M − 1 takes
+    a signal of M; one created at M, or that has reached it, has a signal of M +
+    1 refused with `invalidArgument`, as one error, on its own queue and with
+    nothing else wrong; and a timeline at M is created, and one at M + 1 is
+    null with `invalidArgument` told to the callback and no error of RHV4
+    (RHI-D264). On a clock the test controls, a wait for a value nobody has
+    signalled returns `timeout` at once for a timeout of −1 tick, of the least
+    one and of zero, and after all of it for one a tick short of
+    `Duration.max`, no native argument longer than a piece and none wrapped;
+    with `Duration.max` it goes on until a submission signals the value, or
+    returns `deviceLost` at an injected loss, and a wait for M + 1 only the
+    last (RHQ4, RHQ5). With L for that lowered step, each in a run of its own:
     at the current value L + 1 a wait for 0 is refused and reported, and one
     for 1 accepted; at 2, a wait for 1 is refused and reported while an
     accepted signal of L + 2 is held back, and a signal of L + 2 while a

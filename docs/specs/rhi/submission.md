@@ -66,8 +66,13 @@ a reached value `n` certifies that every submission that signalled a value
 up to `n` has completed. A pending value, and one a submission waits for,
 reached or not, **must not** differ from the timeline's current value, or from
 any value the submission itself or an accepted one still waits for or signals,
-by more than the capability `maxTimelineStep`, and a timeline whose next value
-would pass `2^63 − 1` **must** be replaced. A submission **may** wait only for
+by more than the capability `maxTimelineStep`. A timeline's initial value and
+every value a submission signals **must** be at most `2^63 − 1`: the creation
+of a timeline above it returns null with `invalidArgument`, a signal above it
+is refused like any other value this requirement does not allow (RHG1), and a
+timeline that has reached it signals nothing more and is replaced
+([RHI-D264](./decisions.md#rhi-d264-the-largest-value-of-a-timeline)). A
+submission **may** wait only for
 points that an accepted submission (RHQ14) signals, or that are already
 reached. While a wait for a timeline may be pending, a backend **may** also
 refuse with `invalidArgument` a value more than half of `maxTimelineStep` past
@@ -87,10 +92,16 @@ it, and Vulkan bounds the difference between pending values.
 return `none` once the point is reached, `timeout` if the timeout elapses
 first, and, before either, `deviceLost` once a loss has been observed (RHQ5),
 even for a point reached earlier. A timeout of zero, or a negative one,
-**must** poll; the largest value **must** wait without limit. `queryTimeline`
-**must**
-return the timeline's current value, or `deviceLost` in the same case, without
-waiting. A `none` from
+**must** poll; the largest value **must** wait without limit. The point
+**may** be one that nobody has signalled yet, which a later submission
+reaches, or one above `2^63 − 1`, which none ever does: a wait for that ends
+by its timeout or a loss alone, and without limit by a loss alone. What is
+left of a timeout **must** be taken from the monotonic clock, and shortened to
+the piece that the backend waits at a time, before it is converted to the
+driver's unit, so that nothing wraps. `queryTimeline` **must** return the
+timeline's current value, or `deviceLost` in the same case, without waiting.
+
+A `none` from
 the wait, or a queried value at least the point's, is an _observation_ of
 the point: it certifies the completion of every submission RHQ3 covers, of
 every submission made to the same queue before one of those, whatever

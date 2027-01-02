@@ -244,12 +244,13 @@ indirect arguments of its own command (commands section 2), the same with a
 conservative declaration being a possible hazard (RHV8); a barrier naming on a
 side an access kind valid in none of the stages it names there, whether or not
 the queue offers them (RHS1);
-a signal of another queue's timeline, a value that does not increase, a value
-signalled or waited for farther than `maxTimelineStep` from the timeline's
-current value or
-from a value still pending on it or still waited for, or a
-wait for a point that no accepted submission signals and that is not
-already reached (RHQ3); on a live device, a handle of an ended lease recorded,
+a signal of another queue's timeline, one of a value that does not increase or
+passes 2^63 − 1, a value signalled or waited for farther than
+`maxTimelineStep` from the timeline's current value or from a value still
+pending on it or still waited for, or a wait for a point that no accepted
+submission signals and that is not already reached, one error for each point,
+however many of these rules it breaks (RHQ3); on a live device, a handle of an
+ended lease recorded,
 or submitted in a command buffer recorded before the lease ended, one report
 at that `submit`, after the thread check and the loss and before every other
 check, none of which is made of a command that names such a handle or enters a

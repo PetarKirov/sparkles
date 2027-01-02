@@ -69,7 +69,12 @@ barrier's `transfer` stage **must** lower to
 `VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT`, which covers blits and clears as well
 as copies.
 
-**RHB18: A wait's success on Vulkan.** On both Vulkan paths, a
+**RHB18: A wait's success on Vulkan.** Vulkan does not say whether a host wait
+is one of the pending operations whose distance from the counter
+`maxTimelineSemaphoreValueDifference` bounds. For a point farther than that
+from the counter the backend **may** therefore read the counter at bounded
+pauses in place of the native wait, with the same results. On both Vulkan
+paths, a
 `vkWaitSemaphores` that returns `VK_SUCCESS` **must** count as reaching its
 point only once the timeline's counter, read with
 `vkGetSemaphoreCounterValue` after the wait returns, is at least the
