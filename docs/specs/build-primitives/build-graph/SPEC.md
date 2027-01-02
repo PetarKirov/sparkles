@@ -1587,7 +1587,9 @@ bundle, a directory another machine's `ci cache import` adds to its own store.
 - **What it carries:** results of compiles, archives and generators, each with
   the manifest that leads to it and the probe block that manifest names. It
   **must not** carry a link, which holds paths of its machine, nor a test's
-  result: every test runs on the machine that reports it (BGX3).
+  result: every test runs on the machine that reports it (BGX3). Nor **may**
+  it carry a failure, which an import refuses too: a store replays one
+  (BGA9), and a full disk would then fail every machine after its own.
 - **Where it may be written:** only from a checkout nothing edits while the
   run goes on, as a CI runner's. The export **must** hash again each file in the
   checkout that a result's manifest names, and leave the result out when one
