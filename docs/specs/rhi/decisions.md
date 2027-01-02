@@ -4078,6 +4078,22 @@ for memory in its place. An out-of-date swapchain, a lost surface and a
 predecessor that a creation has named can serve nobody, so their rebuild is
 always tried again.
 
+### RHI-D200: A generation is released whole
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D192 or RHQ15.
+
+RHW9 read the loss mark before each step of a cleanup without saying whether the
+release of a retired generation is one. With two to release and a quarantine
+marked between them, an acquire could free the second or keep it for the life of
+the process. The release of a generation is now a step: a reading comes before
+it, and once begun it completes, as a destruction's does, since every use of its
+objects was observed complete. A lost surface goes after a reading of its own.
+
+One decision for all the generations that are ready would do as well, but would
+hold a ready one back for another's fence. A destruction keeps its single
+decision (RHW7): it answers once whether the window may go.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

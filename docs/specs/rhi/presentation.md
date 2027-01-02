@@ -482,20 +482,24 @@ allowed
 ([RHI-D179](./decisions.md#rhi-d179-an-image-is-never-returned-twice)). A call
 **must** take the steps due in phases: the consuming submissions to be made,
 then the observations of the points and the waits for them, then the images'
-returns, then the checks and waits that let a generation go (RHW5). Within a
-phase it **must** go by the order of the acquisitions, across generations. An
+returns, then, one generation after another, the checks and waits that let it
+go (RHW5) and, in an acquire, its release. Within a phase it **must** go by
+the order of the acquisitions, across generations. An
 acquire has all four; a present and a discard have the first three, without a
 wait, after their own consuming submission; a destruction has all four, and
 the consuming submissions of the leases it discards take their places in the
 first
 ([RHI-D184](./decisions.md#rhi-d184-one-order-for-the-steps-of-a-cleanup)).
-Before each step, and after one that failed, it **must** read the loss mark: a
-loss found there, whichever thread marked it, ends the cleanup, and an acquire
+Before each step, such a release and that of a lost surface included, and
+after one that failed, it **must** read the loss mark: a loss found there,
+whichever thread marked it, ends the cleanup, and an acquire
 then returns `deviceLost`, a destruction parks or retains (RHW7), and the
 outcomes a present or a discard has decided stand.
-A wait for a point that runs out leaves its step due and does not end the
-cleanup. The
-first step refused for memory on entry to an acquire **must** end its cleanup
+A release begun before a loss was observed completes, like a destruction's
+(RHW7, [RHI-D200](./decisions.md#rhi-d200-a-generation-is-released-whole)). A
+wait for a point that runs out leaves its step due and does not end the
+cleanup. The first step refused for memory on entry to an acquire **must** end
+its cleanup
 at once: the steps done stay done, the others outstanding, and no
 image is requested. The extent is judged only after the cleanup, before
 anything is reserved or created for it. Of the results that then compete, an
@@ -635,10 +639,10 @@ program **may** do with the lease, and what the next
 acquire does, depend on why the generation retired
 ([RHI-D114](./decisions.md#rhi-d114-a-lease-outlives-its-generation)):
 
-| The generation retired because                  | The lease                                                                                                                                                      | The next acquire that is not paused                                                                                                                                                                             |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| it is out of date, or the swapchain was rebuilt | **may** be presented or discarded; a present's outcome is whatever the window system answers, out of date included, and says nothing of the current generation | creates a swapchain that names the old one as `oldSwapchain`, and requests an image of it; where a creation already named it, recovers as below                                                                 |
-| the surface is lost                             | **must** be discarded: presenting it is refused with `invalidArgument`, nothing submitted and the lease held                                                   | runs its cleanup, returns surface lost and requests no image until every lease of that surface has ended and its swapchains **may** be destroyed; it then releases them and the surface, and creates both again |
+| The generation retired because                  | The lease                                                                                                                                                      | The next acquire that is not paused                                                                                                                                                                    |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| it is out of date, or the swapchain was rebuilt | **may** be presented or discarded; a present's outcome is whatever the window system answers, out of date included, and says nothing of the current generation | creates a swapchain that names the old one as `oldSwapchain`, and requests an image of it; where a creation already named it, recovers as below                                                        |
+| the surface is lost                             | **must** be discarded: presenting it is refused with `invalidArgument`, nothing submitted and the lease held                                                   | runs its cleanup, returns surface lost and requests no image until every lease of that surface has ended and its swapchains are destroyed (RHW9); it then releases the surface, and creates both again |
 
 Creating a swapchain retires the one it names even when the creation fails, or
 when the new swapchain is destroyed for want of memory (RHW9). The presenter
@@ -653,11 +657,11 @@ creation that names none can be refused while the window still has one, so it
    cleanup without waiting, creates nothing and returns `timeout`, since only
    the program can end the lease.
 3. Once it holds none, the acquire waits, within its budget, for the
-   observations and the present fences that let every retired swapchain of the
-   surface be destroyed. If the budget ends first it returns `timeout`, and the
-   next acquire goes on from there.
-4. It destroys them all, and only then creates a swapchain that names none and
-   requests an image of it. A creation that fails now, for memory with
+   observations and the present fences that let each retired swapchain of the
+   surface be destroyed, and destroys it (RHW9). If the budget ends first it
+   returns `timeout`, and the next acquire goes on from there.
+4. Only once all are destroyed does it create a swapchain that names none and
+   request an image of it. A creation that fails now, for memory with
    `outOfMemory`, leaves the same state, with nothing left to wait for.
 
 Every rebuild **must** first check, on the surface it will use, a new one

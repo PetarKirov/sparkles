@@ -293,10 +293,11 @@ requirement does not settle.
 
 **RHQ15: Quarantine.** A device whose drain cannot be established **must**
 stay quarantined: its native objects and the memory behind them **must not**
-be released for the rest of the process, except by a presenter's native
-release begun before the loss was observed (RHW7), by its giving up a drawable
-it had decided to release or to present before then (RHW9) and by a failed
-attempt to make a presenter, of what it made and nobody used (RHW1), while the
+be released for the rest of the process, except by a native release of a
+presenter, of a retired generation or of a lost surface, begun before the loss
+was observed (RHW7, RHW9), by a presenter's giving up a drawable it had
+decided to release or to present before then (RHW9) and by a failed attempt
+(RHW1), of what it made and nobody used, while the
 destroy calls and
 `destroyDevice` release only host-side state. A program **may** call
 `quarantineDevice` on a lost device whose drain is not established, giving
@@ -340,9 +341,10 @@ Every destroy call of an object RHG4 names on a lost device, made in the order R
 for the GPU; a presenter's destruction also returns whether it released,
 parked or retained its native state (RHW7). Until the drain is established (RHQ6), a destroy **must**
 release only the object's host-side state and defer the native release, and
-the memory behind it, to the drain, except a presenter's native release begun
-before the loss was observed, which completes (RHW7), and what a failed
-attempt to make a presenter releases (RHW1); once it is
+the memory behind it, to the drain, except a native release of a presenter, of
+a retired generation or of a lost surface, begun before the loss was observed,
+which completes (RHW7, RHW9), and what a failed attempt releases (RHW1); once
+it is
 established, a destroy releases both at once, but for a presenter's without a
 ready borrow, which parks the native state (RHW7). The program **must** still
 destroy children
