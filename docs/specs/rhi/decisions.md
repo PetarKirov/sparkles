@@ -5216,6 +5216,23 @@ still learns of its wrong PSO. Only a count that the call gives decides it. A
 record that holds a zero is still read by the GPU, and the library never reads
 it.
 
+### RHI-D260: What the debug mode knows of an indirect command
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the debug mode can read GPU memory after a run.
+
+RHV4 asked for an error where a range is too short for the draw's indices, and
+RHC2 and RHV3 forbid reading a record that the GPU wrote. Two draws that differ
+only in such a record look the same as they are captured, so no check can tell
+them apart. The debug mode therefore judges what the call gives, and the record
+is the program's. That holds for a record the host wrote too, or a program would
+be told of one mistake and not of its twin.
+
+The index range of an indirect indexed draw counts as read whole. It is what the
+program says the draw may take, and the exact bytes are not known. A program
+that writes an unused part of it meanwhile passes a shorter range, or orders the
+write.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

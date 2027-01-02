@@ -192,9 +192,11 @@ draw with a mesh PSO bound, and a draw whose PSO has other targets than the pass
 it breaks, beside the one for its place; a submission whose suspended passes
 break RHC5's chain, one error for the submission; a GPU range that lies in no
 live heap of the device or spans two (RHM4), is off its argument's alignment,
-or is too short for the draw's indices or the records it holds, one error a
-range; an indirect stride RHC6 does not allow, and a direct count
-or number past RHC6's limits; a texture copied or blitted from or to without
+or is too short for a direct draw's indices or for the records of an indirect
+command, one error a range; an indirect stride RHC6 does not allow, a count of
+records past its limit, and a count or a number of a direct command past
+RHC6's limits, but never what an indirect record holds; a texture copied or
+blitted from or to without
 the usage for it, overlapping copy ranges or ranges of unequal size, a memory
 offset off its multiple, a copy
 row pitch that is not a whole number of texel blocks, is shorter than a row of

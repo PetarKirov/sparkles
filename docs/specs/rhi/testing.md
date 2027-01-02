@@ -264,14 +264,20 @@ directory, produced by the code committed beside it; all were recorded between
    two devices' heaps. The pass with that view and nine attachments in all is
    two, and with two such views one (RHG1, RHI-D256). A command of each kind
    that names an object is given a null one: each is one error, and a setter
-   outside a pass two, the place's being the other. An indexed draw with an
-   index range of one index too few, a stride of 12 for a 16-byte record, a
-   range one byte short for two records, an argument range off 4, a dispatch of
+   outside a pass two, the place's being the other. A direct draw of three
+   16-bit indices in a range of six bytes is clean with a first index of 0 and
+   flagged with 1, and with 2^32 − 1; an indirect one over the same range, its
+   record in `gpuOnly` memory written by a dispatch with either first index,
+   is clean both times, in the model. An indexed indirect draw of one record
+   has an argument range of 19 bytes flagged and of 20 clean. A stride of 12
+   for a 16-byte record, a range one byte short for two records, an argument
+   range off 4, 65,536 records, a dispatch of
    65,536 workgroups in one dimension, a first vertex of 2^32 − 1 with two
    vertices, a range in no heap, a copy to a texture without the usage and a
    draw that reads a declared slot with no heap set are each flagged, and their
    twins one step inside are clean, as is a copy of no slots at a heap's end
-   (RHG1, RHC6, RHC7, RHD7, RHI-D257). _Empty commands:_ a draw of no vertices
+   (RHG1, RHC6, RHC7, RHD7, RHI-D257, RHI-D260). _Empty commands:_ a draw of
+   no vertices
    and one of no instances, an indexed draw of no indices with an empty index
    range and one of no instances, a dispatch and a `drawMesh` with a zero in
    each dimension in turn, an indirect draw of no records and a copy between
@@ -2027,7 +2033,10 @@ directory, produced by the code committed beside it; all were recorded between
     writes the first word of its own indirect arguments, a byte next to
     them, and the same write in a separate dispatch followed by a barrier:
     only the overlap is reported, in the model, and it is never executed
-    (commands section 2, RHC6). Each check runs with an exact declaration
+    (commands section 2, RHC6). So is a write into the index range that an
+    indirect indexed draw is given, past the indices its record takes, and not
+    one into the gap between two records at a stride of 32 (RHI-D260). Each
+    check runs with an exact declaration
     that is correct, an exact one that is wrong, a conservative one and none:
     clean, one API error, one possible hazard, and incomplete coverage
     (RHV2, RHV8, RHI-D35). A draw declared conservatively over slots

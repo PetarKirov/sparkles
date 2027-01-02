@@ -221,7 +221,8 @@ the attachments.
 **RHC6: Addresses in commands.** Indexed draws **must** take their indices,
 and indirect draws and dispatches their arguments, as GPU ranges. A range
 **must** satisfy [RHM4](./memory.md#_1-gpu-heaps) and the alignment of its
-argument type, and a draw's index range **must** hold every index it takes.
+argument type, a draw's index range **must** hold every index it takes, and an
+indirect dispatch's range its one record.
 Indirect
 arguments **must** use the layouts of Vulkan's
 `VkDrawIndirectCommand`, `VkDrawIndexedIndirectCommand` and
@@ -234,8 +235,20 @@ the GPU writes the
 counts, an indirect draw **must** have at most 65,535 records, a dispatch and
 a `drawMesh` at most 65,535 workgroups in each dimension, and a `drawMesh` at
 most 2^22 in all. A draw's vertex and instance numbers, its first vertex,
-vertex offset or first instance added, **must** lie within 0 to 2^32 − 1. A
-count above one needs the
+vertex offset or first instance added, **must** lie within 0 to 2^32 − 1.
+
+What the GPU reads is the program's to keep within these limits: the fields of
+an indirect record, whoever wrote it, and the indices. The debug mode **must**
+check what the call itself gives: of a direct command its counts and its first
+vertex and instance, and that its index range holds `firstIndex + indexCount`
+indices; of an indirect one the count of records, the stride, and the place,
+the alignment and the length of its ranges, that of the arguments being
+`(count − 1) × stride` and one record. An indirect indexed draw with a record
+reads, for section 2 and the replay (RHV3), the whole index range it is given,
+whatever its records take, and every indirect command the bytes of its records
+and not those between them
+([RHI-D260](./decisions.md#rhi-d260-what-the-debug-mode-knows-of-an-indirect-command)).
+A count of records above one needs the
 `multiDrawIndirect` feature on
 the Vulkan paths, which their predicates require (RHB1, RHB16); Metal
 issues one native draw per record. The portable shader interface has no
@@ -408,8 +421,8 @@ different textures conflict when their placements overlap in a texture heap
 (RHM9). The invocations inside one dispatch or draw are
 unordered, and no barrier orders them. Two accesses by different invocations
 of one command to one byte or texel, one of them a write, **must** both be
-atomics of
-[RHP12](./pipelines.md#_1-shader-binaries) at device scope; any other such
+atomics of [RHP12](./pipelines.md#_1-shader-binaries) at device scope; any
+other such
 pair is a programmer error with an undefined result, which no conformance
 test executes. Attachment accesses are the exception, ordered by rasterization
 order (RHS2). One invocation's own accesses are

@@ -260,9 +260,12 @@ presenter's calls, follows these rules
   lacks, and with `outOfMemory` for a size or a count it has no room for,
   however large. Where it returns a handle, its message **may** name either of
   the first two. Such a failure is told to the diagnostic callback and, but for a
-  `submit`'s, is no error of [RHV4](./debug.md#_2-what-the-debug-mode-checks). A command's argument
-  past an end or a limit is a programmer error, which the debug mode **must**
-  report. No check **may** let a sum or a product wrap.
+  `submit`'s, is no error of
+  [RHV4](./debug.md#_2-what-the-debug-mode-checks). A command's argument
+  past an end or a limit is a programmer error, which the debug mode
+  **must** report where the call gives it, and not where the GPU reads it
+  ([RHC6](./commands.md#_1-recording)). No check **may** let a sum or a
+  product wrap.
 - _Not finite._ A floating-point value that is not finite gives an unspecified
   result where no requirement says more.
 
