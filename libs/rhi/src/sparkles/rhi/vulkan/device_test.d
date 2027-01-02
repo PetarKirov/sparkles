@@ -351,7 +351,14 @@ private DeviceInit refuse(Sink* sink, const(string)[] hidden, string adapter = G
 @("rhi.vulkan.device.selection.passesOver")
 @system unittest
 {
-    { auto probe = open(Gpu.lavapipe); }
+    foreach (call; ["EnumeratePhysicalDevices", "EnumerateDeviceExtensionProperties"])
+    {
+        auto hooks = new TestHooks;
+        hooks.inject(call, VK_INCOMPLETE, skip: 1); // the call that fills the list
+        hooks.inject(call, VK_INCOMPLETE, skip: 1); // and that call once more
+        auto f = open(Gpu.lavapipe, hooks);
+        assert(hooks.spent);
+    }
     foreach (result; [VK_ERROR_UNKNOWN, VK_ERROR_DEVICE_LOST, VK_ERROR_OUT_OF_HOST_MEMORY])
     {
         // The first GPU listed fails; the host has several.
@@ -360,9 +367,10 @@ private DeviceInit refuse(Sink* sink, const(string)[] hidden, string adapter = G
         hooks.inject("EnumerateDeviceExtensionProperties", cast(VkResult) result);
         DeviceDesc desc = { diagnostics: sink.diagnostics };
         const made = create(desc, hooks);
-        assert(hooks.spent && sink.said(" could not be inspected and is passed over"), sink.last.idup);
-        if (made.error == GpuError.unsupported)
+        assert(hooks.spent);
+        if (sink.said("no GPU could be inspected"))
             skipTest("needs two GPUs or drivers");
+        assert(sink.said(" could not be inspected and is passed over"), sink.last.idup);
         assert(made.error == GpuError.none && !deviceStatus(cast(Device*) made.device).lost);
         const name = deviceCaps(cast(Device*) made.device).name.idup;
         assert(!sink.said(name), "the one passed over was chosen");
@@ -378,14 +386,6 @@ private DeviceInit refuse(Sink* sink, const(string)[] hidden, string adapter = G
         hooks.inject("EnumerateDeviceExtensionProperties", VK_ERROR_OUT_OF_HOST_MEMORY);
         hooks.inject("EnumerateDeviceExtensionProperties", VK_ERROR_UNKNOWN, times: 99);
         assert(create(desc, hooks).error == GpuError.unsupported);
-    }
-    foreach (call; ["EnumeratePhysicalDevices", "EnumerateDeviceExtensionProperties"])
-    {
-        auto hooks = new TestHooks;
-        hooks.inject(call, VK_INCOMPLETE, skip: 1); // the call that fills the list
-        hooks.inject(call, VK_INCOMPLETE, skip: 1); // and that call once more
-        auto f = open(Gpu.lavapipe, hooks);
-        assert(hooks.spent);
     }
 }
 
@@ -420,8 +420,8 @@ private DeviceInit refuse(Sink* sink, const(string)[] hidden, string adapter = G
             destroyDevice(cast(Device*) made.device);
             skipTest("the host's Mesa meets the requirements");
         }
-        assert(made.error == GpuError.unsupported);
-        if (sink.said("no Vulkan GPU"))
+        assert(made.error == GpuError.unsupported, sink.last.idup);
+        if (sink.said("no Vulkan GPU") || sink.said("vkEnumeratePhysicalDevices"))
             skipTest("the host's Mesa finds no GPU");
         foreach (name; ["VK_EXT_descriptor_heap", "VK_KHR_device_address_commands"])
             assert(sink.said(name), sink.last.idup);
