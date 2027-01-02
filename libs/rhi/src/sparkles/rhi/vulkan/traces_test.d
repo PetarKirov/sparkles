@@ -17,6 +17,7 @@ version (unittest):
 import std.algorithm.iteration : filter, map;
 import std.algorithm.sorting : sort;
 import std.algorithm.comparison : equal;
+import std.algorithm.searching : endsWith;
 import std.array : array;
 import std.conv : text;
 import std.range : iota;
@@ -353,6 +354,113 @@ immutable Trace[] traces = [
         t.expect(at.y[0 .. 128], i => t.captured ? 0 : at.y.cpu[i]);
         assert(taken.equal(iota(0u, 128)), text(taken));
     }, [Twin("permutation")]),
+
+    // Oracle 25's chains, which RHS1 orders: a write, a barrier to a stage that
+    // does nothing between, and one on from that stage.
+    Trace("chains", (ref t, twin) {
+        enum T = Stage.transfer, none = Access.none;
+        auto at = Places.of(t);
+        const seed = t.seed;
+        void start(CommandBuffer* c) { write(t, c, at.x, seed); barrier(c, compute, Access.shaderWrite, T, none); }
+        void onward(CommandBuffer* c) { barrier(c, T, none, compute, Access.shaderRead); }
+        void read(CommandBuffer* c) { copy(t, c, at.y, at.x); toHost(c); }
+        void other(CommandBuffer* c) { barrier(c, Stage.vertex, none, Stage.fragment, none); }
+        // A buffer of each of these.
+        void run(bool split, void delegate(CommandBuffer*)[] parts...)
+        {
+            CommandBuffer*[] buffers;
+            foreach (part; parts)
+            {
+                auto c = t.begin();
+                part(c);
+                t.end(c);
+                buffers ~= c;
+            }
+            if (!split)
+                t.submit(buffers);
+            else
+                foreach (c; buffers)
+                    t.submit([c]);
+        }
+
+        const split = twin.endsWith("split");
+        switch (twin)
+        {
+        case "chained":
+            run(false, (c) { start(c); onward(c); read(c); });
+            break;
+        case "merged":
+            run(false, (c) {
+                write(t, c, at.x, seed);
+                barrier(c, compute, Access.shaderWrite, compute, Access.shaderRead);
+                read(c);
+            });
+            break;
+        case "broken":
+            run(false, (c) { start(c); barrier(c, Stage.vertex, none, compute, Access.shaderRead); read(c); });
+            break;
+        case "two buffers", "two buffers, split":
+            run(split, &start, (c) { onward(c); read(c); });
+            break;
+        case "another first", "another first, split":
+            run(split, &start, (c) { other(c); onward(c); read(c); });
+            break;
+        case "another last", "another last, split":
+            run(split, &start, (c) { onward(c); other(c); read(c); });
+            break;
+        case "after a pass", "after a pass, chained":
+            auto target = Target.make(t);
+            auto paint = t.words(Target.width * Target.width, MemoryType.cpuVisible);
+            t.hostWrites(paint.range);
+            paint.cpu[] = 7;
+            run(false, (c) {
+                initializeTexture(c, target.texture);
+                barrier(c, T, Access.transferWrite, Stage.colorOutput, Access.colorWrite);
+                target.pass(c, {
+                    bindPso(c, t.programs.paint);
+                    draw(c, t.root(CorpusRoot(source: paint.pointer, mode: 1, width: Target.width),
+                        touch(paint.range, Stage.none, Access.shaderRead)), DrawDesc(3));
+                });
+                if (twin == "after a pass, chained")
+                    barrier(c, Stage.fragment, none, compute, none);
+                write(t, c, at.x, seed);
+                barrier(c, compute, Access.shaderWrite, compute, Access.shaderRead);
+                read(c);
+            });
+            break;
+        case "to the host":
+            run(false, (c) {
+                write(t, c, at.y, seed);
+                barrier(c, compute, Access.shaderWrite, T, none);
+                barrier(c, T, none, Stage.host, Access.hostRead);
+            });
+            break;
+        case "to the host and on":
+            auto copied = t.words(count), again = t.words(count, MemoryType.readback),
+                source = t.words(count, MemoryType.cpuVisible);
+            t.hostWrites(source.range);
+            foreach (i, ref word; source.cpu)
+                word = valueOf(seed + 1, i);
+            run(false, (c) {
+                write(t, c, at.y, seed);
+                barrier(c, compute, Access.shaderWrite, T, none);
+                copyMemory(c, copied.range, source.range);
+                barrier(c, T, Access.transferWrite, Stage.host | compute, Access.hostRead | Access.shaderRead);
+                copy(t, c, again, copied);
+                copy(t, c, at.x, at.y);
+                toHost(c);
+            });
+            t.finish();
+            t.expect(again, i => valueOf(seed + 1, i));
+            break;
+        default:
+            assert(0, twin);
+        }
+        t.finish();
+        t.expect(at.y, i => valueOf(seed, i));
+    }, [Twin("chained"), Twin("merged"), Twin("broken", race), Twin("two buffers"), Twin("two buffers, split"),
+        Twin("another first"), Twin("another first, split"), Twin("another last"), Twin("another last, split"),
+        Twin("after a pass"), Twin("after a pass, chained"), Twin("to the host"), Twin("to the host and on")]),
 
     // An old texture is read late on another queue, and a new one initialized
     // over part of its bytes.
