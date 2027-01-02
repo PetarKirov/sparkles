@@ -366,8 +366,9 @@ settles that a presenter admits one call at a
 time, a fiber's included, and RHI-D93 and RHI-D99 the acquire's longest
 timeout, compared with the room left on the clock and converted without
 wrapping, RHI-D109 what P1 bounds and only records, RHI-D110 each failure to
-prepare the present fence, and RHI-D114 what a lease allows once its
-generation has retired.
+prepare the present fence, RHI-D114 what a lease allows once its generation
+has retired, RHI-D130 what its end does to recordings, and RHI-D131 when the
+cleanup memory is reserved.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an
@@ -402,7 +403,8 @@ MoltenVK and pre-1.4 drivers until Q3.
 
 **Obligations:** RHB10–RHB14, RHB19–RHB20, RHP10, RHB15, RHB17, RHG9–RHG14 and RHS7
 for Metal, and RHW1–RHW9 with their Metal parts. **Prerequisites:** R2 and R3;
-for the presenter RHI-D119 to RHI-D125, which resolve Q8, and R5's tests of
+RHI-D132 settles the one queue, and for the presenter RHI-D119 to RHI-D125,
+which resolve Q8, RHI-D130, RHI-D133 and RHI-D134, and R5's tests of
 the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and
@@ -424,9 +426,11 @@ and the record of native calls shows no event wait in any run (RHB20,
 RHI-D132); the Metal presenter passes oracle
 33 under API and shader validation: a layer that answers `nil`, runs out,
 answers late or for an old size, every exit of RHW9's Metal table, a resize,
-two windows, a loss, a reattachment and a failed one. One recorded run on an
-unlocked, visible session gates making Metal the macOS default (RHB14,
-RHI-D125) and nothing else of the slice. **Excludes:** Metal before Metal 4,
+two windows, a loss, a reattachment and a failed one. One passing run on an
+unlocked, visible session, as oracle 33 defines it, gates making Metal the
+macOS default (RHB14, RHI-D125, RHI-D134) and nothing else of the slice; a run
+that fails or is inconclusive is recorded and changes nothing. **Excludes:**
+Metal before Metal 4,
 and a second Metal queue (RHI-D132).
 
 ### R8: Painters

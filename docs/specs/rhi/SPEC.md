@@ -74,7 +74,7 @@ Metal 4. The API is the same on all three, but the shader binary is not: each
 path has its own binary interface, so a program ships one set of shader binaries
 per path and picks them by the path the device reports. Presentation is one
 contract on all three, over a swapchain or a Metal layer; macOS still defaults
-to the Vulkan backend until a Metal presenter has been seen on a visible
+to the Vulkan backend until the Metal presenter has passed a run on a visible
 screen
 ([RHI-D125](./decisions.md#rhi-d125-a-visible-run-gates-the-macos-default)).
 Older devices and layers —

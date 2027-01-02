@@ -360,9 +360,11 @@ drawable waits made outside one, so counting commits alone can declare the
 drain while one of those is still to run.
 
 **RHB14: Build-time selection.** A build for macOS **must** select the Vulkan
-backend by default until the Metal presenter's run on a visible session is
-recorded, and the Metal backend from then on
-([RHI-D125](./decisions.md#rhi-d125-a-visible-run-gates-the-macos-default));
+backend by default until the Metal presenter has passed its run on a visible
+session, as oracle 33 defines passing, and the Metal backend from then on
+([RHI-D125](./decisions.md#rhi-d125-a-visible-run-gates-the-macos-default),
+[RHI-D134](./decisions.md#rhi-d134-the-visible-run-has-to-pass)); a run that
+fails or cannot tell leaves Vulkan the default;
 either **may** be selected by configuration. Every other platform
 builds the Vulkan backend.
 

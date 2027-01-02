@@ -2440,8 +2440,9 @@ Every run of P9 was made with the Mac's screen locked. No drawable had a
 than its maximum, so nothing there shows a frame on a screen, a full pool or
 pacing. The contract's shape does not rest on those, and R7 can build and
 fault-inject the presenter without them. Making Metal what macOS users get
-does, so RHB14 keeps the Vulkan backend as the default until `run.sh all`, or
-the library's own equivalent, has run on an unlocked, visible session.
+does, so RHB14 keeps the Vulkan backend as the default until the run of oracle
+33 has passed on an unlocked, visible session
+([RHI-D134](#rhi-d134-the-visible-run-has-to-pass)).
 
 ### RHI-D126: A viewport lies within the render area
 
@@ -2608,6 +2609,21 @@ uses", while RHW2 knows of a texture handed back early. Such an answer is kept
 like any drawable of a running submission. And a reattachment, unlike a
 destruction, keeps the thread, so only a destruction joins it.
 
+### RHI-D134: The visible run has to pass
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the run is recorded.
+
+RHB14 changed the macOS default once a visible run was "recorded", so a run
+that showed a wrong frame would have changed it too. Oracle 33 now says what
+passes, and only that changes the default. The conditions are those a user
+would notice, a frame missing or wrong on the screen, a window that stays
+blank after it returns, a validation error; the grid of plain colours makes the
+comparison survive the display's colour conversion. Pacing and the layer's
+bound are measured and not judged, since the contract promises neither
+(RHI-D124, [Q9](#q9-present-mode-and-pacing)). The two seconds are chosen here,
+twice the longest time Apple gives one request.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
@@ -2686,7 +2702,8 @@ heading stays for the links to it.
 ### Q9: Present mode and pacing
 
 **Affects:** RHW2, RHW6, RHW8, RHI-D46, RHI-D52, RHI-D54, RHI-D55,
-RHI-D61, RHI-D66, RHI-D76, RHI-D124, RHI-D125. **Resolver:** the owner.
+RHI-D61, RHI-D66, RHI-D76, RHI-D124, RHI-D125, RHI-D134. **Resolver:** the
+owner.
 **Blocks:** nothing before R5.
 
 FIFO stalled after 7–11 presents on Weston with both lavapipe and RADV,
