@@ -575,13 +575,22 @@ The specification is a draft. Its gate requires:
       which the author took under the owner's delegation, answer them, with the
       reads that filled the history, which the code review of stage A found
       (`rhi-review-571fde61e-astra-50/`, `rhi-review-15487bf85-r3a-code/`).
-- [ ] The fifty-first independent round, of RHI-D278 to RHI-D283.
+- [x] The fifty-first independent round, of RHI-D278 to RHI-D283, at `88024b0e6`
+      (2027-01-02): R1, R2, R4, R5 and R7 ready; R3 not, for a conservative pointer
+      dropped whole, the generic check of the access table, a fresh texture under a
+      broken chain and a write mask that selects nothing; RHI-D282 held, by a proof
+      and a search; no verdict on R6 and R8. RHI-D284 answers the first and the
+      amended pages the others. RHI-D285 to RHI-D289 answer the questions of R5's
+      stage A. The author took them under the owner's delegation
+      (`rhi-review-88024b0e6-astra-51/`).
+- [ ] The fifty-second independent round, of RHI-D284 to RHI-D289 and the amended
+      RHC3, RHC5 and oracle 25.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
 ([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R2, R4,
-R5 and R7 are cleared, at `571fde61e`. R3 was cleared at `c2f1d8261`, and
-waits for the verdict on RHI-D272 to RHI-D283. R6 and R8 have no verdict, so
+R5 and R7 are cleared, at `88024b0e6`. R3 was cleared at `c2f1d8261`, and
+waits for the verdict on RHI-D272 to RHI-D284. R6 and R8 have no verdict, so
 neither is
 cleared to start. The open items above hold only the slices that verdict does
 not clear, and the traces have their two readings.
@@ -722,7 +731,8 @@ barrier to the host on a queue that waited, which writes subsume an access, a
 declared pointer into no heap and a CPU access too early, RHI-D278 to RHI-D283
 what a pass ends and when, which bytes a copy accesses, a replaced texture,
 how long the lock pins, when a read ends a read and what every command
-accesses, and RHI-D195 that an
+accesses, RHI-D284 what a pointer past its heap contributes, and RHI-D195 that
+an
 overflow
 buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
@@ -742,7 +752,7 @@ thread, a window's second presenter, presenter state left at a device's
 destruction, and `releaseParkedPresenters` as a quiesced operation.
 **Status:** stage A, the tracker with the pipeline access declarations and the
 reports, is built on the branch `feat/rhi-debug` at `15487bf85` and in review,
-with RHI-D273 to RHI-D283 to follow; the programmer-error corpus and the
+with RHI-D273 to RHI-D284 to follow; the programmer-error corpus and the
 overhead benchmark come after it. Not merged.
 
 ### R4: Retiring texture and slot allocators
@@ -800,9 +810,12 @@ releases and the choice of its waits, RHI-D213 and RHI-D216 the order of a
 frame's two proofs and the call that looks at them, RHI-D217 and RHI-D221 the
 semaphores and fence an acquire makes and releases, RHI-D218 what it waits for
 while a swapchain can
-grant, RHI-D210 what a destruction does with the window, and RHI-D230 and
-RHI-D231 what the lock over the device's lists and a destruction's own failure
-decide. RHI-D170, with
+grant, RHI-D210 what a destruction does with the window, and RHI-D230,
+RHI-D231 and RHI-D289 what the lock over the device's lists and a
+destruction's own failure decide, RHI-D285 what a presenter makes beside its
+swapchain, RHI-D286 its package, RHI-D287 what follows a lost surface on
+Android, and RHI-D288 who orders a lease's end with its recordings. RHI-D170,
+with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
 the means to go there and wait again when it marks the loss itself, and
@@ -828,6 +841,7 @@ the second's error in place of an image already acquired or a present already
 made; they take the ready borrow and leave both calls to their caller. Its
 swapchain helper also gives its errors as strings, or as an empty list, where
 RHW1's table needs the native result, and creates clipped swapchains.
+**Deliverable:** `sparkles:rhi-present` (RHI-D286), the presenter on Vulkan.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an
@@ -844,7 +858,9 @@ record completes the leg, and the reserved queue's case runs in a mock
 present fence a loss signalled replaces only its own wait, and no native
 release precedes RHW5's observations or the drain (RHW9).
 **Excludes:** the Metal presenter (R7), devices without swapchain present
-fences (Q3).
+fences (Q3). **Status:** stage A, the presenter, is built on the branch
+`feat/rhi-present` at `c697398fb` and in review, with RHI-D285 to RHI-D289 to
+follow; the debug mode's checks come with R3. Not merged.
 
 ### R6: The emulated Vulkan path
 
@@ -869,7 +885,8 @@ calls, and for
 the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
 RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
-RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
+RHI-D187, RHI-D191 to RHI-D193, RHI-D286, which puts the presenter in R5's
+package, and RHI-D288, and R5's tests of
 the parts every backend shares, and RHI-D235, RHI-D237 to RHI-D239, RHI-D241, RHI-D242,
 RHI-D244, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and RHI-D253 to
 RHI-D268, RHI-D270 and RHI-D271 as for R2, RHI-D263 being most of all this

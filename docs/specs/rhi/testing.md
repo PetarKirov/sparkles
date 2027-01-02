@@ -2306,9 +2306,10 @@ directory, produced by the code committed beside it; all were recorded between
     written for 64 bytes, into a destroyed heap, and one to the last 32 bytes
     of a live one, are each one API error, and one possible hazard declared
     conservatively, captured; with no bytes declared, or a null pointer, each
-    is clean (RHV4, RHV8, RHI-D276). A root R fills the last 32 bytes of a
-    mapped heap, is written by the CPU, which announces it, and holds a valid
-    pointer. Dispatch W, by a root of its own in another heap, declares a
+    is clean (RHV4, RHV8, RHI-D276). With host tracking on, a root R fills the
+    last 32 bytes of a mapped heap, is written by the CPU, which announces it,
+    and holds a valid pointer. Dispatch W, by a root of its own in another
+    heap, declares a
     conservative write of 64 bytes at R, and dispatch D, whose root is R,
     follows in the same submission after a barrier from `compute` and
     `shaderWrite` to `compute` and `shaderRead`; its declaration gives the
