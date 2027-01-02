@@ -2930,6 +2930,28 @@ Which image an acquire grants is the window system's choice, so P1 disposes of
 each lease alike and takes the first image that comes back, which N images
 yield within N + 1 grants.
 
+### RHI-D149: Two readings at 0c81037b3
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `0c81037b3` the three parts of P1 that
+RHI-D144 had left unread, each before seeing the other's answers and neither
+blind. They agree with each other and with the page on every case it printed:
+
+| Trace                        | Two agreeing readings                                                                                      | Added since, unread                                                                                          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| P1, a lease's first use      | clean after a discard and after a present, and one hazard without the barrier                              | a copy as the first access                                                                                   |
+| P1, a kept recording         | the clean end and reset, the one report of a stale `submit`, the holds that stay                           | the end after a failed command and after a loss, commands after the lease's end, a recording after the reset |
+| P1, recovery                 | each failure's owner and result, the `timeout` while a lease or a proof is missing, the order of step four | the proofs in the other order, the recovery after a discard                                                  |
+| P1, results on a lost device | none                                                                                                       | the three acquires (RHI-D147)                                                                                |
+
+They differed once, on whether a real present could follow a captured frame.
+The reading that it could not is the one Vulkan's valid usage supports, and
+RHI-D148 adopts it. How the same image is reached, which object a destruction
+names and what the stand-in covers were made definite without changing a
+verdict, and need no new reading.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
