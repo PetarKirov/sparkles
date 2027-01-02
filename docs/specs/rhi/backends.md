@@ -348,9 +348,14 @@ aspects needs, since Metal's validation refuses a test of an aspect the pass
 lacks, which [RHC3](./commands.md#_1-recording) counts as switched off.
 
 _Rationale:_ A partial pass costs a read and a write of the whole attachment,
-which a clear or a discard of all of it avoids on a tile-based GPU, and one
-draw for its clears
-([RHI-D250](./decisions.md#rhi-d250-what-a-pass-does-to-its-attachments)).
+which a clear or a discard of all of it avoids on a tile-based GPU, and one or
+more draws for its clears
+([RHI-D250](./decisions.md#rhi-d250-what-a-pass-does-to-its-attachments)). One
+way to build it takes a pipeline with one output for each colour format,
+prepared before recording and mapped to the attachment's slot, so that each
+partial clear is one draw and no combination of formats is compiled. Those
+draws belong to the first segment of a suspended pass alone, and whatever they
+need that can fail comes before the wait for a drawable. No device has run it.
 
 **RHB19: Copies and blits.** A blit **must** be drawn by a render pass of
 the backend's own, with the positions of

@@ -578,7 +578,8 @@ A clear value for an integer format **must** be saturated by the library to
 the range of the format's components, before the driver sees it, after its
 fraction is dropped; a NaN gives 0. It is given as a float, so a whole number
 is exact up to 2^24. A depth clear that a pass makes **must** be saturated by
-the library to 0–1 in the same way, a NaN giving 0, on every depth format. A
+the library to 0–1 without dropping its fraction, a NaN giving 0, on every
+depth format. A
 stencil clear value has 8 bits, as every stencil has. In any other conversion,
 a blend's apart, a NaN gives an unspecified value, and so does an infinity as
 a colour's clear value

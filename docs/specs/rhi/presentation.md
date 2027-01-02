@@ -194,7 +194,8 @@ order
    has the same image
    ([RHI-D130](./decisions.md#rhi-d130-the-end-of-a-lease-ends-its-recordings-holds)).
    The command is dropped before every other check and before any space is
-   taken, so it is one error whatever else is wrong with it. It poisons its
+   taken, so it is one error whatever else is wrong with it. The debug mode, which
+   alone sees it, also poisons its
    recording with `invalidArgument`, as [RHC11](./commands.md#_1-recording)
    has it, unless the recording is ended or poisoned already or holds the handle
    of an ended lease itself

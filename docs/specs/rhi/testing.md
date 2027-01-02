@@ -2048,8 +2048,9 @@ directory, produced by the code committed beside it; all were recorded between
     −2.75 gives −2 in a signed one and 0 in an unsigned, a NaN 0, and a clear of
     `r32Uint` to 2^24 is exact; the value captured at the native call is already
     the saturated one, since a driver that saturates hides a missing step. So it is
-    for a depth clear of each depth format the device has, to −1, 0, 1, 2 and a
-    NaN, captured as 0, 0, 1, 1 and 0 (RHI-D250). _Partial passes:_ a 4×4 colour
+    for a depth clear of each depth format the device has, to −1, 0, 0.5, 1, 2
+    and a NaN, captured as 0, 0, 0.5, 1, 1 and 0 (RHI-D250). _Partial passes:_ a
+    4×4 colour
     target, filled with blue, is given a pass at (1, 1) of extent 2×2 that clears to
     red and stores, with no draw: four texels read back red and twelve blue. The
     same holds where the target is mip 1 of an 8×8 texture. With an extent of 0×0
