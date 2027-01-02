@@ -472,6 +472,12 @@
         # locally built layer can set it before entering the shell.
         export VK_LAYER_PATH="''${VK_LAYER_PATH:-${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d}"
 
+        # The driver `sparkles:rhi`'s tests run on: the host's may lack
+        # descriptor heaps. They skip where this is unset.
+        ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+          export SPARKLES_RHI_MESA=${pkgs.mesa}
+        ''}
+
         # Pinned corpora for the wired runtime JSON bench
         # (libs/wired/bench/runtime; its --data-dir flag overrides this).
         export WIRED_BENCH_DATA=${config.packages.wired-bench-data}
