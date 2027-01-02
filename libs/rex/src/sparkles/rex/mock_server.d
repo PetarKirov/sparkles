@@ -73,7 +73,8 @@ final class MockRexServer
     private Socket controlSocket;
     private Socket[] dataSockets;
     private string[] records;
-    private int controlCount, dataCount, resumes, rejects, dataConnects;
+    private int controlCount, dataCount, resumes, rejects;
+    private MonoTime[] dataConnects;
 
     this(bool withBlock = false) @system
     {
@@ -197,7 +198,14 @@ final class MockRexServer
     int dataConnectCount() @system
     {
         auto g = lock.guard();
-        return dataConnects;
+        return cast(int) dataConnects.length;
+    }
+
+    /// When each `data.connect` request so far came.
+    MonoTime[] dataConnectTimes() @system
+    {
+        auto g = lock.guard();
+        return dataConnects.dup;
     }
 
     bool waitForControl(int count, int timeoutMs = 2000) @system
@@ -364,7 +372,7 @@ final class MockRexServer
             records ~= method ~ " " ~ payload.toString();
             if (method == "data.connect")
             {
-                dataConnects++;
+                dataConnects ~= MonoTime.currTime;
                 if (dataConnectFailures > 0)
                 {
                     dataConnectFailures--;
