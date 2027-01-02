@@ -13,7 +13,7 @@ import sparkles.event_horizon;
 import sparkles.http;
 import sparkles.http.body_source;
 import sparkles.http.client;
-import sparkles.http.observe : AttemptSeen, RequestSeen;
+import sparkles.http.observe : AttemptSeen, NewFields, RequestSeen;
 
 import scenario;
 
@@ -585,7 +585,7 @@ private struct Log
     void requestStarted(in RequestSeen r) { *lines ~= text("request ", r.number, " ", r.method, " ", r.path); }
     void attemptStarted(in RequestSeen r) { *lines ~= text("attempt ", r.attempt, " ", r.origin.host.text, r.path); }
 
-    void addFields(in RequestSeen r, ref Fields fields)
+    void addFields(in RequestSeen r, ref NewFields fields)
     {
         cast(void) fields.add("Trace", text(r.number, "-", r.attempt));
     }

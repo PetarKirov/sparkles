@@ -901,7 +901,10 @@ struct Http1(Role role_)
                 return wrong;
 
             beginExchange();
-            if (!putRequestHead(_out, line, origin, size, fields, more))
+            Measure head;
+            cast(void) putRequestHead(head, line, origin, size, fields, more);
+            enum chunkLine = 32; // of the body's first piece, which waits behind the head
+            if (!_out.reserve(head.length + chunkLine) || !putRequestHead(_out, line, origin, size, fields, more))
                 return dropHead!void(0);
 
             const isConnect = line.method == "CONNECT";

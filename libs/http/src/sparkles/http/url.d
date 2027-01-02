@@ -464,7 +464,8 @@ HttpResult!Url parseUrl(scope const(char)[] text, MemorySource memory = MemorySo
     if (!isSpelled(path, "/") || !isSpelled(query, "/?[]") || !isSpelled(fragment, "/?"))
         return refused("the URL has a byte that it must write as %XX, or a wrong %XX");
 
-    if (!putNormalized(url._target, path))
+    // At once, so that a long URL leaves no smaller blocks behind.
+    if (!url._target.reserve(path.length + query.length + 1) || !putNormalized(url._target, path))
         return noMemory();
     url._pathLength = cast(uint) url._target.length;
     if (!url._target.put(query))
@@ -483,7 +484,8 @@ HttpResult!Url resolveReference(ref const Url base, scope const(char)[] referenc
         return parseUrl(reference, memory);
 
     auto whole = SourcedArray!char(memory);
-    bool fits = whole.put(nameOf(base.origin.scheme)) && whole.put(":");
+    bool fits = whole.reserve(Origin.AuthorityText.length + 16 + base.target.length + reference.length)
+        && whole.put(nameOf(base.origin.scheme)) && whole.put(":");
     if (reference.length < 2 || reference[0 .. 2] != "//")
     {
         Origin.AuthorityText room;

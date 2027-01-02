@@ -733,6 +733,8 @@ unittest
                     return refused(sent.error);
                 cast(void) asking.sendData(cast(const(ubyte)[]) "abc");
                 cast(void) asking.finish;
+                if (asking.theirs == SideState.failed)
+                    return refused(asking.error);
                 cast(void) give(asked, sentBy(asking));
                 if (asked.theirs == SideState.failed)
                 {

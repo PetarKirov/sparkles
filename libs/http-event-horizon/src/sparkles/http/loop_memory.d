@@ -64,6 +64,31 @@ struct LoopMemory
     /// This memory as a source.
     MemorySource source() return @trusted => MemorySource(&resize, &this);
 
+    /// What a block for `size` bytes takes from the source.
+    static size_t bytesOf(size_t size)
+    {
+        size_t room = 1 << smallest;
+        while (room < size && room < 1 << largest)
+            room *= 2;
+        return Header.sizeof + (size > room ? size : room);
+    }
+
+    /// What an array takes that grew to `size` bytes by doubling, or faster. The blocks
+    /// that it has left wait for others.
+    static size_t bytesOfGrowing(size_t size)
+    {
+        size_t all;
+        foreach (power; smallest .. largest + 1)
+        {
+            all += Header.sizeof + (size_t(1) << power);
+            if (size <= size_t(1) << power)
+                return all;
+        }
+        // A larger one may be twice as large as needed, and is moved from one that is
+        // as large as that.
+        return all + 2 * Header.sizeof + 3 * size;
+    }
+
     /// The blocks that are in use.
     size_t inUse() const => _out;
 

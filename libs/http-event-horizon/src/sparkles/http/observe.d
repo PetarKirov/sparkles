@@ -6,7 +6,7 @@ needs, and the others cost nothing:
 
     void requestStarted(in RequestSeen request);
     void attemptStarted(in RequestSeen request);
-    void addFields(in RequestSeen request, ref Fields fields); // trace context
+    void addFields(in RequestSeen request, ref NewFields fields); // trace context
     void attemptEnded(in AttemptSeen attempt);
     void requestEnded(in AttemptSeen last);
     void connectionOpened(in Origin origin, in Timings timings);
@@ -18,7 +18,8 @@ the query of a URL, or content.
 */
 module sparkles.http.observe;
 
-import sparkles.http.errors : HttpErrorKind;
+import sparkles.http.errors : HttpErrorKind, HttpResult;
+import sparkles.http.fields : Fields;
 import sparkles.http.timings : Timings;
 import sparkles.http.url : Origin;
 
@@ -45,4 +46,22 @@ struct AttemptSeen
 /// Sees nothing.
 struct NoObserver
 {
+}
+
+/// Where an observer adds fields to an attempt. It cannot see the others, which may be
+/// secret.
+struct NewFields
+{
+    private Fields* _to;
+
+    @disable this(this);
+
+    package this(return ref Fields to) @trusted pure nothrow @nogc
+    {
+        _to = &to;
+    }
+
+    /// As $(REF Fields.add, sparkles,http,fields).
+    HttpResult!void add(scope const(char)[] name, scope const(char)[] value) @safe pure nothrow @nogc
+        => _to.add(name, value);
 }

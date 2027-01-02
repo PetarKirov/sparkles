@@ -17,7 +17,7 @@ import sparkles.http.exchange : Exchange;
 import sparkles.http.failure : ClientError, unsent;
 import sparkles.http.fields : Fields;
 import sparkles.http.http1 : BodySize, Http1Client, RequestLine, TargetForm;
-import sparkles.http.observe : AttemptSeen, RequestSeen;
+import sparkles.http.observe : AttemptSeen, NewFields, RequestSeen;
 import sparkles.http.pool : Route, Wanted;
 import sparkles.http.redirect : becomesGet, describesBody, isRedirect, RedirectStop, redirectTarget;
 import sparkles.http.retry : isIdempotent, retryAfter, RetryPolicy;
@@ -66,7 +66,7 @@ package struct Chain(C)
         Attempts _attempts;
         ulong _number;
         uint _followed;
-        SourcedArray!char _visited; // every method and URL
+        SourcedArray!Visited _visited;
     }
 
     @disable this(this);
@@ -80,7 +80,7 @@ package struct Chain(C)
         _protocol = (() @trusted => (cast(const(char)*) cast(size_t) protocol.ptr)[0 .. protocol.length])();
         _size = size;
         _method = _request.method;
-        _visited = SourcedArray!char(client.memory);
+        _visited = SourcedArray!Visited(client.memory);
     }
 
     /// Returns the exchange with the final response, or null for the reason `why`.
@@ -258,12 +258,12 @@ package struct Chain(C)
         auto now = seen(_attempts.count);
         _client.observe!"attemptStarted"(now);
 
-        auto kept = Fields(_client.memory), more = Fields(_client.memory);
+        auto none = Fields.init, more = Fields(_client.memory);
         const(Fields)* own = _request.fields;
         ClientError why;
         _route = routeOf(_url.origin);
         _lastOrigin = _url.origin;
-        const isFit = keepFields(own, kept, why) && addFields(*own, more, now, why);
+        const isFit = keepFields(own, none, more, why) && addFields(*own, more, now, why);
         ex.url = move(_url);
         if (!isFit)
             return ex.fail(why);
@@ -299,27 +299,27 @@ package struct Chain(C)
         return isSent && ex.receiveHead;
     }
 
-    // HC27, HC28: without the fields that stay behind on the way.
-    private bool keepFields(ref const(Fields)* own, return ref Fields kept, ref ClientError why) @trusted
+    // HC27, HC28: if some of the program's fields stay behind, the others go to `more`,
+    // and `own` becomes `none`.
+    private bool keepFields(ref const(Fields)* own, return ref Fields none, ref Fields more, ref ClientError why)
+        @trusted
     {
-        if (own is null || !_hasLeft && !_hasDroppedBody)
-        {
-            if (own is null)
-                own = &kept;
+        if (own is null)
+            own = &none;
+        if (!_hasLeft && !_hasDroppedBody)
             return true;
-        }
         foreach (i; 0 .. own.length)
         {
             const field = (*own)[i];
             if (_hasLeft && field.isSensitive || _hasDroppedBody && describesBody(field.name))
                 continue;
-            if (kept.add(field.name, field.value, field.isSensitive).hasError)
+            if (more.add(field.name, field.value, field.isSensitive).hasError)
             {
                 why = unsent(HttpErrorKind.outOfMemory, "no memory for the fields");
                 return false;
             }
         }
-        own = &kept;
+        own = &none;
         return true;
     }
 
@@ -368,7 +368,8 @@ package struct Chain(C)
             if (!add("Proxy-Authorization", _route.proxy.authorization, true))
                 return false;
         }
-        _client.observe!"addFields"(now, more);
+        auto added = NewFields(more);
+        _client.observe!"addFields"(now, added);
         return true;
     }
 
@@ -428,35 +429,41 @@ package struct Chain(C)
     // Notes a request, unless it was made before.
     private bool visit(ref const Url url, scope const(char)[] method, ref RedirectStop stop, out bool isKnownOrigin)
     {
-        // Neither part can have a line end, and a method or a host has no space.
-        const at = _visited.length;
         Origin.AuthorityText room;
-        const authority = url.origin.authority(room, alwaysPort: true);
-        if (!_visited.put(url.origin.scheme == Scheme.https ? "s" : "p") || !_visited.put(authority)
-            || !_visited.put(" ") || !_visited.put(method) || !_visited.put(" ") || !_visited.put(url.target)
-            || !_visited.put("\n"))
+        ulong hash = hashed(url.origin.authority(room, alwaysPort: true), url.origin.scheme);
+        Visited now = {origin: hash, request: hashed(url.target, hashed(" ", hashed(method, hash)))};
+        foreach (ref before; _visited[])
         {
-            stop = RedirectStop.noMemory;
-            return false;
-        }
-        const entry = _visited[][at .. $];
-        const origin = entry[0 .. authority.length + 2];
-        for (size_t from; from < at;)
-        {
-            size_t end = from;
-            while (_visited[][end] != '\n')
-                ++end;
-            const other = _visited[][from .. end + 1];
-            if (other == entry)
+            if (before.request == now.request)
             {
                 stop = RedirectStop.sameAgain;
                 return false;
             }
-            isKnownOrigin |= other.length > origin.length && other[0 .. origin.length] == origin;
-            from = end + 1;
+            isKnownOrigin |= before.origin == now.origin;
+        }
+        if (!_visited.put(now))
+        {
+            stop = RedirectStop.noMemory;
+            return false;
         }
         return true;
     }
 }
 
 private enum bool canRewind(Source) = __traits(compiles, (ref Source source) { source.rewind(); });
+
+// A request that was made. Hashes are enough: who finds two that are equal ends a chain
+// early, or has credentials withheld.
+package struct Visited
+{
+    ulong origin, request;
+}
+
+// FNV-1a.
+private ulong hashed(scope const(char)[] text, ulong from) @safe pure nothrow @nogc
+{
+    ulong hash = from ^ 0xcbf2_9ce4_8422_2325;
+    foreach (c; text)
+        hash = (hash ^ c) * 0x0000_0100_0000_01b3;
+    return hash;
+}
