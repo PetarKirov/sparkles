@@ -56,7 +56,13 @@ pipeline with no declaration, or one whose root is written by the GPU,
 **must** contribute _incomplete coverage_ (RHV8), reported once per
 pipeline, never an empty access set; for a root the GPU wrote, that
 coverage is for what the command reaches through the root, while its
-direct reads of the declared root ranges stay exact. Where a declaration gives
+direct reads of the declared root ranges stay exact. The GPU wrote a root
+where a command replayed before, in the same submission or an earlier one,
+writes any of its bytes, a write that is only possible included (RHV10),
+unless its submission was rejected or an announced CPU write has covered those
+bytes since (RHV9)
+([RHI-D284](./decisions.md#rhi-d284-a-pointer-past-its-heap-takes-part-within-it)).
+Where a declaration gives
 its bytes or slots by a function of the program's, that function **must** read
 nothing but the declared ranges of the root it is given, and is bound like the
 diagnostic callback ([RHG2](./SPEC.md#_4-requirements-that-span-the-topics)).
@@ -183,7 +189,8 @@ says otherwise, and a write is _whole_, leaving none of what it writes as it
 was, only where its row says so
 ([RHI-D283](./decisions.md#rhi-d283-one-list-of-accesses)). The size of an
 entry decides what subsumes it, and never how many reports a pair of commands
-gets, which is one (RHV3), a hazard if any conflict of the pair is exact:
+gets, which is one (RHV3): a hazard if any conflict of the pair is exact, not
+counting one that is ordered or whose earlier access was subsumed:
 
 | Command                                                    | Access and stage                                           | What it touches                                                                                  | Whole                                                    |
 | ---------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
@@ -212,9 +219,12 @@ Every read is subject to RHV3's rule for reads. The accesses of a command are
 checked together and none of them against another (section 2 of
 [commands](./commands.md#_2-synchronization)), but for a shader's write over
 its own arguments (RHV4). A command with an argument in error contributes the
-report and its other accesses. A range or a pointer that RHV4 reports
-contributes none, and a slot it reports its `descriptorRead`, if it is within
-a heap that is set, and nothing through it. A texture that is not initialized
+report and its other accesses. A declared pointer that starts in a live heap
+and runs past its end contributes the part within that heap, as its
+declaration has it, exact or conservative. Any other range or pointer that
+RHV4 reports contributes none, and a slot it reports its `descriptorRead`, if
+it is within a heap that is set, and nothing through it. A texture that is not
+initialized
 or was replaced contributes its accesses all the same.
 
 **RHV8: Kinds of report.** Every report **must** be either an _API

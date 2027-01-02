@@ -1720,7 +1720,9 @@ directory, produced by the code committed beside it; all were recorded between
     where B reads half of X, is a copy that reads it, runs on a third queue,
     or is declared conservatively, B with C then a possible hazard; with both
     declared so, B with C is the one report, a possible hazard; with B's
-    submission rejected, A with C is. C on queue 0 instead, after a barrier
+    submission rejected, A with C is. Where A also reads Y, conservatively,
+    and C writes both, B with C is a hazard, on X, and A with C a possible
+    one, on Y alone. C on queue 0 instead, after a barrier
     from `compute` to its own stage, is clean with both dispatches, and with B
     a copy one hazard, B with C. Where B reads and writes all of X in place,
     one hazard each: an older write that a barrier makes visible to B's
@@ -2277,7 +2279,22 @@ directory, produced by the code committed beside it; all were recorded between
     written for 64 bytes, into a destroyed heap, and one to the last 32 bytes
     of a live one, are each one API error, and one possible hazard declared
     conservatively, captured; with no bytes declared, or a null pointer, each
-    is clean (RHV4, RHV8, RHI-D276). Two dispatches of a pending submission
+    is clean (RHV4, RHV8, RHI-D276). A root R fills the last 32 bytes of a
+    mapped heap, is written by the CPU, which announces it, and holds a valid
+    pointer. Dispatch W, by a root of its own in another heap, declares a
+    conservative write of 64 bytes at R, and dispatch D, whose root is R,
+    follows in the same submission after a barrier from `compute` and
+    `shaderWrite` to `compute` and `shaderRead`; its declaration gives the
+    bytes behind R's pointer by a function. The result is one possible hazard,
+    W's overrun, and one incomplete coverage, for D's pipeline, and the
+    function is not called. Without the barrier a possible hazard of W with D
+    is added. With W declared exactly, the overrun is an API error and W with
+    D a hazard. With W in a submission of its own, D in the next one and the
+    barrier between them, the function is called once and there is no
+    incomplete coverage where W's submission was rejected, and where it was
+    observed and the CPU then wrote R anew, announced; W's overrun is the one
+    report (RHV2, RHV9, RHV10, RHI-D284). Two dispatches of a pending
+    submission
     read one root and, through it, one slot, and are ordered by nothing, as
     two reads need no order. An announced CPU write over that root is one
     hazard, with the second, whose reads ended the first's (RHI-D282), and one

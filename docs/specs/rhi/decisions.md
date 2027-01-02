@@ -5668,8 +5668,10 @@ bytes and writes them conflicts with the older read by its write, which is
 checked before its read ends anything.
 
 A pair goes missing where two reads raced one write, and the write keeps its
-report. The history of a program that repeats its frames no longer grows. One
-whose reads never repeat or nest still fills it, and RHV8 says so then.
+report. The reads of a program that repeats its frames no longer make the
+history grow. Reads that never repeat or nest still fill it, and so do writes
+that end nothing, such as a repeated copy that leaves gaps, and RHV8 says so
+then.
 
 ### RHI-D283: One list of accesses
 
@@ -5690,7 +5692,7 @@ to it. What no page said is as R3's code has it, each of several sensible ways:
   order.
 - A pass that loads depth and clears stencil reads and writes the one subresource.
 - An argument in error takes no part, since where it lies is not known, and the
-  rest of its command does. A texture never initialized, or replaced, lies where it was
+  rest of its command does; RHI-D284 has the pointer of which a part is known. A texture never initialized, or replaced, lies where it was
   placed, and takes part.
 - A CPU access is checked as it is made and leaves no entry. What the GPU does
   later comes after it by its `submit` (RHS4), and the GPU's own older writes still
@@ -5698,6 +5700,31 @@ to it. What no page said is as R3's code has it, each of several sensible ways:
 - A copy of slots reads its sources on the CPU, and the GPU writes no slot, so
   only the slots written are checked.
 - A root that the GPU wrote and the CPU wrote again, announced, is the CPU's.
+
+### RHI-D284: A pointer past its heap takes part within it
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D276 or RHI-D283.
+
+RHI-D283 let an argument in error take no part, since where it lies is not
+known. Of a pointer that starts in a live heap and runs past its end that is
+known: it lies there up to the end. A conservative declaration may do so in a
+correct program, whose shader stays inside. Dropped whole, its write hid that a
+later command's root may be the GPU's, and the replay followed the stale pointer
+in it, called a size function on bytes still to be written, and missed the one
+conflict between the two commands.
+
+So the part within the heap is entered, with the report of the overrun beside
+it. An exact declaration is treated alike. The shader does make that access, so
+the bytes within the heap are as surely written, and the same root follows. Its
+part is exact, and a write's ends what it covers, as of any exact declaration.
+A conservative one is never whole.
+
+A write that is only possible makes its bytes possibly the GPU's, which is
+enough not to follow a root there. The cost is an incomplete coverage where the
+shader did not write, and the other way round the replay would read the root too
+early. A rejected submission wrote nothing, and a CPU write announced later gives
+the bytes back.
 
 ## Open questions
 
