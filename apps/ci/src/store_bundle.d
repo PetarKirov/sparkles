@@ -114,7 +114,7 @@ BundleReport exportBundle(string store, in StoreEntry[] entries, long sinceNs, s
     {
         if (e.recency < sinceNs || !carriedKinds.canFind!(k => e.task.startsWith(k)))
             continue;
-        if (bases.canFind!(b => buildPath(layoutDirectory(b), "results", e.key, "record").exists))
+        if (bases.canFind!(b => carries(b, e.key)))
         {
             ++report.present;
             continue;
@@ -122,6 +122,9 @@ BundleReport exportBundle(string store, in StoreEntry[] entries, long sinceNs, s
         const from = buildPath(store, "results", e.key);
         ResultRecord record;
         if (!buildPath(from, "record").exists || !parseRecord(readText(buildPath(from, "record")), record))
+            continue;
+        // A failure may be its machine's, such as a full disk: it stays there.
+        if (record.status != 0)
             continue;
 
         // A generator's declared key is its result key and it has no list.
@@ -168,6 +171,14 @@ BundleReport exportBundle(string store, in StoreEntry[] entries, long sinceNs, s
     foreach (declared, list; lists)
         write(buildPath(target, "manifests", declared), manifestListText(list));
     return report;
+}
+
+// Whether an import of `bundle` gives the result `key`.
+private bool carries(string bundle, string key) @system
+{
+    const path = buildPath(layoutDirectory(bundle), "results", key, "record");
+    ResultRecord record;
+    return path.exists && parseRecord(readText(path), record) && record.status == 0;
 }
 
 /**
@@ -259,6 +270,11 @@ private BundleReport importResult(string source, string store, string key) @syst
         report.refuse(record.task ~ ": not a kind a bundle carries");
         return report;
     }
+    if (record.status != 0)
+    {
+        report.refuse(record.task ~ ": a failure, which a bundle does not carry");
+        return report;
+    }
     const staged = buildPath(store, "staging", text("import-", thisProcessID, "-", key));
     scope (exit)
         if (staged.exists)
@@ -334,12 +350,12 @@ version (unittest)
             add(linked, linked, "link:a:test-root", "program", 100);
         }
 
-        void add(string key, string declared, string task, string bytes, long recency)
+        void add(string key, string declared, string task, string bytes, long recency, int status = 0)
         {
             const out_ = buildPath(store, "results", key, "out");
             mkdirRecurse(out_);
             write(buildPath(out_, "a.o"), bytes);
-            const record = ResultRecord(task, "tools", declared, key, 0,
+            const record = ResultRecord(task, "tools", declared, key, status,
                 [OutputRecord("a.o", bytes.length, false, blake3(cast(const(ubyte)[]) bytes))]);
             write(buildPath(store, "results", key, "record"), record.text);
             entries ~= StoreEntry(key, task, "tools", bytes.length, recency);
@@ -432,6 +448,26 @@ version (unittest)
     const r = importBundle(f.bundle, f.other);
     assert(r.taken == 0 && r.refused == 1 && r.notes[0].canFind("does not match"), r.text);
     assert(!buildPath(f.other, "results", f.key).exists);
+}
+
+/// BGS14: a failed compile neither leaves its machine nor enters another.
+@("store_bundle.failuresStayHome")
+@system unittest
+{
+    auto f = Fixture("failure");
+    f.entries = null;
+    f.add(f.key, f.declared, "compile:a:library", "object", 100, 1);
+    assert(exportBundle(f.store, f.entries, 0, f.root, f.bundle).taken == 0);
+    assert(!buildPath(layoutDirectory(f.bundle), "results", f.key).exists);
+
+    // A bundle of an older `ci`, which carried them.
+    f.add(f.key, f.declared, "compile:a:library", "object", 100, 0);
+    exportBundle(f.store, f.entries, 0, f.root, f.bundle);
+    f.add(f.key, f.declared, "compile:a:library", "object", 100, 1);
+    copy(buildPath(f.store, "results", f.key, "record"),
+        buildPath(layoutDirectory(f.bundle), "results", f.key, "record"));
+    const r = importBundle(f.bundle, f.other);
+    assert(r.taken == 0 && r.refused == 1 && r.notes[0].canFind("a failure"), r.text);
 }
 
 /// An output path that leaves its result is refused.

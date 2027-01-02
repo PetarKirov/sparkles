@@ -1840,7 +1840,7 @@ struct CacheCommand
 
         RunExpected!void run()
         {
-            import std.file : getcwd;
+            import std.file : dirEntries, exists, getcwd, isDir, SpanMode;
             import std.path : buildPath;
 
             import sparkles.build_graph.execute : storeEntries;
@@ -1848,6 +1848,9 @@ struct CacheCommand
 
             if (!out_.length)
                 return failRun("ci cache export needs --out DIR", 2);
+            // What an earlier export left there would pass for this one's.
+            if (out_.exists && (!out_.isDir || !dirEntries(out_, SpanMode.shallow).empty))
+                return failRun(out_ ~ " is not an empty directory", 2);
             const store = layoutDirectory(buildPath(storeDirectory(), "build"));
             return bundleOutcome("exported",
                 exportBundle(store, storeEntries(storeDirectory()), since * 1_000_000_000, getcwd, out_, base));
