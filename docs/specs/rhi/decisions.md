@@ -472,7 +472,9 @@ lock serves the program's render threads, not several presenter threads.
 ### RHI-D37: Presenter calls run on the connection's owner thread
 
 **State:** accepted (owner, 2026-12-20); the timeout bounds the wait an
-acquire requests, not its duration (RHI-D109) · **Revisit:** Q8, resolved by RHI-D119, or a window
+acquire requests, not its duration (RHI-D109), and the program makes the
+borrow ready, which the presenter only uses (RHI-D162) · **Revisit:** Q8,
+resolved by RHI-D119, or a window
 system whose connection is free-threaded on every platform.
 
 The display borrow is the window system's: Wayland and AppKit confine it to
@@ -3200,6 +3202,42 @@ result of a native present and "device lost" alike to a loss marked while that
 call was blocked. Only the reported outcome differed there, since the native
 state waits for the drain in both. The rule therefore stands in RHW9's common
 part.
+
+### RHI-D162: The program makes the borrow ready
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a window system can lend its connection without waiting or
+running callbacks.
+
+RHW6 had each call hold the display's borrow only while it calls into the
+window system, so the presenter took it itself, once for each slice. On Wayland
+taking it is no small thing. `beginNativeIo` ends the event loop's pending read
+of the display by `cancelAndWait`, which drives the loop with no deadline until
+the cancellation is reported, runs whatever other callbacks are ready, and can
+fail; `endNativeIo` starts the read again and can fail too. So an acquire with
+a timeout of zero could wait, a callback of the program's could run inside a
+presenter's call, where RHW6 counts on none but the diagnostic one, and an
+error after a successful acquire could lose the image.
+
+Two ways were open: a bounded way to borrow that runs no callback, which the
+event loop does not have, or to do the work outside the call. The program does
+it, once for a frame if it likes. Its errors and callbacks are then its own,
+and RHW2's budget, RHW6's one call at a time and the results already returned
+hold as they stood.
+
+A call that needs the borrow and has none does nothing, but for two. A present
+submits first, as it did when borrowing failed: the frame's work is done and
+only the showing is lost. A destruction cannot fail. Refusing it would hold the
+device and the window for a connection that may be dead; going on without the
+borrow can block for ever in the driver, on the read the loop still holds; and
+preparing it inside would bring back the wait and the callbacks. So it keeps
+what it cannot release. Parking has a later release on a lost device. A live
+one has none, and the existing rule for a cleanup that cannot be discharged,
+quarantine, is the only safe end. A program avoids it by making the borrow
+ready first, and learns of a failure there before it destroys anything.
+
+On Metal nothing changes: there is nothing to make ready, and the row for a
+present given no borrow stays.
 
 ## Open questions
 

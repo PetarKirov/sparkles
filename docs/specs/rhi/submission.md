@@ -288,8 +288,9 @@ destroy calls and
 `destroyDevice` release only host-side state. A program **may** call
 `quarantineDevice` on a lost device whose drain is not established, giving
 up on the drain; the call only marks the device and runs nothing. A device
-is also marked lost and quarantined at once when a presenter's cleanup
-cannot be discharged at the presenter's destruction (RHW9), and admission
+is also marked lost and quarantined at once when a presenter's cleanup cannot
+be discharged at the presenter's destruction (RHW9), or a presenter is
+destroyed on it, live, without a ready borrow (RHW7), and admission
 closes as for any loss (RHQ5). From the mark on, whichever call made it,
 `waitIdle` **must** never establish the drain, no native object of the device
 is released but by those two exceptions, and the retire queue abandons the

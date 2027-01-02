@@ -465,7 +465,17 @@ RHI-D139 how an acquire recovers once no swapchain is current, RHI-D147 which
 result comes first, RHI-D148 what stands in for the window system when a
 present is captured, RHI-D156 that every swapchain is unclipped, RHI-D159 the
 slices a wait is made in, RHI-D160 that a lost surface comes before a
-`timeout`, and RHI-D161 which reading of the loss mark decides a presentation.
+`timeout`, RHI-D161 which reading of the loss mark decides a presentation, and
+RHI-D162 that the program makes the borrow ready. That decision asks for two
+changes beneath, which this slice makes first. `sparkles:wsi`'s
+`beginNativeIo` becomes the program's own call and hands out the ready borrow
+as a value a presenter can ask, without a wait, whether it is ready, which
+`endNativeIo` ends even when it then fails to start the read again; today the
+state is private, and the cancellation waits without a deadline and runs other
+callbacks, which its documentation has to say. `sparkles:vulkan-wsi`'s
+`presentFrame` and `rebuild` call the two around each native call, and return
+the second's error in place of an image already acquired or a present already
+made; they take the ready borrow and leave both calls to their caller.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an
