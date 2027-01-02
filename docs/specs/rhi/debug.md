@@ -169,7 +169,8 @@ reader is pending leaves every snapshot the library could take unchanged.
 
 **RHV4: Programmer errors.** Besides hazards, the debug mode **must**
 report: a barrier inside a render pass (RHS2), or a command recorded where
-RHC10 forbids it or after its buffer's `end`, and a second `end` (RHG1); a
+RHC10 forbids it or after its buffer's `end`, and a second `end`, but for an
+overflow buffer's (RHG1, RHC11); a
 draw or dispatch with no PSO ever bound in its command
 buffer, a dispatch after a render pass with no `bindPso` since, and a draw
 in a render pass that relies on a PSO bound before that pass began (RHC4);

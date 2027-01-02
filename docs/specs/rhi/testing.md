@@ -1598,10 +1598,18 @@ directory, produced by the code committed beside it; all were recorded between
     (RHG8). One command past a pool's reservation, on a live device, leaves
     both `end` and the `submit` of its buffer returning that value and its
     completion point free to be submitted again; a pool made larger records
-    the same commands and runs them (RHC11, RHQ14, RHI-D150). One
-    `beginCommands` past it, and a second, each give a buffer whose `end` and
-    `submit` return `outOfMemory`, and a copy between ranges of unequal size
-    gives one whose `end` returns `invalidArgument` (RHC7, RHC11, RHI-D189).
+    the same commands and runs them (RHC11, RHQ14, RHI-D150). Two
+    `beginCommands` past it, `a` and `b`, are ended in turn, and in a second
+    run `a` twice: every `end` returns `outOfMemory`, and the debug mode is
+    clean in both, commands recorded before and after included. A `submit`
+    that names one, both or one twice, ended or not, returns `outOfMemory`
+    with no native call, and `invalidArgument` if its completion point does
+    not increase too. A real buffer ended twice returns `invalidArgument` the
+    second time, poisoned or not, with one API error, and so does a `submit`
+    of a poisoned one not ended; a command after its first `end` is dropped,
+    reported to the callback and one API error (RHG1, RHV4, RHI-D195). A copy
+    between ranges of unequal size gives a buffer whose `end` returns
+    `invalidArgument` (RHC7, RHC11, RHI-D189).
 30. **Profile conformance** (planned). One field of a resumed pass changed
     at a time (render area, load operation, clear value); a texture description whose memory
     requirements exclude the texture heap's memory; and each feature RHB1 and

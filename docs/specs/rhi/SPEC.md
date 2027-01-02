@@ -194,10 +194,14 @@ callback.
 Every build **must** refuse two kinds of programmer error. One is a wrong
 argument of a submission: a completion point or a wait RHQ3 does not allow, or
 a command buffer of another device or queue, not ended, named twice or
-submitted already, which is `invalidArgument`, rejected. The other is a
-command buffer used out of its state: a command recorded after its `end` is
-dropped and reported to the callback, and a second `end` returns
-`invalidArgument`. The requirements name a few more where they stand. A handle
+accepted already, which is `invalidArgument`, rejected. The other is a command
+buffer used out of its state, on a live device: a command recorded after its
+`end` is dropped and reported to the callback, unless one of its leases has
+ended ([RHW2](./presentation.md#requirements)), and a second `end` returns
+`invalidArgument`, a poisoned buffer's too. An overflow buffer
+([RHC11](./commands.md#_1-recording)) has no such state: it **may** be ended,
+recorded into and named again at any time, and only its device and queue are
+checked. The requirements name a few more where they stand. A handle
 of a destroyed object is never among them.
 
 Creating an object, a device included, whose native call fails for neither

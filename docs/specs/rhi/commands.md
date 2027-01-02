@@ -209,10 +209,18 @@ native counts and still breaks the copy.
 
 **RHC11: Failures while recording.** Recording **must not** allocate beyond
 what the pool reserved when it was created, or by `reservePool`. Past the
-command buffers reserved, `beginCommands` **must** return a poisoned buffer
-whose error is `outOfMemory`, and several such calls **may** return the same
-one. A command
-that would need more **must** fail with `outOfMemory`, one whose formats or
+command buffers reserved, `beginCommands` **must** return an _overflow
+buffer_, which stands for the failure and is no recording: it has no state, so
+a command recorded into it is dropped unchecked and unreported, at any time,
+and on a live device every `end` of it returns `outOfMemory`. Any number of
+such calls **may** return the same one
+([RHI-D195](./decisions.md#rhi-d195-an-overflow-buffer-is-not-a-recording)). A
+`submit` **must** judge its arguments first, this buffer's pool among them
+([RHG1](./SPEC.md#_4-requirements-that-span-the-topics)), and then return the
+error of the first buffer it names that has one, an overflow buffer's
+`outOfMemory` included, however often it is named, with nothing handed to the
+driver. A command that would need more **must** fail with `outOfMemory`, one
+whose formats or
 filter [RHG11](./SPEC.md#_5-the-portable-profile) does not allow with
 `invalidArgument`, and a failed native call, that of `end` included, gives the
 value [RHQ14](./submission.md#_1-queues-and-submissions) maps its result to. A

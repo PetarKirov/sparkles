@@ -3864,8 +3864,8 @@ one it said already:
   own, since nothing else in the record tells;
 - what `drawMesh` counts (RHC6), that an empty heap carries its error (RHM1), and
   that unequal ranges poison a copy (RHC7);
-- a pool past its reservation hands out a poisoned buffer, and **may** hand out
-  the same one again: the calls that reach it differ in nothing (RHC11);
+- a pool past its reservation hands out a buffer that stands for the failure,
+  and **may** hand out the same one again (RHC11, corrected by RHI-D195);
 - a device with fewer queues than asked opens (RHQ1), since a program works on
   one queue and reads the record for more;
 - which programmer errors every build refuses (RHG1): a submission's arguments
@@ -3988,6 +3988,26 @@ is a rebuild. What counts is what the program has seen: it made its PSOs for
 the format of its last lease, so a rebuild goes back to that one even past a
 generation in another. After a reattachment the program makes its PSOs anew on
 another device, so the choice starts again from RHW1's list.
+
+### RHI-D195: An overflow buffer is not a recording
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+corrects RHI-D189 · **Revisit with** RHC11.
+
+RHI-D189 let several `beginCommands` past a pool's reservation return one
+poisoned buffer, and in the same commit had every build refuse a second `end`.
+With one buffer behind two begins, a correct program ends it twice, and nothing
+in the calls tells that from a mistake.
+
+The buffer is now a value of its own kind: a failure with the shape of a command
+buffer. It was never begun, so it cannot be ended too often, recorded into too
+late or submitted twice, and RHG1's checks and the debug mode's pass it by. Its
+pool is known, so naming it on another queue stays an error. A wrong argument of
+the `submit` comes before its `outOfMemory`, as before any poisoned buffer's
+error: the program has to mend the call before a larger pool can help.
+
+A real buffer that was poisoned keeps its real state. It was begun once and is
+ended once, whatever failed in between.
 
 ## Open questions
 
