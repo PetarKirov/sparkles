@@ -861,6 +861,19 @@
     "title": "sparkles:range-alloc"
   },
   {
+    "category": "graphics",
+    "id": "libs/rhi",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/rhi/"
+    },
+    "specs": ["specs/rhi"],
+    "status": "active",
+    "summary": "A graphics library over Vulkan descriptor heaps: GPU memory by address, global barriers, timelines, device loss as a value.",
+    "tags": ["@nogc", "Vulkan"],
+    "title": "sparkles:rhi"
+  },
+  {
     "category": "ui",
     "id": "libs/text-buffer",
     "kind": "library",

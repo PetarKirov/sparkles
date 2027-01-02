@@ -837,6 +837,23 @@
         ]
       },
       {
+        "text": "rhi",
+        "link": "/libs/rhi/",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Explanation",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "A submission's outcome",
+                "link": "/libs/rhi/explanation/design"
+              }
+            ]
+          }
+        ]
+      },
+      {
         "text": "text-buffer",
         "link": "/libs/text-buffer/",
         "collapsed": true,
