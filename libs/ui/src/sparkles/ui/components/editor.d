@@ -75,9 +75,11 @@ TextSpan[] editorLineSpans(in EditorState state, size_t line, in EditorViewOptio
     const whole = state.composition.active;
     const start = !whole && from > lineStart ? (from < lineEnd ? from : lineEnd) : lineStart;
     const end = !whole && to < lineEnd ? (to > start ? to : start) : lineEnd;
-    const ranges = state.selection.ranges;
-    const several = ranges.length > 1;
-    const primaryIndex = state.selection.primaryIndex;
+    // The line's own ranges; the others, however many, style nothing here.
+    const near = state.selection.touching(start, end);
+    const ranges = state.selection.ranges[near.first .. near.last];
+    const several = state.selection.length > 1;
+    const primaryIndex = state.selection.primaryIndex - near.first; // past `ranges` when elsewhere
     const composing = state.composition.active;
 
     // With the host's cursor (`HST20`) the primary caret needs no cut and
@@ -269,8 +271,10 @@ VisualRow[] visualRows(scope const(TextSpan)[] logical, in ParagraphLayout layou
             continue;
         }
         Group g = Group(cursor, i, i + 1);
-        foreach (j, r; state.selection.ranges)
+        const near = state.selection.touching(cursor, cursor);
+        foreach (j; near.first .. near.last)
         {
+            const r = state.selection.ranges[j];
             const primary = j == state.selection.primaryIndex;
             if (composing && r.start == cursor)
             {
