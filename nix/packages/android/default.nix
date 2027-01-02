@@ -35,6 +35,7 @@ in
     ./libghostty-vt.nix
     ./libkqueue.nix
     ./ndk.nix
+    ./decoders.nix
     ./openssl.nix
     ./pkg-config.nix
     ./raylib.nix

@@ -179,19 +179,17 @@
         ++ nativeLibs.wsi;
       };
 
-      # OpenSSL only for the libs whose examples reach sparkles:tls, so that its
-      # next release does not rebuild every other example. `.dev` carries the
-      # headers and `openssl.pc`.
+      # OpenSSL only for the libs whose examples reach sparkles:tls, and the
+      # decoders only for those that reach sparkles:content-coding, so that the
+      # next release of one does not rebuild every other example.
       argsForLib =
         libName:
         commonExampleArgs
         // {
           buildInputs =
             commonExampleArgs.buildInputs
-            ++ lib.optionals (builtins.elem "libs/tls/src" (libSourceDirsFor libName)) [
-              pkgs.openssl
-              pkgs.openssl.dev
-            ];
+            ++ lib.optionals (builtins.elem "libs/tls/src" (libSourceDirsFor libName)) nativeLibs.tls
+            ++ lib.optionals (builtins.elem "libs/content-coding/src" (libSourceDirsFor libName)) nativeLibs.contentCoding;
         };
 
       # One bundle per lib, primed by compiling every one of that lib's

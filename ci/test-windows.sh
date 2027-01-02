@@ -13,7 +13,7 @@
 # two legs per package are kept for the helper's reason: a stack-heavy test
 # cannot hide on the main thread. Coverage is not: it is a report, not a gate.
 #
-# `tls` and what stands on it need OpenSSL: ci/install-openssl-windows.sh first.
+# `tls`, `content-coding` and what stands on them need C libraries: ci/install-libs-windows.sh first.
 #
 # Run with `shell: bash` (Git Bash on the GitHub runner, bash.exe on CircleCI)
 # so this shares lib/common.sh with every other platform.
@@ -77,6 +77,7 @@ default_packages=(
   websocket
   tls
   tls-event-horizon
+  content-coding
   http-event-horizon
   websocket-event-horizon
 )

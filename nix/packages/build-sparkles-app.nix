@@ -96,7 +96,14 @@
                 wsiInputs = lib.optionals (builtins.elem "libs/wsi/src" srcDirs) nativeLibs.wsi;
                 vulkanInputs = lib.optionals (builtins.elem "libs/vulkan/src" srcDirs) nativeLibs.vulkan;
                 tlsInputs = lib.optionals (builtins.elem "libs/tls/src" srcDirs) nativeLibs.tls;
-                buildInputs = (args.buildInputs or [ ]) ++ shapingInputs ++ wsiInputs ++ vulkanInputs ++ tlsInputs;
+                codingInputs = lib.optionals (builtins.elem "libs/content-coding/src" srcDirs) nativeLibs.contentCoding;
+                buildInputs =
+                  (args.buildInputs or [ ])
+                  ++ shapingInputs
+                  ++ wsiInputs
+                  ++ vulkanInputs
+                  ++ tlsInputs
+                  ++ codingInputs;
                 dubBuildType = args.dubBuildType or "checked";
                 stamp = args.stampBuildInfo or false;
                 buildInfoComponents =

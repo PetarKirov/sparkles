@@ -65,6 +65,8 @@ in
           # Further link arguments for one ABI's target (`t`, an entry of
           # `androidNdk.targets`): the static C libraries a configuration links.
           extraLinkFlags ? (_t: [ ]),
+          # Directories of files that tests import as strings (repo-relative).
+          stringImportDirs ? [ ],
           # C files compiled through ImportC (repo-relative), and the include
           # directories they need (store paths).
           cFiles ? [ ],
@@ -79,7 +81,7 @@ in
         pkgs.stdenv.mkDerivation {
           inherit pname;
           version = "0.1.0";
-          src = sources.sourceFor importDirs;
+          src = sources.sourceForWith importDirs stringImportDirs;
 
           nativeBuildInputs = [
             (androidHost system).ldcAndroid
@@ -130,6 +132,7 @@ in
                 ${toString (map (v: "-d-version=${v}") versions)} \
                 ${toString (map (dir: "-I=${dir}") importDirs)} \
                 ${toString (map (d: ''-I="$(echo dub-imports/${d.name}/*/source)" -i=-${d.name}'') dubDeps)} \
+                ${toString (map (dir: "-J=${dir}") stringImportDirs)} \
                 -i ${toString (map (l: "-i=-${l.package}") libraries)} dub_test_root.d \
                 libs/test-runner/src/sparkles/test_runner/register.d \
                 -P-U__SIZEOF_INT128__ ${toString (map (inc: "-P-I${inc}") cIncludes)} ${toString cFiles} \

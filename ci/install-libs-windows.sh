@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #
-# Install OpenSSL's static libraries on a Windows runner, and let the compiler
-# and the linker find them for the rest of the job: what `sparkles:tls` needs
-# there (docs/specs/tls/SPEC.md, TLL2).
+# Install static C libraries on a Windows runner, and let the compiler and the
+# linker find them for the rest of the job: OpenSSL for `sparkles:tls`
+# (docs/specs/tls/SPEC.md, TLL2), brotli and Zstandard for
+# `sparkles:content-coding`.
 #
-# vcpkg builds it from source, with the port that the runner's image carries.
+# vcpkg builds them from source, with the port that the runner's image carries.
 # The triplet has static libraries, the static C runtime as LDC links it, and
 # no debug build. Point VCPKG_DEFAULT_BINARY_CACHE at a directory that outlives
 # the job, and the next one unpacks the result instead.
@@ -24,12 +25,15 @@ if [ -n "${VCPKG_DEFAULT_BINARY_CACHE:-}" ]; then
   mkdir -p "$(cygpath -u "$VCPKG_DEFAULT_BINARY_CACHE")"
 fi
 
-ci_group "vcpkg install openssl:$triplet"
-"$vcpkg/vcpkg.exe" install "openssl:$triplet"
+ports=("openssl:$triplet" "brotli:$triplet" "zstd:$triplet")
+ci_group "vcpkg install ${ports[*]}"
+"$vcpkg/vcpkg.exe" install "${ports[@]}"
 ci_endgroup
 
 installed=$vcpkg/installed/$triplet
-[ -f "$installed/lib/libssl.lib" ] || ci_die "no static OpenSSL in $installed"
+for name in libssl libcrypto brotlidec brotlicommon zstd; do
+  [ -f "$installed/lib/$name.lib" ] || ci_die "no $name.lib in $installed/lib: $(ls "$installed/lib")"
+done
 
 # cl.exe and link.exe search these after their own directories.
 ci_export INCLUDE "$(cygpath -w "$installed/include");${INCLUDE:-}"

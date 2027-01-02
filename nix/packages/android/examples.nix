@@ -13,7 +13,8 @@
 # - versions: a `Have_*` per library in that closure (the unittest-only test
 #   runner excepted, which code tests for);
 # - native libraries: libkqueue when Event Horizon is in the closure (its
-#   Android backend), OpenSSL when `sparkles:tls` is;
+#   Android backend), OpenSSL when `sparkles:tls` is, and the decoders of
+#   brotli and Zstandard when `sparkles:content-coding` is;
 # - the manifest: generated, with the application id
 #   `dev.petar_kirov.sparkles.example.<lib>.<example>` (on the derivation as
 #   `applicationId`), a Vulkan feature requirement when `sparkles:vulkan` is in
@@ -115,18 +116,29 @@ in
               ++ lib.optionals (has "tls") [
                 "${config.packages.openssl-android}/lib/${abi}/libssl.a"
                 "${config.packages.openssl-android}/lib/${abi}/libcrypto.a"
-              ];
+              ]
+              ++ lib.optionals (has "content-coding") (
+                map (name: "${config.packages.decoders-android}/lib/${abi}/lib${name}.a") [
+                  "brotlidec"
+                  "brotlicommon"
+                  "zstd"
+                ]
+              );
             cFiles = [
               "libs/android/c/jni_c.c"
             ]
             ++ lib.optional (has "tls") "libs/tls/src/sparkles/tls/bridge.c";
             cIncludes = lib.optional (has "tls") "${config.packages.openssl-android}/include";
             raylibGlue = false;
-            versions = [
-            ]
-            ++ map (name: "Have_sparkles_${javaName name}") (
-              lib.subtractLists [ "test-runner" "test-runner-impl" ] closure
-            );
+            # Its configurations name these; no recipe is read here.
+            versions =
+              lib.optionals (has "content-coding") [
+                "ContentCodingBrotli"
+                "ContentCodingZstd"
+              ]
+              ++ map (name: "Have_sparkles_${javaName name}") (
+                lib.subtractLists [ "test-runner" "test-runner-impl" ] closure
+              );
             dubDeps = [
             ];
             description = "${info.examplePathRel} as an Android shared library";

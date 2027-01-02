@@ -33,6 +33,14 @@
           pkgs.openssl.dev
         ];
 
+        # `libs "libbrotlidec" "libzstd"` in libs/content-coding.
+        contentCoding = [
+          pkgs.brotli.lib
+          pkgs.brotli.dev
+          pkgs.zstd.out
+          pkgs.zstd.dev
+        ];
+
         # The window system's native libraries, `libs "wayland-client" "xcb" …
         # "xkbcommon-x11"` in libs/wsi: Linux only. `xcb-imdkit` is the X11
         # backend's XIM client, and its `.pc` requires xcb-util.

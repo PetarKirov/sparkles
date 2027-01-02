@@ -29,6 +29,7 @@ in
       ghostty = config.packages.libghostty-vt-android;
       treeSitter = config.packages.tree-sitter-android;
       openssl = config.packages.openssl-android;
+      decoders = config.packages.decoders-android;
 
       pcFiles =
         abi:
@@ -94,6 +95,16 @@ in
             inherit (openssl) version;
             cflags = "-I${openssl}/include";
             libs = "${openssl}/lib/${abi}/libssl.a ${openssl}/lib/${abi}/libcrypto.a";
+          }}
+          ${pc {
+            name = "libbrotlidec";
+            inherit (pkgs.brotli) version;
+            libs = "${decoders}/lib/${abi}/libbrotlidec.a ${decoders}/lib/${abi}/libbrotlicommon.a";
+          }}
+          ${pc {
+            name = "libzstd";
+            inherit (pkgs.zstd) version;
+            libs = "${decoders}/lib/${abi}/libzstd.a";
           }}
         '';
     in
