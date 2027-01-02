@@ -4739,6 +4739,27 @@ and the heap path enables none of the three. Saying that it was built for
 emulated heaps was wrong, so RHP1 now has a reason for each case.
 `ShaderNonUniform`, which every Vulkan 1.2 device takes, is not among them.
 
+### RHI-D237: Three refusals R2 had to choose a value for
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a depth-only pass, such as a shadow map or a depth prepass,
+asks for a PSO without a fragment stage.
+
+- **No fragment stage.** RHP5 takes one fragment stage and did not say what
+  leaving it out gives. Creation fails with `invalidArgument`. Vulkan and Metal
+  both allow such a PSO, which writes depth alone, and no consumer asks for one.
+- **A pitch RHC7 forbids.** It was a programmer error without a value, beside
+  unequal ranges, which poison with `invalidArgument`. It now does the same.
+  The check is a few comparisons, and its alternative a driver's undefined
+  copy.
+- **Timestamps.** A second write of one slot in one recording is an
+  `invalidArgument`: Vulkan requires a query to be reset between two writes, and
+  the slots are reset when a recording begins. A queue without valid bits gives
+  `unsupported`, as every use a device lacks does.
+
+RHC11 lists them all, and they come before the reservation is looked at, so a
+full pool does not hide one.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

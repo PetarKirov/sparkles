@@ -153,7 +153,8 @@ size, so a wrong value is harmless on one and silently wrong on the other.
 **RHP5: Raster state.** A raster PSO **must** take one vertex stage, or a
 mesh stage where the capability record reports mesh shading (creation with
 one elsewhere **must** fail with `unsupported`),
-one fragment stage, at most eight colour target formats with a blend state
+one fragment stage (creation without one **must** fail with
+`invalidArgument`), at most eight colour target formats with a blend state
 each, an optional depth-stencil format, rasterization state and a
 primitive topology. The topologies **must** include triangle lists and
 triangle strips. The front face, culling and the fields a description leaves

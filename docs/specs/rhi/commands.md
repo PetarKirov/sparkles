@@ -188,13 +188,15 @@ memory whose two ranges differ in size **must** poison the command buffer with
 be a whole number of the
 format's texel blocks and hold a row of the region's blocks, and a slice
 pitch a whole multiple of the row pitch that holds a slice of its rows; a
-pitch that is not is a programmer error, which the backend **must not**
-repack. The row pitch **must** be at most 2^31 − 1 bytes, the row pitch in
+pitch that is not is a programmer error, which **must** poison the command
+buffer with `invalidArgument` and which the backend **must not** repack. The
+row pitch **must** be at most 2^31 − 1 bytes, the row pitch in
 texels and the slice pitch in rows **must** fit in 32 bits, the slice pitch
 counted in texel rows, its rows of blocks multiplied by the block height,
 and the last byte the copy touches **must** lie within its memory range,
-computed with 64-bit arithmetic; the backend **must** check each, and a
-pitch that breaks one is a programmer error. A memory offset **must** be a multiple of the
+computed with 64-bit arithmetic; the backend **must** check each, and a pitch
+that breaks one is the same error, with the same result. A memory offset
+**must** be a multiple of the
 block size, and also of 4 on a copy-only queue and, on every queue, for a
 depth or stencil format.
 
@@ -220,17 +222,20 @@ such calls **may** return the same one
 error of the first buffer it names that has one, an overflow buffer's
 `outOfMemory` included, however often it is named, with nothing handed to the
 driver. A command that would need more **must** fail with `outOfMemory`, one
-whose formats or
-filter [RHG11](./SPEC.md#_5-the-portable-profile) does not allow with
-`invalidArgument`, and a failed native call, that of `end` included, gives the
+whose formats or filter [RHG11](./SPEC.md#_5-the-portable-profile) does not
+allow, whose pitches or sizes RHC7 does not, or that writes a timestamp slot
+twice (RHC8) with `invalidArgument`, a timestamp on a queue that has none with
+`unsupported`, and a failed native call, that of `end` included, gives the
 value [RHQ14](./submission.md#_1-queues-and-submissions) maps its result to. A
 failure **must** poison its command
 buffer: the command and every later one are dropped, that is, not recorded, so
 they use nothing ([RHG7](./SPEC.md#_4-requirements-that-span-the-topics));
 `end` returns the first failure's value, and `submit` rejects the buffer with
-that value (RHQ14). The format and filter check comes before any space is
-reserved. The debug mode checks the command that poisons a recording like any
-other, so one RHG11 does not allow gets its one report there, and a command
+that value (RHQ14). These checks of a command's arguments come before any
+space is reserved. The debug mode checks the command that poisons a recording
+like any
+other, so one whose arguments are refused gets its one report there, and a
+command
 that enters a recording already poisoned for an ended lease's handle alone
 ([RHW2](./presentation.md#requirements)). Ending a recording already poisoned
 makes no native call, and on Metal its pool finishes the native encoding as
@@ -263,8 +268,11 @@ as absent, never as a time, when the driver did not write it in the
 submission being read, wrote it as zero, or wrote it in an earlier use of
 the slot. The capability record **must** report the number of valid bits
 for each queue, and a timestamp **must** be written only on a queue whose
-count is not zero; a
-difference of two times **must** be taken modulo that width. Times **may**
+count is not zero: on any other it **must** poison the command buffer with
+`unsupported`. A slot **must** be written at most once in one recording of a
+command buffer, and a second write is a programmer error that **must** poison
+it with `invalidArgument` (RHC11). A difference of two times **must** be taken
+modulo that width. Times **may**
 be compared only within one queue and one precision class (RHC9).
 
 A backend **must** lower the grouped stages to the last native stage they
