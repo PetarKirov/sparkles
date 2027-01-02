@@ -529,6 +529,19 @@
   },
   {
     "category": "foundation",
+    "id": "libs/content-coding",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/content-coding/"
+    },
+    "specs": ["specs/http"],
+    "status": "active",
+    "summary": "Decompression of gzip, brotli and Zstandard in bounded steps and bounded memory.",
+    "tags": ["@nogc", "gzip", "brotli", "zstd"],
+    "title": "sparkles:content-coding"
+  },
+  {
+    "category": "foundation",
     "id": "libs/http",
     "kind": "library",
     "links": {
@@ -549,7 +562,7 @@
     },
     "specs": ["specs/http"],
     "status": "active",
-    "summary": "An HTTP client on sparkles:event-horizon: streamed bodies, time limits, TLS and Unix-domain sockets.",
+    "summary": "An HTTP client on sparkles:event-horizon, also for programs without a loop: kept connections, streamed bodies, time limits, redirects, retries, proxies and decoding.",
     "tags": ["@nogc", "HTTP/1.1"],
     "title": "sparkles:http-event-horizon"
   },

@@ -56,7 +56,9 @@ connection; resolve; filter addresses; connect; TLS; attach credentials; send. A
 redirect or a retry **must** start again at the first step. A redirect produces a
 new request (method, URL, fields and body, by [HC27](#hc27-following)), and later
 redirects and retries start from that one. Nothing of the connection of an earlier
-attempt is used, and a credential that was dropped stays dropped.
+attempt is used, and a credential that was dropped stays dropped. A field that the
+program set itself goes before a credential for the same field, and a credential of
+the request before one of the client.
 
 <a id="hc3-send"></a>
 **HC3: `send`.** `send(request, body)` **must** return when the final head has
@@ -77,7 +79,9 @@ the upload, nobody would read the answer, and both sides would wait for ever.
 **HC4: `open`.** For exchanges in which the program decides when to write each
 piece, `open(request)` **must** return an exchange with separate operations to
 write body pieces, to finish the body, and to receive the response. On HTTP/1.1
-reading and writing at once needs two fibers of the caller, as on HTTP/2.
+reading and writing at once needs two fibers of the caller, as on HTTP/2. The pieces
+are gone once they are written, so the client **must** return a redirect instead of
+following it, and repeat nothing after the first piece.
 
 <a id="hc5-response-owns"></a>
 **HC5: The response owns its exchange.** A `Response` is move-only. While it
@@ -162,10 +166,13 @@ the other then serves the next one or stays in the pool.
 yet negotiated its version, further requests to that origin **must** wait for it.
 If it is HTTP/2 they share it; otherwise they open connections of their own. The
 connection being opened belongs to the client: when the request that started it is
-cancelled it goes on while others wait. It is limited by the connect time of the
-client's configuration, and a request's own limit ends only that request's wait.
-When it fails, every waiting request **must** fail with that error, one attempt
-being counted for each. What the client remembers about an origin (its version,
+cancelled it goes on while others wait for which none is being opened. It is limited by the connect time of the
+client's configuration, or of the request that started it if that is longer, and a
+request's own limit ends only that request's wait. When the request that started it has
+gone, the connection is for the one that has waited longest, whose own limit starts
+then. When the last connection that is
+being opened for them fails, every waiting request **must** fail with that error, one
+attempt being counted for each. What the client remembers about an origin (its version,
 its [retry budget](#hc24-policy), a broken path) it keeps for at most 256 origins,
 dropping the oldest.
 
@@ -199,7 +206,8 @@ client and per request:
 | the whole exchange                           | none    | when `send` is called                                       |
 
 The time while the program itself does not read, or its body source has nothing to
-give, counts for none of them. Progress in sending is seen in steps of at most 32 KiB:
+give, counts for none of the phases. Only the limit for the whole exchange goes on then:
+it is a time on the clock, and a program that sets it wants to be done by then. Progress in sending is seen in steps of at most 32 KiB:
 a step that the transport accepts as a whole counts, and a part of one does not. The deadline of an enclosing scope bounds
 everything.
 
@@ -216,8 +224,9 @@ that, on the method, and on whether its body still exists.
 <a id="hc22-unprocessed"></a>
 **HC22: Provably unprocessed.** A request that failed with [`processed =
 no`](./SPEC.md#hx19-processed) **must** be sent again, whatever its method, if its
-body is replayable or none of it was read. It may use the same connection, if that
-still takes requests. When the server refuses a request that was sent before its
+body is replayable or none of it was read. This is about requests that had a
+connection; for one that got none, [HC24](#hc24-policy) decides. It may use the same
+connection, if that still takes requests. When the server refuses a request that was sent before its
 settings arrived, the client **must** repeat it as soon as those settings leave a
 stream free, and count no attempt.
 
@@ -227,14 +236,17 @@ before any byte of a response arrived, the client **must** repeat an idempotent
 request (`GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`, `DELETE`) with a replayable
 body once, on a new connection. A request with another method is not repeated,
 unless the program marked it as `repeatable`. One call of `send` makes at most
-three attempts for each step of a chain of redirects.
+three attempts for each step of a chain of redirects, or as many as a
+[retry policy](#hc24-policy) names.
 
 <a id="hc24-policy"></a>
 **HC24: Retry policy.** Repeating after status 429, 503 or a failure to connect is
 off. The option `RetryPolicy` turns it on, with a number of attempts, random
 delays that double up to a cap, `Retry-After` honoured up to that cap, and a
-budget per origin of one repetition for ten requests. It applies to idempotent
-requests, and to others only if they are marked `repeatable`.
+budget per origin and route of one repetition for ten requests, ten being there at
+the start. A response whose `Retry-After` exceeds the cap is final. The policy applies
+to idempotent requests, and to others only if they are marked `repeatable`, a failure
+to connect included.
 
 <a id="hc25-attempts"></a>
 **HC25: Visible attempts.** The result, success or failure, **must** say how many
@@ -245,7 +257,7 @@ attempts were made and why each earlier one failed.
 <a id="hc26-off"></a>
 **HC26: Off by default.** A redirect **must** be returned as a response like any
 other. With `followRedirects = n` the client follows up to `n`, ten being the
-usual value.
+usual value and 50 the largest: the client has to remember each request of a chain.
 
 <a id="hc27-following"></a>
 **HC27: Following.** When following, the client **must**: resolve `Location` by
@@ -274,7 +286,8 @@ that origin, they **must not** be sent again, even if the chain returns.
 `proxyFromEnvironment()` reads `http_proxy`, `https_proxy`, `all_proxy` and
 `no_proxy`, lower case first, and returns a configuration or an error for a value
 it cannot parse. It **must** ignore `HTTP_PROXY` in upper case when
-`REQUEST_METHOD` or `GATEWAY_INTERFACE` is set. The grammar of `no_proxy` is that
+`REQUEST_METHOD` or `GATEWAY_INTERFACE` is set, and on Windows, whose variables have no
+case, `http_proxy` as well. The grammar of `no_proxy` is that
 of Go's [`httpproxy`](https://pkg.go.dev/golang.org/x/net/http/httpproxy#Config).
 The URL of a proxy, unlike other URLs, **may** contain user information, which
 becomes the proxy's credential.
@@ -327,14 +340,20 @@ URL from outside reach local services. So the program names the path beside the 
 `Accept-Encoding` and deliver the body as received.
 
 <a id="hc34-decoding"></a>
-**HC34: Decoding.** `config.decode(maximum)` **must** take the largest decoded
-size, offer `gzip`, `br` and `zstd` as far as they are built in, and accept one
-coding per response, `x-gzip` being `gzip`. A second coding, a coding that was not
-offered, and data after the end of the coded stream are errors. The program sees
-the decoded body, and that decoding took place; `Content-Length` and
+**HC34: Decoding.** `config.decode!Decoder(maximum)` **must** take the largest decoded
+size, offer `gzip`, `br` and `zstd` as far as they are built into the decoder, and
+accept one coding per response, `x-gzip` being `gzip` and `identity` being none. A
+second coding, a coding that was not offered, and data after the end of the coded
+stream are errors. Members of `gzip` and frames of `zstd` that follow each other are
+one stream, as their formats say. The errors appear when the body is read. The program
+sees the decoded body, and that decoding took place; `Content-Length` and
 `Content-Encoding` of the head stay visible and describe the coded body. A
-response without a body is not decoded. A request that carries a `Range` offers no
-coding, and its response is not decoded.
+response without a body is not decoded, and a coded body of no bytes is an empty one.
+A request that carries a `Range` offers no coding, and its response is not decoded.
+The same holds for a request whose program set `Accept-Encoding` itself.
+
+_Rationale:_ The program names the decoder's type, that of `sparkles:content-coding` as
+a rule, so a program that does not decode links no library for it.
 
 <a id="hc35-decoding-memory"></a>
 **HC35: Bounded decoding.** A decoder **must** write into a buffer of fixed size
@@ -374,7 +393,8 @@ was reused, the version and the address. Reading it costs no allocation.
 **HC37: Hooks.** An observer is a template parameter with optional operations at
 the start and end of requests, attempts and connections. An operation that the
 observer does not have **must** cost nothing. An observer **may** add fields to an
-attempt, for trace context. It never receives sensitive values or query strings.
+attempt, for trace context, and **must not** be able to read the fields that are there.
+It never receives sensitive values or query strings.
 
 ## 11. The blocking entry point
 
@@ -384,4 +404,8 @@ code without an event loop, by running a loop of its own on the calling thread
 during each call, except [upgrades](#hc39-upgrade), whose connection needs a loop
 of the program. Connections stay in its pool between calls; an idle connection
 is examined at the next call. Used from inside a running loop it **must** fail
-with an error of the caller instead of blocking that loop.
+with an error of the caller instead of blocking that loop. Creating the client
+**may** allocate from the garbage collector, because creating a loop does; no later
+operation does. What a function of the program throws during a call **must** come out
+of that call. After an `Exception` the client can be used as before; after an `Error`, which
+may have skipped the cleanup of the program, every call fails.

@@ -25,25 +25,30 @@ something that is no socket.
 
 ## What works today
 
-| Part                                                                               | State                           |
-| ---------------------------------------------------------------------------------- | ------------------------------- |
-| HTTP/1.1, HTTPS, Unix-domain sockets, streamed bodies, upgrades to other protocols | works                           |
-| Keeping connections for the next request                                           | each request has its own so far |
-| Redirects, proxies, compression, HTTP/2, HTTP/3, the server                        | planned                         |
+| Part                                                                                 | State   |
+| ------------------------------------------------------------------------------------ | ------- |
+| HTTP/1.1, HTTPS, Unix-domain sockets, streamed bodies, upgrades to other protocols   | works   |
+| Kept connections, retries, redirects, credentials, proxies, decoding of gzip/br/zstd | works   |
+| A client for programs without an event loop                                          | works   |
+| HTTP/2, HTTP/3, the server                                                           | planned |
+
+It runs on Linux, macOS, Android and Windows.
 
 The [delivery plan](../../specs/http/PLAN.md) has the order.
 
 ## Pages
 
-| Page                                               | For                                                                   |
-| -------------------------------------------------- | --------------------------------------------------------------------- |
-| [Make requests](./how-to/make-requests.md)         | bodies, fields, time limits, local services, private networks, errors |
-| [Client specification](../../specs/http/client.md) | the contract of the client, requirement by requirement                |
-| [HTTP specification](../../specs/http/SPEC.md)     | what both roles and all versions have in common, with every limit     |
-| [`sparkles:websocket`](../websocket/index.md)      | conversations that go both ways, on the same client                   |
+| Page                                               | For                                                               |
+| -------------------------------------------------- | ----------------------------------------------------------------- |
+| [Make requests](./how-to/make-requests.md)         | a recipe for each thing that the client can do                    |
+| [Client specification](../../specs/http/client.md) | the contract of the client, requirement by requirement            |
+| [HTTP specification](../../specs/http/SPEC.md)     | what both roles and all versions have in common, with every limit |
+| [`sparkles:websocket`](../websocket/index.md)      | conversations that go both ways, on the same client               |
 
 [`fetch.d`](../../../libs/http-event-horizon/examples/fetch.d) is a complete
-program that writes a URL's content to standard output.
+program that writes a URL's content to standard output. It needs no event loop.
+[`android-fetch.d`](../../../libs/http-event-horizon/examples/android-fetch.d) is
+an Android app.
 
 ## A client and a server in one program
 

@@ -182,14 +182,11 @@ other connection and loses no part of a message.
 
 ## Progress
 
-| Slice      | State       | Pull requests                                                    |
-| ---------- | ----------- | ---------------------------------------------------------------- |
-| S1         | done        | 852 and 854 (prerequisites), 863                                 |
-| S2a        | done        | 863                                                              |
-| S2b        | done        | 863 (Linux and macOS), and the one that adds Android and Windows |
-| S3a        | done        | the one that finishes S2b                                        |
-| S12a       | done        | the same                                                         |
-| S3b        | done        | the same                                                         |
-| S12b       | done        | the same                                                         |
-| S12c       | done        | the same                                                         |
-| all others | not started | —                                                                |
+| Slice                      | State       | Pull requests                                    |
+| -------------------------- | ----------- | ------------------------------------------------ |
+| S1                         | done        | 852 and 854 (prerequisites), 863                 |
+| S2a                        | done        | 863                                              |
+| S2b                        | done        | 863 (Linux and macOS), 865 (Android and Windows) |
+| S3a, S12a, S3b, S12b, S12c | done        | 865                                              |
+| S3c, S3d, S3e              | done        | the one that adds `sparkles:content-coding`      |
+| all others                 | not started | —                                                |

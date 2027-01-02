@@ -136,14 +136,17 @@ An arrow points from a package to the package it depends on.
 
 ```text
 apps/http-server ──► sparkles:http-event-horizon ──► sparkles:http ──► sparkles:base
-                       │          │         │                             ▲
-                       │          │         └──► sparkles:content-coding ─┤
+                       │          │                                       ▲
                        │          └──► sparkles:tls-event-horizon         │
                        │                 │     └──► sparkles:tls ─────────┤
                        ▼                 ▼                                │
    sparkles:quic-event-horizon ──► sparkles:event-horizon ────────────────┤
                        └──► sparkles:quic ────────────────────────────────┘
 ```
+
+`sparkles:content-coding` stands alone on `sparkles:base`. A program that decodes
+depends on it and gives its decoder to the client, which only knows the decoder's
+interface.
 
 <a id="hx1-pure-core"></a>
 **HX1: Pure core.** `sparkles:http` holds messages, URLs, the three engines,
@@ -243,7 +246,8 @@ from the garbage collector.
 **HX12: Nothing once warm.** After a workload has run once, running it again
 with the same concurrency and message sizes **must** request no memory from the
 allocator. This covers these packages and the event loop's network path. The
-TLS library and a decompressor's own use are measured and reported apart.
+TLS library and a decompressor's own use are measured and reported apart: blocks
+above 1 MiB, such as the windows of brotli and zstd, go back to the allocator at once.
 
 <a id="hx13-bound"></a>
 **HX13: Bound per connection.** `maxConnectionMemory(limits)` **must** compute,
@@ -252,7 +256,8 @@ these packages hold, for each role and version. The measured amount **must not**
 exceed it under any input. The bound is the sum of: heads in both directions and
 trailers, for the largest number of exchanges; body bytes received and not yet
 read; the receive buffer; file data read ahead; bytes kept until they are
-acknowledged; reserved replies; and the compression tables. It does not include
+acknowledged; reserved replies; the compression tables; and the requests of a chain of
+redirects that a client remembers. It does not include
 the TLS library, the stacks of fibers, whose number is also bounded, what a
 handler or caller allocates, and a decompressor, which has [a bound of its
 own](./client.md#hc35-decoding-memory) per response that the program holds open.
@@ -284,41 +289,41 @@ reaches it, and exceeds it by one.
 memory is taken or the copy is made, and on the size a peer declared as soon as
 it is known. A declared size **must not** cause an allocation by itself.
 
-| Row  | Limit                                                                 | Server                      | Client                      | When exceeded                                      |
-| ---- | --------------------------------------------------------------------- | --------------------------- | --------------------------- | -------------------------------------------------- |
-| HL1  | Head: start-line and fields after decoding, 32 bytes per field        | 32 KiB                      | 64 KiB                      | server 431, client error                           |
-| HL2  | Fields in a head                                                      | 128                         | 256                         | as HL1                                             |
-| HL3  | Time to receive a head                                                | 30 s                        | 30 s                        | [HV4](./server.md#hv4-slow-peers), client error    |
-| HL4  | Handlers running per connection                                       | as HL5                      | —                           | stream waits                                       |
-| HL5  | Concurrent streams per connection                                     | 100                         | 100, or the server's less   | server refuses the stream, client waits            |
-| HL6  | [Misbehaviour budget](../../glossary.md#misbehaviour-budget)          | 200                         | 200                         | close                                              |
-| HL7  | A stream without any credit from the peer                             | 30 s                        | HL13                        | reset the stream                                   |
-| HL8  | `CONTINUATION` frames in one field block                              | 8                           | 8                           | close                                              |
-| HL9  | Encoded field block                                                   | as HL1                      | as HL1                      | close                                              |
-| HL10 | Replies waiting to be sent                                            | 64                          | 64                          | close                                              |
-| HL11 | Entries in one `SETTINGS` frame                                       | 32                          | 32                          | close                                              |
-| HL12 | Dynamic table for field compression, each direction                   | 4,096 bytes                 | 4,096 bytes                 | close                                              |
-| HL13 | Time without progress on a body, each direction                       | 30 s                        | 30 s                        | reset the stream, or close                         |
-| HL14 | Slowest body, measured from its 5th second                            | 240 bytes/s                 | off                         | reset the stream, or close                         |
-| HL15 | Length of one chunk line                                              | 256 bytes                   | 256 bytes                   | refuse                                             |
-| HL16 | Chunk framing beyond 16 bytes per chunk and twice the data            | 16 KiB                      | 16 KiB                      | refuse                                             |
-| HL17 | Trailers                                                              | 8 KiB, 32 fields            | 8 KiB, 32 fields            | refuse                                             |
-| HL18 | Digits and value of `Content-Length`                                  | 19 digits, 2<sup>63</sup>−1 | same                        | refuse                                             |
-| HL19 | Interim responses before the final one                                | —                           | 8, sharing HL1              | client error                                       |
-| HL20 | Receive window that every stream has                                  | 16 KiB                      | 64 KiB                      | peer must stop; more is a protocol error           |
-| HL21 | Idle connection                                                       | 75 s                        | 60 s                        | close                                              |
-| HL22 | Unread body drained so that a connection can be reused                | 64 KiB, 2 s                 | 64 KiB, 2 s                 | close                                              |
-| HL23 | Open connections                                                      | 4,096                       | 256, of which 32 per origin | [HV2](./server.md#hv2-accept-limits), client waits |
-| HL24 | Requests waiting for a connection or a stream                         | —                           | 1,024                       | fail at once                                       |
-| HL25 | TLS handshakes in progress, and time for one                          | 256, 10 s                   | —, within the connect time  | [HV2](./server.md#hv2-accept-limits), close        |
-| HL26 | Decoded body                                                          | not offered                 | required argument           | client error                                       |
-| HL27 | Redirects followed                                                    | —                           | none; 10 when enabled       | the last response, with the reason                 |
-| HL28 | Request body                                                          | the handler's argument      | —                           | 413                                                |
-| HL29 | Larger receive windows: of one stream, and all beyond HL20 together   | 256 KiB, 1 MiB              | 1 MiB, 4 MiB                | the stream keeps HL20                              |
-| HL30 | Connections, and handshakes in progress, of one peer address          | 1,024, 64                   | —                           | the new one is closed                              |
-| HL31 | File data read ahead, per connection                                  | 1 MiB                       | —                           | reading waits                                      |
-| HL32 | Receive buffer of a connection                                        | 32 KiB                      | 32 KiB                      | reading waits                                      |
-| HL33 | HTTP/3: copies kept until acknowledged, per stream and per connection | 256 KiB, 4 MiB              | 256 KiB, 4 MiB              | writing waits                                      |
+| Row  | Limit                                                                 | Server                      | Client                            | When exceeded                                      |
+| ---- | --------------------------------------------------------------------- | --------------------------- | --------------------------------- | -------------------------------------------------- |
+| HL1  | Head: start-line and fields after decoding, 32 bytes per field        | 32 KiB                      | 64 KiB                            | server 431, client error                           |
+| HL2  | Fields in a head                                                      | 128                         | 256                               | as HL1                                             |
+| HL3  | Time to receive a head                                                | 30 s                        | 30 s                              | [HV4](./server.md#hv4-slow-peers), client error    |
+| HL4  | Handlers running per connection                                       | as HL5                      | —                                 | stream waits                                       |
+| HL5  | Concurrent streams per connection                                     | 100                         | 100, or the server's less         | server refuses the stream, client waits            |
+| HL6  | [Misbehaviour budget](../../glossary.md#misbehaviour-budget)          | 200                         | 200                               | close                                              |
+| HL7  | A stream without any credit from the peer                             | 30 s                        | HL13                              | reset the stream                                   |
+| HL8  | `CONTINUATION` frames in one field block                              | 8                           | 8                                 | close                                              |
+| HL9  | Encoded field block                                                   | as HL1                      | as HL1                            | close                                              |
+| HL10 | Replies waiting to be sent                                            | 64                          | 64                                | close                                              |
+| HL11 | Entries in one `SETTINGS` frame                                       | 32                          | 32                                | close                                              |
+| HL12 | Dynamic table for field compression, each direction                   | 4,096 bytes                 | 4,096 bytes                       | close                                              |
+| HL13 | Time without progress on a body, each direction                       | 30 s                        | 30 s                              | reset the stream, or close                         |
+| HL14 | Slowest body, measured from its 5th second                            | 240 bytes/s                 | off                               | reset the stream, or close                         |
+| HL15 | Length of one chunk line                                              | 256 bytes                   | 256 bytes                         | refuse                                             |
+| HL16 | Chunk framing beyond 16 bytes per chunk and twice the data            | 16 KiB                      | 16 KiB                            | refuse                                             |
+| HL17 | Trailers                                                              | 8 KiB, 32 fields            | 8 KiB, 32 fields                  | refuse                                             |
+| HL18 | Digits and value of `Content-Length`                                  | 19 digits, 2<sup>63</sup>−1 | same                              | refuse                                             |
+| HL19 | Interim responses before the final one                                | —                           | 8, sharing HL1                    | client error                                       |
+| HL20 | Receive window that every stream has                                  | 16 KiB                      | 64 KiB                            | peer must stop; more is a protocol error           |
+| HL21 | Idle connection                                                       | 75 s                        | 60 s                              | close                                              |
+| HL22 | Unread body drained so that a connection can be reused                | 64 KiB, 2 s                 | 64 KiB, 2 s                       | close                                              |
+| HL23 | Open connections                                                      | 4,096                       | 256, of which 32 per origin       | [HV2](./server.md#hv2-accept-limits), client waits |
+| HL24 | Requests waiting for a connection or a stream                         | —                           | 1,024                             | fail at once                                       |
+| HL25 | TLS handshakes in progress, and time for one                          | 256, 10 s                   | —, within the connect time        | [HV2](./server.md#hv2-accept-limits), close        |
+| HL26 | Decoded body                                                          | not offered                 | required argument                 | client error                                       |
+| HL27 | Redirects followed                                                    | —                           | none; 10 when enabled, 50 at most | the last response, with the reason                 |
+| HL28 | Request body                                                          | the handler's argument      | —                                 | 413                                                |
+| HL29 | Larger receive windows: of one stream, and all beyond HL20 together   | 256 KiB, 1 MiB              | 1 MiB, 4 MiB                      | the stream keeps HL20                              |
+| HL30 | Connections, and handshakes in progress, of one peer address          | 1,024, 64                   | —                                 | the new one is closed                              |
+| HL31 | File data read ahead, per connection                                  | 1 MiB                       | —                                 | reading waits                                      |
+| HL32 | Receive buffer of a connection                                        | 32 KiB                      | 32 KiB                            | reading waits                                      |
+| HL33 | HTTP/3: copies kept until acknowledged, per stream and per connection | 256 KiB, 4 MiB              | 256 KiB, 4 MiB                    | writing waits                                      |
 
 HL1 and HL2 also bound the heads that a program builds. HL3 on the client starts
 when the request has been sent. HL13 and HL14 run only while this side waits for
@@ -343,7 +348,8 @@ HL20, HL23 to HL25 and HL29 to HL33 are local choices, recorded in
 phase in which it happened, whether the request was
 [processed](../../glossary.md#processed), the underlying error of the transport
 or of TLS if there was one, and for a protocol violation the rule that was
-broken as a static text. It holds no URL, field or body content. Since the core knows
+broken as a static text. An error of kind `proxy` also has the status that the proxy
+answered. It holds no URL, field or body content. Since the core knows
 neither transport nor TLS, the client returns a `ClientError`, which is an `HttpError`
 with the two underlying errors beside it.
 
