@@ -35,6 +35,7 @@ ldc2 -preview=in -preview=dip1000 -g -i \
   -I"$repo/libs/math/src" \
   -I"$repo/libs/base/src" \
   -I"$repo/libs/test-runner/src" \
+  -I"$repo/libs/test-attributes/src" \
   -I"$expected_src" \
   -i=-during \
   -I"$during_src" \

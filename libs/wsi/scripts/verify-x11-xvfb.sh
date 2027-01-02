@@ -27,13 +27,14 @@ ldc2 -preview=in -preview=dip1000 -g -i \
   -I"$repo/libs/math/src" \
   -I"$repo/libs/base/src" \
   -I"$repo/libs/test-runner/src" \
+  -I"$repo/libs/test-attributes/src" \
   -I"$expected_src" \
   -i=-during \
   -I"$during_src" \
   "$work/libduring.a" \
   "$repo/libs/wsi/examples/x11-hosted-smoke.d" \
   "$repo/libs/wsi/src/xcb_native.c" \
-  -L-lxcb -L-lxcb-xkb -L-lxcb-xtest -L-lxcb-xinput -L-lxcb-xfixes -L-lxcb-imdkit \
+  -L-lxcb -L-lxcb-xkb -L-lxcb-xtest -L-lxcb-xinput -L-lxcb-xfixes -L-lxcb-randr -L-lxcb-imdkit \
   -L-lxkbcommon -L-lxkbcommon-x11 \
   -of="$work/wsi-x11-smoke"
 
@@ -43,7 +44,7 @@ ldc2 -preview=in -preview=dip1000 -g -i \
   -I"$repo/libs/wsi/examples" \
   "$repo/libs/wsi/examples/xim-test-server.d" \
   "$repo/libs/wsi/src/xcb_native.c" \
-  -L-lxcb -L-lxcb-xkb -L-lxcb-xtest -L-lxcb-xinput -L-lxcb-xfixes -L-lxcb-imdkit \
+  -L-lxcb -L-lxcb-xkb -L-lxcb-xtest -L-lxcb-xinput -L-lxcb-xfixes -L-lxcb-randr -L-lxcb-imdkit \
   -L-lxkbcommon -L-lxkbcommon-x11 \
   -of="$work/xim-test-server"
 

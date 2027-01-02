@@ -17,9 +17,11 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 echo ">> cross-compiling sparkles:vulkan-wsi Win32 runtime surface smoke ..."
-win32-ldc2 -preview=in -preview=dip1000 -g -i \
+# No `-g`: the linker needs many minutes to merge the debug types into a PDB.
+win32-ldc2 -preview=in -preview=dip1000 -i \
   -I"$repo/libs/vulkan-wsi/src" \
   -I"$repo/libs/vulkan/src" \
+  -I"$repo/libs/profiling/src" \
   -I"$repo/libs/wsi/src" \
   -I"$repo/libs/event-horizon/src" \
   -I"$repo/libs/event-horizon-sys/src" \
@@ -28,6 +30,7 @@ win32-ldc2 -preview=in -preview=dip1000 -g -i \
   -I"$repo/libs/base/src" \
   -I"$repo/libs/reflection/src" \
   -I"$repo/libs/test-runner/src" \
+  -I"$repo/libs/test-attributes/src" \
   -I"$expected_src" \
   -P-I"$WIN32_SDK/crt/include" \
   -P-I"$WIN32_SDK/sdk/include/ucrt" \

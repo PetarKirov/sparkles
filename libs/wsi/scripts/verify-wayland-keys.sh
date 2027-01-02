@@ -31,6 +31,7 @@ ldc2 -preview=in -preview=dip1000 -g -i \
   -I"$repo/libs/math/src" \
   -I"$repo/libs/base/src" \
   -I"$repo/libs/test-runner/src" \
+  -I"$repo/libs/test-attributes/src" \
   -I"$expected_src" \
   -i=-during \
   -I"$during_src" \
@@ -101,7 +102,7 @@ env -u WAYLAND_DISPLAY xvfb-run -d -s "-screen 0 1280x800x24" \
   bash "$work/lane.sh" || lane_status=$?
 cat "$work/smoke.log" 2>/dev/null || true
 test "$lane_status" -eq 0
-grep -q '^ok: Wayland WSI conformance (14 checked, 7 skipped)' "$work/smoke.log"
+grep -q '^ok: Wayland WSI conformance (15 checked, 8 skipped)' "$work/smoke.log"
 grep -q '^ok: Wayland pointer confinement accepted and released' "$work/smoke.log"
 grep -q '^ok: Wayland clipboard conformance (4 checked, 32 MiB' "$work/smoke.log"
 grep -q "^ok: Wayland reads another client's clipboard" "$work/smoke.log"
