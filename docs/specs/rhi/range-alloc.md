@@ -245,8 +245,12 @@ of two at least `x`, and a pointer of `w` bytes, its bookkeeping **must not**
 exceed `16 × p(m + 1) + 4 × p(g)` bytes when its boundary table is dense,
 and `16 × p(m + 1) + w × p(⌈g / 2^k⌉) + 4 × 2^k × l` bytes when it is paged
 in leaves of `2^k` granules, `l` of them in use. Since its table's entries
-have 32 bits, it **may** require `g + m` to be below 2^31 − 1; asking its
-constructor for more is a programmer error. The node pool holds `m + 1`
+have 32 bits, a heap **may** require `g + m` to be below 2^31 − 1, `m` being
+the number configured and not the extents live; its documentation then says
+so, the check does not overflow, and asking its constructor for more is a
+programmer error
+([RHI-D166](./decisions.md#rhi-d166-the-readings-r1-s-implementation-needed)).
+The node pool holds `m + 1`
 nodes because there are never more free ranges than live extents plus one,
 so a power-of-two `m` doubles it.
 
@@ -529,8 +533,9 @@ dense table) **must** take at most 0.95 times the C++ `RangeAllocator`'s net
 user-space instructions per operation in every process, and at most 1.0 times
 its net time per operation at the median over the processes' ratios
 ([RHI-D165](./decisions.md#rhi-d165-time-is-judged-over-processes)). There
-**must** be at least 15 processes, each started afresh and after the one
-before has ended, and each takes its figures as medians of 7 replays, both
+**must** be at least 15 processes, a number fixed before the first, each
+started afresh on the same CPU and after the one before has ended, the ratios
+of each reported, and each takes its figures as medians of 7 replays, both
 allocators built optimized and the D
 build with assertions live and the double-free detection of RAL17 on, as
 in every build. A net figure is the replay's median less the

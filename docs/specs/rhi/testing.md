@@ -186,7 +186,11 @@ directory, produced by the code committed beside it; all were recorded between
    checked against the C++ utility's allocator on recorded traces, the
    tagless heap against the offset heap under aligned requests too, and the
    bitmap allocator against Phobos's `BitmappedBlock` over mapped address
-   space, for identical placements. The same trace replays count each
+   space, for identical placements. Where the tagless heap limits granules and
+   extents together (RAL15), the check its constructor makes is asked at the
+   limit and one below it, by size alone and with no heap built: 2^31 − 2
+   granules with one extent are refused, and one granule fewer passes. The
+   same trace replays count each
    allocator's time and instructions against the C++ allocator's. Covers
    RAL8–RAL9, RAL15–RAL16.
 7. **The compositor's screen.** Each presentation run's last frame, read back

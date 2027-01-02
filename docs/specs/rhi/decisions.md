@@ -3311,14 +3311,19 @@ the median over at least 15 fresh processes, never run side by side, which would
 disturb each other. The limits stay, and so does the instruction bound in every
 process, since instructions do not depend on the pages.
 
+This changes what is accepted, in both directions. Eight processes at 0.99 and
+seven at 1.09 now pass, where each of the seven alone failed before. One
+process at 0.951 times the instructions fails the trace though every other is
+at 0.90, where a single run might have been one of the others.
+
 ### RHI-D166: The readings R1's implementation needed
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
 **Revisit when** the review of R1's code finds one of them wrong.
 
-Whoever built `sparkles:range-alloc` listed the places where RAL1 to RAL18 could
-be read in two ways, and built one. Each of these readings now has a clause, and
-none changes what the slice had to do:
+Whoever built `sparkles:range-alloc` listed the places where RAL1 to RAL18
+could be read in two ways, and built one. Each of these readings now has a
+clause:
 
 | Requirement  | The reading                                                                                                                                              |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3332,6 +3337,14 @@ none changes what the slice had to do:
 | RAL14, RAL17 | a segregator's free has to agree by size and by space; a collector counts lengths                                                                        |
 | RAL15        | a heap of 32-bit entries may limit granules and live extents together to below 2^31 − 1                                                                  |
 | RAL18        | an allocator that carries the busy mark checks it on direct calls too                                                                                    |
+
+Two rows change what a conforming allocator is. RAL15's lets a heap refuse a
+configuration the text had allowed: `2^31 − 2` granules with one extent pass
+the prototype's separate checks of each number, and their sum is the first the
+limit excludes. No requirement had promised every size a constructor can be
+given, but none had named a refusal either. RAL4's makes a halt of what was
+unsaid, when the host allocator refuses a constructor; a leaf or a queue that
+cannot grow later stays an ordinary failure.
 
 The list's row came from a review of the code, not from that list. The answer
 used to be the first live space's. With a first space of granule 64 and a second
