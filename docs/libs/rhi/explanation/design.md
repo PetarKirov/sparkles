@@ -1,6 +1,6 @@
-# How a submission's outcome is decided
+# How `sparkles:rhi` is built
 
-This page explains the choices in `sparkles:rhi`'s device, memory and queue
+This page explains the choices in `sparkles:rhi`'s device, memory, queue and command
 code that its source does not make obvious.
 
 ## One function decides what a failed call means
@@ -72,20 +72,22 @@ counted. So a call has one way in, `enter` in `sparkles.rhi.vulkan.state`, which
 does both in that order and hands back what the mark read. Counting by any other
 way does not compile.
 
-| Object         | Calls that read its host part                              | Count                                                                 |
-| -------------- | ---------------------------------------------------------- | --------------------------------------------------------------------- |
-| timeline       | `submit` (signals, waits), `waitTimeline`, `queryTimeline` | yes                                                                   |
-| command pool   | `submit`, through its buffers                              | yes                                                                   |
-| command pool   | recording, `beginCommands`, resets and reservations        | no: one thread at a time uses a pool, its destruction included        |
-| texture heap   | `createTexture`                                            | yes                                                                   |
-| texture        | `createRenderView`                                         | yes                                                                   |
-| texture        | recording that reads its host part, in later stages        | yes, by `enter` in each such call                                     |
-| GPU heap       | none: `range` and commands use the value and addresses     | no                                                                    |
-| device, queues | every call                                                 | no: `destroyDevice` and `waitIdle` are for a program that has stopped |
+| Object                                                          | Calls that read its host part                              | Count                                                                 |
+| --------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------- |
+| timeline                                                        | `submit` (signals, waits), `waitTimeline`, `queryTimeline` | yes                                                                   |
+| command pool                                                    | `submit`, through its buffers                              | yes                                                                   |
+| command pool                                                    | recording, `beginCommands`, resets and reservations        | no: one thread at a time uses a pool, its destruction included        |
+| texture heap                                                    | `createTexture`                                            | yes                                                                   |
+| texture                                                         | `createRenderView`                                         | yes                                                                   |
+| texture, render view, descriptor heap, PSO, depth-stencil state | recording                                                  | yes                                                                   |
+| texture, descriptor heap                                        | descriptor writes and copies                               | yes                                                                   |
+| command pool                                                    | `readTimestamp`, through its buffer                        | yes                                                                   |
+| GPU heap                                                        | none: `range` and commands use the value and addresses     | no                                                                    |
+| device, queues                                                  | every call                                                 | no: `destroyDevice` and `waitIdle` are for a program that has stopped |
 
-The same holds for every object later stages add. A recording call that reads a
-texture, a view, a descriptor heap or a pipeline can meet its destruction on
-another thread of a lost device, so it starts with `enter` too. That takes no
+A command that names objects can meet the destruction of one on another thread
+of a lost device. So each starts in `naming`, which counts into all of them, a
+render pass's nine views included, and only then reads the mark. That takes no
 lock. A command copies the native handles it needs into the recording, and a
 `submit` then has nothing but its timelines and pools to count.
 
@@ -157,8 +159,48 @@ at all its arguments before the error of any buffer, so a program's mistake is
 not hidden by a shortage. A buffer that began and failed is the other kind. It
 has a phase, which is looked at before its error.
 
+## A pass begins anew
+
+Vulkan keeps a command buffer's dynamic state from one render pass to the next,
+and Metal starts each pass with its own. So `beginRenderPass` sets everything a
+pass may rely on, in every segment of a suspended pass too, and a call that sets
+such state outside a pass does nothing. A draw never depends on what an earlier
+pass left.
+
+For the same reason each draw and dispatch pushes its root, a null one included.
+Skipping a null root would leave the previous one in place, and a shader that
+reads it by mistake would work by accident.
+
+## An empty command is none
+
+A draw of no vertices, a dispatch of no groups and a copy of no bytes get every
+check a full one gets, and then the library records nothing: no native call, no
+room taken from the reservation, no access a barrier would have to order.
+
+An indirect draw may count zero indices on the GPU, which the library cannot
+see. Its index range may then be empty, and Vulkan accepts no empty range. So
+each device keeps one small heap of its own to bind in its place, made when the
+device opens, because recording may not allocate. `maxLiveHeaps` is therefore
+one less than the driver allows.
+
+## A slot is written whole
+
+`writeTextureDescriptor` has the driver write into a buffer of its own, and
+copies the bytes into the heap only once that succeeded. A failed write
+therefore leaves the slot as it was. Each heap also keeps its bytes in ordinary
+memory: what the GPU reads is often memory that the CPU reads slowly, and a copy
+of slots must read its source. No two slots share anything, so threads may write
+their own slots at the same time without a lock.
+
+## First use names one stage
+
+`initializeTexture` counts as a transfer write, and its native barrier waits for
+the transfer stage and nothing else. It would be easy to make it wait for
+everything and hide a barrier that the program forgot. As it is,
+synchronization validation reports the missing one on every driver.
+
 ## What is left for later
 
-The commands of later stages are declared and poison the recording, so adding
-one gives a function its body and changes no signature. The access records feed
-only the tests today; the debug mode will read the same ones.
+The access records feed only the tests today; the debug mode will read the same
+ones. `readsRoot` of a pipeline is for it too: nothing in the library looks at
+it yet.

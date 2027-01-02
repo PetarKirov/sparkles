@@ -12,17 +12,16 @@ extension and feature that is missing.
 
 ## What works
 
-| Part                                                                                  | State                                                              |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Device selection, capabilities, diagnostics                                           | works                                                              |
-| GPU heaps, addresses, byte copies between them                                        | works                                                              |
-| Texture heaps and placed textures                                                     | works, but no command fills or reads a texture yet                 |
-| Queues, timelines, submissions, device loss, the retire queue                         | works                                                              |
-| Render views, descriptor heaps, pipelines, draws, dispatches, texture copies, queries | declared; they report `unsupported`, or return a null or empty one |
-| Windows                                                                               | not yet: a device that asks for presentation is refused            |
-
-A command that is only declared poisons its command buffer: `endCommands`
-returns `unsupported`, and a submission of that buffer is rejected.
+| Part                                                                              | State                                                               |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Device selection, capabilities, diagnostics                                       | works                                                               |
+| GPU heaps, addresses, byte copies between them                                    | works                                                               |
+| Textures in heaps the program makes: copies, blits, aliasing                      | works                                                               |
+| Descriptor heaps of textures and of samplers                                      | works                                                               |
+| Pipelines from SPIR-V, render passes, draws, dispatches, mesh shading, timestamps | works                                                               |
+| Queues, timelines, submissions, device loss, the retire queue                     | works                                                               |
+| Windows                                                                           | not yet: a device that asks for presentation is refused             |
+| The debug mode, which reports a program's races and misuse                        | not yet: use the Khronos validation layer (`DeviceDesc.validation`) |
 
 ## A copy through the GPU
 
@@ -58,6 +57,25 @@ void copyThroughTheGpu()
 }
 ```
 
+A mistake in a recording poisons its command buffer: the diagnostic callback is
+told at the call, `endCommands` returns the error, and a submission of that
+buffer is rejected.
+
+## Shaders
+
+A shader's argument is one address, its root, and a root is a D struct.
+`sparkles.rhi.wire` checks that every path lays the struct out alike and writes
+its Slang declaration. Textures and samplers are numbers of slots.
+[Draw into a texture](./how-to/draw-into-a-texture.md) shows the whole way from
+a struct to a pixel.
+
+The binaries a pipeline takes are SPIR-V for descriptor heaps. One that is cut
+short, lacks its entry point, declares a capability of descriptor arrays, or has
+another workgroup size than the program states, is refused before the driver
+sees it; so is one whose workgroup size is a specialization constant or is
+computed from some. A module built for emulated descriptor heaps mostly declares such a
+capability. One that does not is not told apart, and goes to the driver.
+
 ## Testing
 
 `dub test :rhi` runs the models on any machine. The tests on a driver need the
@@ -71,11 +89,19 @@ hang, says so by name and ends. Under a debugger, set
 Run AddressSanitizer as `ci test :rhi --sanitize address`. It turns off
 `detect_stack_use_after_return`, which gives every fiber a second stack: with it
 the interleaving model's tests need gigabytes, and without it some tens of
-megabytes.
+megabytes. The whole suite with its three drivers takes about 3 GiB on 32
+threads, for which `ci host-run` needs `--mem 5900M`: `ci` keeps some of that
+for itself, and ends a run that passes the rest.
+
+The tests' shaders are committed as SPIR-V beside their Slang in
+`libs/rhi/test/shaders`, with the hashes of both. One test holds them to the
+hashes and needs no tool, so a source that changes alone fails everywhere. Where
+`slangc` is installed, another compiles each again and fails when it differs.
 
 ## Documentation
 
-- [Explanation: how a submission's outcome is decided](./explanation/design.md)
+- [How to draw into a texture](./how-to/draw-into-a-texture.md)
+- [Explanation: how the library is built](./explanation/design.md)
 
 The [specification](../../specs/rhi/SPEC.md) is normative, and its
 [plan](../../specs/rhi/PLAN.md) says what comes next.

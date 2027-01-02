@@ -842,11 +842,21 @@
         "collapsed": true,
         "items": [
           {
+            "text": "How-to",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "Draw into a texture",
+                "link": "/libs/rhi/how-to/draw-into-a-texture"
+              }
+            ]
+          },
+          {
             "text": "Explanation",
             "collapsed": true,
             "items": [
               {
-                "text": "A submission's outcome",
+                "text": "How the library is built",
                 "link": "/libs/rhi/explanation/design"
               }
             ]
