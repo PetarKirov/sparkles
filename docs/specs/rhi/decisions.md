@@ -2990,7 +2990,7 @@ from `waitIdle` that value means that the device has drained.
 ### RHI-D151: One order of checks after a lease ends
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit:** with RHI-D130 or RHI-D145.
+its last check corrected by RHI-D155 · **Revisit:** with RHI-D130 or RHI-D145.
 
 RHI-D145 meant a program in the middle of a frame when its lease ends to go on
 without an error, and RHW2 said only that its commands are dropped. A debug
@@ -3070,6 +3070,23 @@ RHI-D150 and RHI-D151 answer the two that changed what a program sees. The
 inputs both asked to have stated, such as when the loss is marked and that no
 earlier frame is left in the recovery after a discard, change no verdict and
 need no new reading.
+
+### RHI-D155: The command that poisons is still checked
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D151.
+
+RHI-D151 took every dropped command of a poisoned buffer out of the debug
+mode's checks, the one that poisoned it among them. A blit whose formats RHG11
+does not pair is both: the programmer error that RHV4 lists and the failure
+that poisons the recording, and it would have gone unreported. Only a command
+that enters a recording already poisoned is now exempt, which is what a draw
+after a failed `beginRenderPass` needs. None of them uses what it names.
+
+The format check comes before the reservation, so a full pool does not turn
+`invalidArgument` into `outOfMemory`. And since a command can fail inside a
+pass whose end is then dropped, `end` makes no native call on a poisoned
+recording, as on one whose lease has ended.
 
 ## Open questions
 

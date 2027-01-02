@@ -233,10 +233,16 @@ directory, produced by the code committed beside it; all were recorded between
    sampled read, a storage write, a full and a partial copy to it, a copy from
    it, a blit, and a render pass that loads, clears or discards it; the twins
    initialize it and add the barrier that follows (RHM8, RHI-D108). A render
-   pass whose beginning exhausts the pool's reservation, with a draw in it
-   and, after it, a copy from a texture that nothing else names, is clean, and
-   so is the texture's destruction before the pool's reset (RHC11, RHG7,
-   RHI-D151). The errors
+   pass whose beginning needs more than the pool's reservation has left, with
+   a draw in it and, after it, a copy from a texture with no live view that
+   nothing else names, is clean, `end` returning `outOfMemory`, and so is the
+   texture's destruction before the pool's reset; with the copy recorded
+   before that pass instead, the same destruction is one API error. A nearest
+   blit from `r32Uint` to `rgba8Unorm` is flagged once, at the blit, where it
+   is the first failure of its recording, `end` returning `invalidArgument`,
+   and not at all where a valid command has already failed for want of
+   reservation, `end` then returning `outOfMemory` (RHC11, RHG7, RHG11,
+   RHI-D151, RHI-D155). The errors
    that need a presenter — RHW1's, RHW2's, RHW6's and RHW7's in RHV4's list,
    and `releaseParkedPresenters` as a quiesced operation — run from R5, every
    other one from R3. On a

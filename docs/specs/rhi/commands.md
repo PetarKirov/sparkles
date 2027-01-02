@@ -212,12 +212,17 @@ filter [RHG11](./SPEC.md#_5-the-portable-profile) does not allow with
 value [RHQ14](./submission.md#_1-queues-and-submissions) maps its result to. A
 failure **must** poison its command
 buffer: the command and every later one are dropped, that is, not recorded, so
-they use nothing
-([RHG7](./SPEC.md#_4-requirements-that-span-the-topics)) and the debug mode
-checks them for an ended lease's handle alone
-([RHW2](./presentation.md#requirements)); `end` returns the first failure's
-value, and `submit` rejects the buffer with that value (RHQ14). An
-`end` or a `submit` that begins after a loss has been observed returns
+they use nothing ([RHG7](./SPEC.md#_4-requirements-that-span-the-topics));
+`end` returns the first failure's value, and `submit` rejects the buffer with
+that value (RHQ14). The format and filter check comes before any space is
+reserved. The debug mode checks the command that poisons a recording like any
+other, so one RHG11 does not allow gets its one report there, and a command
+that enters a recording already poisoned for an ended lease's handle alone
+([RHW2](./presentation.md#requirements)). Ending a recording already poisoned
+makes no native call, and on Metal its pool finishes the native encoding as
+RHW2 says
+([RHI-D155](./decisions.md#rhi-d155-the-command-that-poisons-is-still-checked)).
+An `end` or a `submit` that begins after a loss has been observed returns
 `deviceLost` instead ([RHQ6](./submission.md#_2-device-loss)); the outcome of
 a `submit` admitted before is RHQ16's. A poisoned buffer
 **may** only be discarded by resetting its pool.

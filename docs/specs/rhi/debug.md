@@ -216,7 +216,9 @@ wait for a point that no accepted submission signals and that is not
 already reached (RHQ3); on a live device, a handle of an ended lease recorded,
 or submitted in a command buffer recorded before the lease ended, one report
 at that `submit`, after the thread check and the loss and before every other
-check, none of which is made of a dropped command (RHW2, RHC11); a presenter
+check, none of which is made of a command that enters a recording already
+poisoned or one whose lease has ended, while the command that poisons a
+recording is checked like any other (RHW2, RHC11); a presenter
 call from a thread other than its connection's owner
 thread
 (RHW6); a presenter created for a window that still has a presenter,
