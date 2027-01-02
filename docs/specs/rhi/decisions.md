@@ -3161,6 +3161,19 @@ A public timeline wait is bound by RHQ5 already and keeps its own way. An image
 that arrives in the slice in which the loss is marked is acquired natively but
 never leased, and leaves with the presenter's native state.
 
+### RHI-D160: A lost surface comes before a timeout
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D114.
+
+An acquire on a lost surface that ran out of time at a point returned surface
+lost in P1, and one that ran out at queue zero's lock `timeout` by RHW2's own
+words. Both are true, and only one is of use: `timeout` invites the program to
+try again with the leases it holds, while nothing is granted until it has let
+them go. So the surface wins over every `timeout`, whichever wait used the
+budget. RHI-D147's order stays above it: the thread, the loss of the device,
+and then the surface. The cleanup is as outstanding as it was either way.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

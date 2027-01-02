@@ -985,7 +985,15 @@ directory, produced by the code committed beside it; all were recorded between
       A is discarded, an acquire that observes A's consuming point releases
       the swapchains, then the surface, and grants a lease on a new surface,
       while one whose budget ends before that point still returns surface lost
-      (RHW5, RHI-D114); on a presenter created to allow copies, each lease
+      (RHW5, RHI-D114); in a run of its own, a second lease of that surface is
+      held throughout, A's consuming submission is rejected once for memory,
+      and the next acquire's budget ends while another connection's FIFO
+      present holds queue zero's lock, as in the contended-retry leg: it
+      returns surface lost, not `timeout`, and makes no native acquire, and
+      once the lock is free the next acquire submits that consuming
+      submission, which is accepted once and never repeated, and returns
+      surface lost again (RHW2, RHW9, RHI-D160); on a presenter created to
+      allow copies, each lease
       granted is cleared through its view in a pass, the recording ended, and
       the lease discarded, until a grant brings back an image already seen,
       under a new serial: of N images the swapchain holds, N + 1 grants do, an
@@ -1024,7 +1032,8 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D39, RHI-D40, RHI-D41, RHI-D43, RHI-D45, RHI-D46, RHI-D48,
       RHI-D49, RHI-D52, RHI-D54, RHI-D55, RHI-D61, RHI-D66, RHI-D76, RHI-D114,
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
-      RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159).
+      RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
+      RHI-D160).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

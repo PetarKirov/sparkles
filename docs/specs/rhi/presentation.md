@@ -205,8 +205,8 @@ forward progress cannot be guaranteed for the surface
 retired generation is held, since Vulkan does not say whether that image
 counts there (RHI-D114); the native argument is the smaller of that value and
 the slice. If waiting for the lock uses the whole budget, the acquire **must**
-return
-`timeout`, make no native acquire and keep the cleanup outstanding for its
+return `timeout`, or surface lost on a surface known to be lost (RHW5), make
+no native acquire and keep the cleanup outstanding for its
 next call. A native acquire with a zero timeout that reports the image not
 ready **must** return `timeout`. The presenter **must** make every layout
 transition the native swapchain needs itself, out of sight of the program
@@ -500,7 +500,12 @@ creation that names none can be refused while the window still has one, so it
    requests an image of it. A creation that fails now, for memory with
    `outOfMemory`, leaves the same state, with nothing left to wait for.
 
-A surface found lost in this state follows the table's second row instead. An
+A surface found lost in this state follows the table's second row instead. On
+a surface known to be lost that row's answer comes before every `timeout` RHW2
+or this requirement names, whichever wait used up the budget, a lock's
+included, and whatever leases the program holds
+([RHI-D160](./decisions.md#rhi-d160-a-lost-surface-comes-before-a-timeout)).
+An
 out of date or suboptimal answer to a
 lease of a retired generation **must not** retire the current one; a lost
 surface retires every generation of that surface.
