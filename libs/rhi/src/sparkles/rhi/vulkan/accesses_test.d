@@ -103,3 +103,60 @@ Command[] accessesOf(ref const RenderPassRecord pass, Moment moment, scope Comma
     add(deep.view, Stage.depthStencilTests, access);
     return all;
 }
+
+/**
+Whether the passes that `buffers`, submitted together, suspend break RHC5's
+chain: one that suspends is followed at once by one that resumes it, of the same
+description, and none is resumed or left otherwise. It is one error however many
+there are. The debug mode's to report (RHI-D255); no driver is given one.
+*/
+bool breaksChain(const(CommandBuffer*)[] buffers)
+{
+    import sparkles.rhi.vulkan.commands : recordsOf;
+
+    bool suspended;
+    const(RenderPassRecord)* last;
+    foreach (buffer; buffers)
+        foreach (ref record; recordsOf(cast(CommandBuffer*) buffer))
+            if (record.kind == CommandKind.beginRenderPass)
+            {
+                if (record.pass.resumes != suspended || suspended && !alike(*last, record.pass))
+                    return true;
+                last = &record.pass;
+                suspended = false;
+            }
+            else if (suspended)
+                return true;
+            else if (record.kind == CommandKind.endRenderPass)
+                suspended = last.suspends;
+    return suspended;
+}
+
+/// Whether two segments have one description: what RHC3 ignores of it, and what
+/// makes them segments, apart.
+private bool alike(ref const RenderPassRecord a, ref const RenderPassRecord b)
+{
+    static bool operations(LoadOp load, LoadOp other, StoreOp store, StoreOp otherStore, const(float)[] clear,
+        const(float)[] otherClear)
+        => load == other && store == otherStore
+            && (load != LoadOp.clear || cast(const(uint)[]) clear == cast(const(uint)[]) otherClear);
+
+    if (a.offset != b.offset || a.extent != b.extent || a.colorCount != b.colorCount
+            || a.depthStencil.view !is b.depthStencil.view)
+        return false;
+    foreach (i, ref color; a.colors[0 .. a.colorCount])
+    {
+        const other = &b.colors[i];
+        if (color.view !is other.view
+                || !operations(color.load, other.load, color.store, other.store, color.clear[], other.clear[]))
+            return false;
+    }
+    if (a.depthStencil.view is null)
+        return true;
+    const has = getTextureFormatInfo(st(cast(RenderView*) a.depthStencil.view).format);
+    const d = &a.depthStencil, e = &b.depthStencil;
+    return (!has.depth || operations(d.depthLoad, e.depthLoad, d.depthStore, e.depthStore, (&d.depthClear)[0 .. 1],
+            (&e.depthClear)[0 .. 1]))
+        && (!has.stencil || d.stencilLoad == e.stencilLoad && d.stencilStore == e.stencilStore
+            && (d.stencilLoad != LoadOp.clear || d.stencilClear == e.stencilClear));
+}

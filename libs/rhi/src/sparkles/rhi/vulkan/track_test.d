@@ -21,7 +21,7 @@ import sparkles.rhi.hazard_test : Command, Job, order, Point, touch;
 import sparkles.rhi.record : CommandKind, CommandRecord, RenderPassRecord;
 import sparkles.rhi.stages : offeredStages, QueueKind;
 import sparkles.rhi.trace_test : Findings, judge, Judge, Step;
-import sparkles.rhi.vulkan.accesses_test : accessesOf, Moment;
+import sparkles.rhi.vulkan.accesses_test : accessesOf, breaksChain, Moment;
 import sparkles.rhi.vulkan.commands : recordsOf;
 import sparkles.rhi.vulkan.fixture_test : Gpu;
 import sparkles.rhi.vulkan.hooks : NativeCommand, semaphoreOf, TestHooks;
@@ -94,7 +94,8 @@ struct Track
     private Command[][ulong] declared; // by root: what its shaders reach
     private Stage[Pso*] stagesOf;
     private Command[][CommandBuffer*] recorded;
-
+    private GpuError[CommandBuffer*] failed; // those `endCommands` refused
+    GpuError answered; /// What the last `submit` returned.
     private Command[Texture*] textures; // each one's bytes and number
     private Texture*[RenderView*] viewed;
     TextureDescriptorHeap* slots; /// Set in every buffer that is not begun empty.
@@ -311,11 +312,16 @@ struct Track
         return c;
     }
 
-    /// Ends a buffer and keeps what it holds.
-    void end(CommandBuffer* c)
+    /// Ends a buffer, with `expected`, and keeps what it holds.
+    void end(CommandBuffer* c, GpuError expected = GpuError.none)
     {
         const error = endCommands(c);
-        assert(error == GpuError.none, k.f.sink.last.idup);
+        assert(error == expected, k.f.sink.last.idup);
+        if (error != GpuError.none)
+        {
+            failed[c] = error;
+            return;
+        }
         Command[] commands;
         Bound bound;
         foreach (ref record; recordsOf(c))
@@ -385,7 +391,8 @@ struct Track
     }
 
     /// Submits buffers that were ended, and gives the point, of the queue's
-    /// timeline or of `timeline`.
+    /// timeline or of `timeline`. One that failed is refused with its error, and is
+    /// no step (RHC11).
     TimelinePoint submit(CommandBuffer*[] buffers, uint queue = 0, const(TimelinePoint)[] waits = null,
         uint timeline = uint.max)
     {
@@ -402,11 +409,19 @@ struct Track
         foreach (wait; waits)
             job.waits ~= pointOf(wait);
         foreach (buffer; buffers)
-            job.commands ~= recorded[buffer];
-        note(Step(Step.Kind.submit, job));
+            if (auto error = buffer in failed)
+            {
+                const reports = k.f.sink.count;
+                answered = submit(k.device, desc, queue);
+                assert(answered == *error && k.f.sink.count == reports && hooks.submitCount == 0);
+                return point;
+            }
+            else
+                job.commands ~= recorded[buffer];
+        note(Step(Step.Kind.submit, job, Point.init, GpuRange.init, breaksChain(buffers)));
         ++last[t];
-        const error = submit(k.device, desc, queue);
-        assert(error == GpuError.none, k.f.sink.last.idup);
+        answered = submit(k.device, desc, queue);
+        assert(answered == GpuError.none, k.f.sink.last.idup);
         if (captured)
         {
             // What the driver would have been given says the same.
@@ -494,7 +509,7 @@ struct Track
             assert(resetCommandPool(pool) == GpuError.none);
         rootsUsed = 0;
         recorded = null;
-
+        failed = null;
         seed += 2;
     }
 

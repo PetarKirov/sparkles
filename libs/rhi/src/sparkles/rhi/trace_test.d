@@ -33,6 +33,7 @@ struct Step
     Job job; ///
     Point point; ///
     GpuRange range; ///
+    bool breaksChain; /// Whether its render passes do (RHC5).
 }
 
 /// What is wrong with a trace.
@@ -41,6 +42,7 @@ struct Findings
     size_t hazards; /// Pairs of device accesses nothing orders (RHS1, RHS5).
     size_t hostHazards; /// Host accesses that no observation allows (RHS3, RHS4).
     size_t uninitialized; /// Textures used without being the last initialized there (RHM8, RHM9).
+    size_t brokenChains; /// Submissions whose suspended passes do not go on as they must (RHC5).
 
     /// Whether nothing is.
     bool clean() const @safe pure nothrow @nogc => this == Findings.init;
@@ -70,6 +72,9 @@ struct Judge
         final switch (step.kind)
         {
         case Step.Kind.submit:
+            // What one that breaks a chain accesses is not known: its error is all
+            // that is said of it, and it leaves only its point (RHI-D269).
+            found.brokenChains += step.breaksChain;
             foreach (ref command; step.job.commands)
             {
                 if (command.texture == 0)
@@ -82,14 +87,14 @@ struct Judge
                             live.remove(other);
                     live[command.texture] = command.range;
                 }
-                else if (command.texture !in live && command.texture !in reported)
+                else if (command.texture !in live && command.texture !in reported && !step.breaksChain)
                 {
                     reported[command.texture] = true;
                     ++found.uninitialized;
                 }
             }
             found.hazards += model.submit(Job(step.job.queue, step.job.completion, step.job.waits.dup,
-                step.job.commands.dup));
+                step.breaksChain ? null : step.job.commands.dup));
             break;
         case Step.Kind.observe:
             model.observe(step.point);
@@ -121,7 +126,7 @@ string[] needless(const(Step)[] steps, Stage[uint] offered = null) @safe pure
     {
         const(Step)[] with_(Step other) => steps[0 .. i] ~ other ~ steps[i + 1 .. $];
         Step copy() => Step(step.kind, Job(step.job.queue, step.job.completion, step.job.waits.dup,
-            step.job.commands.dup), step.point, step.range);
+            step.job.commands.dup), step.point, step.range, step.breaksChain);
 
         if (step.kind == Step.Kind.observe)
             without(text("step ", i, ": observation of ", step.point), steps[0 .. i] ~ steps[i + 1 .. $]);
