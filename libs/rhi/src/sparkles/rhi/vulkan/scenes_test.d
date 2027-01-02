@@ -935,6 +935,49 @@ static foreach (gpu; EnumMembers!Gpu)
             assert(texel == (i % 6 < 5 ? rows[i / 6 * 8 + i % 6] : 0x5a5a_5a5a), text(i));
     }
 
+/// The longest pitch there is, 2^31 - 4 bytes, where the GPU has a heap that
+/// holds two such rows (RHC7). Nothing but the two texels is touched.
+static foreach (gpu; EnumMembers!Gpu)
+    @("rhi.vulkan.profile.longestRow." ~ __traits(identifier, gpu))
+    @system unittest
+    {
+        import sparkles.test_runner.skip : skipTest;
+
+        enum ulong pitch = (1UL << 31) - 4, bytes = pitch + 4;
+        auto k = Kit.make(gpu);
+        if (k.f.caps.maxHeapSize < bytes)
+            skipTest(text("needs a heap of ", bytes, " bytes, and the largest is ", k.f.caps.maxHeapSize));
+        auto far = createGpuHeap(k.device, bytes, MemoryType.gpuOnly);
+        if (!far)
+            skipTest("no room for 2 GiB now");
+        k.atEnd({ destroyGpuHeap(far); });
+        TextureDesc desc = { extent: Uint32x3(1, 2, 1), format: Format.rgba8Unorm,
+            usage: TextureUsage.transferSource | TextureUsage.transferDestination };
+        auto t = k.texture(desc);
+        auto sent = cast(uint[]) k.upload.cpu[0 .. 8], got = cast(uint[]) k.back.cpu[0 .. 16];
+        sent[0] = 0x1234_5678;
+        sent[1] = 0x9abc_def0;
+        k.run((c) {
+            settle(c);
+            copyMemory(c, far.range(0, 4), k.upload.range(0, 4));
+            copyMemory(c, far.range(pitch, 4), k.upload.range(4, 4));
+            settle(c);
+            copyMemoryToTexture(c, t, whole(1, 2), far.range, MemoryLayout(pitch));
+            settle(c);
+            copyTextureToMemory(c, k.back.range(0, 8), t, whole(1, 2));
+            // And back into other bytes than it came from.
+            copyMemory(c, far.range(0, 4), k.upload.range(4, 4));
+            copyMemory(c, far.range(pitch, 4), k.upload.range(0, 4));
+            settle(c);
+            copyTextureToMemory(c, far.range, t, whole(1, 2), MemoryLayout(pitch));
+            settle(c);
+            copyMemory(c, k.back.range(8, 4), far.range(0, 4));
+            copyMemory(c, k.back.range(12, 4), far.range(pitch, 4));
+            barrier(c, Stage.transfer, Access.transferWrite, Stage.host, Access.hostRead);
+        });
+        assert(got == [sent[0], sent[1], sent[0], sent[1]], text(got));
+    }
+
 /// Rows one block closer than, at and one block past the longest pitch Metal's
 /// copies take, 32,767 blocks, come back equal (RHC7, RHB19).
 static foreach (gpu; EnumMembers!Gpu)
