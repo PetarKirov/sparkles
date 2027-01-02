@@ -220,8 +220,15 @@ directory, produced by the code committed beside it; all were recorded between
    a real GPU hang does, nor that a driver's drain is complete.
 9. **The programmer-error corpus** (planned). One program per error RHV4
    lists, each with a correct twin differing only in that error. The debug
-   mode must flag the error once and the twin never. Covers RHV4, RHC4,
-   RHM4 and RHS2. Among them, on a compute-only queue, a copy from memory
+   mode must flag the error once and the twin never. Each program does all
+   that the other requirements ask of the command under test, so that the
+   error stands alone: its textures are initialized and its barriers recorded,
+   a draw is inside a pass and after a `bindPso` there of a PSO with that
+   pass's targets, a dispatch is outside any and after its own `bindPso`,
+   every range is aligned and as long as the counts ask, and one
+   `endRenderPass` ends whatever pass was begun. A row that departs from this
+   says so. Covers RHV4, RHC4, RHM4 and RHS2. Among them, on a compute-only
+   queue, a copy from memory
    to a depth texture and one back, and a timestamp at the fragment
    stage, each captured and never submitted, its native recording rejected by
    validation in a layer probe (section 1); the twins, the colour copies and a
@@ -282,10 +289,17 @@ directory, produced by the code committed beside it; all were recorded between
    no vertices
    and one of no instances, an indexed draw of no indices with an empty index
    range and one of no instances, a dispatch and a `drawMesh` with a zero in
-   each dimension in turn, an indirect draw of no records and a copy between
-   two empty ranges are each clean, and each is one error with one fault of
-   its own kind: in the wrong place, with no PSO, with the wrong one, with a
-   null root that its PSO reads, and with a stride of 12 (RHG1, RHI-D259). A
+   each dimension in turn, an indirect draw of no records, its argument range
+   empty, and a copy between two empty ranges are each clean. Each is one
+   error with one fault: a draw outside any pass, a compute PSO bound before
+   it, a dispatch and a copy inside one, the dispatch's PSO bound before the
+   pass, a draw in a pass and a dispatch with no PSO bound in the recording, a
+   draw with a PSO of other targets, a draw and a dispatch with a null root
+   that the PSO reads, and an indirect draw with a stride of 12. Over an
+   aligned index range of no bytes, the first index, the indices and the
+   instances of a direct draw being (7, 0, 1) and (0, 3, 0) are clean and (0,
+   3, 1) is one error, the range's; at an odd address the first two are each
+   one error, for the alignment (RHG1, RHC6, RHI-D259, RHI-D267). A
    viewport that is the render area exactly is clean, and one that
    starts one sixteenth of a texel outside each edge in turn, one wider than
    the area, one of zero or negative width or height, one with a NaN or an

@@ -244,11 +244,16 @@ vertex offset or first instance added, **must** lie within 0 to 2^32 − 1.
 
 What the GPU reads is the program's to keep within these limits: the fields of
 an indirect record, whoever wrote it, and the indices. The debug mode **must**
-check what the call itself gives: of a direct command its counts and its first
-vertex and instance, and that its index range holds `firstIndex + indexCount`
-indices; of an indirect one the count of records, the stride, and the place,
-the alignment and the length of its ranges, that of the arguments being
-`(count − 1) × stride` and one record. An indirect indexed draw with a record
+check what the call itself gives: of a direct command its counts, its first
+vertex and instance and its index range; of an indirect one the count of
+records, the stride and its ranges. Each range is checked for its place, its
+alignment and its length. The index range of a direct draw **must** hold
+`firstIndex + indexCount` indices, or none where the count of its indices or
+of its instances is zero, whatever `firstIndex` is, and a range of arguments
+`(count − 1) × stride` bytes and one record, or none where `count` is zero,
+which is decided before one is taken from it
+([RHI-D267](./decisions.md#rhi-d267-what-a-count-of-zero-asks-of-a-range)). An
+indirect indexed draw with a record
 reads, for section 2 and the replay (RHV3), the whole index range it is given,
 whatever its records take, and every indirect command the bytes of its records
 and not those between them

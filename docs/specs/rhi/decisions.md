@@ -5340,6 +5340,22 @@ its requirement. These disagreed:
   access kinds, its signalled value, is one error, as for a pass and a
   timestamp's stage.
 
+### RHI-D267: What a count of zero asks of a range
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHC6.
+
+RHG1 said that a count of zero needs no index, and RHC6 that an index range
+holds `firstIndex + indexCount` indices. A draw of no indices that starts at 7
+then needed seven or none, and a draw of three indices and no instances three or
+none. Neither fetches one, so both need none, and an indirect command of no
+records needs no argument bytes, which a length computed from `count − 1` would
+get wrong by wrapping.
+
+Nothing else of such a range is waived but the heap it lies in: an address off
+its alignment and a stride below the record are mistakes that do not depend on
+the count, and a program learns of them while its counts are still zero.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

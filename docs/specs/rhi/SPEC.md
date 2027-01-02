@@ -247,8 +247,10 @@ presenter's calls, follows these rules
   command with a record is not empty, whatever the record holds: the GPU reads
   it. An empty command **must** first get every check that another command
   gets as it is recorded, with the same result: its place, its PSO, the
-  device's support, its handles, its root and its other arguments, but that a
-  range of no bytes **may** lie anywhere and a count of zero needs no index.
+  device's support, its handles, its root and its other arguments, the
+  alignment of its ranges among them, but that a range of no bytes **may** lie
+  in no heap and a count of zero needs no index and no record
+  ([RHC6](./commands.md#_1-recording)).
   It **must** then record nothing: it takes no space of the pool, so a full
   one does not refuse it, makes no native call, uses nothing it names (RHG7),
   makes no access and contributes no coverage
