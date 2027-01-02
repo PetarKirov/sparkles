@@ -4495,6 +4495,20 @@ has ended the cleanup.
   acquired later, that a creation failed for memory, that an image is ready,
   and that the debug mode's allocations do not fail.
 
+### RHI-D224: Two readings at 5424ce0be
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `5424ce0be` the variants of P1 that
+RHI-D220 had left unread, and agree with each other and the page on every result
+it prints. Both had seen the page's results in the diff first. Both found that
+the record of waits refused a legal look, and that no page said who releases an
+unfinished set after a loss, which RHI-D222 and RHI-D221 settle.
+
+Nobody has read what RHI-D221 to RHI-D223 add to P1, which the plan lists with
+round 37.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
