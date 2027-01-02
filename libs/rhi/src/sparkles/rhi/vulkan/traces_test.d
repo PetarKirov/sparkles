@@ -307,6 +307,19 @@ immutable Trace[] traces = [
         t.expect(at.y, i => valueOf(seed, i));
     }, [Twin("waits"), Twin("no wait", race), Twin("unrelated", race)], Queues(compute: 2)),
 
+    // A value nobody signals is reached with the next that somebody does, and a wait
+    // for it covers nothing (RHI-D268). Queue 0 signals 2 first.
+    Trace("S3.unsignalled", (ref t, twin) {
+        auto at = Places.of(t);
+        const seed = t.seed;
+        const first = t.last[0]++;
+        const a = t.submit((c) { write(t, c, at.x, seed); }, 0);
+        assert(a.value == first + 2);
+        t.submit((c) { copy(t, c, at.y, at.x); toHost(c); }, 1, [t.at(0, twin == "its value" ? a.value : a.value - 1)]);
+        t.finish();
+        t.expect(at.y, i => valueOf(seed, i));
+    }, [Twin("its value"), Twin("the one before", race)], Queues(compute: 1)),
+
     Trace("S3.laterPoint", (ref t, twin) {
         auto at = Places.of(t);
         const seed = t.seed;

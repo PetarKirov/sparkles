@@ -135,10 +135,19 @@ GpuError waitTimeline(TimelinePoint point, Duration timeout)
         return GpuError.deviceLost;
 
     const start = MonoTime.currTime;
+    Duration elapsed()
+    {
+        const took = MonoTime.currTime - start;
+        version (RhiTestHooks)
+            if (d.hooks !is null)
+                return d.hooks.laterBy(took);
+        return took;
+    }
+
     for (;;)
     {
         const unlimited = timeout == Duration.max;
-        const left = unlimited ? timeout : timeout - (MonoTime.currTime - start);
+        const left = unlimited ? timeout : timeout - elapsed;
         const slice = left < waitSlice ? left : waitSlice;
         const argument = nativeTimeout(slice);
         version (RhiTestHooks)

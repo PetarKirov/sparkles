@@ -315,6 +315,11 @@ struct TestHooks
     void injectCounter(ulong value, uint times = 1, uint skip = 0)
         => add(Injection("GetSemaphoreCounterValue", VK_SUCCESS, value, skip, times, false));
 
+    /// How much later the clock that a wait reads is after each of its native
+    /// waits, and by how much in all. Only for waits of one thread.
+    Duration waitTakes;
+    Duration passed; /// ditto
+
     /// Whether the driver says of an injected time that it is there.
     bool timeIsThere = true;
 
@@ -478,8 +483,15 @@ package(sparkles.rhi):
 
     /// ditto
     void noteWait(ulong handle, ulong nativeTimeout, ulong converted, Duration remaining)
-        => keep(Event(name: "WaitSemaphores", handle: handle, nativeTimeout: nativeTimeout, converted: converted,
+    {
+        keep(Event(name: "WaitSemaphores", handle: handle, nativeTimeout: nativeTimeout, converted: converted,
             remaining: remaining));
+        passed = laterBy(waitTakes);
+    }
+
+    /// A duration on the clock that a wait reads, with what its native waits are
+    /// said to have taken.
+    Duration laterBy(Duration took) const => passed > Duration.max - took ? Duration.max : passed + took;
 
     /// This thread, by the address of a variable of its own.
     private static size_t thisThread()
