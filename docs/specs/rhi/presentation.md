@@ -79,7 +79,7 @@ them in ([RHI-D191](./decisions.md#rhi-d191-one-format-and-one-image-count)).
 
 Every other failure of a native call that makes a presenter, in a creation, a
 reattachment (RHW7) or a rebuild (RHW5) — the surface's creation, its queries,
-the swapchain's creation, the reading of its images, the semaphores and fences
+the swapchain's creation, and all that step 6 of RHW2's acquire makes after it
 — **must** give, with a report to the diagnostic callback
 ([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device)):
 
@@ -258,11 +258,17 @@ a rule it refers to, ends an acquire early.
    Otherwise it goes on with step 7.
 6. _Rebuild_, an attempt (RHW1), in this order: the surface, if there is none;
    RHW5's checks of it, which give `unsupported`, and only then the image
-   counts for its mode; the image extent, a new surface's read here, which RHW3
-   answers with `invalidArgument`; the first reservation (RHW9); the swapchain,
-   naming the one it replaces, if there is one, as `oldSwapchain`; its images,
-   the rest of the reservation, the semaphores and fences. A failed native call
-   gives what RHW1's table says, and a failed reservation `outOfMemory`.
+   counts for its mode; the image extent, a new surface's read here, which
+   RHW3 answers with `invalidArgument`; the first reservation (RHW9); the
+   swapchain, naming the one it replaces, if there is one, as `oldSwapchain`;
+   its images, a view of each, and the pool and command buffers that change
+   their layouts; the rest of the reservation; the timeline that the
+   presenter's own submissions signal, if it has none on this device; the
+   semaphores and fences. A failed native call gives what RHW1's table says,
+   and a failed reservation `outOfMemory`. A check **may** have read the
+   surface's capabilities before: a new surface's extent is what the query
+   made in the extent's own place reports
+   ([RHI-D285](./decisions.md#rhi-d285-what-a-presenter-makes-beside-its-swapchain)).
 7. _Bound._ If the presenter holds more images of the swapchain now chosen than
    the bound below, the result is `timeout`. An image of a retired generation
    counts only against its own swapchain.
@@ -680,9 +686,8 @@ and only a loss marked before that, never the failure's own, has the
 destruction park or retain as RHW7 says
 ([RHQ15](./submission.md#_2-device-loss),
 [RHI-D231](./decisions.md#rhi-d231-a-destruction-s-own-failure-marks-both-at-once)):
-the presenter's native state —
-its swapchain, surface, semaphores and fences — and the device's are
-retained for the rest of the process, but for a native release already
+the presenter's native state (RHW7) and the device's are retained for the rest
+of the process, but for a native release already
 begun (RHW7), and the window **must** stay alive as long. A step the window
 system answers with out of date or surface lost is discharged by retiring the
 generation (RHW5), and once a surface is known to be lost no other image of it
@@ -743,7 +748,8 @@ submission since observed complete, or by the drain (RHW7). A
 device that lacks swapchain present fences is outside this contract
 ([decisions Q3](./decisions.md#q3-an-older-device-tier)).
 
-A retired swapchain **must** live until every lease of it has ended. What the
+A retired swapchain **must** live until every lease of it has ended, and its
+images' views and its command pool go with it. What the
 program **may** do with the lease depends on why the generation retired
 ([RHI-D114](./decisions.md#rhi-d114-a-lease-outlives-its-generation)):
 
@@ -753,7 +759,8 @@ program **may** do with the lease depends on why the generation retired
 | the surface is lost                             | **must** be discarded: presenting it is refused with `invalidArgument`, nothing submitted and the lease held                                                   |
 
 Creating a swapchain retires the one it names even when the creation fails, or
-when the new swapchain is destroyed for want of memory (RHW9). The presenter
+when the new swapchain is destroyed for a failure after it (RHW1, RHW9). The
+presenter
 then has no current swapchain, no retired one **may** be named again, and a
 creation that names none can be refused while the window still has one. So it
 _recovers_: its acquires return `timeout` until step 3 of RHW2's acquire has released
@@ -904,7 +911,8 @@ and its layer. A present takes queue zero's lock for its submission (RHW4) and
 none for `present`, which is no queue operation, so no queue is reserved.
 
 **RHW7: Surviving loss.** A presenter's _native state_ is, on Vulkan, its
-swapchains, surface, semaphores and fences, and, on Metal, the drawables it
+swapchains, each with its images' views and its command pool, its surface, its
+timeline, its semaphores and its fences, and, on Metal, the drawables it
 keeps, the layer's residency set on queue zero, the layer's `device` and its
 reference to the layer. After a device loss, a presenter **must**
 survive: once the lost device's drain is established

@@ -5729,6 +5729,26 @@ shader did not write, and the other way round the replay would read the root too
 early. A rejected submission wrote nothing, and a CPU write announced later gives
 the bytes back.
 
+### RHI-D285: What a presenter makes beside its swapchain
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D192 or RHI-D200.
+
+The pages listed what an attempt makes as a surface, a swapchain, semaphores and
+fences. A lease also needs a view of its image, and the layout changes that the
+presenter keeps out of the program's sight need command buffers and a pool. Its
+consuming submissions signal a timeline of its own. Each can fail to be made and
+has to be released by somebody, so they are named: the views, the pool and its
+buffers belong to their swapchain, are made after its images and go with it, and
+the timeline belongs to the presenter on one device, is made by its first attempt
+there and goes with its native state.
+
+A rebuild reads a surface's capabilities twice where the program wants to copy
+from a lease: once to check that, before any step that needs an extent, and once
+for the extent. That is allowed, since a surface may have changed between the
+two, and the later one is the extent. An acquire whose surface stays has read the
+extent in step 5 and keeps that.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

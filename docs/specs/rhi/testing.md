@@ -984,7 +984,9 @@ directory, produced by the code committed beside it; all were recorded between
       `invalidArgument`, a report to the callback and no API error, the device
       live; with a memory failure, a lost surface,
       `VK_ERROR_DEVICE_LOST` and `VK_ERROR_UNKNOWN` at each native call of the
-      creation that can give it, in turn, it returns `outOfMemory`, surface
+      creation that can give it, those for the images' views, the command pool
+      and its buffers and the presenter's timeline among them, in turn, it
+      returns `outOfMemory`, surface
       lost and twice `deviceLost`, only the last two marking the device lost.
       Each time what Y had made is released once, a
       second presenter for Y is no duplicate, and but for the lost device X's
