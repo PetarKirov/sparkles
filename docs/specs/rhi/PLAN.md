@@ -583,14 +583,20 @@ The specification is a draft. Its gate requires:
       amended pages the others. RHI-D285 to RHI-D289 answer the questions of R5's
       stage A. The author took them under the owner's delegation
       (`rhi-review-88024b0e6-astra-51/`).
-- [ ] The fifty-second independent round, of RHI-D284 to RHI-D289 and the amended
-      RHC3, RHC5 and oracle 25.
+- [x] The fifty-second independent round, of RHI-D284 to RHI-D289 and the amended
+      RHC3, RHC5 and oracle 25, at `a67731d22` (2027-01-02): R1, R2, R4 and R7
+      ready; R3 not, for a write through a root that the GPU wrote, and R5 not, for
+      an Android window that the system withdraws and the claim on it; no verdict on
+      R6 and R8. RHI-D290 to RHI-D292, which the author took under the owner's
+      delegation, answer them (`rhi-review-a67731d22-astra-52/`).
+- [ ] The fifty-third independent round, of RHI-D290 to RHI-D292.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R2, R4,
-R5 and R7 are cleared, at `88024b0e6`. R3 was cleared at `c2f1d8261`, and
-waits for the verdict on RHI-D272 to RHI-D284. R6 and R8 have no verdict, so
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R2, R4
+and R7 are cleared, at `a67731d22`. R3 was cleared at `c2f1d8261`, and waits
+for the verdict on RHI-D290, and R5 at `88024b0e6`, and waits for that on
+RHI-D291 and RHI-D292. R6 and R8 have no verdict, so
 neither is
 cleared to start. The open items above hold only the slices that verdict does
 not clear, and the traces have their two readings.
@@ -731,7 +737,8 @@ barrier to the host on a queue that waited, which writes subsume an access, a
 declared pointer into no heap and a CPU access too early, RHI-D278 to RHI-D283
 what a pass ends and when, which bytes a copy accesses, a replaced texture,
 how long the lock pins, when a read ends a read and what every command
-accesses, RHI-D284 what a pointer past its heap contributes, and RHI-D195 that
+accesses, RHI-D284 what a pointer past its heap contributes, RHI-D290 which
+bytes the replay may read, and RHI-D195 that
 an
 overflow
 buffer's are not. **Deliverable:** the tracker,
@@ -752,7 +759,8 @@ thread, a window's second presenter, presenter state left at a device's
 destruction, and `releaseParkedPresenters` as a quiesced operation.
 **Status:** stage A, the tracker with the pipeline access declarations and the
 reports, is built on the branch `feat/rhi-debug` at `15487bf85` and in review,
-with RHI-D273 to RHI-D284 to follow; the programmer-error corpus and the
+with RHI-D273 to RHI-D284 and RHI-D290 to follow; the programmer-error corpus
+and the
 overhead benchmark come after it. Not merged.
 
 ### R4: Retiring texture and slot allocators
@@ -813,8 +821,9 @@ while a swapchain can
 grant, RHI-D210 what a destruction does with the window, and RHI-D230,
 RHI-D231 and RHI-D289 what the lock over the device's lists and a
 destruction's own failure decide, RHI-D285 what a presenter makes beside its
-swapchain, RHI-D286 its package, RHI-D287 what follows a lost surface on
-Android, and RHI-D288 who orders a lease's end with its recordings. RHI-D170,
+swapchain, RHI-D286 its package, RHI-D287 and RHI-D291 what follows a lost
+surface and a withdrawn window on Android, RHI-D292 what a claim is on, and
+RHI-D288 who orders a lease's end with its recordings. RHI-D170,
 with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
@@ -841,7 +850,12 @@ the second's error in place of an image already acquired or a present already
 made; they take the ready borrow and leave both calls to their caller. Its
 swapchain helper also gives its errors as strings, or as an empty list, where
 RHW1's table needs the native result, and creates clipped swapchains.
-**Deliverable:** `sparkles:rhi-present` (RHI-D286), the presenter on Vulkan.
+For Android, `sparkles:wsi` reports a withdrawn native window as an event of
+its own, waits for the program's acknowledgement and not for the event to be
+read, keeps its reference until then, and gives each native window an identity
+of its own in its handles, where today one serves the process (RHI-D291,
+RHI-D292). **Deliverable:** `sparkles:rhi-present` (RHI-D286), the presenter
+on Vulkan.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an
@@ -859,8 +873,9 @@ present fence a loss signalled replaces only its own wait, and no native
 release precedes RHW5's observations or the drain (RHW9).
 **Excludes:** the Metal presenter (R7), devices without swapchain present
 fences (Q3). **Status:** stage A, the presenter, is built on the branch
-`feat/rhi-present` at `c697398fb` and in review, with RHI-D285 to RHI-D289 to
-follow; the debug mode's checks come with R3. Not merged.
+`feat/rhi-present` at `c697398fb` and in review, with RHI-D285 to RHI-D289,
+RHI-D291 and RHI-D292 to follow; the debug mode's checks come with R3. Not
+merged.
 
 ### R6: The emulated Vulkan path
 
