@@ -319,7 +319,7 @@ static foreach (gpu; EnumMembers!Gpu)
         auto view = k.view(target);
         CommandPool*[segments] pools;
         foreach (ref pool; pools)
-            pool = createCommandPool(k.device);
+            pool = createCommandPool(k.device, CommandPoolDesc(timestamps: 2 * segments));
         k.atEnd({
             foreach (pool; pools)
                 destroyCommandPool(pool);
@@ -335,10 +335,21 @@ static foreach (gpu; EnumMembers!Gpu)
                 RenderPassDesc pass = { colors: [ColorAttachment(view, LoadOp.clear)], resumes: i != 0,
                     suspends: i != segments - 1 };
                 beginRenderPass(c, pass);
+                if (!odd)
+                    writeTimestamp(c, 2 * i, Stage.vertex);
                 bindPso(c, pso);
                 setScissor(c, Scissor(i * 8 + odd * 4, 0, 4, height));
                 draw(c, 0, DrawDesc(3));
+                if (!odd)
+                    writeTimestamp(c, 2 * i + 1, Stage.fragment);
                 endRenderPass(c);
+            }
+
+            // Inside the pass too, and only where this use wrote it (RHC8).
+            void times(CommandBuffer* delegate(uint) of)
+            {
+                foreach (uint slot; 0 .. 2 * segments)
+                    assert(readTimestamp(of(slot / 2), slot).isNull == odd, text(iteration, " ", slot));
             }
 
             if (iteration < 4)
@@ -353,13 +364,18 @@ static foreach (gpu; EnumMembers!Gpu)
                     };
                 together(worker(0), worker(1), worker(2));
                 k.go(buffers[]);
+                times((i) => buffers[i]);
             }
             else
-                k.run((c) {
-                    start(c);
-                    foreach (i; 0 .. segments)
-                        segment(c, i);
-                });
+            {
+                auto c = beginCommands(pools[0]);
+                start(c);
+                foreach (i; 0 .. segments)
+                    segment(c, i);
+                assert(endCommands(c) == GpuError.none);
+                k.go(c);
+                times((_) => c);
+            }
             foreach (pool; pools)
                 assert(resetCommandPool(pool) == GpuError.none);
             const pixels = k.read!uint(target, whole(width, height), width * height);

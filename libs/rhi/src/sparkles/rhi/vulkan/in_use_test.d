@@ -642,3 +642,21 @@ Naming[] namings()
             }
         }
 }
+
+/// A timestamp read on a lost device keeps its buffer's pool (RHQ16).
+@("rhi.vulkan.inUse.readTimestamp")
+@system unittest
+{
+    auto w = Work.make();
+    with (w)
+    {
+        auto other = createCommandPool(device, CommandPoolDesc(timestamps: 1));
+        auto c = beginCommands(other);
+        writeTimestamp(c, 0, Stage.allCommands);
+        hooks.clearLog();
+        outlives(w, Gate.entering, { assert(readTimestamp(c, 0).isNull); }, { destroyCommandPool(other); });
+        assert(hooks.count("GetQueryPoolResults") == 0);
+        destroyAll();
+        cast(void) waitIdle(device);
+    }
+}

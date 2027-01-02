@@ -38,6 +38,7 @@ enum CommandKind : ubyte
     drawMesh,
     dispatch,
     dispatchIndirect,
+    writeTimestamp,
 }
 
 /// A render pass, as it was begun.
@@ -56,7 +57,7 @@ struct RenderPassRecord
 struct CommandRecord
 {
     CommandKind kind;
-    Stage before; /// A barrier's sides, as named.
+    Stage before; /// A barrier's sides, as named; the first is a timestamp's stage.
     Stage after; /// ditto
     Access beforeAccess; /// ditto
     Access afterAccess; /// ditto
@@ -83,6 +84,7 @@ struct CommandRecord
     DrawDesc draw;
     DrawIndexedDesc drawIndexed;
     Uint32x3 groups; /// A mesh draw's or a dispatch's.
+    uint slot; /// A timestamp's.
     /// One more than the index of the buffer's next record in its pool; zero
     /// ends the list.
     package(sparkles.rhi) uint next;

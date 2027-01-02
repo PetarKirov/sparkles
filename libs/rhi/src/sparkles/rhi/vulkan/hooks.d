@@ -137,6 +137,7 @@ struct NativeCommand
     float[6] numbers = 0; /// The floating-point arguments, in theirs.
     GpuRange memory; /// The memory it reads; the address of a root; the PSO.
     ulong stride; /// Of the records there.
+    ulong stage; /// A timestamp's.
 }
 
 /// A render pass begun.
@@ -303,6 +304,13 @@ struct TestHooks
     /// The next counter read succeeds with `value`.
     void injectCounter(ulong value, uint times = 1, uint skip = 0)
         => add(Injection("GetSemaphoreCounterValue", VK_SUCCESS, value, skip, times, false));
+
+    /// Whether the driver says of an injected time that it is there.
+    bool timeIsThere = true;
+
+    /// The next read of a timestamp gives `result` and `value`.
+    void injectTime(VkResult result, ulong value)
+        => add(Injection("GetQueryPoolResults", result, value, 0, 1, false));
 
     private void add(Injection injection)
     {
@@ -642,9 +650,11 @@ package(sparkles.rhi):
                 static if (is(typeof(arg.indexType)))
                     integer(arg.indexType);
             }
+            else static if (is(A : ulong) && A.sizeof == ulong.sizeof)
+                command.stage = arg;
             else static if (is(A : ulong))
                 integer(cast(uint) arg);
-            else static if (is(A == VkPipeline))
+            else static if (is(A == VkPipeline) || is(A == VkQueryPool))
                 command.memory.address = cast(ulong) arg;
             else static if (!is(A : const(VkCopyImageInfo2)*) && !is(A : const(VkBlitImageInfo2)*))
                 static assert(false, name.stringof ~ " " ~ A.stringof);

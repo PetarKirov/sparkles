@@ -19,6 +19,7 @@ import sparkles.rhi.stages : Access, BarrierSide, effectiveScope, offeredStages,
 import sparkles.rhi.types;
 import sparkles.rhi.vulkan.convert : accessesOf, stagesOf;
 import sparkles.rhi.vulkan.state;
+import sparkles.rhi.vulkan.timestamps : dropSlots, makeSlots, releaseSlots, resetSlots;
 import sparkles.vulkan.structure_type : vkInfo;
 import sparkles.vulkan.vulkan_c;
 
@@ -53,6 +54,7 @@ CommandPool* createCommandPool(Device* device, ref const CommandPoolDesc desc)
         state.native = part;
         state.queue = desc.queue;
         state.offered = offeredStages(d.queues[desc.queue].kind, d.caps.meshShading);
+        state.timestamps = desc.timestamps;
         error = grow(*state, desc.commandBuffers, desc.commands);
     }
     if (error != GpuError.none)
@@ -97,7 +99,7 @@ private GpuError grow(ref PoolState pool, uint buffers, uint commands)
         GpuError error;
         if (chunk is null || !a || !b)
             error = full(*d);
-        else
+        else if ((error = makeSlots(pool, *chunk)) == GpuError.none)
         {
             auto info = vkInfo(VkCommandBufferAllocateInfo(commandPool: pool.native.pool,
                 level: VK_COMMAND_BUFFER_LEVEL_PRIMARY, commandBufferCount: buffers));
@@ -106,15 +108,20 @@ private GpuError grow(ref PoolState pool, uint buffers, uint commands)
         }
         if (error != GpuError.none)
         {
+            if (chunk !is null)
+                dropSlots(pool, *chunk);
             unmakeArray(handles);
             unmakeArray(records);
             if (chunk !is null)
+            {
                 unmakeArray(chunk.buffers);
+                unmakeArray(chunk.written);
+            }
             unmake(chunk);
             return error;
         }
         foreach (i, ref buffer; chunk.buffers)
-            buffer = BufferState(pool: &pool, handle: handles[i]);
+            buffer = BufferState(pool: &pool, handle: handles[i], slots: buffer.slots);
         unmakeArray(handles);
         auto end = &pool.firstChunk;
         while (*end !is null)
@@ -146,6 +153,7 @@ GpuError reservePool(CommandPool* commandPool, uint buffers, uint commands)
 private void releasePool(ref DeviceState d, NativePart* part)
 {
     auto pool = cast(NativePool*) part;
+    releaseSlots(d, *pool);
     if (pool.pool !is null)
         native!"DestroyCommandPool"(d, d.handle, pool.pool, null);
     unmake(pool);
@@ -164,6 +172,7 @@ void destroyCommandPool(CommandPool* commandPool)
         auto chunk = pool.firstChunk;
         pool.firstChunk = chunk.next;
         unmakeArray(chunk.buffers);
+        unmakeArray(chunk.written);
         unmake(chunk);
     }
     unmakeArray(pool.records);
@@ -181,7 +190,7 @@ GpuError resetCommandPool(CommandPool* commandPool)
         return mapFailure(*d, result, "vkResetCommandPool");
     for (auto chunk = pool.firstChunk; chunk !is null; chunk = chunk.next)
         foreach (ref buffer; chunk.buffers)
-            buffer = BufferState(pool: pool, handle: buffer.handle);
+            buffer = BufferState(pool: pool, handle: buffer.handle, slots: buffer.slots);
     pool.chunk = pool.firstChunk;
     pool.used = 0;
     pool.commandsLeft = pool.commandCount;
@@ -207,6 +216,8 @@ CommandBuffer* beginCommands(CommandPool* commandPool)
     }
     auto buffer = &pool.chunk.buffers[pool.used++];
     buffer.phase = BufferPhase.recording;
+    // Before anything can fail: no slot has a time of an earlier use (RHC8).
+    buffer.slots.written[] = false;
     if (isLost!"recording"(*d))
         buffer.poison = GpuError.deviceLost;
     else
@@ -215,6 +226,8 @@ CommandBuffer* beginCommands(CommandPool* commandPool)
         const result = native!"BeginCommandBuffer"(*d, buffer.handle, &info);
         if (result != VK_SUCCESS)
             buffer.poison = mapFailure(*d, result, "vkBeginCommandBuffer");
+        else
+            resetSlots(*buffer);
     }
     return cast(CommandBuffer*) buffer;
 }

@@ -22,24 +22,23 @@ import sparkles.rhi.types;
 static import sparkles.rhi.vulkan.commands;
 static import sparkles.rhi.vulkan.descriptors;
 static import sparkles.rhi.vulkan.device;
-static import sparkles.rhi.vulkan.later;
 static import sparkles.rhi.vulkan.memory;
 static import sparkles.rhi.vulkan.passes;
 static import sparkles.rhi.vulkan.pipelines;
 static import sparkles.rhi.vulkan.queue;
 static import sparkles.rhi.vulkan.textures;
-import sparkles.rhi.vulkan.later : command;
+static import sparkles.rhi.vulkan.timestamps;
 import sparkles.rhi.vulkan.state : st;
 
 private alias commands_ = sparkles.rhi.vulkan.commands;
 private alias descriptors = sparkles.rhi.vulkan.descriptors;
 private alias device_ = sparkles.rhi.vulkan.device;
-private alias later = sparkles.rhi.vulkan.later;
 private alias memory = sparkles.rhi.vulkan.memory;
 private alias passes = sparkles.rhi.vulkan.passes;
 private alias pipelines = sparkles.rhi.vulkan.pipelines;
 private alias queue_ = sparkles.rhi.vulkan.queue;
 private alias textures = sparkles.rhi.vulkan.textures;
+private alias timestamps = sparkles.rhi.vulkan.timestamps;
 
 @system nothrow:
 pragma(inline, true):
@@ -385,12 +384,16 @@ void dispatchIndirect(CommandBuffer* commands, ulong root, GpuRange arguments)
     => passes.dispatchIndirect(commands, root, arguments);
 
 /// Writes a GPU time no earlier than `stage` of every earlier command, into
-/// the buffer's timestamp slot `slot` (RHC8).
-void writeTimestamp(CommandBuffer* commands, uint slot, Stage stage) => command!"writeTimestamp"(commands);
+/// the buffer's timestamp slot `slot` (RHC8). Poisons the recording with
+/// `unsupported` on a queue without timestamps, and with `invalidArgument` for a
+/// slot that the pool has not or that this recording wrote before, and for what is
+/// not one stage of the queue's, or `allCommands`.
+void writeTimestamp(CommandBuffer* commands, uint slot, Stage stage)
+    => timestamps.writeTimestamp(commands, slot, stage);
 
 /// The time in a slot of a submission observed complete, in ticks; null where
 /// the submission wrote none.
-Nullable!ulong readTimestamp(CommandBuffer* commands, uint slot) => later.noTimestamp();
+Nullable!ulong readTimestamp(CommandBuffer* commands, uint slot) => timestamps.readTimestamp(commands, slot);
 
 // ---------------------------------------------------------------------------
 // Retiring

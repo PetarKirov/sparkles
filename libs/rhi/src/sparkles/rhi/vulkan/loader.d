@@ -73,6 +73,7 @@ enum string[] deviceCommandNames = [
     "CmdSetStencilOp", "CmdSetStencilCompareMask", "CmdSetStencilWriteMask", "CmdSetStencilReference",
     "CmdDraw", "CmdDrawIndexed", "CmdBindIndexBuffer3KHR", "CmdDrawIndirect2KHR", "CmdDrawIndexedIndirect2KHR",
     "CmdDispatch", "CmdDispatchIndirect2KHR",
+    "CreateQueryPool", "DestroyQueryPool", "ResetQueryPool", "GetQueryPoolResults", "CmdWriteTimestamp2",
 ];
 
 /// ditto

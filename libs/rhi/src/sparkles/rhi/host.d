@@ -19,6 +19,15 @@ package(sparkles.rhi) nothrow @nogc
 /// How often this thread asked the C heap for memory (RHG8).
 version (RhiTestHooks) uint allocations;
 
+/// What this thread took from it and has not given back.
+version (RhiTestHooks) ptrdiff_t held;
+
+private void count(ptrdiff_t change) @safe
+{
+    version (RhiTestHooks)
+        held += change;
+}
+
 /// Which of this thread's next requests finds the host out of memory, counted
 /// from one; zero for none.
 version (RhiTestHooks) uint failsAt;
@@ -39,7 +48,10 @@ private bool refused() @safe
 T* make(T)() @system
 {
     auto p = refused ? null : cast(T*) calloc(1, T.sizeof);
-    return p is null ? null : emplace(p);
+    if (p is null)
+        return null;
+    count(1);
+    return emplace(p);
 }
 
 /// Releases what `make` returned; null is ignored.
@@ -49,6 +61,7 @@ void unmake(T)(ref T* p) @system
     {
         static if (is(typeof(p.__xdtor)))
             p.__xdtor();
+        count(-1);
         free(p);
         p = null;
     }
@@ -67,6 +80,7 @@ T[] makeArray(T)(size_t length, out bool ok) @system
         ok = false;
         return null;
     }
+    count(1);
     auto result = p[0 .. length];
     foreach (ref item; result)
         emplace(&item);
@@ -76,6 +90,8 @@ T[] makeArray(T)(size_t length, out bool ok) @system
 /// Releases what `makeArray` returned.
 void unmakeArray(T)(ref T[] array) @system
 {
+    if (array.ptr !is null)
+        count(-1);
     free(array.ptr);
     array = null;
 }

@@ -342,6 +342,7 @@ struct PoolState
     BufferState overflow; /// Handed out past the reservation (RHC11).
     uint commandsLeft;
     uint commandCount; /// What `commandsLeft` is reset to.
+    uint timestamps; /// Slots of each buffer.
     CommandRecord[] records;
     uint recordCount;
     Uses uses;
@@ -352,6 +353,22 @@ struct NativePool
 {
     NativePart part;
     VkCommandPool pool;
+    QueryChunk* queries; /// What the timestamps are written to.
+}
+
+/// The timestamp slots of one chunk of buffers.
+struct QueryChunk
+{
+    QueryChunk* next;
+    VkQueryPool pool;
+}
+
+/// Those of one buffer.
+struct TimestampSlots
+{
+    VkQueryPool pool; /// Null where there are none.
+    uint first;
+    bool[] written; /// Each since the recording began.
 }
 
 /// Some of a pool's buffers, made together.
@@ -359,6 +376,7 @@ struct BufferChunk
 {
     BufferChunk* next;
     BufferState[] buffers;
+    bool[] written; /// Of all their timestamp slots.
 }
 
 /// What may be done with a command buffer.
@@ -375,6 +393,7 @@ struct BufferState
 {
     PoolState* pool;
     VkCommandBuffer handle;
+    TimestampSlots slots;
     BufferPhase phase;
     GpuError poison; /// The first failure (RHC11).
     bool named; /// By the submission being checked.
@@ -649,6 +668,12 @@ version (RhiTestHooks) private auto hooked(string name, Args...)(ref DeviceState
                 cast(void) command(args);
             static if (name == "GetSemaphoreCounterValue")
                 *args[2] = counter;
+            else static if (name == "GetQueryPoolResults")
+            {
+                auto got = cast(ulong*) args[5];
+                got[0] = counter;
+                got[1] = d.hooks.timeIsThere;
+            }
             return result;
         }
     }
