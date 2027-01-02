@@ -607,7 +607,7 @@ either sign.
 
 A blend of the component _uses_ the source's and the destination's component,
 whatever the factors, zero included, and each further colour, alpha or constant
-that a factor names, where the operation takes factors. An input it uses that is
+that a factor names, the saturated source alpha naming both alphas, where the operation takes factors. An input it uses that is
 not finite makes the component unspecified, on every target, and one it does not
 use is ignored. A destination alpha that the format lacks is one. An integer
 format is never blended, and RHG9 refuses a PSO that asks for it.

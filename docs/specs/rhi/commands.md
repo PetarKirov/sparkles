@@ -100,8 +100,10 @@ effect outside a render pass.
 **RHC4: PSO binding across a render pass.** A render pass boundary **must**
 end the current PSO selection. A draw or dispatch **must** be preceded by a
 `bindPso` recorded in the same command buffer, and a dispatch after a render
-pass by one recorded after that pass. A draw or dispatch without such a
-binding is a programmer error on every backend, which the debug mode
+pass by one recorded after that pass. A `drawMesh`
+**must** have a PSO with a mesh stage bound, and any other draw one with a vertex
+stage. A draw or dispatch without
+such a binding is a programmer error on every backend, which the debug mode
 **must** report.
 
 _Rationale:_ On Metal a render pass ends the compute encoder and its
@@ -227,7 +229,7 @@ error of the first buffer it names that has one, an overflow buffer's
 driver. A command that would need more **must** fail with `outOfMemory`, one
 whose formats or filter [RHG11](./SPEC.md#_5-the-portable-profile) does not
 allow, whose pitches or sizes RHC7 does not, or that writes a timestamp slot
-twice (RHC8) with `invalidArgument`, a timestamp on a queue that has none, or
+twice or one its pool lacks (RHC8) with `invalidArgument`, a timestamp on a queue that has none, or
 a `drawMesh` on a device without mesh shading, with `unsupported`, and a
 failed native call, that of `end` included, gives the
 value [RHQ14](./submission.md#_1-queues-and-submissions) maps its result to. A
@@ -277,8 +279,8 @@ for each queue, and a timestamp **must** be written only on a queue whose
 count is not zero: on any other it **must** poison the command buffer with
 `unsupported`, whatever its stage. A slot **must** be written at most once in
 one recording of a
-command buffer, and a second write is a programmer error that **must** poison
-it with `invalidArgument` (RHC11). A difference of two times **must** be taken
+command buffer, and a second write, or one to a slot the pool does not
+have, is a programmer error that **must** poison it with `invalidArgument` (RHC11). A difference of two times **must** be taken
 modulo that width. Times **may**
 be compared only within one queue and one precision class (RHC9).
 

@@ -229,7 +229,10 @@ directory, produced by the code committed beside it; all were recorded between
    is clean. So they are where the queue has no valid bits, and a stage that
    breaks two rules, `host` inside a render pass, is one error (RHI-D245). A
    second timestamp in one slot is flagged, and its twins, one in
-   another slot and one in the same slot after the pool's reset, are clean. A
+   another slot and one in the same slot after the pool's reset, are clean. One in
+   the slot after the pool's last is flagged, and its twin in the last is clean. On a
+   device with mesh shading a `draw` with a mesh PSO bound and a `drawMesh` with a
+   vertex one are each flagged, in the model, no native call made (RHC4, RHI-D245). A
    viewport that is the render area exactly is clean, and one that
    starts one sixteenth of a texel outside each edge in turn, one wider than
    the area, one of zero or negative width or height, one with a NaN or an
@@ -1852,13 +1855,14 @@ directory, produced by the code committed beside it; all were recorded between
     reported to the callback and one API error (RHG1, RHV4, RHI-D195). A copy
     between ranges of unequal size gives a buffer whose `end` returns
     `invalidArgument` (RHC7, RHC11, RHI-D189), and so do a pitch of each
-    kind oracle 30 lists and a second timestamp in one slot; a timestamp on a
+    kind oracle 30 lists, a second timestamp in one slot and one in a slot the pool
+    lacks; a timestamp on a
     queue whose valid bits the test hides gives `unsupported` (RHC8,
     RHI-D237), told to the callback. At `allCommands` it gives no API error, and at `host`
     one, for the stage, as on a queue with valid bits, where the twin at
     `allCommands` is clean (RHC11, RHV8, RHI-D245). A `drawMesh` on a device
-    whose mesh shading the test hides gives `unsupported` and, with no PSO bound
-    in the recording, one API error. Each check comes
+    whose mesh shading the test hides gives `unsupported`, with no API error after a
+    vertex PSO and one with no PSO bound in the recording. Each check comes
     before the reservation: after a valid command, for the repeated timestamp its
     first write, has taken the last command slot of a real recording, the value
     is the same, and so is the number of API errors, and no native call is made,

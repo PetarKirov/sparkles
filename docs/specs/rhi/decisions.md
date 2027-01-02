@@ -4922,6 +4922,14 @@ or its declarations: one report for each, `unsupported` in every case. A command
 after either, or after `end`, is dropped, and RHC11 and RHG1 say what is
 reported of it.
 
+The listing showed two errors with no rule. A slot its pool lacks is refused like
+a second write, and may be reported beside a wrong stage. A `drawMesh`
+with a vertex PSO, or another draw with a mesh PSO, is a programmer error (RHC4);
+a compute and a raster PSO cannot be confused without breaking the rule for a pass
+boundary or for the place of a command, which is the one report. On a device without
+mesh shading no mesh PSO exists, so a `drawMesh` there is not reported for the
+kind, or a lack of support would always be an error as well.
+
 ### RHI-D246: Two readings at 124ce0690, and a pointer that closes a cycle
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·

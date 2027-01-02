@@ -174,7 +174,9 @@ of a buffer of another device or queue, not ended, named twice or accepted
 already, but for an overflow buffer's state (RHG1, RHC11); a
 draw or dispatch with no PSO ever bound in its command
 buffer, a dispatch after a render pass with no `bindPso` since, and a draw
-in a render pass that relies on a PSO bound before that pass began (RHC4);
+in a render pass that relies on a PSO bound before that pass began, a
+`drawMesh` with a vertex PSO bound, on a device with mesh shading, and any other
+draw with a mesh PSO bound (RHC4);
 a GPU range that spans two heaps (RHM4), overlapping copy ranges or ranges of
 unequal size, a copy
 row pitch that is not a whole number of texel blocks, is shorter than a row of
@@ -188,8 +190,8 @@ blit, whose two sides are one subresource (RHG10,
 RHG11); a viewport or a scissor outside RHG13's ranges; a timestamp at `host`,
 at no stage, at several, or at one its command buffer's queue does not offer,
 or inside a render pass at a stage other than the vertex and fragment stages,
-a stage being one error however many of these rules it breaks, or a second
-timestamp in one slot of a recording (RHC8);
+a stage being one error however many of these rules it breaks, a second
+timestamp in one slot of a recording, or one in a slot its pool lacks (RHC8);
 through an exact declaration, a descriptor index at or past its heap's capacity, a slot
 never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
 use of a slot that does not match the
