@@ -238,10 +238,14 @@ The specification is a draft. Its gate requires:
       quarantined meanwhile, each look at a withheld proof as a wait of zero,
       and a timeline destroyed after its frame was observed, was read at
       `e0102dcc3` by both (`rhi-review-e0102dcc3-astra-37/`,
-      `rhi-review-e0102dcc3-traces/`), who agree (RHI-D227). The item stays
-      open, for P1 and so for R5, for what RHI-D225 and RHI-D226 change: the
-      assertions narrowed to what a requirement forbids, and a timeline
-      destroyed after its frame was observed through a join on another queue.
+      `rhi-review-e0102dcc3-traces/`), who agree (RHI-D227). What
+      RHI-D225 and RHI-D226 changed, the assertions narrowed to what a
+      requirement forbids and a timeline destroyed after its frame was
+      observed through a join on another queue, was read at `0c4f4d05b` by both
+      (`rhi-review-0c4f4d05b-astra-38/`, `rhi-review-0c4f4d05b-traces/`), who
+      agree (RHI-D232), and R5 was cleared there. The item stays open for
+      what RHI-D229 adds to those cases, a second frame on the destroyed
+      timeline among them.
       Oracle 33, which stands
       for
       P1
@@ -473,9 +477,16 @@ The specification is a draft. Its gate requires:
       author took under the owner's delegation, answer the finding and the
       notes, and RHI-D227 records the readings of the traces
       (`rhi-review-e0102dcc3-astra-37/`).
-- [ ] The thirty-eighth independent round, of the RHI-D225 to RHI-D227
-      amendment, with a verdict for R5, a confirmation that R1 to R4 and R7
-      stay ready, and a reading of the variants of P1 named above.
+- [x] The thirty-eighth independent round, of the RHI-D225 to RHI-D227
+      amendment, at `0c4f4d05b` (2027-01-02): R1 to R5 ready; R7 not, for a
+      case of oracle 33 that refused the last call of the acquisition thread
+      after its acquire had timed out; no verdict on R6 and R8. The decisions
+      RHI-D228 to RHI-D231, which the author took under the owner's
+      delegation, answer the finding and the notes, and RHI-D232 records the
+      readings of the traces (`rhi-review-0c4f4d05b-astra-38/`).
+- [ ] The thirty-ninth independent round, of the RHI-D228 to RHI-D232
+      amendment, with a verdict for R7, a confirmation that R1 to R5 stay
+      ready, and a reading of the cases of P1 named above.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too

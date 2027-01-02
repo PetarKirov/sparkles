@@ -4630,6 +4630,20 @@ asked whether the device was live would park a state whose use nothing can
 prove finished. Lost and quarantined are one mark there. A loss somebody else
 marked before it parks, and a quarantine retains, as RHW7's table says.
 
+### RHI-D232: Two readings at 0c4f4d05b
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the cases named open here.
+
+Astra and a Claude model classified at `0c4f4d05b` the cases of P1 that RHI-D225
+and RHI-D226 had changed, and agree with each other and the page on every result
+it prints. Both had seen the page's results in the diff first. Both found
+assertions that had become too weak, which RHI-D229 settles, and that no page
+said what follows when the lists' lock is taken, which RHI-D230 does.
+
+Nobody has read what RHI-D229 adds to those cases, which the plan lists with
+round 39.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
