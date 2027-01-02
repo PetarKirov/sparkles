@@ -280,11 +280,11 @@ directory, produced by the code committed beside it; all were recorded between
     `outOfMemory` and the lease held, and one that fails in any other way
     loses the device (RHW9); a
     cleanup failure followed by a paused acquire makes no native call, and
-    the next acquire that is not paused retries only the failed step on
-    entry, waits, where the presenter holds more images than its bound and the
-    program's leases alone do not, for its consuming point within the
-    acquire's timeout and releases the image before requesting another, which
-    stays done whatever
+    the next acquire that is not paused retries only the failed step on entry;
+    the swapchain being the same throughout, and a discarded image the one
+    that puts the presenter past its bound, it waits for that image's
+    consuming point within the acquire's timeout and, the point reached,
+    releases the image before requesting another, which stays done whatever
     that acquire returns, while an image presented and awaiting its present
     fence does not count as held (RHW2); a presenter
     destroyed on a live device with a cleanup still refused for memory, or
@@ -940,9 +940,11 @@ directory, produced by the code committed beside it; all were recorded between
       with its point and its fence both withheld there, and an image ready,
       the acquire looks at both, asks for no wait of more than zero for either
       and grants a lease (RHW5, RHW9, RHI-D213).
-      Where a frame of that swapchain has its fence withheld and the return of
-      a later discarded lease's image is answered with a lost surface, one
-      acquire looks at the fence before that return and again after it, in its
+      Where a frame of that swapchain has its fence withheld, and the image of
+      a lease acquired after it and discarded, its consuming submission's
+      point reached, has its return answered with a lost surface, which the
+      callback is told, one acquire looks at the fence before that return and
+      again after it, in its
       release phase, and returns surface lost (RHW2, RHI-D219).
       On a presenter with no older work, a memory failure armed before a
       present, once and for the first look at its frame's point, is not met by
@@ -952,14 +954,17 @@ directory, produced by the code committed beside it; all were recorded between
       submission is accepted, the first look at its point armed with
       `VK_ERROR_UNKNOWN`, returns `none`, and an acquire for a size without
       area made next is `paused`, the device live and the look still due
-      (RHW2, RHW9, RHI-D216). In the model, on a presenter that starts with
-      two sets of semaphores and fence and one swapchain that always has an
+      (RHW2, RHW9, RHI-D216). In the model, on a presenter made to start with
+      exactly two sets of semaphores and fence (RHQ9) and one swapchain that
+      always has an
       image ready, each lease is presented before the next acquire and every
       fence is withheld: the third acquire makes a third set and grants a
-      lease, and with the library's allocations failing from then on, the
-      lease is presented and, the fences let through, the presenter destroyed.
+      lease, and with the library's allocations, but for the debug mode's,
+      failing from then on, the lease is presented and, the fences let
+      through, the presenter destroyed.
       With that set's reservation refused, and in another run a native
-      creation of it for memory, the third acquire returns `outOfMemory` and
+      creation of it for memory, which the callback is told, the third acquire
+      returns `outOfMemory` and
       requests no image, what it had made is released once, and the next,
       refused nothing, makes the set and grants a lease of the same swapchain.
       With `VK_ERROR_UNKNOWN` from the creation of the set's second object it
@@ -968,9 +973,10 @@ directory, produced by the code committed beside it; all were recorded between
       drain for it. The result and the releases are the same where that second
       creation is held while another thread marks the loss and quarantines the
       device, and then fails for memory; no older object is destroyed then or
-      later (RHQ8, RHQ15, RHI-D221). Once
-      the proofs of one frame are let through, the next acquire
-      makes no set and reuses that frame's (RHG8, RHW2, RHW5, RHW9, RHI-D217).
+      later (RHQ8, RHQ15, RHI-D221). In a run of its own, the third set made
+      and its lease presented, the proofs of one frame are let through: the
+      next acquire makes no set and reuses that frame's (RHG8, RHW2, RHW5,
+      RHW9, RHI-D217).
       Of a retired swapchain that a creation has named, the last frame is
       observed complete and its fence withheld, the request of the acquire
       that made the new swapchain having timed out without an image. With an
@@ -982,12 +988,15 @@ directory, produced by the code committed beside it; all were recorded between
       at once, its acquire looking at every proof then due, the fence among
       them, and its record showing no wait of more than zero for the fence or
       for a frame's point, and the old swapchain stays. In the twin the
-      creation that named
-      the old swapchain failed, so none can grant: the acquire of 50 ms waits
+      creation that named the old swapchain failed for memory, so none can
+      grant: the acquire of 50 ms waits
       for the fence, in requests that come to no more than the 50 ms, and
       returns `timeout`, and with the fence let through 10 ms after its entry
-      it releases the old swapchain, creates one and grants a lease (RHW2,
-      RHW5, RHI-D218).
+      it releases the old swapchain, creates one and, its image ready, grants
+      a lease (RHW2, RHW5, RHI-D218). The program observes a frame's point,
+      its fence withheld, and destroys the timeline: the presenter's later
+      looks name the fence alone, and the destroy is clean (RHQ4, RHW9, RHG7,
+      RHI-D223).
       The borrow's leg runs on Weston, with the event
       loop's read
       of
@@ -1468,7 +1477,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
       RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
       RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218, RHI-D219,
-      RHI-D221, RHI-D222).
+      RHI-D221, RHI-D222, RHI-D223).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1769,7 +1778,9 @@ directory, produced by the code committed beside it; all were recorded between
     domain — the host allocator, `malloc`, the backend's pools — count what
     recording, submission and presentation allocate, cold, warm and one past
     each reservation; the last must fail with `outOfMemory` before committing
-    (RHG8). One command past a pool's reservation, on a live device, leaves
+    (RHG8). An acquire that finds every set of semaphores and fence in use
+    passes no reservation: it makes a set (RHW2). One command past a pool's
+    reservation, on a live device, leaves
     both `end` and the `submit` of its buffer returning that value and its
     completion point free to be submitted again; a pool made larger records
     the same commands and runs them (RHC11, RHQ14, RHI-D150). Two

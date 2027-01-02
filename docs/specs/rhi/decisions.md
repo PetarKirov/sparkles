@@ -4477,6 +4477,24 @@ empty only where the page forbids the look itself: in a paused acquire, for a
 fence that was never armed, in a destruction without its borrow and once a loss
 has ended the cleanup.
 
+### RHI-D223: What round 36's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D217 or RHI-D219.
+
+- A test can choose how many sets of semaphores and fence a presenter starts
+  with (RHQ9). The number in production is the implementation's: an acquire
+  makes what is missing.
+- A frame's point lies on the program's timeline, and the program **may** destroy
+  that once it has observed the submission (RHG7). The observation is what the
+  presenter needs of the point, so it is remembered when it is made (RHW9) and
+  nobody asks a destroyed timeline again. The point of a consuming submission
+  lies on the presenter's own timeline. RHG7 says that a timeline is in use
+  while a presenter keeps it, and no page said how long: for one look.
+- P1 and oracles 10 and 29 state what their cases counted on: which lease was
+  acquired later, that a creation failed for memory, that an image is ready,
+  and that the debug mode's allocations do not fail.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

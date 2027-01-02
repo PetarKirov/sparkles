@@ -564,7 +564,13 @@ point, where the release still needs it and no observation, the program's
 included, has it, and then at
 the armed present fence, where it is unobserved, and at the fence even if the
 point was not reached, and with another lease of the generation still held
-too; the generation goes only with every proof (RHW5). Of a
+too; the generation goes only with every proof (RHW5). An observation that
+covers a frame's point **must** be remembered when it is made, so that no look
+names a timeline the program has since destroyed: on a live device that
+destroy is legal only after one, and a presenter keeps the timeline (RHG7)
+only while its look at the point is in progress
+([RHI-D223](./decisions.md#rhi-d223-what-round-36-s-readers-asked-to-have-said)).
+Of a
 generation that still grants, whose state is reused on the same two proofs, a
 call **must** look at them in the third, in the same way, after the
 acquisition's return if one is due, and wait for neither; the image of an
