@@ -240,7 +240,8 @@ loss was observed, whose outcome RHQ16 decides, and a presenter call RHW6 refuse
 Admission **must** close at the first observation: a call that starts after
 any call has observed the loss **must** return `deviceLost`. A wait in
 progress when the loss is observed on another thread **must** return
-`deviceLost` without waiting for its point or its timeout, and an
+`deviceLost` without waiting for its point or its timeout, a Vulkan
+presenter's within one slice ([RHW2](./presentation.md#requirements)), and an
 observation in progress returns `deviceLost` as RHQ14's last rule says. A wait
 whose native success a counter read that succeeds contradicts is itself an
 observation of the loss: it marks the device lost and returns `deviceLost`
@@ -391,8 +392,9 @@ alike: a wait for it is not satisfied and takes its timeout, which is no
 success that a counter fails to confirm (RHB18). They **must** also record the
 timeout argument
 of every native wait the library makes that takes one, and beside it the
-remaining timeout it was converted from, so that a test can check the
-conversion (RHW2, RHI-D99, RHI-D109), and each taking and each release of a
+remaining timeout it was converted from and the value that conversion gave
+before a slice cut it, so that a test can check both (RHW2, RHI-D99, RHI-D109,
+RHI-D159), and each taking and each release of a
 lock the library holds (RHG3), with its thread and its place among the native
 calls, so that a test can show which lock a native call was made under (RHW6).
 

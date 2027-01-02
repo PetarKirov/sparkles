@@ -446,7 +446,8 @@ RHI-D131
 when the cleanup memory is reserved, RHI-D137 that it starts initialized,
 RHI-D139 how an acquire recovers once no swapchain is current, RHI-D147 which
 result comes first, RHI-D148 what stands in for the window system when a
-present is captured, and RHI-D156 that every swapchain is unclipped.
+present is captured, RHI-D156 that every swapchain is unclipped, and RHI-D159
+the slices a wait is made in.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an

@@ -1793,7 +1793,8 @@ both claimed. This narrows RHI-D94.
 ### RHI-D99: No timeout conversion wraps
 
 **State:** accepted (owner, 2026-12-31); what P1's case of about 584 years
-shows corrected by RHI-D109 · **Revisit when**
+shows corrected by RHI-D109, and the converted value cut to a slice by
+RHI-D159 · **Revisit when**
 `sparkles.base.sync`'s deadline form saturates on its own.
 
 RHI-D93's rule was right, but P1 tried only `Duration.max`, which a wrong
@@ -3134,6 +3135,31 @@ them every variant of oracle 23 has two agreeing readings.
 Their notes made inputs definite, such as where the PSO is bound and that the
 texture has no live view. RHI-D156 adds a check of P1's creation structures.
 Neither changes a verdict, so neither needs a new reading.
+
+### RHI-D159: A presenter waits in slices
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** [Q11](#q11-waiting-from-a-fiber) changes how the library
+waits.
+
+RHQ5 ends a wait in progress when another thread observes a loss. On Vulkan a
+presenter's call waits on its own thread, in the native acquire, in a wait for
+a semaphore or a fence, or for a lock. A device the driver has lost ends the
+native ones; a loss only the library has marked, injected or from another
+window's quarantine, does not, and P1 even required the full timeout as the
+native argument, 584 years of it.
+
+Two ways were open: to exempt these waits from RHQ5, or to cut them. They are
+cut, since a window that hangs because another one failed is what the mark is
+there to prevent. A slice of 250 ms costs a blocked acquire four extra calls a
+second and bounds the delay a person would notice. The full remainder is still
+converted and saturated as RHI-D99 says, and then cut, so the caps of the
+native calls are still checked, though no argument reaches one; a finite slice
+also keeps the acquire clear of Vulkan's rule against an infinite wait.
+
+A public timeline wait is bound by RHQ5 already and keeps its own way. An image
+that arrives in the slice in which the loss is marked is acquired natively but
+never leased, and leaves with the presenter's native state.
 
 ## Open questions
 

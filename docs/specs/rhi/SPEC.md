@@ -243,7 +243,8 @@ containment, as a native queue handle, the retire queue or RHB9's view
 tables may; a wait for one
 that counts against a timeout
 ([RHW2](./presentation.md#requirements)) **must** use its deadline form
-(SYM3), except when the time the timeout leaves exceeds the room left on
+(SYM3), except when the time the timeout leaves, or the slice of it a Vulkan
+presenter asks for, exceeds the room left on
 the clock (`MonoTime`), its range less its reading, which the check
 compares before adding the two, so that no sum wraps: that wait **must**
 use the form without a deadline, so the longest timeout (`Duration.max`)

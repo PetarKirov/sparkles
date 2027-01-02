@@ -179,22 +179,33 @@ wait past the bound.
 The budget there covers the cleanup's wait, any wait for the present fences
 that a retired swapchain's destruction needs (RHW5), the wait for queue zero's
 lock that the cleanup's resubmissions take (RHW6), and the native
-acquire. The wait for the lock is made by the lock's deadline form
-([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)), or by its form
-without a deadline when what the timeout leaves exceeds the room left on
-the clock, its range less its reading, compared before the two are added;
-such a wait counts as requesting what the
-timeout leaves, and leaves the later requests what remains of the
-timeout when it returns (RHI-D93, RHI-D99). The
-conversion of what the timeout leaves to the nanoseconds of a native wait, the
+acquire. No driver ends one of them for a loss the library itself has marked,
+so every wait a presenter's call makes, with a timeout or, in a present, a
+discard and a destruction, without one, **must** be made in _slices_: a slice
+asks for at most 250 ms, and for no more than what is left of the timeout,
+from which the time that has passed is taken. After each slice, whatever it
+found, the call **must** read the loss mark, and a loss ends the waiting, so
+that a mark or a quarantine ends a blocked call within one slice (RHQ5), a
+destruction then parking or retaining its state (RHW7). A slice that ends with
+nothing reached is no `timeout` of the call until the timeout itself is used
+up. An image a native acquire hands over after the loss was marked **must
+not** be leased: the acquire returns `deviceLost`, and the image is the
+presenter's native state (RHW7). The native present takes no timeout and is
+not cut ([RHI-D159](./decisions.md#rhi-d159-a-presenter-waits-in-slices)). A
+slice of the wait for the lock is made by the lock's deadline form
+([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)), its deadline the
+slice's end, and leaves the later requests what remains of the timeout when it
+returns (RHI-D93, RHI-D99). The conversion of what the timeout leaves to the
+nanoseconds of a native wait, the
 cleanup's, the present fences' and the native acquire's, **must** saturate,
 never wrap: at the largest value each native call accepts, which for the first
 two is `UINT64_MAX` always, and for the acquire below `UINT64_MAX` where
 forward progress cannot be guaranteed for the surface
 (VUID-vkAcquireNextImageKHR-surface-07783, RHI-D99), and while an image of a
 retired generation is held, since Vulkan does not say whether that image
-counts there (RHI-D114).
-If waiting for the lock uses the whole budget, the acquire **must** return
+counts there (RHI-D114); the native argument is the smaller of that value and
+the slice. If waiting for the lock uses the whole budget, the acquire **must**
+return
 `timeout`, make no native acquire and keep the cleanup outstanding for its
 next call. A native acquire with a zero timeout that reports the image not
 ready **must** return `timeout`. The presenter **must** make every layout
@@ -538,8 +549,9 @@ while it calls into the
 window system.
 
 _On Vulkan_, an acquire holds it for its native acquire, which requests no
-longer a wait than the acquire's timeout leaves (RHW2). The timeout bounds
-that request and not how long the other windows' events wait, since a driver
+longer a wait than a slice or what the acquire's timeout leaves (RHW2). The
+timeout bounds those requests and not how long the other windows' events wait,
+since a driver
 may round the wait up and the thread may be descheduled before it serves them;
 P1 records that delay and gives no verdict on it
 ([RHI-D109](./decisions.md#rhi-d109-p1-checks-the-waits-requested-not-the-delay)).
