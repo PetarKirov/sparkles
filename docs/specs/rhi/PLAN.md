@@ -692,10 +692,9 @@ portable profile (oracles 26, 29, 30 and 32) pass; the layers report
 nothing (RHV6); a minimal painter replays the recorded frames within
 RHB15's tolerance on both drivers, against the reference canvas.
 **Excludes:** presentation, the debug mode, other paths, D shaders that read
-the descriptor heaps. **Status:** in progress on the branch `feat/rhi-vulkan`:
-the device, memory, queues and loss handling are built and their code review
-accepted them at `799874089` (`rhi-review-799874089-r2a-code/`); the rest of
-the slice is being built and has had no review.
+the descriptor heaps. **Status:** built on the branch `feat/rhi-vulkan`,
+reviewed and accepted at `7c0aac2ed` (`rhi-review-7c0aac2ed-r2-final/`); not
+merged.
 
 ### R3: The debug mode
 
@@ -706,8 +705,9 @@ RHI-D155, RHI-D242, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and
 RHI-D255 to RHI-D257 which commands of a poisoned recording are checked and
 which errors are reported, and how often, RHI-D253, RHI-D254 and RHI-D258 what
 the tracker keeps apart and what orders it, RHI-D259 to RHI-D262, RHI-D264 and
-RHI-D266 to RHI-D271 what it enters for an empty and an indirect command and
-for a broken chain and how it judges a barrier, a region, a range and a
+RHI-D266 to RHI-D272 what it enters for an empty and an indirect command and
+for a broken chain, its initializations among it, and how it judges a barrier,
+a region, a range and a
 submission's points, and RHI-D195 that an overflow
 buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
@@ -725,6 +725,7 @@ pass; the overhead benchmark meets RHV1.
 that needs a presenter, which comes with it (R5): ended leases, the owner
 thread, a window's second presenter, presenter state left at a device's
 destruction, and `releaseParkedPresenters` as a quiesced operation.
+**Status:** begun on the branch `feat/rhi-debug`.
 
 ### R4: Retiring texture and slot allocators
 
