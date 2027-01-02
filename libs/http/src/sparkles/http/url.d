@@ -107,59 +107,8 @@ struct Host
     private bool readIpv6(scope const(char)[] written)
     {
         ushort[8] groups;
-        size_t n, gap = size_t.max;
-        size_t i;
-        if (written.length >= 2 && written[0 .. 2] == "::")
-        {
-            gap = 0;
-            i = 2;
-        }
-        while (i < written.length)
-        {
-            if (n == 8)
-                return false;
-            const from = i;
-            uint group;
-            while (i < written.length && isHexDigit(written[i]) && i - from < 4)
-                group = group * 16 + hexValue(written[i++]);
-            if (i < written.length && written[i] == '.')
-            {
-                ubyte[4] address;
-                if (n > 6 || !readIpv4(written[from .. $], address))
-                    return false;
-                groups[n++] = cast(ushort)(address[0] << 8 | address[1]);
-                groups[n++] = cast(ushort)(address[2] << 8 | address[3]);
-                break;
-            }
-            if (i == from)
-                return false;
-            groups[n++] = cast(ushort) group;
-            if (i == written.length)
-                break;
-            if (written[i++] != ':' || i == written.length)
-                return false;
-            if (written[i] == ':')
-            {
-                if (gap != size_t.max)
-                    return false;
-                gap = n;
-                ++i;
-            }
-        }
-        if (gap == size_t.max ? n != 8 : n == 8)
+        if (!readGroups(written, groups))
             return false;
-        if (gap != size_t.max)
-        {
-            const moved = n - gap;
-            foreach_reverse (k; 0 .. moved)
-            {
-                groups[8 - moved + k] = groups[gap + k];
-                if (gap + k < 8 - moved)
-                    groups[gap + k] = 0;
-            }
-            foreach (k; gap .. 8 - moved)
-                groups[k] = 0;
-        }
         write(groups);
         kind = HostKind.ipv6;
         return true;
@@ -231,6 +180,131 @@ private bool readIpv4(scope const(char)[] text, out ubyte[4] address) @safe pure
         address[n] = cast(ubyte) value;
     }
     return i == text.length;
+}
+
+// An IPv6 address without brackets.
+private bool readGroups(scope const(char)[] written, out ushort[8] groups) @safe pure nothrow @nogc
+{
+    size_t n, gap = size_t.max;
+    size_t i;
+    if (written.length >= 2 && written[0 .. 2] == "::")
+    {
+        gap = 0;
+        i = 2;
+    }
+    while (i < written.length)
+    {
+        if (n == 8)
+            return false;
+        const from = i;
+        uint group;
+        while (i < written.length && isHexDigit(written[i]) && i - from < 4)
+            group = group * 16 + hexValue(written[i++]);
+        if (i < written.length && written[i] == '.')
+        {
+            ubyte[4] address;
+            if (n > 6 || !readIpv4(written[from .. $], address))
+                return false;
+            groups[n++] = cast(ushort)(address[0] << 8 | address[1]);
+            groups[n++] = cast(ushort)(address[2] << 8 | address[3]);
+            break;
+        }
+        if (i == from)
+            return false;
+        groups[n++] = cast(ushort) group;
+        if (i == written.length)
+            break;
+        if (written[i++] != ':' || i == written.length)
+            return false;
+        if (written[i] == ':')
+        {
+            if (gap != size_t.max)
+                return false;
+            gap = n;
+            ++i;
+        }
+    }
+    if (gap == size_t.max ? n != 8 : n == 8)
+        return false;
+    if (gap != size_t.max)
+    {
+        const moved = n - gap;
+        foreach_reverse (k; 0 .. moved)
+        {
+            groups[8 - moved + k] = groups[gap + k];
+            if (gap + k < 8 - moved)
+                groups[gap + k] = 0;
+        }
+        foreach (k; gap .. 8 - moved)
+            groups[k] = 0;
+    }
+    return true;
+}
+
+/// An IP address as bytes: 4, or 16 for IPv6. One of IPv4 that is written as an IPv6
+/// address is given as what it is.
+package struct IpBytes
+{
+    private ubyte[16] _bytes;
+    private ubyte _length;
+
+@safe pure nothrow @nogc:
+    /// Reads an address without brackets; `isSet` is false for anything else.
+    static IpBytes read(scope const(char)[] text)
+    {
+        IpBytes found;
+        ubyte[4] four;
+        ushort[8] groups;
+        if (readIpv4(text, four))
+        {
+            found._bytes[0 .. 4] = four;
+            found._length = 4;
+            return found;
+        }
+        if (!readGroups(text, groups))
+            return found;
+        foreach (i, group; groups)
+        {
+            found._bytes[2 * i] = cast(ubyte)(group >> 8);
+            found._bytes[2 * i + 1] = cast(ubyte) group;
+        }
+        found._length = 16;
+        static immutable ubyte[12] mapped = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
+        if (found._bytes[0 .. 12] == mapped)
+        {
+            const ubyte[4] last = found._bytes[12 .. 16];
+            found = IpBytes.init;
+            found._bytes[0 .. 4] = last;
+            found._length = 4;
+        }
+        return found;
+    }
+
+    ///
+    bool isSet() const scope => _length != 0;
+
+    ///
+    size_t bits() const scope => 8 * _length;
+
+    /// Whether the first `count` bits are those of `other`, which has the same length.
+    bool sharesBits(in IpBytes other, size_t count) const scope
+    {
+        if (_length != other._length || count > bits)
+            return false;
+        if (_bytes[0 .. count / 8] != other._bytes[0 .. count / 8])
+            return false;
+        const rest = count % 8;
+        return rest == 0 || (_bytes[count / 8] ^ other._bytes[count / 8]) >> (8 - rest) == 0;
+    }
+
+    ///
+    bool isLoopback() const scope
+    {
+        if (_length == 4)
+            return _bytes[0] == 127;
+        static immutable ubyte[16] one = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        return _length == 16 && _bytes == one;
+    }
 }
 
 /// A host and a port as they stand in a URL or a `Host` field; a null result is
@@ -390,7 +464,8 @@ HttpResult!Url parseUrl(scope const(char)[] text, MemorySource memory = MemorySo
     if (!isSpelled(path, "/") || !isSpelled(query, "/?[]") || !isSpelled(fragment, "/?"))
         return refused("the URL has a byte that it must write as %XX, or a wrong %XX");
 
-    if (!putNormalized(url._target, path))
+    // At once, so that a long URL leaves no smaller blocks behind.
+    if (!url._target.reserve(path.length + query.length + 1) || !putNormalized(url._target, path))
         return noMemory();
     url._pathLength = cast(uint) url._target.length;
     if (!url._target.put(query))
@@ -409,7 +484,8 @@ HttpResult!Url resolveReference(ref const Url base, scope const(char)[] referenc
         return parseUrl(reference, memory);
 
     auto whole = SourcedArray!char(memory);
-    bool fits = whole.put(nameOf(base.origin.scheme)) && whole.put(":");
+    bool fits = whole.reserve(Origin.AuthorityText.length + 16 + base.target.length + reference.length)
+        && whole.put(nameOf(base.origin.scheme)) && whole.put(":");
     if (reference.length < 2 || reference[0 .. 2] != "//")
     {
         Origin.AuthorityText room;

@@ -4,6 +4,7 @@ module sparkles.http.failure;
 import sparkles.base.expected : err, Expected, ok;
 import sparkles.event_horizon.errors : ErrorKind, IoError, NoGcHook;
 import sparkles.http.errors : HttpError, HttpErrorKind, HttpLimit, HttpPhase, Processed;
+import sparkles.http.timings : Attempts;
 import sparkles.tls.errors : TlsError, TlsErrorKind;
 
 /// A failure of the client. It holds no URL, field or content.
@@ -13,13 +14,14 @@ struct ClientError
     alias http this;
     IoError io;     /// what the transport said; of no operation if it said nothing
     TlsError tls;   /// what TLS said; of the kind `none` if it said nothing
+    Attempts attempts; /// how often the request was tried (HC25)
 
     ///
     void toString(Writer)(ref Writer w) const
     {
         import std.range.primitives : put;
 
-        import sparkles.base.text.writers : writeEnumMemberName;
+        import sparkles.base.text.writers : writeEnumMemberName, writeInteger;
 
         http.toString(w);
         if (io != IoError.init)
@@ -34,6 +36,11 @@ struct ClientError
         {
             put(w, "; TLS: ");
             tls.toString(w);
+        }
+        if (attempts.count > 1)
+        {
+            put(w, "; attempts: ");
+            writeInteger(w, attempts.count);
         }
     }
 }
@@ -53,7 +60,7 @@ ClientResult!T clientOk(T)(auto ref T value)
 ClientResult!void clientOk() @safe pure nothrow @nogc => ok!(ClientError, NoGcHook)();
 
 /// A failure.
-ClientResult!T clientErr(T)(in ClientError error) => err!(T, NoGcHook)(ClientError(error.http, error.io, error.tls));
+ClientResult!T clientErr(T)(in ClientError error) => err!(T, NoGcHook)(ClientError(error.http, error.io, error.tls, error.attempts));
 
 /// A failure before anything was sent.
 package ClientError unsent(HttpErrorKind kind, string rule, HttpPhase phase = HttpPhase.request,

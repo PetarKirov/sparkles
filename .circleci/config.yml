@@ -380,9 +380,9 @@ jobs:
           shell: bash.exe
           command: bash ci/install-ldc-windows.sh
       - run:
-          name: Install OpenSSL (Windows)
+          name: Install the C libraries (Windows)
           shell: bash.exe
-          command: bash ci/install-openssl-windows.sh
+          command: bash ci/install-libs-windows.sh
       - run:
           name: Compute the dub cache key
           shell: bash.exe

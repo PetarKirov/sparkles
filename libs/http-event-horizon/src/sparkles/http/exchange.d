@@ -1,34 +1,29 @@
 /**
-One request and its response on a connection of its own: the driver that connects
-the engine of `sparkles:http` with a stream and with time. The client's types are
-handles to this one.
+One request and its response on a connection that the pool has lent: the driver that
+connects the engine of `sparkles:http` with a stream and with time. The client's types
+are handles to this one.
 */
 module sparkles.http.exchange;
 
 import core.lifetime : emplace, move;
-import core.memory : GC;
 import core.time : Duration, MonoTime, seconds;
 
-import sparkles.base.expected : err, Expected, ok;
-import sparkles.base.memory_source : MemorySource, SourcedArray;
-
-import sparkles.event_horizon.address : SockAddr, unixSocket;
 import sparkles.event_horizon.admission : Admission;
-import sparkles.event_horizon.connect_racer : RacePhase;
-import sparkles.event_horizon.connector : ConnectFailure, connectHost, ConnectOptions;
-import sparkles.event_horizon.errors : ErrorKind, IoError, NoGcHook;
+import sparkles.event_horizon.clock : timeUntil;
+import sparkles.event_horizon.errors : ErrorKind, IoError;
 import sparkles.event_horizon.scope_ : checkCancellation, protect, Scope, withDeadline, withScope;
 
-import sparkles.http.errors : HttpError, HttpErrorKind, HttpLimit, HttpPhase, HttpResult, Processed;
+import sparkles.http.decoding : DecodedBody;
+import sparkles.http.errors : HttpError, HttpErrorKind, HttpLimit, HttpPhase, Processed;
 import sparkles.http.failure : ClientError, unsent;
 import sparkles.http.fields : Fields;
 import sparkles.http.http1 : BodySize, Http1Client, Http1Event, Received, RequestLine;
+import sparkles.http.pool : Link;
+import sparkles.http.redirect : RedirectStop;
 import sparkles.http.states : SideState;
-import sparkles.http.stream : HttpConnection, HttpStream;
-import sparkles.http.url : Scheme, Url;
-
-import sparkles.tls.name : PeerName;
-import sparkles.tls.stream : connectTls, TlsConnectOptions, TlsFailure;
+import sparkles.http.stream : HttpConnection;
+import sparkles.http.timings : Attempts, HttpVersion, Timings;
+import sparkles.http.url : Url;
 
 /// How much is sent in one call. Progress of sending shows in steps of this size.
 private enum size_t sendStep = 32 * 1024;
@@ -57,18 +52,21 @@ package struct Exchange(C)
 {
     private alias X = C.Exec;
     private alias N = C.Net;
-    alias Stream = HttpStream!(N, X);
 
     @disable this(this);
 
     C* client;
-    Http1Client engine;
-    Stream stream;
+    Link!C* link; /// of the pool, until `dispose`
     Url url;
+    Timings timings;
+    Attempts attempts;
+    RedirectStop redirectStop;
+    ulong number;  /// of the request, for the observer
+    bool isLast;   /// the program has this one
+    bool offersCodings; /// HC34: this client asked for them, and decodes
     private
     {
-        SourcedArray!ubyte _input; // received; the first `_used` bytes are done with
-        size_t _used;
+        bool _isHandedOver, _wasAsked;
 
         ClientError _failure; // once its kind is not `none`, nothing else happens
         IoError _receiveError;
@@ -76,6 +74,7 @@ package struct Exchange(C)
         IoError _sendError;   // sending has failed, and the response may still come
         bool _sendFailed;
         bool _headReceived, _isOver;
+        DecodedBody _decoded;
 
         MonoTime _progressAt, _totalUntil = MonoTime.max;
         MonoTime _sentAt = MonoTime.max;  // the request, or as much as will be sent
@@ -92,230 +91,85 @@ package struct Exchange(C)
 
     static Exchange* make(C* client) @trusted
     {
-        auto memory = client.config.memory;
-        auto block = memory(null, Exchange.sizeof);
+        auto block = client.memory()(null, Exchange.sizeof);
         if (block is null)
             return null;
-        auto made = cast(Exchange*) block;
-        emplace(made);
+        auto made = emplace(cast(Exchange*) block);
         emplace(&made._uploadEnd, 1, 1);
         emplace(&made._continue, 1, 1);
-        // A stream of a test's network refers to memory of the collector.
-        GC.addRange(block, Exchange.sizeof);
         made.client = client;
         ++client.exchanges;
-        emplace(&made.engine, client.config.limits, memory);
-        emplace(&made._input, memory);
         return made;
     }
 
-    /// Ends whatever still runs, closes the connection, and frees the exchange.
+    uint status() const => link.engine.status;
+
+    ref inout(Http1Client) engine() inout return scope => link.engine;
+
+    /// Ends whatever still runs, gives the connection back, and frees the exchange.
     void dispose()
     {
-        const isWhole = _isOver && requestBody == RequestBody.sent && _failure.kind == HttpErrorKind.none;
         endUpload();
-        if (isWhole)
-            stream.close();
-        else
-            stream.drop();
-        auto memory = client.config.memory;
+        client.observeEnd((() @trusted => &this)());
+        client.touch();
+        if (link !is null && _isHandedOver)
+            client.pool.freeHead(link);
+        else if (link !is null)
+        {
+            const isWhole = requestBody == RequestBody.sent && _failure.kind == HttpErrorKind.none;
+            bool isOver, isDrainable;
+            link.drainLeft = client.config.limits.drainBytes;
+            if (isWhole && engine.theirs != SideState.handedOver)
+                isDrainable = !link.skim(link.drainLeft, isOver);
+            link.isRude = !(isWhole && _isOver);
+            client.pool.giveBack(link, isOver, isDrainable);
+        }
+        auto memory = client.memory;
         --client.exchanges;
         destroy!false(this);
-        (() @trusted {
-            GC.removeRange(&this);
-            memory(&this, 0);
-        })();
+        (() @trusted => memory(&this, 0))();
     }
 
     ref const(ClientError) failure() const return => _failure;
 
-    private MonoTime now() => client.env.cap!"clock".now;
+    private MonoTime now() => client.now;
 
     // ── the request ─────────────────────────────────────────────────────────
 
-    void setTimes(Duration head, Duration bodyIdle, Duration total)
+    void setTimes(Duration head, Duration bodyIdle, MonoTime until)
     {
-        const start = now;
         _headTime = head;
         _bodyIdleTime = bodyIdle;
-        if (total != Duration.max)
-            _totalUntil = start + total;
+        _totalUntil = until;
     }
 
-    /// Gives the head to the engine, before there is a connection.
-    bool prepare(in RequestLine line, BodySize size, scope const(Fields)* fields, scope const(char)[] userAgent)
+    /// Gives the head to the engine of the connection that it has now.
+    bool begin(Link!C* link, in RequestLine line, BodySize size, scope ref const Fields fields,
+        scope const(Fields)* more)
     {
-        Fields none, more = Fields(client.config.memory);
-        if (fields is null)
-            fields = (() @trusted => &none)();
-        if (userAgent.length && fields.get("User-Agent").isMissing)
+        this.link = link;
+        _progressAt = timings.obtained = now;
+        timings.isReused = link.hasServed;
+        timings.address = link.timings.address;
+        if (!link.hasServed)
         {
-            auto added = more.add("User-Agent", userAgent);
-            if (added.hasError)
-                return failed(ClientError(added.error));
+            timings.resolved = link.timings.resolved;
+            timings.connected = link.timings.connected;
+            timings.secured = link.timings.secured;
         }
-        auto made = engine.request(line, url.origin, size, *fields, (() @trusted => &more)());
+        auto made = engine.request(line, url.origin, size, fields, more);
         return made.hasError ? failed(ClientError(made.error)) : true;
     }
 
-    /// Connects, over the Unix-domain socket `path` if there is one.
-    bool connect(scope const(char)[] path, Duration limit)
-    {
-        const start = now;
-        MonoTime until = start + limit;
-        if (_totalUntil < until)
-            until = _totalUntil;
-        PeerName name;
-        const isSecure = url.origin.scheme == Scheme.https;
-        if (isSecure)
-        {
-            auto parsed = PeerName.parse(url.origin.host.text);
-            if (parsed.hasError)
-            {
-                auto error = unsent(HttpErrorKind.invalidRequest, "TLS cannot verify such a host");
-                error.tls = parsed.error;
-                return failed(error);
-            }
-            name = parsed.value;
-            if (!prepareTls(until - start))
-                return false;
-        }
-        // No struct literal: LDC 1.42 takes that for a call of `opCall`.
-        Ready!C ready = {client, (() @trusted => &name)(), url.origin.port, isSecure};
-        if (path.length)
-            return connectUnix(path, until - now, ready);
+    /// Ends the exchange before it has a connection. Always false.
+    bool fail(ClientError why) => failed(why);
 
-        ConnectOptions options = client.config.connect;
-        options.race.deadline = until - now;
-        auto made = connectHost(*client.exec, client.env.cap!"net", client.env.cap!"resolver",
-            client.env.cap!"clock", unbracketed(url.origin.host.text), url.origin.port, ready,
-            client.filter, options);
-        if (made.hasError)
-            return failed(explain(made.error));
-        stream = move(made.value);
-        _progressAt = now;
-        return true;
-    }
-
-    private bool connectUnix(scope const(char)[] path, Duration limit, ref Ready!C ready)
-    {
-        auto address = unixSocket(path);
-        if (address.hasError)
-            return failed(unsent(HttpErrorKind.invalidRequest, "this cannot be the path of a Unix-domain socket",
-                HttpPhase.request, address.error));
-        ConnectFailure!TlsFailure why;
-        bool made;
-        cast(void) withDeadline!((ref sc) {
-            auto plain = client.env.cap!"net".connect(address.value, client.config.connect.stream);
-            if (plain.hasError)
-            {
-                why.error = plain.error;
-                return;
-            }
-            auto got = ready(move(plain.value));
-            if (got.hasError)
-            {
-                why.fromReady = true;
-                why.readyError = got.error;
-                return;
-            }
-            stream = move(got.value);
-            made = true;
-        })(*client.exec, limit);
-        if (made)
-        {
-            _progressAt = now;
-            return true;
-        }
-        if (!why.fromReady && why.error.kind == ErrorKind.unsupported)
-            return failed(unsent(HttpErrorKind.invalidRequest, "this system has no Unix-domain sockets",
-                HttpPhase.request, why.error));
-        why.report.phase = wasCancelled(why) && !isInterrupted ? RacePhase.deadline : RacePhase.connect;
-        return failed(explain(why));
-    }
-
-    // The trust of the system is read when it is needed first.
-    private bool prepareTls(Duration limit)
-    {
-        import sparkles.tls.config : TlsClientConfig;
-        import sparkles.tls.stream : awaitSystemTrust;
-
-        if (client.tls.isSet)
-            return true;
-        ClientError error = unsent(HttpErrorKind.timeout, "the system's trust was not read in time", HttpPhase.connect);
-        bool done;
-        cast(void) withDeadline!((ref sc) {
-            auto trust = client.config.trust;
-            if (!trust.isSet)
-            {
-                auto found = awaitSystemTrust();
-                if (found.hasError)
-                {
-                    if (found.error.wasAnswered)
-                        error = unsent(HttpErrorKind.tls, "the system has no authorities to trust", HttpPhase.connect);
-                    return;
-                }
-                trust = found.value;
-            }
-            static immutable string[1] protocols = ["http/1.1"];
-            auto made = TlsClientConfig.create(trust, protocols[], client.config.credentials);
-            if (made.hasError)
-            {
-                error = unsent(HttpErrorKind.tls, "the configuration of TLS was refused", HttpPhase.connect);
-                error.tls = made.error;
-                return;
-            }
-            client.tls = made.value;
-            done = true;
-        })(*client.exec, limit);
-        if (done)
-            return true;
-        return failed(isInterrupted ? cancelledError(HttpPhase.connect) : error);
-    }
+    /// Whether any byte of an answer came, and whether the source of the body was asked.
+    bool wasHeard() const => timings.firstByte != Timings.never;
+    /// ditto
+    bool wasAsked() const => _wasAsked;
 
     private bool isInterrupted() => checkCancellation(*client.exec).hasError;
-
-    private static ClientError cancelledError(HttpPhase phase)
-        => unsent(HttpErrorKind.cancelled, "the caller was cancelled", phase);
-
-    private static bool wasCancelled(const ConnectFailure!TlsFailure why)
-        => why.fromReady ? why.readyError.ofTransport && why.readyError.io.kind == ErrorKind.cancelled
-            : why.error.kind == ErrorKind.cancelled;
-
-    private ClientError explain(const ConnectFailure!TlsFailure why)
-    {
-        if (isInterrupted)
-            return cancelledError(HttpPhase.connect);
-        ClientError error;
-        if (why.fromReady && !why.readyError.ofTransport)
-        {
-            error = unsent(HttpErrorKind.tls, "the handshake failed", HttpPhase.connect);
-            error.tls = why.readyError.tls;
-        }
-        else if (why.fromReady)
-            error = unsent(HttpErrorKind.connect, "the connection broke during the handshake", HttpPhase.connect);
-        else
-            final switch (why.report.phase)
-            {
-                case RacePhase.lookup:
-                    error = unsent(HttpErrorKind.resolve, "the host has no address", HttpPhase.connect);
-                    break;
-                case RacePhase.filter:
-                    error = unsent(HttpErrorKind.connect, "the filter refused every address", HttpPhase.connect);
-                    break;
-                case RacePhase.connect:
-                case RacePhase.deadline:
-                    error = unsent(HttpErrorKind.connect, "no address could be connected to", HttpPhase.connect);
-                    break;
-            }
-        if (why.report.phase == RacePhase.deadline)
-        {
-            error.http.kind = HttpErrorKind.timeout;
-            error.http.rule = "no connection in time";
-        }
-        error.io = why.fromReady ? why.readyError.io : why.error;
-        return error;
-    }
 
     // ── sending ─────────────────────────────────────────────────────────────
 
@@ -325,7 +179,7 @@ package struct Exchange(C)
         cast(void) wait(Waits.upload, () => flush());
         if (_failure.kind != HttpErrorKind.none)
             return false;
-        _sentAt = now;
+        _sentAt = timings.bodySent = now;
         return true;
     }
 
@@ -342,6 +196,23 @@ package struct Exchange(C)
 
     private void runUpload(Source)()
     {
+        if (false)
+            sendUpload!Source(); // whose attributes are those of this one
+        (() @trusted {
+            try
+                sendUpload!Source();
+            catch (Error error)
+            {
+                // It fails the scope of the client. Who waits for this fiber must go on.
+                uploadEnded();
+                throw error;
+            }
+        })();
+        uploadEnded();
+    }
+
+    private void sendUpload(Source)()
+    {
         if (!_abandoned)
             cast(void) withScope!((ref sc) {
                 _upload = (() @trusted => &sc)();
@@ -349,8 +220,15 @@ package struct Exchange(C)
                     _upload = null;
                 upload(*(() @trusted => cast(Source*) _source)());
             })(*client.exec);
+    }
+
+    private void uploadEnded()
+    {
+        _upload = null;
         _uploading = _sourceWaits = false;
         _sentAt = now;
+        if (requestBody == RequestBody.sent)
+            timings.bodySent = _sentAt;
         _uploadEnd.release();
     }
 
@@ -368,7 +246,7 @@ package struct Exchange(C)
         {
             if (!engine.takesData) // H1C5, or a failure
                 return;
-            _sourceWaits = true;
+            _sourceWaits = _wasAsked = true;
             auto piece = source.next;
             _sourceWaits = false;
             _progressAt = now;
@@ -443,7 +321,7 @@ package struct Exchange(C)
             return true;
         error = _failure.kind != HttpErrorKind.none ? _failure
             : ClientError(HttpError(HttpErrorKind.reset, HttpPhase.sendBody, engine.processed,
-                rule: "the rest of the body was not sent"), _sendError);
+                rule: "the rest of the body was not sent"), _sendError, attempts: attempts);
         return false;
     }
 
@@ -486,7 +364,7 @@ package struct Exchange(C)
         if (taken.hasError)
             return failed(ClientError(taken.error));
         scope (exit)
-            _sentAt = now;
+            _sentAt = timings.bodySent = now;
         return flushInTime();
     }
 
@@ -512,7 +390,7 @@ package struct Exchange(C)
                 slices[count++] = (() @trusted => slice[0 .. n])(); // stays until it is sent
                 bytes += n;
             }
-            auto sent = stream.sendAll(slices[0 .. count]);
+            auto sent = link.stream.sendAll(slices[0 .. count]);
             if (!sent.hasError) // of a step that took part there is no telling when
                 _progressAt = now;
             // The engine may have given the rest up meanwhile.
@@ -525,7 +403,10 @@ package struct Exchange(C)
             _sendFailed = true;
             _sendError = sent.status.error;
             _sentAt = now;
+            return true;
         }
+        if (timings.headSent == Timings.never)
+            timings.headSent = now;
         return true;
     }
 
@@ -541,6 +422,10 @@ package struct Exchange(C)
             {
                 case Http1Event.head:
                     _headReceived = true;
+                    timings.headReceived = now;
+                    if (offersCodings && engine.bodyLeft != 0)
+                        _decoded.begin(client.config.decoding, engine.fields, client.memory);
+                    timings.answeredIn = engine.isHttp11 ? HttpVersion.http11 : HttpVersion.http10;
                     goto case;
                 case Http1Event.interim:
                     if (!engine.waitsForContinue && _continue.inUse)
@@ -561,6 +446,33 @@ package struct Exchange(C)
     /// The next piece of the response's body; empty at its end.
     const(ubyte)[] read() return
     {
+        if (!_decoded.isActive)
+            return readCoded();
+        while (_failure.kind == HttpErrorKind.none)
+        {
+            if (_decoded.needsInput)
+            {
+                auto coded = readCoded();
+                if (_failure.kind != HttpErrorKind.none)
+                    break;
+                _decoded.give(lent(coded)); // it stays until the next one
+            }
+            ClientError why;
+            auto piece = _decoded.step(why);
+            if (why.kind != HttpErrorKind.none)
+                cast(void) failed(why);
+            else if (piece.length != 0 || _decoded.isOver)
+                return piece;
+        }
+        return null;
+    }
+
+    /// Whether what $(LREF read) gives was decoded.
+    bool isDecoded() const => _decoded.isActive;
+
+    // As it was received.
+    private const(ubyte)[] readCoded() return
+    {
         while (!_isOver && _failure.kind == HttpErrorKind.none)
         {
             const got = step(Waits.body_);
@@ -574,6 +486,7 @@ package struct Exchange(C)
                     return null;
                 default:
                     _isOver = true;
+                    timings.bodyReceived = now;
             }
         }
         return null;
@@ -588,8 +501,8 @@ package struct Exchange(C)
         {
             if (_failure.kind != HttpErrorKind.none)
                 return Received(Http1Event.failed);
-            auto got = (() @trusted => engine.receive(_input[][_used .. $]))();
-            _used += got.consumed;
+            auto got = (() @trusted => engine.receive(link.input[][link.used .. $]))();
+            link.used += got.consumed;
             if (got.event == Http1Event.failed)
             {
                 cast(void) failed(ClientError(engine.error));
@@ -607,18 +520,18 @@ package struct Exchange(C)
 
     private bool fill(Waits what, out bool ended)
     {
-        _input.dropFront(_used);
-        _used = 0;
+        link.input.dropFront(link.used);
+        link.used = 0;
         const limit = client.config.limits.receiveBuffer;
-        if (_input.length == limit)
+        if (link.input.length == limit)
             return failed(ClientError(HttpError(HttpErrorKind.limit, HttpPhase.none, engine.processed,
                 HttpLimit.receiveBuffer)));
-        if (!_input.reserve(limit - _input.length))
+        if (!link.input.reserve(limit - link.input.length))
             return failed(ClientError(HttpError(HttpErrorKind.outOfMemory, HttpPhase.receiveHead, engine.processed)));
         uint n;
         bool failed_;
         const done = wait(what, () {
-            auto got = stream.recvInto(_input.spare[0 .. limit - _input.length]);
+            auto got = link.stream.recvInto(link.input.spare[0 .. limit - link.input.length]);
             if (got.hasError)
             {
                 if (got.error.kind == ErrorKind.cancelled)
@@ -633,8 +546,12 @@ package struct Exchange(C)
         if (!done)
             return false;
         if (n != 0)
+        {
             _progressAt = now;
-        _input.extend(n);
+            if (timings.firstByte == Timings.never)
+                timings.firstByte = _progressAt;
+        }
+        link.input.extend(n);
         ended = n == 0;
         _inOrder = !failed_;
         return true;
@@ -645,8 +562,8 @@ package struct Exchange(C)
         const event = engine.transportEnded(_inOrder);
         if (event != Http1Event.failed)
             return event;
-        auto error = ClientError(engine.error, _inOrder ? _sendError : _receiveError, stream.tlsError);
-        if (!_inOrder && !stream.isTruncated)
+        auto error = ClientError(engine.error, _inOrder ? _sendError : _receiveError, link.stream.tlsError);
+        if (!_inOrder && !link.stream.isTruncated)
         {
             import sparkles.tls.errors : TlsErrorKind;
 
@@ -663,9 +580,11 @@ package struct Exchange(C)
     HttpConnection!(N, X) takeConnection()
     in (engine.theirs == SideState.handedOver)
     {
-        _input.dropFront(_used);
-        _used = 0;
-        return HttpConnection!(N, X)(move(stream), move(_input));
+        link.input.dropFront(link.used);
+        link.used = 0;
+        _isHandedOver = true;
+        client.pool.handOver(link);
+        return HttpConnection!(N, X)(move(link.stream), move(link.input), (() @trusted => &link.place.account)());
     }
 
     // ── time ────────────────────────────────────────────────────────────────
@@ -680,15 +599,14 @@ package struct Exchange(C)
         const since = now;
         for (;;)
         {
-            const at = now;
-            const until = deadline(what, since);
-            if (until <= at)
+            const left = timeUntil(deadline(what, since), now);
+            if (left == Duration.zero)
                 return timedOut(what);
             // Another fiber may change the deadline, and never to an earlier one
             // than in the shorter of the two times from now.
             Duration limit = _headTime < _bodyIdleTime ? _headTime : _bodyIdleTime;
-            if (until - at < limit)
-                limit = until - at;
+            if (left < limit)
+                limit = left;
             bool finished;
             cast(void) withDeadline!((ref sc) {
                 if (what != Waits.upload)
@@ -744,33 +662,13 @@ package struct Exchange(C)
     {
         if (_failure.kind != HttpErrorKind.none)
             return false;
+        error.attempts = attempts;
         _failure = error;
-        engine.fail(error.kind, error.rule);
+        if (link !is null)
+            engine.fail(error.kind, error.rule);
         if (_upload !is null)
             _upload.cancel();
         return false;
-    }
-}
-
-/// Makes a connected stream ready: nothing for `http`, a handshake for `https`.
-private struct Ready(C)
-{
-    C* client;
-    const(PeerName)* name;
-    ushort port;
-    bool isSecure;
-
-    private alias Stream = Exchange!C.Stream;
-
-    Expected!(Stream, TlsFailure, NoGcHook) opCall(C.Net.Stream plain)
-    {
-        if (!isSecure)
-            return ok!(TlsFailure, NoGcHook)(Stream(move(plain)));
-        TlsConnectOptions options = {sessions: (() @trusted => &client.sessions)(), service: port, at: client.config.certificateTime};
-        auto made = connectTls(*client.exec, move(plain), client.tls, *name, options);
-        if (made.hasError)
-            return err!(Stream, NoGcHook)(made.error);
-        return ok!(TlsFailure, NoGcHook)(Stream(move(made.value)));
     }
 }
 
@@ -781,10 +679,6 @@ private IoError ioErrorOf(E)(E error)
     else
         return IoError.init;
 }
-
-// A literal IPv6 address of a URL has brackets, and the connector takes none.
-private const(char)[] unbracketed(return scope const(char)[] host) @safe pure nothrow @nogc
-    => host.length > 2 && host[0] == '[' ? host[1 .. $ - 1] : host;
 
 // For a caller that waits until the bytes are not used any more.
 private const(ubyte)[] lent(scope const(ubyte)[] bytes) @trusted pure nothrow @nogc

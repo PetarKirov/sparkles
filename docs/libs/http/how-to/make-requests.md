@@ -11,8 +11,26 @@ auto done = withHttpClient!((ref client) {
 })(sched, config); // `config` is a `ClientConfig`, and can be left out
 ```
 
-Make one client and use it for everything that shares its settings. It closes
-all its connections when the block ends. Fibers of the same loop can share it.
+Make one client and use it for everything that shares its settings. It keeps
+connections and uses them again, which saves the handshake, and closes them all
+when the block ends. Fibers of the same loop can share it.
+
+## Use it without an event loop
+
+A `BlockingClient` has the same requests for a program that knows nothing of
+fibers. It runs a loop of its own during each call:
+
+```d
+import sparkles.http.blocking;
+
+auto client = BlockingClient.create(config);
+if (client.hasError)
+    return report(client.error);
+auto got = client.value.get(url);
+```
+
+Drop each response before the client. Inside a running event loop it refuses to
+work, because it would stop that loop.
 
 ## Read a body
 
@@ -72,6 +90,75 @@ auto got = client.send(Request(url, fields: &fields));
 Names and values that could end the line early are refused. The client writes
 `Host`, `Content-Length` and the other fields that frame the message itself.
 
+## Send a credential
+
+Name the origin that it is for. It goes there and nowhere else, also when a
+redirect leads away:
+
+```d
+auto mine = Credential("https://api.example.org", "Bearer abc");
+Request request = {url: url, authorizations: (&mine)[0 .. 1]};
+```
+
+`ClientConfig.authorizations` does the same for all requests. `putBasic` writes
+the value for a name and a password.
+
+## Follow redirects
+
+A redirect is a response like any other, until you say how many to follow:
+
+```d
+ClientConfig config = {followRedirects: 10};
+```
+
+`response.url` is then the last URL. The client does not go from `https` to
+`http`, and does not send a body twice if its source cannot start again. It
+returns such a redirect, and `response.redirectStop` says why.
+
+## Repeat what failed
+
+The client repeats a request by itself only if the server cannot have acted on it,
+or if a kept connection had died and the method is harmless, such as `GET` or `PUT`.
+To repeat after 429, 503 and failures to connect as well:
+
+```d
+ClientConfig config = {retry: RetryPolicy(attempts: 4)};
+```
+
+It waits longer each time, or as long as `Retry-After` asks. Set `repeatable` in
+a `Request` whose `POST` may arrive twice. `response.attempts`, and
+`error.attempts`, tell how often the client tried and what went wrong before.
+
+## Decode compressed bodies
+
+Add `sparkles:content-coding` to your program, and give the client its decoder with
+the largest decoded size that you accept:
+
+```d
+import sparkles.content_coding : Decoder;
+
+config.decode!Decoder(maximum: 64 << 20);
+```
+
+The client now asks for `gzip`, `br` and `zstd`, and `read` returns decoded bytes.
+`response.isDecoded` tells whether there was something to decode.
+
+## Go through a proxy
+
+The client ignores the environment unless you pass on what it says:
+
+```d
+import sparkles.http.environment : proxyFromEnvironment;
+
+auto proxies = proxyFromEnvironment();          // http_proxy, https_proxy, no_proxy …
+if (proxies.hasError)
+    return report(proxies.error);
+ClientConfig config = {proxies: &proxies.value()};
+```
+
+`ProxyRules.create` takes the same from elsewhere. HTTPS goes through a tunnel, so
+the proxy sees the name of the host and nothing else.
+
 ## Limit the time
 
 By default connecting may take 10 seconds, the head of the response 30, and a
@@ -121,6 +208,34 @@ auto config = ClientConfig(trust: trust.value);
 
 It replaces the authorities of the system. [Who decides about
 trust](../../tls/explanation/trust.md) explains what is checked.
+
+## See what happens
+
+`response.timings` has the time of each step: when the connection was there, when the
+head arrived, and whether the connection had been used before. To hear of every
+request, pass an observer, a value with the functions that you need:
+
+```d
+import sparkles.http.observe;
+
+struct Trace
+{
+    void addFields(in RequestSeen request, ref NewFields fields)
+    {
+        cast(void) fields.add("traceparent", current);
+    }
+
+    void requestEnded(in AttemptSeen last)
+    {
+        log(last.number, last.status, last.error);
+    }
+}
+
+auto done = withHttpClient!((ref client) { /* … */ })(sched, system, config, AnyAddress(), Trace());
+```
+
+[`observe.d`](../../../../libs/http-event-horizon/src/sparkles/http/observe.d) lists
+them all. They get no query strings and no fields, so they can go to a log.
 
 ## Understand an error
 

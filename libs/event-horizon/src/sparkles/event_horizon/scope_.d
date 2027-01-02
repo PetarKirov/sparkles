@@ -101,6 +101,11 @@ if (isFiberExecutor!X)
         return spawnImpl(body_, SpawnOptions(daemon: true));
     }
 
+    /// As `spawnDaemon`, but a refusal is the caller's to report: the scope does not
+    /// fail.
+    bool trySpawnDaemon(void delegate() body_)
+        => tryAttach(&node, body_, SpawnOptions(daemon: true));
+
     /// Forks a child whose typed outcome is collected via `handle.join`
     /// (fail/die/interrupt travel to the join, not the scope policy).
     void fork(T)(ref JoinHandle!(T, E) handle,

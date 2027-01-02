@@ -389,6 +389,10 @@
         ]
       },
       {
+        "text": "content-coding",
+        "link": "/libs/content-coding/"
+      },
+      {
         "text": "http",
         "link": "/libs/http/",
         "collapsed": true,

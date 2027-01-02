@@ -16,103 +16,48 @@ An HTTP client for fibers (`docs/specs/http/client.md`).
         }
     })(sched);
 
-Every exchange has a connection of its own so far.
+Connections are kept and used again. Redirects, proxies and repetitions after a refusal
+are options of the $(REF ClientConfig, sparkles,http,config).
 */
 module sparkles.http.client;
 
-import core.lifetime : move;
-import core.time : Duration;
+import core.lifetime : emplace, move;
+import core.time : Duration, MonoTime;
 
 import sparkles.base.expected : Expected;
-import sparkles.base.memory_source : MemorySource;
+import sparkles.base.memory_source : MemorySource, SourcedArray;
 
-import sparkles.event_horizon.address : isGloballyReachable, SockAddr;
 import sparkles.event_horizon.capability : hasCaps, hasDeadlineTimer, isFiberExecutor;
 import sparkles.event_horizon.cause : Cause;
-import sparkles.event_horizon.connector : AnyAddress, ConnectOptions;
-import sparkles.event_horizon.errors : IoError, NoGcHook;
-import sparkles.event_horizon.scope_ : Scope, withScope;
+import sparkles.event_horizon.clock : timeUntil;
+import sparkles.event_horizon.connector : AnyAddress;
+import sparkles.event_horizon.errors : NoGcHook;
+import sparkles.event_horizon.scope_ : checkCancellation, Scope, withDeadline, withScope;
 
 import sparkles.http.body_source : isBodySource;
+import sparkles.http.chain : Chain, NoSource, Until;
 import sparkles.http.errors : HttpError, HttpErrorKind, HttpLimit, HttpPhase, Processed;
 import sparkles.http.exchange : Exchange;
 import sparkles.http.failure : unsent;
 import sparkles.http.fields : Fields;
-import sparkles.http.http1 : BodySize, RequestLine;
-import sparkles.http.limits : ClientLimits;
+import sparkles.http.http1 : BodySize;
+import sparkles.http.loop_memory : LoopMemory;
+import sparkles.http.observe : AttemptSeen;
+import sparkles.http.pool : Pool;
+import sparkles.http.redirect : isRedirect;
+import sparkles.http.signal : Signal;
 import sparkles.http.stream : HttpConnection;
-import sparkles.http.url : Origin, parseUrl;
+import sparkles.http.url : Origin, parseUrl, Url;
 
-import sparkles.tls.config : TlsClientConfig, TlsCredentials;
+import sparkles.tls.config : TlsClientConfig;
 import sparkles.tls.sessions : TlsSessionStore;
-import sparkles.tls.trust : TlsTrust;
 
+public import sparkles.http.config;
 public import sparkles.http.exchange : RequestBody;
 public import sparkles.http.failure : clientErr, ClientError, clientOk, ClientResult;
-
-/// HC40: the requests to one origin go to a Unix-domain socket.
-struct UnixRoute
-{
-    const(char)[] origin; /// a URL, of which only the origin counts
-    const(char)[] path;   /// of the socket
-}
-
-/// What all requests of a client have in common.
-struct ClientConfig
-{
-    /// The limits, and with them the times for a head and for progress (HC20).
-    ClientLimits limits;
-
-    /// How connections are made. Its `race.deadline` is the time for connecting,
-    /// the handshake included.
-    ConnectOptions connect;
-
-    /// Whose certificates are accepted. Left out, the system's authorities are.
-    TlsTrust trust;
-
-    /// What the client presents when a server asks who it is.
-    TlsCredentials credentials;
-
-    /// The time at which certificates have to be valid, in seconds since 1970; the
-    /// system's clock is read if it is left out.
-    long certificateTime = long.min;
-
-    /// HC7. Null for none.
-    const(char)[] userAgent = "sparkles-http";
-
-    /// Origins that are reached through a file. The client borrows them.
-    const(UnixRoute)[] unixRoutes;
-
-    /// Where the memory comes from. TLS uses its library's.
-    MemorySource memory;
-}
-
-/// Times of one request (HC20). Zero means the client's.
-struct RequestTimes
-{
-    Duration connect;              /// resolution, connection and handshake
-    Duration head;                 /// from the request's end to the response's head
-    Duration bodyIdle;             /// without progress on a body
-    Duration total = Duration.max; /// the exchange, up to the end of the response
-}
-
-/// What to ask for.
-struct Request
-{
-    const(char)[] url;            ///
-    const(char)[] method = "GET"; ///
-    const(Fields)* fields;        /// more fields, or null
-    const(char)[] unixSocket;     /// HC40: a path, or null
-    bool expectsContinue;         /// H1C6: ask before the body is sent
-    RequestTimes times;           ///
-}
-
-/// The filter of a client that only talks to the public internet (HC32).
-struct PublicAddressesOnly
-{
-    ///
-    bool opCall(in SockAddr address) const @safe pure nothrow @nogc => isGloballyReachable(address);
-}
+public import sparkles.http.observe : NoObserver;
+public import sparkles.http.redirect : RedirectStop;
+public import sparkles.http.timings : AttemptEnd, Attempts, HttpVersion, Timings;
 
 /**
 Creates a client, calls `fn` with it, and returns what it returned. When this
@@ -123,42 +68,38 @@ Params:
     env = a row with the capabilities `net`, `clock` and `resolver`
     config = what the requests have in common
     filter = sees every address before a connection is made to it (HC32)
+    observer = is told what the client does; see `sparkles.http.observe` (HC37)
 */
 template withHttpClient(alias fn)
 {
-    auto withHttpClient(X, Env, Filter = AnyAddress)(ref X exec, ref Env env, ClientConfig config = ClientConfig.init,
-        Filter filter = Filter.init)
+    auto withHttpClient(X, Env, Filter = AnyAddress, Observer = NoObserver)(ref X exec, ref Env env,
+        ClientConfig config = ClientConfig.init, Filter filter = Filter.init, Observer observer = Observer.init)
     if (isFiberExecutor!X && hasDeadlineTimer!X && hasCaps!(Env, "net", "clock", "resolver"))
     {
-        alias Client = HttpClient!(X, Env, Filter);
+        alias Client = HttpClient!(X, Env, Filter, Observer);
         alias T = typeof(fn(*cast(Client*) null));
         static if (is(T == Expected!(U, ClientError, NoGcHook), U))
             alias Result = T;
         else
             alias Result = ClientResult!T;
 
-        const wrong = config.limits.firstInvalid;
-        if (wrong != HttpLimit.none)
-        {
-            auto error = unsent(HttpErrorKind.invalidRequest, "a limit of the client is out of its range");
-            error.http.limit = wrong;
-            return Result.init.ofError(error);
-        }
-        foreach (route; config.unixRoutes)
-            if (parseUrl(route.origin, config.memory).hasError || route.path.length == 0)
-                return Result.init.ofError(unsent(HttpErrorKind.invalidRequest,
-                    "a route names no origin or no path"));
-
         Client client;
         client.exec = (() @trusted => &exec)();
         client.env = (() @trusted => &env)();
-        client.config = config;
         client.filter = move(filter);
+        client.observer = move(observer);
+        const wrong = client.start(config);
+        if (wrong.kind != HttpErrorKind.none)
+            return Result.init.ofError(wrong);
+        scope (failure)
+            client.endAfterDefect();
         auto outcome = withScope!((ref sc) {
             client.scope_ = (() @trusted => &sc)();
             return fn(client);
         })(exec);
         assert(client.exchanges == 0 || outcome.hasError, "a response outlived its client");
+        if (!outcome.hasError)
+            client.pool.stop();
         if (outcome.hasError)
         {
             // Nothing of the client fails its scope, so this is a defect.
@@ -191,7 +132,7 @@ private R ofError(R)(R, in ClientError error)
     import sparkles.base.expected : err;
 
     static if (is(R == Expected!(T, ClientError, NoGcHook), T))
-        return err!(T, NoGcHook)(ClientError(error.http, error.io, error.tls));
+        return err!(T, NoGcHook)(ClientError(error.http, error.io, error.tls, error.attempts));
 }
 
 /// The network, clock and resolver of the operating system, on the loop `sched`.
@@ -204,24 +145,33 @@ auto systemRow(X)(ref X sched) @trusted
 }
 
 /// A client. It belongs to the loop and the scope that made it.
-struct HttpClient(X, Env_, Filter)
+struct HttpClient(X, Env_, Filter, Observer_ = NoObserver)
 {
     @disable this(this);
 
     alias Exec = X; ///
     alias Env = Env_; ///
+    alias Observer = Observer_; ///
     alias Net = typeof(Env_.init.cap!"net"()); ///
 
     package
     {
+        LoopMemory loopMemory; // the first, so that it ends last
         X* exec;
         Env* env;
         Scope!X* scope_;
         ClientConfig config;
         Filter filter;
+        Observer observer;
+        SourcedArray!Origin routeOrigins, credentialOrigins; // of the configuration, in its order
+        Pool!HttpClient pool;
         TlsClientConfig tls; // made when it is needed first
         TlsSessionStore sessions;
-        uint exchanges; // that exist
+        uint exchanges;   // that exist
+        ulong requests;   // that were made
+        Signal tidying;   // somebody has something for `tidy`
+        bool isTidied, tidyRests;
+        uint randomState; // 0 before the first use
         alias Ex = Exchange!HttpClient;
     }
 
@@ -236,10 +186,140 @@ struct HttpClient(X, Env_, Filter)
     /// The scope that ends with the client.
     ref Scope!X lifetime() return scope @trusted => *scope_;
     /// Where its memory comes from.
-    MemorySource memory() => config.memory;
+    MemorySource memory() @trusted => (cast(LoopMemory*) cast(size_t) &loopMemory).source; // it does not move
+
+    /// The connections that it has, those included that an upgrade handed out.
+    uint connections() const => pool.open;
+
+    // ── for the other modules of the client ─────────────────────────────────
+
+    package MonoTime now()() => env.cap!"clock".now;
+
+    // HX16: what is wrong with a configuration, or an error of the kind `none`.
+    private ClientError start(ClientConfig wanted)
+    {
+        static ClientError wrong(string rule, HttpLimit limit = HttpLimit.none)
+        {
+            auto error = unsent(HttpErrorKind.invalidRequest, rule);
+            error.http.limit = limit;
+            return error;
+        }
+
+        config = wanted;
+        // In place: blocks point to where it is.
+        (() @trusted { emplace(&loopMemory, config.memory); })();
+        pool.start((() @trusted => &this)());
+        const limit = config.limits.firstInvalid;
+        if (limit != HttpLimit.none)
+            return wrong("a limit of the client is out of its range", limit);
+        if (config.followRedirects > mostRedirects)
+            return wrong("a client does not follow so many redirects", HttpLimit.redirects);
+        if (!config.retry.isValid)
+            return wrong("the policy for repeating is out of its range");
+        if (is(Filter == PublicAddressesOnly) && config.proxies !is null && config.proxies.isSet)
+            return wrong("behind a proxy the addresses of the origins are not known");
+
+        static bool read(ref SourcedArray!Origin to, scope const(char)[] url, MemorySource memory)
+        {
+            auto named = parseUrl(url, memory);
+            return !named.hasError && to.put(named.value.origin);
+        }
+
+        (() @trusted { emplace(&routeOrigins, memory); emplace(&credentialOrigins, memory); })();
+        foreach (ref route; config.unixRoutes)
+            if (route.path.length == 0 || !read(routeOrigins, route.origin, memory))
+                return wrong("a route names no origin or no path");
+        foreach (ref credential; config.authorizations)
+        {
+            if (!read(credentialOrigins, credential.origin, memory))
+                return wrong("a credential names no origin");
+            auto fields = Fields(memory);
+            if (fields.add(credential.field, credential.value, true).hasError)
+                return wrong("a credential is no field");
+        }
+        return ClientError.init;
+    }
+
+    // The program may still have what it took from the client: then that is never freed.
+    private void endAfterDefect()()
+    {
+        if (exchanges == 0 && pool.isOver)
+            pool.stop();
+    }
+
+    // Starts the fiber that tidies up. False if there is none to be had.
+    package bool tidies()()
+    {
+        if (!isTidied)
+            isTidied = scope_.trySpawnDaemon((() @trusted => &tidy)());
+        return isTidied;
+    }
+
+    private void tidy()
+    {
+        while (!checkCancellation(*exec).hasError)
+        {
+            pool.settle();
+            loopMemory.now = now;
+            const due = loopMemory.trim();
+            tidyRests = due == MonoTime.max;
+            if (tidyRests)
+                cast(void) tidying.wait(*exec);
+            else
+                cast(void) withDeadline!((ref sc) => tidying.wait(*exec).hasError)(*exec,
+                    timeUntil(due, loopMemory.now));
+        }
+    }
+
+    // Before memory is given back.
+    package void touch()()
+    {
+        loopMemory.now = now;
+        if (!tidyRests)
+            return;
+        tidyRests = false;
+        tidying.tell();
+    }
+
+    package uint random()()
+    {
+        import sparkles.base.random : fillSecureRandom;
+
+        if (randomState == 0)
+        {
+            ubyte[4] seed;
+            cast(void) fillSecureRandom(seed[]);
+            randomState = seed[0] | seed[1] << 8 | seed[2] << 16 | seed[3] << 24 | 1;
+        }
+        randomState ^= randomState << 13;
+        randomState ^= randomState >> 17;
+        randomState ^= randomState << 5;
+        return randomState;
+    }
+
+    // HC37.
+    package void observe(string name, A...)(auto ref A args)
+    {
+        static if (__traits(hasMember, Observer, name))
+            __traits(getMember, observer, name)(args);
+    }
+
+    package void observeEnd()(Ex* ex)
+    {
+        static if (!is(Observer == NoObserver))
+        {
+            const last = AttemptSeen(ex.number, ex.attempts.count, ex.timings.headReceived == Timings.never
+                ? 0 : ex.engine.status, ex.failure.kind, (() @trusted => &ex.timings)());
+            observe!"attemptEnded"(last);
+            if (ex.isLast)
+                observe!"requestEnded"(last);
+        }
+    }
+
+    // ── requests ────────────────────────────────────────────────────────────
 
     /// Sends a `GET` and returns when the head of the response is there.
-    ClientResult!Response get(in char[] url) return
+    ClientResult!Response get()(in char[] url) return
     {
         Request request;
         request.url = url;
@@ -250,15 +330,11 @@ struct HttpClient(X, Env_, Filter)
     Sends a request without a body, and returns when the final head has arrived. A
     response with any status is a success (HC6).
     */
-    ClientResult!Response send(in Request request) return
+    ClientResult!Response send()(in Request request) return
     {
-        auto ex = begin(request, BodySize.none);
-        if (ex.hasError)
-            return clientErr!Response(ex.error);
-        auto response = Response(ex.value);
-        if (!ex.value.sendHead || !ex.value.receiveHead)
-            return clientErr!Response(ex.value.failure);
-        return clientOk(move(response));
+        ClientError why;
+        auto ex = call(request, BodySize.none, cast(NoSource*) null, Until.response, null, why);
+        return ex is null ? clientErr!Response(why) : clientOk(Response(ex));
     }
 
     /**
@@ -279,82 +355,48 @@ struct HttpClient(X, Env_, Filter)
 
     private ClientResult!Response sendFrom(Source)(in Request request, Source* source)
     {
-        auto ex = begin(request, source.length);
-        if (ex.hasError)
-            return clientErr!Response(ex.error);
-        auto response = Response(ex.value);
-        if (!ex.value.startUpload(source) || !ex.value.receiveHead)
-            return clientErr!Response(ex.value.failure);
-        return clientOk(move(response));
+        ClientError why;
+        auto ex = call(request, source.length, source, Until.response, null, why);
+        return ex is null ? clientErr!Response(why) : clientOk(Response(ex));
     }
 
     /**
     Begins an exchange in which the program writes the body itself, `size` bytes of
-    it (HC4). The head is sent with the first piece.
+    it (HC4). The head is sent with the first piece. Once that has happened nothing is
+    sent again, so that a redirect is returned.
     */
-    ClientResult!(OpenExchange!HttpClient) open(in Request request, BodySize size) return
+    ClientResult!(OpenExchange!HttpClient) open()(in Request request, BodySize size) return
     {
-        auto ex = begin(request, size);
-        if (ex.hasError)
-            return clientErr!(OpenExchange!HttpClient)(ex.error);
-        ex.value.letProgramSend();
-        return clientOk(OpenExchange!HttpClient(Response(ex.value)));
+        ClientError why;
+        auto ex = call(request, size, cast(NoSource*) null, Until.connection, null, why);
+        return ex is null ? clientErr!(OpenExchange!HttpClient)(why)
+            : clientOk(OpenExchange!HttpClient(Response(ex)));
     }
 
     /**
     Asks the server to change to `protocol` (HC39). The result has either the
     connection or the response of a server that did not.
     */
-    ClientResult!(Upgrade!HttpClient) upgrade(in Request request, in char[] protocol) return
+    ClientResult!(Upgrade!HttpClient) upgrade()(in Request request, in char[] protocol) return
     {
-        auto ex = begin(request, BodySize.none, protocol);
-        if (ex.hasError)
-            return clientErr!(Upgrade!HttpClient)(ex.error);
-        auto response = Response(ex.value);
-        if (!ex.value.sendHead || !ex.value.receiveHead)
-            return clientErr!(Upgrade!HttpClient)(ex.value.failure);
-        return clientOk(Upgrade!HttpClient(move(response)));
+        if (protocol.length == 0)
+            return clientErr!(Upgrade!HttpClient)(unsent(HttpErrorKind.invalidRequest, "no protocol to change to"));
+        ClientError why;
+        auto ex = call(request, BodySize.none, cast(NoSource*) null, Until.response, protocol, why);
+        return ex is null ? clientErr!(Upgrade!HttpClient)(why) : clientOk(Upgrade!HttpClient(Response(ex)));
     }
 
-    // HC2, up to a connection on which the head can be sent.
-    private ClientResult!(Ex*) begin(in Request request, BodySize size, scope const(char)[] protocol = null)
+    private Ex* call(Source)(in Request request, BodySize size, Source* source, Until until,
+        scope const(char)[] protocol, ref ClientError why)
     {
-        auto url = parseUrl(request.url, config.memory);
-        if (url.hasError)
-            return clientErr!(Ex*)(ClientError(url.error));
-        auto ex = Ex.make((() @trusted => &this)());
-        if (ex is null)
-            return clientErr!(Ex*)(unsent(HttpErrorKind.outOfMemory, "no memory for an exchange"));
-        static Duration chosen(Duration own, Duration common) => own == Duration.zero ? common : own;
-        ex.url = move(url.value);
-        ex.setTimes(chosen(request.times.head, config.limits.headTime),
-            chosen(request.times.bodyIdle, config.limits.bodyIdleTime), request.times.total);
-        const line = RequestLine(request.method, ex.url.target, expectsContinue: request.expectsContinue,
-            closes: true, upgrade: protocol);
-        if (ex.prepare(line, size, request.fields, config.userAgent)
-            && ex.connect(request.unixSocket.length ? request.unixSocket : routeOf(ex.url.origin),
-                chosen(request.times.connect, config.connect.race.deadline)))
-            return clientOk(ex);
-        ClientError why = ex.failure;
-        ex.dispose();
-        return clientErr!(Ex*)(why);
-    }
-
-    private const(char)[] routeOf(in Origin origin)
-    {
-        foreach (route; config.unixRoutes)
-        {
-            auto named = parseUrl(route.origin, config.memory);
-            if (named.hasValue && named.value.origin == origin)
-                return route.path;
-        }
-        return null;
+        auto chain = Chain!HttpClient((() @trusted => &this)(), request, size, protocol);
+        return chain.run(source, until, why);
     }
 }
 
 /**
-A response, whose head has arrived. It owns its exchange: dropping it ends what is
-left of the exchange and closes the connection (HC5).
+A response, whose head has arrived. It owns its exchange: dropping it ends what is left of
+the exchange. The connection is used again if little of the body is left (HC5).
 */
 struct Response(C)
 {
@@ -376,8 +418,26 @@ struct Response(C)
         _ex = null;
     }
 
+    // Its client has gone without it.
+    package void forget()
+    {
+        _ex = null;
+    }
+
     /// The status, from 100 to 999.
-    uint status() const => _ex.engine.status;
+    uint status() const => _ex.status;
+
+    /// The URL of the request that was answered: after redirects the last one.
+    ref const(Url) url() const return scope @trusted => _ex.url;
+
+    /// HC27: why a redirect was not followed, if this is one and the client follows them.
+    RedirectStop redirectStop() const => _ex.redirectStop;
+
+    /// HC25: how often the request was tried, and why the earlier attempts failed.
+    ref const(Attempts) attempts() const return scope @trusted => _ex.attempts;
+
+    /// HC36: what the steps of the last attempt took.
+    ref const(Timings) timings() const return scope @trusted => _ex.timings;
 
     /// The fields of the head, for as long as this response lives.
     ref const(Fields) fields() const return scope @trusted => _ex.engine.fields;
@@ -410,7 +470,7 @@ struct Response(C)
         for (;;)
         {
             const left = _ex.engine.bodyLeft;
-            if (left != ulong.max && left > maximum - all)
+            if (!isDecoded && left != ulong.max && left > maximum - all)
                 return tooLong();
             auto piece = read();
             if (piece.hasError)
@@ -428,7 +488,10 @@ struct Response(C)
 
     private ClientResult!void tooLong()
         => clientErr!void(ClientError(HttpError(HttpErrorKind.limit, HttpPhase.receiveBody, Processed.yes,
-            HttpLimit.decodedBody, rule: "the body is longer than the program reads")));
+            HttpLimit.decodedBody, rule: "the body is longer than the program reads"), attempts: _ex.attempts));
+
+    /// HC34: whether the body is decoded. The head describes it as it was coded.
+    bool isDecoded() const => _ex.isDecoded;
 
     /// What became of the request's body (HC3).
     RequestBody requestBody() const => _ex.requestBody;
@@ -467,7 +530,13 @@ struct OpenExchange(C)
 
     /// Waits for the head of the response.
     ClientResult!void receive()
-        => _response._ex.receiveHead ? clientOk() : clientErr!void(_response._ex.failure);
+    {
+        if (!_response._ex.receiveHead)
+            return clientErr!void(_response._ex.failure);
+        if (_response._ex.client.config.followRedirects != 0 && isRedirect(_response.status))
+            _response._ex.redirectStop = RedirectStop.bodyIsGone;
+        return clientOk();
+    }
 
     /// The response, after $(LREF receive).
     ref Response!C response() return => _response;

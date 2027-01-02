@@ -1,7 +1,7 @@
 #!/usr/bin/env dub
 /+ dub.sdl:
     name "fetch"
-    dependency "sparkles:event-horizon" path="../../.."
+    dependency "sparkles:content-coding" path="../../.."
     dependency "sparkles:http-event-horizon" path="../../.."
     targetPath "build"
     dflags "-preview=in" "-preview=dip1000"
@@ -10,18 +10,20 @@
     }
 +/
 /**
-Fetches a URL and writes the body to standard output.
+Fetches a URL and writes the body to standard output. It follows redirects, decodes
+compressed bodies, and uses the proxies that `https_proxy` and its siblings name.
 
     ./fetch.d https://example.org/
     ./fetch.d http://localhost/containers/json /var/run/docker.sock
 */
 module fetch;
 
-import std.conv : text;
 import std.stdio : stderr, stdout;
 
-import sparkles.event_horizon;
+import sparkles.content_coding : Decoder;
+import sparkles.http.blocking : BlockingClient;
 import sparkles.http.client;
+import sparkles.http.environment : proxyFromEnvironment;
 
 int main(string[] args)
 {
@@ -30,30 +32,20 @@ int main(string[] args)
         stderr.writeln("usage: fetch.d <url> [path of a Unix-domain socket]");
         return 2;
     }
-    const request = Request(args[1], unixSocket: args.length > 2 ? args[2] : null);
-    int status = 1;
-    Sched sched;
-    auto created = Sched.create(sched);
-    if (created.hasError)
-    {
-        stderr.writeln("no event loop: ", created.error.context);
-        return 1;
-    }
-    cast(void) sched.run(() {
-        auto done = withHttpClient!((ref client) => print(client, request))(sched);
-        if (done.hasError)
-            stderr.writeln(text(done.error));
-        else
-            status = 0;
-    });
-    return status;
-}
 
-private ClientResult!void print(Client)(ref Client client, in Request request)
-{
-    auto got = client.send(request);
+    auto proxies = proxyFromEnvironment();
+    if (proxies.hasError)
+        return fail(proxies.error);
+    ClientConfig config = {proxies: &proxies.value(), followRedirects: 10};
+    config.decode!Decoder(maximum: 1 << 30);
+
+    auto client = BlockingClient.create(config);
+    if (client.hasError)
+        return fail(client.error);
+    auto got = client.value.send(Request(args[1], unixSocket: args.length > 2 ? args[2] : null));
     if (got.hasError)
-        return clientErr!void(got.error);
+        return fail(got.error);
+
     stderr.writeln("status ", got.value.status);
     foreach (i; 0 .. got.value.fields.length)
         stderr.writeln(got.value.fields[i].name, ": ", got.value.fields[i].value);
@@ -61,9 +53,15 @@ private ClientResult!void print(Client)(ref Client client, in Request request)
     {
         auto piece = got.value.read;
         if (piece.hasError)
-            return clientErr!void(piece.error);
+            return fail(piece.error);
         if (piece.value.length == 0)
-            return clientOk();
+            return 0;
         stdout.rawWrite(piece.value);
     }
+}
+
+private int fail(E)(in E error)
+{
+    stderr.writeln(error);
+    return 1;
 }

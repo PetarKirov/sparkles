@@ -101,6 +101,7 @@
         "${ldcWin32Runtime}/lib";
 
       opensslWin32 = pkgs.callPackage ../packages/openssl-win32.nix { inherit clang winSdk; };
+      decodersWin32 = pkgs.callPackage ../packages/decoders-win32.nix { inherit clang winSdk; };
 
       caseShim = pkgs.runCommand "win-sdk-case-shim" { } ''
         mkdir -p $out
@@ -146,10 +147,10 @@
           export LDC_WINDOWS_LIBDIR=${ldcWindowsLibs}
           export WIN32_SDK=${winSdk}
           # As on Windows, the preprocessor behind ImportC and the linker take
-          # their search paths from these: the SDK's headers, and OpenSSL for
-          # `sparkles:tls` (`libs "libssl" "libcrypto"`).
+          # their search paths from these: the SDK's headers, OpenSSL for
+          # `sparkles:tls`, and the decoders for `sparkles:content-coding`.
           export INCLUDE='${winSdk}/crt/include;${winSdk}/sdk/include/ucrt;${winSdk}/sdk/include/um;${winSdk}/sdk/include/shared;${opensslWin32}/include'
-          export LIB='${opensslWin32}/lib'
+          export LIB='${opensslWin32}/lib;${decodersWin32}/lib'
         '';
       };
     in

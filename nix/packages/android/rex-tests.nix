@@ -1,6 +1,6 @@
 # `packages.rex-android-tests`: the tests of the HTTP client, of the WebSocket
 # client and of sparkles:rex as one Android executable per ABI, linked against
-# the static OpenSSL (openssl.nix). Run it with
+# the static OpenSSL (openssl.nix) and the decoders (decoders.nix). Run it with
 #   adb push result/bin/x86_64/rex-tests /data/local/tmp/ && \
 #   adb shell /data/local/tmp/rex-tests
 #
@@ -19,16 +19,21 @@ in
         pname = "rex-android-tests";
         exeName = "rex-tests";
         testedDirs = [
+          "libs/content-coding/src"
+          "libs/content-coding/test"
+          "libs/http-event-horizon/src"
           "libs/http-event-horizon/test"
           "libs/rex/src"
           "libs/websocket-event-horizon/test"
         ];
         srcDirs =
           config.legacyPackages.sparklesSources.libsClosure [
+            "content-coding"
             "rex"
             "test-utils"
           ]
           ++ [ "libs/android/c" ];
+        stringImportDirs = [ "libs/content-coding/test/vectors" ];
         libraries = [
           {
             name = "event-horizon";
@@ -51,6 +56,8 @@ in
         ];
         cIncludes = [ "${config.packages.openssl-android}/include" ];
         versions = [
+          "ContentCodingBrotli"
+          "ContentCodingZstd"
           "Have_sparkles_android"
           "Have_sparkles_base"
           "Have_sparkles_event_horizon"
@@ -68,6 +75,9 @@ in
           map (lib: "-L${lib}") [
             "${config.packages.openssl-android}/lib/${t.abi}/libssl.a"
             "${config.packages.openssl-android}/lib/${t.abi}/libcrypto.a"
+            "${config.packages.decoders-android}/lib/${t.abi}/libbrotlidec.a"
+            "${config.packages.decoders-android}/lib/${t.abi}/libbrotlicommon.a"
+            "${config.packages.decoders-android}/lib/${t.abi}/libzstd.a"
             "${config.packages.libkqueue-android}/lib/${t.abi}/libkqueue.a"
             "-landroid"
           ];

@@ -812,22 +812,22 @@ jobs:
           restore-keys: |
             ${{ matrix.system }}-dub-
 
-      # For sparkles:tls. vcpkg decides itself whether a cached build fits this
+      # For sparkles:tls and sparkles:content-coding. vcpkg decides itself whether a cached build fits this
       # image's compiler and port, so the key only has to change with the image.
       - name: Find the image's version
         id: image
         shell: bash
         run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
 
-      - name: Cache the OpenSSL build (Windows)
+      - name: Cache the C libraries' build (Windows)
         uses: actions/cache@v6
         with:
           path: C:/vcpkg-cache
           key: ${{ matrix.system }}-vcpkg-${{ steps.image.outputs.version }}
 
-      - name: Install OpenSSL (Windows)
+      - name: Install the C libraries (Windows)
         shell: bash
-        run: ci/install-openssl-windows.sh
+        run: ci/install-libs-windows.sh
         env:
           VCPKG_DEFAULT_BINARY_CACHE: C:/vcpkg-cache
 

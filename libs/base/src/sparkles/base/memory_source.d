@@ -76,6 +76,9 @@ if (__traits(isPOD, T))
     /// The items. The memory stays where it is until something is added.
     inout(T)[] opSlice() inout return scope @trusted => _items[0 .. _length];
 
+    /// Where the memory comes from.
+    MemorySource memory() const scope @trusted => cast(MemorySource) _memory;
+
     /// Keeps the first `n` items.
     void truncate(size_t n) scope
     in (n <= _length)
@@ -83,7 +86,8 @@ if (__traits(isPOD, T))
         _length = cast(uint) n;
     }
 
-    /// Makes room for `more` items; false when memory is refused.
+    /// Makes room for `more` items; false when memory is refused. The memory at least
+    /// doubles, and is as large as needed if that is more.
     bool reserve(size_t more) scope @trusted
     {
         const size_t wanted = _length + more;
@@ -92,9 +96,12 @@ if (__traits(isPOD, T))
         enum size_t largest = uint.max / T.sizeof;
         if (more > largest || wanted > largest)
             return false;
-        size_t capacity = _capacity < 64 / T.sizeof + 1 ? 64 / T.sizeof + 1 : _capacity;
-        while (capacity < wanted)
-            capacity *= 2;
+        enum size_t least = T.sizeof > 64 ? 1 : 64 / T.sizeof;
+        size_t capacity = _capacity * size_t(2);
+        if (capacity < least)
+            capacity = least;
+        if (capacity < wanted)
+            capacity = wanted;
         if (capacity > largest)
             capacity = largest;
         auto moved = _memory(_items, capacity * T.sizeof);

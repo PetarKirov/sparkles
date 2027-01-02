@@ -17,7 +17,7 @@ import core.lifetime : move;
 import core.time : MonoTime, msecs, seconds;
 
 import sparkles.event_horizon.clock : TestClock;
-import sparkles.event_horizon.errors : ErrorKind, IoResult, ioOk;
+import sparkles.event_horizon.errors : ErrorKind, ioErr, IoResult, ioOk, OpKind;
 import sparkles.event_horizon.live : RingClock;
 import sparkles.event_horizon.net;
 import sparkles.event_horizon.sched : Sched, schedOrSkip;
@@ -465,6 +465,46 @@ private void usableAfterCancel(X, N, C)(ref X exec, ref N net, ref C clock, Sock
     assert(pair.client.recvInto(memory).value == 4);
 }
 
+/// EHN5: a cancellation does not hide what has arrived. Whoever watches a quiet
+/// connection relies on that when it stops: a peer that has gone is seen.
+private void arrivedBeforeCancel(X, N, C)(ref X exec, ref N net, ref C clock, SockAddr at)
+{
+    foreach (isEnd; [false, true])
+    {
+        auto pair = connected(exec, net, at);
+        IoResult!uint got = ioErr!uint(ErrorKind.other, OpKind.recv);
+        auto watching = withScope!((ref sc) {
+            sc.spawn(() {
+                ubyte[16] memory;
+                got = pair.client.recvInto(memory);
+            });
+            assert(!clock.sleep(1.msecs).hasError);
+            if (isEnd)
+                assert(!pair.server.shutdownSend.hasError);
+            else
+                assert(!pair.server.sendAll(pattern(4)).hasError);
+            awaitDelivery(pair.client);
+            sc.cancel();
+        })(exec);
+        assert(!got.hasError && got.value == (isEnd ? 0 : 4));
+    }
+}
+
+/// Blocks the thread, and so the loop, until something has arrived at `stream`. The
+/// loopback of macOS delivers on a thread of its own, after the sender has gone on. That
+/// of Linux delivers at once, and the ring may have taken the bytes already.
+private void awaitDelivery(S)(ref S stream)
+{
+    version (OSX)
+        static if (is(S == RingNet.Stream))
+        {
+            import core.sys.posix.poll : poll, pollfd, POLLIN;
+
+            auto waited = pollfd(stream.fd, POLLIN);
+            assert((() @trusted => poll(&waited, 1, 10_000))() == 1);
+        }
+}
+
 /// EHN5: one fiber at a time accepts, receives or sends. On a real socket of a
 /// readiness backend a second one would take the place of the first, which then
 /// waited for ever.
@@ -518,6 +558,7 @@ private void oneFiberPerDirection(X, N, C)(ref X exec, ref N net, ref C clock, S
     simulated!handedOver;
     simulated!lending;
     simulated!usableAfterCancel;
+    simulated!arrivedBeforeCancel;
     simulated!cancelledSend;
     simulated!oneFiberPerDirection;
 }
@@ -753,6 +794,8 @@ private void raceAgainstSilence(X, N, C)(ref X exec, ref N net, ref C clock, Soc
     onLoopback!resetWhileWaiting;
     onLoopback!usableAfterCancel;
     onUnixSocket!usableAfterCancel;
+    onLoopback!arrivedBeforeCancel;
+    onUnixSocket!arrivedBeforeCancel;
     onUnixSocket!unixEndings;
 }
 

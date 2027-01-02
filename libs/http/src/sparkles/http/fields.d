@@ -50,6 +50,9 @@ struct Fields
     package SourcedArray!char text;
     private SourcedArray!Entry _entries;
 
+    /// What a field takes besides its text.
+    package enum size_t bytesPerEntry = Entry.sizeof;
+
 @safe pure nothrow @nogc:
     @disable this(this);
 
