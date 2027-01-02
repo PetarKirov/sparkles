@@ -3014,6 +3014,25 @@ ran out of reservation is there the same case as the draw above, so the debug
 mode makes no check of what a poisoned buffer drops. What was recorded before
 the failure or the lease's end keeps its uses.
 
+### RHI-D152: Two more native calls a test may not ask for
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D146.
+
+RHI-D146 read every oracle that compares native calls against its requirement
+and missed two. Oracle 25 has a later barrier whose only destination is the
+host and expected it to be emitted. RHB12 lets the host's part need nothing
+native, Metal has no stage or visibility option for the host, and
+[the prototype's lowering](../../research/rhi/experiments/p1-nga-port/src/nga/metal/state.d)
+gives such a barrier no destination, so its encoder emits none. What RHI-D84
+asks is the barrier's source, after widening and mapping, and that is now read
+whether or not a call follows; a second program, whose later barrier also names
+a device stage, has to make the call.
+
+Oracle 30 allowed no scratch memory at any of its three pitches, where RHB19
+forbids staging only above Metal's limit. At and below it the test now asks for
+pitches the native copy takes and for equal bytes.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

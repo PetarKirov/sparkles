@@ -1059,11 +1059,16 @@ directory, produced by the code committed beside it; all were recorded between
     `hostRead`, and the host reads X after observing the submission's
     point: ordered and visible to the host by RHS1, and on Metal through
     the first barrier, whose destination includes `host` with host
-    visibility whether or not it names it; the later barrier is emitted with
-    the native stages that stand for `transfer` (RHB19) as its source stages,
-    and no other; a mutant backend whose
-    first barrier leaves `host` out loses the host's visibility of X, so
-    the check can fail (RHB12, RHS3, RHI-D84). On a
+    visibility whether or not it names it; the source the backend computes for
+    the later barrier, after widening and after mapping, is the native stages
+    that stand for `transfer` (RHB19) and no other, read before a native call
+    is made or left out, since RHB12 lets the host's part need none, and a
+    call that is made carries that mask; the same program with `compute` and
+    `shaderRead` beside the later barrier's host destination, and a dispatch
+    after it that reads X, needs a native call, which carries that source and
+    no other; a mutant backend whose
+    first barrier leaves `host` out loses the host's visibility of X, so the
+    check can fail (RHB12, RHS3, RHI-D84, RHI-D152). On a
     device that does not offer `mesh`: a compute write W, a barrier from
     `compute` and `shaderWrite` to `mesh` and `transfer` with no
     destination access, a barrier from `mesh` and `compute` with no source
@@ -1289,9 +1294,10 @@ directory, produced by the code committed beside it; all were recorded between
     (RHC7, RHV4, RHI-D65). Row pitches one block below, at and one block above
     Metal's native limit for the format, each on a region of three rows, for
     `rgba8Unorm` and a compressed format where the device has one, upload and
-    read back equal on every path; on Metal the recorded native copies show
-    more than one above the limit, each pitch within it at every size, and no
-    scratch memory (RHB19, RHI-D106). The 1×2 RGBA8 copy
+    read back equal on every path; on Metal the recorded native copies show,
+    at all three sizes, pitches the native copy takes, and above the limit
+    more than one copy and no scratch memory (RHB19, RHI-D106, RHI-D152). The
+    1×2 RGBA8 copy
     at 2^31 − 4 bytes runs natively where a heap that large can be made, and
     its native copies are checked in the model elsewhere.
 31. **Slot kinds and fixed inputs** (planned). A slot written as sampled,
