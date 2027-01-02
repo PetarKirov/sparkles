@@ -802,7 +802,12 @@ directory, produced by the code committed beside it; all were recorded between
       borrow, of a lease held since before, which is enqueued; a present whose
       own submission is rejected submits it not; a discard whose own consuming
       submission is refused for memory returns `none`, its lease ended and the
-      callback told, and submits no older one (RHW9, RHI-D180); with two
+      callback told, and submits no older one (RHW9, RHI-D180); a discard
+      whose consuming submission the driver accepts, and in a second run
+      refuses for memory, returns `none`, its lease ended, where another
+      thread marks the loss while the driver has the submission (RHW9,
+      RHI-D201);
+      with two
       discarded leases, A and B, whose consuming submissions were both
       rejected, an acquire whose first resubmission, A's, is refused returns
       `outOfMemory` without trying B's, and a destruction given no borrow
@@ -835,11 +840,15 @@ directory, produced by the code committed beside it; all were recorded between
       succeeds, on a third device where the second was lost; one refused for a
       missing predicate returns `unsupported` and detaches it too, while one
       whose first reservation fails returns `outOfMemory` with nothing
-      released, the presenter still attached (RHW1, RHW7, RHW9, RHI-D185). A
+      released, the presenter still attached, also where another thread marks
+      the loss of the new device before that failure, which a later
+      reattachment to it meets as `deviceLost` (RHW1, RHW7, RHW9, RHI-D185,
+      RHI-D201). A
       rebuild answered with each at each of its native calls returns as RHW1's
       table says. With a creation, a reattachment and a rebuild for a new
       extent held before the new swapchain's images are read, another thread
-      marks the loss, and in a second run quarantines the device too; the
+      marks the loss of the device the presenter is being made on, and in a
+      second run quarantines that device too; the
       reading then fails for memory, and in a third run succeeds. Each call
       returns `deviceLost`, and the new swapchain is destroyed once inside it,
       then the surface where that call made it; the presenter reattached is
@@ -1334,7 +1343,8 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
       RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
-      RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200).
+      RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
+      RHI-D201).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1627,9 +1637,10 @@ directory, produced by the code committed beside it; all were recorded between
     `beginCommands` past it, `a` and `b`, are ended in turn, and in a second
     run `a` twice: every `end` returns `outOfMemory`, and the debug mode is
     clean in both, commands recorded before and after included. A `submit`
-    that names one, both or one twice, ended or not, returns `outOfMemory`
-    with no native call, and `invalidArgument` if its completion point does
-    not increase too. A real buffer ended twice returns `invalidArgument` the
+    without waits that names one, both or one twice, ended or not, returns
+    `outOfMemory` with no native call where its completion point increases,
+    and `invalidArgument` where it does not. A real buffer ended twice returns
+    `invalidArgument` the
     second time, poisoned or not, with one API error, and so does a `submit`
     of a poisoned one not ended; a command after its first `end` is dropped,
     reported to the callback and one API error (RHG1, RHV4, RHI-D195). A copy
@@ -1739,8 +1750,8 @@ directory, produced by the code committed beside it; all were recorded between
     is recorded in order. Every creation and reattachment that gets to
     configure the layer sets its `pixelFormat` to `bgra8Unorm`, whatever it
     was before (RHW2, RHI-D191); one refused earlier, for a layer in use, a
-    live device of its own or a size without area, sets nothing (RHW1, RHW3,
-    RHW7, RHI-D193).
+    live device of its own or a size without area, configures nothing (RHW1,
+    RHW3, RHW7, RHI-D193).
     - _Acquisition, over a stand-in layer._ `nil` once, then a drawable:
       leased within the budget. `nil` at once and for ever: an acquire of 100
       ms returns `timeout`, with no more calls than pauses of 1, 2, 4, 8 and

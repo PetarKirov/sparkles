@@ -49,7 +49,8 @@ native creation on, or, on Vulkan, a rebuild (RHW5). At its end, whether it
 has made
 everything or failed, it **must** read the loss mark of the device it makes
 the presenter on. With a loss found it has failed with `deviceLost`, whatever
-else it met; with none, what it made is the presenter's from that reading on,
+else it met, and the reading itself owes no report but RHG1's; with none, what
+it made is the presenter's from that reading on,
 and a later loss is one of a presenter's device like any other. An attempt
 that fails **must** release at once, in its own call, every object it made, on
 a device marked lost or quarantined meanwhile too: no acquisition and no
@@ -149,7 +150,8 @@ when a later acquire returns the same image; a copy of a handle the program
 merely keeps is no use. A lease **may** be discarded unpresented, as RHW9
 says. A present or a discard given a lease that has ended, or another
 presenter's, **must** do nothing in any build and return `invalidArgument`;
-the debug mode reports it once, after the checks of steps 1 and 2 below
+the debug mode reports it once, after the checks of steps 1 and 2 below and
+before any of a present's command buffers
 ([RHI-D187](./decisions.md#rhi-d187-what-the-presenter-s-table-of-states-left-open)).
 
 A lease ends when a submission that presents it is accepted, when it is
@@ -547,8 +549,10 @@ asked for, so every creation of a swapchain, a presenter's first, a rebuild's
 (RHW5) and a reattachment's (RHW7), reserves in two steps
 ([RHI-D131](./decisions.md#rhi-d131-the-reservation-is-settled-once-the-images-are-counted)).
 Before it creates a swapchain, and in a reattachment before it releases
-anything, it **must** reserve a share for the images it will
-ask for, beside the shares of the retired generations that still have a lease
+anything, it **must** reserve a share for the images it will ask for, which
+two records always cover, known or not, since RHW2 asks for at most one more
+than the minimum, beside the shares of the retired generations that still have
+a lease
 or an outstanding step; a failure there is `outOfMemory` and leaves everything
 as it was, an old swapchain that could still grant leases included. After it
 has read the image count, and before the new swapchain grants a lease, it

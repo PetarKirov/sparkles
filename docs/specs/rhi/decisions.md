@@ -4094,6 +4094,26 @@ One decision for all the generations that are ready would do as well, but would
 hold a ready one back for another's fence. A destruction keeps its single
 decision (RHW7): it answers once whether the window may go.
 
+### RHI-D201: What round 31's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D192 or RHI-D196.
+
+- A loss that only an attempt's last reading finds owes no report beyond RHG1's
+  (RHW1): no native call failed, and `deviceLost` says it all.
+- A reattachment whose first reservation fails returns `outOfMemory`, a loss of
+  the new device meanwhile included: an attempt begins at its first native
+  creation (RHW1), and there was none.
+- That reservation needs no surface. RHW2 asks for the minimum or one more, so
+  the presenter holds at most two images at once until the real number is read
+  (RHW9).
+- A present of an ended lease is refused before its command buffers are looked
+  at, so it makes one report (RHW2).
+- A discard's result is settled by its own consuming submission and the readings
+  before it (RHW9). A loss another thread marks while the driver has the
+  submission leaves `none`, accepted or refused for memory; the drain then
+  covers the acquisition where it was refused (RHW7).
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
