@@ -308,6 +308,7 @@
         ./nix/packages/fonts.nix
         ./nix/packages/font-test-corpus.nix
         ./nix/packages/font-unfree-corpus.nix
+        ./nix/packages/rex-server.nix
         ./nix/packages/harfbuzz.nix
         ./nix/packages/freebsd-vm.nix
         ./nix/packages/hue.nix

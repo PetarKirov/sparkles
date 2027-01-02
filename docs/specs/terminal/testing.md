@@ -26,6 +26,25 @@ evidence ledger for its `TCF`, `TSP`, `TKM`, `TPR`, `TPG`, `TSE`, `TSS` and
 Skipped or unavailable checks are not passes; a row stays `partial` naming
 the missing configuration.
 
+### The live Rex server
+
+`rex.live_test` runs the client against the pinned server. It is opt-in: without
+`SPARKLES_REX_SERVER`, which names the server's program, each test is skipped, and
+CI neither builds the package nor sets the variable.
+
+```bash
+SPARKLES_REX_SERVER=$(nix build --no-link --print-out-paths .#rex-server)/bin/rex \
+    dub test :rex -- -i rex.live
+```
+
+`.#rex-server` fetches the vendor's Linux x86-64 archive by commit and checks its
+hash. Each test starts a server of its own in a private directory, with an
+environment of its own, and removes both. The server listens on a Unix socket only.
+`RexRelay` carries TCP and TLS to that socket, accepts connections of the same user
+only, and can drop the control or the data connection, stop reading, or refuse new
+connections. Nothing reads the user's Rex configuration, sessions or credentials.
+`ci test :rex --slow` adds the test that waits for the server to forget a stream.
+
 ### Protocol authorities, pinned
 
 The editions the `TPR` and `TRX` byte fixtures were transcribed from
@@ -145,3 +164,4 @@ where Ghostty falls back to a notification for a malformed ConEmu form
 | 2026-12-29 | `TPS4`, `TRS4`–`TRS6` | `61ba70551` source tree, before commit | Install the rebuilt Nix APK over the existing bootstrap. Check the blocked Activity row, force-stop and restart, tap Resume, move the marker and restart again. | Android 16 x86_64 emulator, Nix-on-Droid | Directory mode 0700, file mode 0600. No record or marker at review. Guest Bash received all three literal arguments in `/tmp` after approval. The next restart reached the guest prompt without recreating the marker. | Physical device |
 
 → [Overview](./index.md) · [Delivery plan](./PLAN.md)
+| 2027-01-02 | `TRX3`–`TRX10`, `TRX12` | `feat/terminal/rex-followup` | `SPARKLES_REX_SERVER=… dub test :rex -- -i rex.live`, and the `@slow` test | Linux x86_64, LDC; Rex server 1.1.0-preview.2 (`be7e4dfea`, API 64), a private instance per test | 10 live tests passed. The Unix socket, TCP and verified TLS show the same terminal; a wrong name and a wrong authority are refused before a request is sent. A catalog neither attaches nor owns. 200 typed keys and a 429 KB paste arrive in order while the relay stops reading. Two clients contend for one terminal. 30,000 lines arrive once each over four dropped data connections; a wrong offset and an expired stream start over. A reconnect keeps the client id, restarts `seq` and voids the old token. The server showed four defects that the mock hid: it writes `null` for absent values, `block_event` and `session_created` have other fields, and theme colors another spelling. | the application against the live server; macOS; Android |
