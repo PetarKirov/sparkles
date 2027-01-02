@@ -144,6 +144,9 @@ bool editorCommand(Pool)(in KeyEvent key, EditorTarget target, ref Pool pool,
     }
     if (key.key != Key.char_ || key.mods.ctrl || key.mods.alt || key.mods.super_)
         return false;
+    // Keys that share a frame share its text: one of them carries it all, and the others none.
+    if (key.ch == 0 && key.text.length == 0)
+        return false;
     char[4] scalar;
     const text = key.text.length ? key.text : scalar[0 .. encodeScalar(key.ch, scalar[]).written];
     if (text.length == 0)
@@ -488,6 +491,9 @@ unittest
     composed.text = "é";
     assert(editorCommand(composed, EditorTarget.window, *pool, c));
     pool.withText(c.text, (scope const(char)[] s) { assert(s == "é"); });
+    KeyEvent textless = KeyEvent(Key.char_, 0);
+    textless.unshifted = 's';
+    assert(!editorCommand(textless, EditorTarget.window, *pool, c), "its text came with another key");
     assert(!editorCommand(ctrl('g'), EditorTarget.terminal, *pool, c), "unbound: falls through");
     assert(!editorCommand(KeyEvent(Key.char_, 'x', Mods.init, KeyAction.release),
         EditorTarget.window, *pool, c));
