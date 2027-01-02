@@ -306,8 +306,10 @@ RHB15's tolerance on both drivers, against the reference canvas.
 RHC4, RHS2 and RHG4. **Prerequisites:** R2. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
-programmer error is reported (at least one hazard per broken variant; each
-programmer error in one diagnostic) and every correct program is clean
+programmer error is reported (each broken variant by the kind of report the
+corpus records for it, a hazard or, for a missing initialization, an API
+error; each programmer error in one diagnostic) and every correct program is
+clean
 (RHV5); the model half of oracle 31 passes; the tracker
 probes (oracle 25), the timeline-order checks (oracle 27: natively on
 RADV's two queues, through the model on lavapipe) and trace F2 of oracle 23

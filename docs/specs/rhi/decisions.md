@@ -2047,6 +2047,41 @@ needs a staging copy. The Metal backend instead records one native copy per
 row of blocks, or larger pieces where they fit (RHB19): no byte is moved
 twice, and the cost falls only on copies no native command can express.
 
+### RHI-D107: Debug history belongs to the heap's bytes
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** R3 measures how fast the history of a streaming run grows.
+
+RHV3 forgot a range's entries when the object holding it was destroyed. In
+L1 that is the old texture, destroyed by the collection that frees its
+bytes, and with it went the delayed read the new texture's initialization
+must wait for: the case L1 exists to catch became clean. The history is now
+kept for the bytes of the heap. A texture's destruction drops its handle and
+its subresource state, and its accesses stay until a later write over all
+their bytes is ordered after them, or the heap is destroyed. That bounds the
+history by the accesses nothing later covers, and a new heap starts with
+none, which L1's control checks.
+
+### RHI-D108: A missing initialization is an API error
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHM8.
+
+RHV5 wanted a hazard for every broken corpus variant. The alias scenario
+without its `initializeTexture`, migrated to the rules as revised, keeps the
+barrier between the old texture's write and the new one's first copy: every
+pair is ordered, and a hazard there would name a conflict that does not
+exist. What is wrong is RHM8's rule, a programmer error, which RHV8 calls an
+API error. Each broken variant records the kind it owes. RHV4 listed only
+reads before the initialization, though RHM8 forbids every use, writes,
+clears and load operations included; it lists them all.
+
+RHV4's sentence on destruction put "on a live or a lost device" after two
+cases. A use by pending or recorded work is an error on a live device only,
+since a loss lifts it (RHG4, RHQ8); destroying a parent before its child is
+one on both (RHI-D25). The cases are two entries, each with a lost-device
+twin in oracle 9.
+
 ### RHI-D112: The range-allocator protocol has one table of prototypes
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·

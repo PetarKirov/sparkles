@@ -101,10 +101,21 @@ withdraw them if the submission is rejected. It **must**
 report every conflicting pair that no chain of barriers and waits orders,
 grouped into one diagnostic per pair of commands. It **must** also check
 the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
-The history **must** forget a range's entries when the heap or object
-holding it is destroyed; a long streaming run that destroys neither may
-otherwise exhaust the debug capacity, which RHV8 reports as incomplete
-coverage.
+The history of a range belongs to its heap's bytes. Destroying a texture
+**must** drop its handle and what is tracked per subresource, its
+initialization included, and **must** keep its accesses and their orderings,
+as accesses to the bytes of its placement, so that a texture placed there
+later is checked against them. An entry **must** stay until it is _subsumed_ —
+a later write over all its bytes is ordered after it with its own write, if it
+is one, visible to that write, so that whatever is ordered after the later
+write is ordered after the entry too — or until the heap is destroyed, which
+**must** drop every entry of it. A long streaming run that does neither may
+exhaust the debug capacity, which RHV8 reports as incomplete coverage.
+
+_Rationale:_ A program that reuses a destroyed texture's bytes still owes its
+last accesses a barrier or a wait (RHM9). Dropping them with the texture would
+remove the only trace of that mistake
+([RHI-D107](./decisions.md#rhi-d107-debug-history-belongs-to-the-heap-s-bytes)).
 
 **RHV8: Kinds of report.** Every report **must** be either an _API
 error_, a programmer error of RHV4 that is not a conflict, or one of three
@@ -154,10 +165,14 @@ through an exact declaration, a descriptor index at or past its heap's capacity,
 never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
 use of a slot that does not match the
 kind of its last write (RHD8); a slot or memory written by the CPU while an accepted submission
-reads it (RHD4, RHS4); a texture a command or an exact declaration reads before `initializeTexture` (RHM8); an
-object destroyed while a pending submission, or a recorded command buffer
-not yet discarded, uses it (RHG4, RHG7), or before an object made from it,
-on a live or a lost device (RHG4); a misaligned root, or a null root for a PSO that reads one (RHP11);
+reads it (RHD4, RHS4); a texture that a command or an exact declaration uses
+before its `initializeTexture`, at the first such use: a shader read or write,
+a copy or a blit from it or to it, whole or partial, and a render pass that
+attaches it, whether it loads, clears or discards (RHM8); an object destroyed
+on a live device while a pending submission, or a recorded command buffer not
+yet discarded, uses it (RHG4, RHG7); an object destroyed before an object made
+from it, on a live and on a lost device (RHG4); a misaligned root, or a null
+root for a PSO that reads one (RHP11);
 a shader write an exact declaration places over the index data or
 indirect arguments of its own command (commands section 2), the same with a
 conservative declaration being a possible hazard (RHV8); a barrier naming a
@@ -179,9 +194,14 @@ open not counting (RHG3); and a release that calls its
 own retire queue (RHQ10).
 
 **RHV5: Corpus acceptance.** On the [hazard
-corpus](../../glossary.md#hazard-corpus), the debug mode **must** report
-at least one hazard for every broken variant, and be _clean_ on every
-correct one: no API error, hazard or possible hazard, and exactly the
+corpus](../../glossary.md#hazard-corpus), the debug mode **must** report, for
+every broken variant, at least one report of the kind the variant records, at
+the command it records, and no API error, hazard or possible hazard of another
+kind: a hazard for a missing or weakened barrier or wait, and an API error for
+a missing initialization, which leaves no conflicting pair
+([RHI-D108](./decisions.md#rhi-d108-a-missing-initialization-is-an-api-error)).
+It **must** be _clean_ on every correct one: no API error, hazard or possible
+hazard, and exactly the
 incomplete-coverage reports the scenario's recorded expected coverage
 lists. On a programmer-error corpus — one program per error RHV4 lists, each
 with a correct twin that differs only in that error — it **must** report

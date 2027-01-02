@@ -94,9 +94,10 @@ bound to; a description whose native memory requirements exclude it
 `createTexture`, never placed.
 
 **RHM8: First use of a texture.** A texture's contents are undefined after
-creation. Before any command reads it, writes it partially or renders into it
-with `LoadOp.load`, the program **must** record `initializeTexture` for it.
-A texture fully overwritten by a copy or a clear first still needs it.
+creation. Before any command reads it, writes any part of it or attaches it to
+a render pass, whatever the load operation, the program **must** record
+`initializeTexture` for it. A texture fully overwritten by a copy or a clear
+first still needs it.
 `initializeTexture` **must** discard the whole texture: it counts as a `transferWrite`
 of every subresource in the `transfer` stage, so it is ordered against
 earlier and later accesses like any write (RHS1, RHS5) and publishes
