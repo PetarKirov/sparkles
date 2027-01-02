@@ -2572,9 +2572,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
             == VkCompositeAlphaFlagBitsKHR.VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR
             && !isSrgb(gpu.swapchain.format);
         askFrameExtents();
-        const images = cast(uint) gpu.swapchain.images.length;
-        const synced = gpu.sync.imageCount == 0 ? FrameSync.create(gpu.sync, gpu.vk, images)
-            : gpu.sync.replaceImages(gpu.vk, images);
+        const synced = gpu.sync.setImages(gpu.vk, cast(uint) gpu.swapchain.images.length);
         timing.sync += lap();
         if (synced.hasError)
             whyNot(i"the native arm could not synchronize its frames: $(synced.error)");

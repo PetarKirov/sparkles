@@ -288,10 +288,7 @@ struct Presenter
             : target.rebind(vk, swapchain);
         if (retargeted.hasError)
             return err!SwapchainResize(retargeted.error);
-        const images = cast(uint) swapchain.images.length;
-        auto synced = sync.imageCount == 0
-            ? FrameSync.create(sync, vk, images)
-            : sync.replaceImages(vk, images);
+        auto synced = sync.setImages(vk, cast(uint) swapchain.images.length);
         if (synced.hasError)
             return err!SwapchainResize(synced.error);
         ++stats.swapchainsBuilt;

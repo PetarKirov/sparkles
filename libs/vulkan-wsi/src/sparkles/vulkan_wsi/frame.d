@@ -511,6 +511,19 @@ struct FrameSync
         return ok!string();
     }
 
+    /**
+    Makes this fit a swapchain of `imageCount` images: $(LREF create) the
+    first time, $(LREF replaceImages) from then on.
+
+    Ask this, not whether `imageCount` is 0, which is the better question only
+    until a `replaceImages` fails. It leaves no per-image semaphore, but the
+    frame slots and what is retired are still owned, and a second `create`
+    would drop them.
+    */
+    PresentationResult!void setImages(Context)(ref Context vk, uint imageCount)
+        @system nothrow
+        => framesInFlight == 0 ? create(this, vk, imageCount) : replaceImages(vk, imageCount);
+
     /// `true` when $(LREF reap) has retired semaphores to destroy.
     bool hasRetired() const @safe pure nothrow @nogc => _retired.length > 0;
 
@@ -854,4 +867,80 @@ version (unittest)
     assert(destroyedSemaphores == 3);
     sync.reapThrough(vk, 5);
     assert(destroyedSemaphores == 5 && !sync.hasRetired);
+}
+
+version (unittest)
+{
+    // A device that counts what it makes and destroys, and can run out of
+    // semaphores. Thread-local, like the other fakes here.
+    private size_t ownedMade, ownedDestroyed, semaphoresLeft;
+
+    private extern (C) nothrow
+    {
+        VkResult countedSemaphore(VkDevice, const(VkSemaphoreCreateInfo)*,
+            const(VkAllocationCallbacks)*, VkSemaphore* made)
+        {
+            if (semaphoresLeft == 0)
+                return VkResult.VK_ERROR_OUT_OF_HOST_MEMORY;
+            --semaphoresLeft;
+            *made = cast(VkSemaphore) cast(void*) (0x100 + ++ownedMade);
+            return VkResult.VK_SUCCESS;
+        }
+
+        VkResult countedFence(VkDevice, const(VkFenceCreateInfo)*,
+            const(VkAllocationCallbacks)*, VkFence* made)
+        {
+            *made = cast(VkFence) cast(void*) (0x100 + ++ownedMade);
+            return VkResult.VK_SUCCESS;
+        }
+
+        void countedSemaphoreGone(VkDevice, VkSemaphore, const(VkAllocationCallbacks)*)
+        {
+            ++ownedDestroyed;
+        }
+
+        void countedFenceGone(VkDevice, VkFence, const(VkAllocationCallbacks)*)
+        {
+            ++ownedDestroyed;
+        }
+    }
+
+    private struct OwningVk
+    {
+        static struct Device
+        {
+            VkDevice device = cast(VkDevice) cast(void*) 1;
+            typeof(&countedSemaphore) createSemaphore = &countedSemaphore;
+            typeof(&countedFence) createFence = &countedFence;
+            typeof(&countedSemaphoreGone) destroySemaphore = &countedSemaphoreGone;
+            typeof(&countedFenceGone) destroyFence = &countedFenceGone;
+            extern (C) VkResult function(VkQueue) nothrow queueWaitIdle;
+        }
+
+        Device device;
+        VkQueue queue;
+    }
+}
+
+@("vulkan_wsi.frame.setImages.aFailureDropsNothing")
+@system nothrow unittest
+{
+    // A rebuild runs out of semaphores half way, and the next one succeeds:
+    // whatever was made in between is destroyed once.
+    OwningVk vk;
+    FrameSync sync;
+    ownedMade = ownedDestroyed = 0;
+    semaphoresLeft = size_t.max;
+    assert(!sync.setImages(vk, 3).hasError);
+    assert(sync.imageCount == 3 && ownedMade == 2 + 2 + 3);
+
+    semaphoresLeft = 1;
+    assert(sync.setImages(vk, 3).hasError);
+    assert(sync.framesInFlight == 2 && sync.imageCount == 0);
+
+    semaphoresLeft = size_t.max;
+    assert(!sync.setImages(vk, 2).hasError);
+    assert(sync.imageCount == 2);
+    sync.destroy(vk);
+    assert(ownedMade == ownedDestroyed);
 }
