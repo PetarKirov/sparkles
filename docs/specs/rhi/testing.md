@@ -298,7 +298,9 @@ directory, produced by the code committed beside it; all were recorded between
     call that queues a texture and two slots that name it, against a queue,
     and then a slot allocator, with room for one slot less than it needs, must
     queue none of them and leave the texture, its views and both slots the
-    caller's (RHM10). Covers RHQ10–RHQ13. Planned, but for the fake-timeline
+    caller's (RHM10); the leg with the slot allocator runs from R4, which
+    brings it, and R2 checks the queue's own refusal with releases of the
+    test's. Covers RHQ10–RHQ13. Planned, but for the fake-timeline
     scripts, which T8 runs.
 15. **Debug-mode overhead** (planned). P1's per-draw benchmark with the debug
     mode compiled in but not selected, against a build without it. Covers
@@ -986,8 +988,9 @@ directory, produced by the code committed beside it; all were recorded between
     conservatively, A with C is reported as a hazard (RHV3, RHI-D135); and
     with B held after its replay and before its outcome, C submitted meanwhile
     from another thread and B then rejected, A with C is the one hazard
-    reported, while with B accepted instead it is B with C (RHQ9, RHV3,
-    RHI-D142). A
+    reported, while with B accepted instead it is B with C; the tracker is
+    told B's outcome directly, since a captured `submit` reports acceptance
+    (RHQ9, RHV3, RHI-D142). A
     compute write, a barrier to the vertex stage and a draw whose PSO has a
     vertex and a fragment shader, with the read declared for the vertex
     stage alone and then for the fragment stage alone: clean, then one
