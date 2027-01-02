@@ -146,16 +146,27 @@ bytes its units name when a heap is made again
 ([RAL12](./range-alloc.md#_3-combinators)).
 A texture and the slot that names it **must** be freeable together at one
 point, by one call that defers both frees or neither
-([RHQ10](./submission.md#_3-retiring-and-joining)). Their clock
+([RHQ10](./submission.md#_3-retiring-and-joining)). A texture's free **must**
+take with it every render view of the texture that still exists, the program's
+included: once that call has succeeded they are the allocator's, which
+destroys them
+before the texture, whenever it destroys the texture, and the program **must
+not** record with them or destroy them. A view the program has destroyed
+before the call is not its concern
+([RHI-D129](./decisions.md#rhi-d129-a-texture-s-free-takes-its-views)). Their
+clock
 **must** report a point of a lost device as not reached until the device's
 drain is established, and every point as reached once it is, so that the
 deferred frees run at the drain: the allocators' completion calls
-`collect` ([RAL10](./range-alloc.md#_3-combinators)), which destroys the
-queued textures before their heaps (RHG4), and a free retired after the
+`collect` ([RAL10](./range-alloc.md#_3-combinators)), which destroys each
+queued texture's views, then the texture, and the textures before their heaps
+(RHG4), and a free retired after the
 drain takes effect at once. Under quarantine the allocators' abandonment
 (RHQ10, RHQ15) calls `abandonAll`, so no extent returns to its parent, and
-the texture space's abandon hook destroys each queued texture's host-side
-state. Both the texture space and the slot space **must** define an abandon hook; the slot space's does nothing beyond letting the entry be dropped.
+the texture space's abandon hook destroys the host-side state of each queued
+texture's views and then of the texture. Both the texture space and the slot
+space **must** define an abandon hook; the slot space's does nothing beyond
+letting the entry be dropped.
 
 _Rationale:_ A painter that remakes an atlas page or evicts a cached image
 must not reuse its bytes or its slot while a submitted frame may still read

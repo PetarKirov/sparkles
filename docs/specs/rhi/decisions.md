@@ -2499,6 +2499,26 @@ for a destruction. Two holds on one object are still one mistake at one call,
 so they
 give one report.
 
+### RHI-D129: A texture's free takes its views
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program wants a view to outlive its texture's free.
+
+RHG4 requires a texture's views to be destroyed before it, and RHM10 left open
+by whom. A program cannot queue its own view's destruction beside the
+texture's free: the retiring allocator also collects inside `allocate` and
+`expand` (RAL10), so an allocation can destroy the texture while the retire
+queue has yet to run the view's release. Nor can it destroy the view at once,
+which the reader may still use. So the free takes every view that is left, and
+the allocator destroys them with the texture, in RHG4's order.
+
+L1's negative placed the initialization without naming its queue. On the
+queue of the join that retired the texture, the join's own waits already order
+both readers before it, and the "missing" wait is redundant. The negative now
+runs on a queue that never waited, and the redundant case is a clean one of its
+own; S3 had the same flaw (RHI-D104). The case with both readers on one queue
+names the barrier RHM9 asks for.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
