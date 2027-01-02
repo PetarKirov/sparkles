@@ -1823,7 +1823,19 @@ directory, produced by the code committed beside it; all were recorded between
     written by a dispatch. Each of these is one hazard: queue 1 waits for
     nothing, the host observes the writer's point alone, the barrier's own
     submission is not the one observed but the one before it, and the barrier
-    names no stage in `before`, or only `host` (RHS3, RHS5, RHI-D274). A
+    names no stage in `before`, or only `host` (RHS3, RHS5, RHI-D274). The
+    same with the barrier back on the writer's queue: a dispatch on queue 0
+    writes X, a submission on queue 1 waits for that one's point, and the next
+    on queue 0 waits for queue 1's and has a barrier from `transfer`, with no
+    access kind, to `host` and `hostRead`; the host observes that one's point
+    and reads X: clean, as it is with that submission waiting for the writer's
+    own point instead and with the barrier in the submission after it. Each of
+    these is one hazard: the barrier names no stage in `before`, only `host`,
+    or, with the two queues exchanged and the writer's a compute-only one,
+    only `fragment`; queue 1 waited for nothing; the barrier is in a
+    submission of its own before the one that waits; and nothing on queue 0
+    waits, where a barrier from `compute` and `shaderWrite` is clean (RHS1,
+    RHS3, RHI-D298). A
     transfer writes a texture, a barrier makes it
     visible to `colorRead` alone in `colorOutput`, and a pass without a draw
     loads and stores it: one hazard, the transfer's write with the store; with

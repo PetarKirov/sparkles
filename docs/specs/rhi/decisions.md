@@ -5491,7 +5491,8 @@ adds nothing. With no stage before it, or with the host's alone, which a wait do
 not reach, it chains with nothing.
 
 What the CPU observes is the point of the barrier's submission. The writer's
-point says only that the write is over. Metal has one queue and no such case.
+point says only that the write is over. Metal has one queue, and so the case
+of RHI-D298 alone.
 The CPU needs no invalidate of its own, since every mapping of RHM2 is
 coherent.
 
@@ -6038,6 +6039,33 @@ and the last wait of three scenarios asks for a point already observed. Deleting
 an edge leaves the program correct, and a tracker that reported one would be wrong.
 Where R3's other oracles say _each_, they list the members themselves, and no member
 was found that the demand cannot be met for.
+
+### RHI-D298: So does one on the writer's own queue
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D274 or RHB20.
+
+RHI-D274 let a barrier on another queue show a write to the CPU once that queue has
+waited for the writer. RHS3 left the writer's own queue to RHS1, which wants the
+write's stage and kind named. So a wait that goes to another queue and back, or one
+for the queue's own earlier point, showed less than the same wait made elsewhere.
+
+Nothing in RHI-D274's argument asks for another queue. The semaphore's signal makes
+all that the device wrote before it
+[available](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-semaphores-signaling),
+the wait comes before every stage of the submissions from there on, since the
+backend waits in all of them, and a barrier from one of those stages chains with it
+and makes what is available to the device available to the host. A barrier whose
+effective stages hold none that the wait reaches, which are all but `host`, chains
+with nothing, and one before the wait has only RHS1. RHI-D58's observation, which
+orders no device work, is not such a wait.
+
+On Metal the wait is a producer barrier of its own over every stage, with full
+device visibility (RHB20), and the first barrier of each command buffer takes every
+stage and the host (RHB12). The barrier to the host is that one or comes after it, so
+the write, which an earlier submission made, is shown to the host in either case, and
+the backend changes nothing. That it is so on an Apple GPU is untested, as is all
+of RHB12.
 
 ## Open questions
 

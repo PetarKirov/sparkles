@@ -555,12 +555,14 @@ in the same way
 CPU **must** observe a point that certifies the submission of that barrier
 ([RHQ4](./submission.md#_1-queues-and-submissions)), by a wait or a query,
 before reading. On the writer's queue the barrier makes the writes visible as
-RHS1 says, by itself or at the end of a chain. It **may** be on another queue
-instead, after a wait that covers the writer's submission (RHS5): the wait has
+RHS1 says, by itself or at the end of a chain. Or it follows, on any queue,
+the writer's own among them, a wait that covers the writer's submission
+(RHS5), in the submission that waits or a later one of its queue: the wait has
 ordered the writes before every stage there and made them visible to the
 device, so the barrier need not name their stage or kind, only some effective
 stage other than `host` in `before`
-([RHI-D274](./decisions.md#rhi-d274-a-barrier-after-a-wait-serves-the-host)).
+([RHI-D274](./decisions.md#rhi-d274-a-barrier-after-a-wait-serves-the-host),
+[RHI-D298](./decisions.md#rhi-d298-so-does-one-on-the-writer-s-own-queue)).
 An observation **must** be the only way the CPU
 learns of GPU completion.
 
