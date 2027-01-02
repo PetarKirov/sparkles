@@ -210,11 +210,15 @@ result `deviceLost`.
    `paused`.
 2. _Cleanup._ The first three phases of RHW9's cleanup: submissions, points
    and returns. Its waits, with no lock held, ask for at most what is left of
-   the timeout, and for nothing where the program's own leases alone exceed the
-   bound of step 7 or, on a surface not lost, keep step 4 at `timeout`. A wait for a point or a
-   present fence that runs out leaves its step due, and the cleanup goes on.
-   The first step refused for memory ends the cleanup with `outOfMemory`, and
-   a wait for queue zero's lock that runs out ends it with `timeout`; what was
+   the timeout. They ask for nothing, in step 3 neither, where on entry the
+   program's own leases alone exceed the bound below of the swapchain that can
+   then still grant, if there is one, or, on a surface not lost, keep step 4 at
+   `timeout`; whatever is not there at once has then run out, a lock included
+   ([RHI-D209](./decisions.md#rhi-d209-a-cleanup-s-waits-are-chosen-on-entry)).
+   A wait for a point or a present fence that runs out leaves its step due,
+   and the cleanup goes on. The first step refused for memory ends the
+   cleanup, step 3 included, with `outOfMemory`, and a wait for queue zero's
+   lock that runs out ends it with `timeout`, for step 4 to return; what was
    done stays done, and the rest is left to a later call
    ([RHI-D181](./decisions.md#rhi-d181-the-first-refusal-ends-an-acquire-s-cleanup)).
 3. _Releases._ RHW9's fourth phase, for every retired generation but one that
@@ -226,11 +230,11 @@ result `deviceLost`.
    [RHI-D200](./decisions.md#rhi-d200-a-generation-is-released-whole)). Waits
    and refusals are step 2's.
 4. _What is left._ A reading of the loss mark, whatever steps 2 and 3 had to
-   do. A surface known to be lost and not yet released gives surface lost, in
-   place of any `outOfMemory` or `timeout` of steps 2 and 3 too
-   ([RHI-D160](./decisions.md#rhi-d160-a-lost-surface-comes-before-a-timeout)).
-   Otherwise, where swapchains are left and a creation has named each of them,
-   the result is `timeout` (RHW5).
+   do. Then the first of these that holds is the result: surface lost, for a
+   surface known to be lost and not yet released
+   ([RHI-D160](./decisions.md#rhi-d160-a-lost-surface-comes-before-a-timeout));
+   the `outOfMemory` or `timeout` that ended the cleanup; `timeout`, where
+   swapchains are left and a creation has named each of them (RHW5).
 5. _Choice._ It reads the extent the surface reports, if it has a surface,
    whatever size was passed; a failure of that query gives what RHW1's table
    says of a rebuild
@@ -245,7 +249,7 @@ result `deviceLost`.
    its images, the rest of the reservation, the semaphores and fences. A
    failed native call gives what RHW1's table says, and a failed reservation
    `outOfMemory`.
-7. _Bound._ If the presenter holds more images of this swapchain than the
+7. _Bound._ If the presenter holds more images of the swapchain now chosen than the
    bound below, the result is `timeout`. An image of a retired generation
    counts only against its own swapchain.
 8. _Request._ The native acquire, in slices of what is left of the timeout,

@@ -4245,6 +4245,19 @@ RHI-D206 settle.
 Nobody has read what RHI-D204 to RHI-D207 add to P1, which the plan lists with
 round 33.
 
+### RHI-D209: A cleanup's waits are chosen on entry
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D204.
+
+RHW2 spares an acquire its waits where the program's own leases alone exceed a
+bound, and the list named the bound of step 7, which is that of a swapchain
+chosen only in step 5. The presenter decides from what it knows when the call
+begins: the swapchain that can grant then. If its extent turns out to have
+changed, the acquire has given up a wait it could have used, and loses nothing
+else. A lock that is not free counts as a
+wait that ran out, so the call ends there.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

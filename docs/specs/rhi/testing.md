@@ -996,6 +996,14 @@ directory, produced by the code committed beside it; all were recorded between
       no native acquire and the cleanup still outstanding, its elapsed time
       recorded apart from the budget, which bounds only the waits it requests,
       and the next acquire after the lock is free retries it (RHW2, RHI-D76).
+      In the model, an older swapchain's lease was discarded and its consuming
+      submission rejected, and the program holds two leases of the current
+      one, one more than its bound: with that lock held for the first 5 ms, an
+      acquire of 50 ms returns `timeout` after one try at the lock, without
+      the extent's query, whether or not the surface's own extent has changed;
+      with the lock free, it makes that submission, and returns `timeout`
+      where the extent has not changed and a lease of a new swapchain where it
+      has (RHW2, RHI-D209).
       In the same leg, two fibers on the owner thread call acquire on one
       presenter while that lock is held: the second does not enter the
       call while the first waits, and no binary semaphore is waited for
@@ -1361,7 +1369,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
       RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
-      RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207).
+      RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
