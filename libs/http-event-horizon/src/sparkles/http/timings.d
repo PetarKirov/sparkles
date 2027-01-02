@@ -6,6 +6,14 @@ import core.time : MonoTime;
 import sparkles.event_horizon.address : SockAddr;
 import sparkles.http.errors : HttpErrorKind, HttpPhase;
 
+/// The version in which a server answered.
+enum HttpVersion : ubyte
+{
+    none,   /// there is no answer
+    http10, ///
+    http11, ///
+}
+
 /**
 When each step of one attempt was done, by the clock of the client. A step that did not
 happen, or not yet, has the time `Timings.never`. On a connection that was there already
@@ -26,6 +34,7 @@ struct Timings
     MonoTime headReceived = never; /// the final head was complete
     MonoTime bodyReceived = never; /// the end of the response was read
 
+    HttpVersion answeredIn; /// of the final head
     bool isReused;    /// whether the connection had served another request before
     SockAddr address; /// that was connected to: of the server, or of a proxy
 }

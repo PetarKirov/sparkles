@@ -667,8 +667,6 @@ private struct NoAddress
 
 // ── on the system's own network ─────────────────────────────────────────────
 
-private alias Row = typeof(systemRow(*cast(Sched*) null));
-
 /// HX3: with the system's network everything is `@safe nothrow @nogc`, and a body of
 /// the caller's own is what its code is.
 private void everyOperation(ref Sched exec, ref Row row, ClientConfig config) @safe nothrow @nogc
@@ -720,27 +718,6 @@ private void borrowed(Client)(ref Client client) @safe
         auto source = BytesBody("x");
         return client.send(Request("http://h.test/"), source).hasError;
     }));
-}
-
-private void onLoop(scope void delegate(ref Sched, ref Row) scenario) @system
-{
-    import sparkles.test_runner.skip : skipTest;
-
-    Sched s;
-    auto created = Sched.create(s);
-    if (created.hasError)
-        skipTest("no event loop here");
-    Throwable failure;
-    auto r = s.run(() {
-        auto row = systemRow(s);
-        try
-            scenario(s, row);
-        catch (Throwable t)
-            failure = t;
-    });
-    if (failure !is null)
-        throw failure;
-    assert(!r.hasError);
 }
 
 /// Answers each request on `stream` with its target, its host and its body.

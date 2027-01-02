@@ -57,7 +57,7 @@ public import sparkles.http.exchange : RequestBody;
 public import sparkles.http.failure : clientErr, ClientError, clientOk, ClientResult;
 public import sparkles.http.observe : NoObserver;
 public import sparkles.http.redirect : RedirectStop;
-public import sparkles.http.timings : AttemptEnd, Attempts, Timings;
+public import sparkles.http.timings : AttemptEnd, Attempts, HttpVersion, Timings;
 
 /**
 Creates a client, calls `fn` with it, and returns what it returned. When this

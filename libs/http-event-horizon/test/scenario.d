@@ -377,7 +377,7 @@ private void prepareTls()
     if (_authority !is null)
         return;
     _authority = new TestAuthority;
-    TlsCredentials[1] credentials = [_authority.issue("DNS:h.test,DNS:g.test").credentials];
+    TlsCredentials[1] credentials = [_authority.issue("DNS:h.test,DNS:g.test,DNS:localhost").credentials];
     _identity = TlsServerConfig.create(credentials[], ["http/1.1"]).value;
 }
 
@@ -388,7 +388,8 @@ TlsTrust trust()
     return _authority.trust;
 }
 
-private ref TlsServerConfig identity()
+/// What they show it.
+ref TlsServerConfig identity()
 {
     prepareTls();
     return _identity;
@@ -427,4 +428,30 @@ void withClient(alias fn)(Reply delegate(Asked) answer, ClientConfig* config = n
             config ? *config : ClientConfig.init);
         assert(!outcome.hasError, outcome.hasError ? outcome.error.rule : null);
     }, link);
+}
+
+// ── on the system's own network ─────────────────────────────────────────────
+
+alias Row = typeof(systemRow(*cast(Sched*) null)); ///
+
+/// Runs `scenario` on a loop of the system.
+void onLoop(scope void delegate(ref Sched, ref Row) scenario) @system
+{
+    import sparkles.test_runner.skip : skipTest;
+
+    Sched s;
+    auto created = Sched.create(s);
+    if (created.hasError)
+        skipTest("no event loop here");
+    Throwable failure;
+    auto r = s.run(() {
+        auto row = systemRow(s);
+        try
+            scenario(s, row);
+        catch (Throwable t)
+            failure = t;
+    });
+    if (failure !is null)
+        throw failure;
+    assert(!r.hasError);
 }

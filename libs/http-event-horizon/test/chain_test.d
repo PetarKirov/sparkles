@@ -574,6 +574,7 @@ private ClientConfig* through(string proxy, string bypass = null, uint follow = 
         assert(at(t.obtained) == 3.seconds && t.secured == Timings.never);
         assert(at(t.headSent) == 3.seconds && at(t.bodySent) == 3.seconds);
         assert(at(t.firstByte) == 7.seconds && at(t.headReceived) == 7.seconds && at(t.bodyReceived) == 8.seconds);
+        assert(t.answeredIn == HttpVersion.http11);
         assert(!t.isReused && t.address == ipv4("10.0.0.1", 80));
     })((Asked a) => ok("ok", null, 4.seconds));
 }

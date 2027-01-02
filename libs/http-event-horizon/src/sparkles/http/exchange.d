@@ -21,7 +21,7 @@ import sparkles.http.pool : Link;
 import sparkles.http.redirect : RedirectStop;
 import sparkles.http.states : SideState;
 import sparkles.http.stream : HttpConnection;
-import sparkles.http.timings : Attempts, Timings;
+import sparkles.http.timings : Attempts, HttpVersion, Timings;
 import sparkles.http.url : Url;
 
 /// How much is sent in one call. Progress of sending shows in steps of this size.
@@ -420,6 +420,7 @@ package struct Exchange(C)
                 case Http1Event.head:
                     _headReceived = true;
                     timings.headReceived = now;
+                    timings.answeredIn = engine.isHttp11 ? HttpVersion.http11 : HttpVersion.http10;
                     goto case;
                 case Http1Event.interim:
                     if (!engine.waitsForContinue && _continue.inUse)
