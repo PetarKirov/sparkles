@@ -300,7 +300,7 @@ requirement does not settle.
 stay quarantined: its native objects and the memory behind them **must not**
 be released for the rest of the process, except by a native release of a
 presenter, of a retired generation or of a lost surface, begun before the loss
-was observed (RHW7, RHW9), by a presenter's giving up a drawable it had
+was observed (RHW2, RHW7), by a presenter's giving up a drawable it had
 decided to release or to present before then (RHW9) and by a failed attempt
 (RHW1), of what it made and nobody used, while the
 destroy calls and
@@ -348,7 +348,7 @@ parked or retained its native state (RHW7). Until the drain is established (RHQ6
 release only the object's host-side state and defer the native release, and
 the memory behind it, to the drain, except a native release of a presenter, of
 a retired generation or of a lost surface, begun before the loss was observed,
-which completes (RHW7, RHW9), and what a failed attempt releases (RHW1); once
+which completes (RHW2, RHW7), and what a failed attempt releases (RHW1); once
 it is
 established, a destroy releases both at once, but for a presenter's without a
 ready borrow, which parks the native state (RHW7). The program **must** still

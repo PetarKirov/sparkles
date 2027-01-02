@@ -45,7 +45,8 @@ that still has a presenter, attached, detached, parked or retained (RHW7),
 mode reports it. A device **must** never own a window.
 
 An _attempt_ is a creation or a reattachment (RHW7), each from its first
-native creation on, or, on Vulkan, a rebuild (RHW5). At its end, whether it
+native creation on, or, on Vulkan, a whole rebuild, its reservations included
+(step 6 of RHW2's acquire). At its end, whether it
 has made
 everything or failed, it **must** read the loss mark of the device it makes
 the presenter on. With a loss found it has failed with `deviceLost`, whatever
@@ -110,8 +111,9 @@ fails leaves the layer with no device.
 **RHW2: Acquire, and the lease.** Acquiring **must** take a timeout and
 return a lease: a render view and a texture for the next image of the window,
 its extent and format, the generation, an acquisition serial and
-whether the image is suboptimal; or `paused` when the window has no
-area, having made no native call. Every other result acquires nothing:
+whether the image is suboptimal; or `paused` when the size passed has no area,
+whatever the surface reports, having made no native call. Every other result
+acquires nothing:
 `timeout`; `invalidArgument` for an extent the window system does not take;
 out of date, surface lost, or `unsupported` for a surface that no longer
 offers what creation found (RHW5), which only Vulkan returns; `outOfMemory`;
@@ -197,22 +199,66 @@ order
    (RHG7); what the commands recorded before the lease's end name stays in
    use, but for the lease's handles.
 
-_On Vulkan_, an image is _held_ from its native
+_On Vulkan_, an acquire **must** take these steps in this order, and it ends
+at the first that gives it a result
+([RHI-D204](./decisions.md#rhi-d204-an-acquire-is-one-list-of-steps)). After
+step 1 it returns nothing before a reading of the loss mark made once the
+result is known, and a loss found there, or by any reading below, makes the
+result `deviceLost`.
+
+1. _Checks._ RHW6's, with its results. Then a passed size without area is
+   `paused`.
+2. _Cleanup._ The first three phases of RHW9's cleanup: submissions, points
+   and returns. Its waits, with no lock held, ask for at most what is left of
+   the timeout, and for nothing where the program's own leases alone exceed the
+   bound of step 7 or, on a surface not lost, keep step 4 at `timeout`. A wait for a point or a
+   present fence that runs out leaves its step due, and the cleanup goes on.
+   The first step refused for memory ends the cleanup with `outOfMemory`, and
+   a wait for queue zero's lock that runs out ends it with `timeout`; what was
+   done stays done, and the rest is left to a later call
+   ([RHI-D181](./decisions.md#rhi-d181-the-first-refusal-ends-an-acquire-s-cleanup)).
+3. _Releases._ RHW9's fourth phase, for every retired generation but one that
+   step 6 is still to name: the checks and waits that let it go (RHW5), and
+   its release; and that of a lost surface with no generation left. A
+   reading of the loss mark comes before each release; one that finds no loss
+   starts it, and it then completes, whatever is marked meanwhile
+   ([RHQ15](./submission.md#_2-device-loss),
+   [RHI-D200](./decisions.md#rhi-d200-a-generation-is-released-whole)). Waits
+   and refusals are step 2's.
+4. _What is left._ A reading of the loss mark, whatever steps 2 and 3 had to
+   do. A surface known to be lost and not yet released gives surface lost, in
+   place of any `outOfMemory` or `timeout` of steps 2 and 3 too
+   ([RHI-D160](./decisions.md#rhi-d160-a-lost-surface-comes-before-a-timeout)).
+   Otherwise, where swapchains are left and a creation has named each of them,
+   the result is `timeout` (RHW5).
+5. _Choice._ It reads the extent the surface reports, if it has a surface,
+   whatever size was passed; a failure of that query gives what RHW1's table
+   says of a rebuild
+   ([RHI-D205](./decisions.md#rhi-d205-every-acquire-reads-the-surface-s-extent)).
+   A rebuild is needed where the presenter has no surface or no swapchain, or
+   where its swapchain is out of date or does not have the image extent
+   (RHW3). Otherwise it goes on with step 7.
+6. _Rebuild_, an attempt (RHW1), in this order: the surface, if there is none;
+   RHW5's checks of it, which give `unsupported`; the image extent, a new
+   surface's read here, which RHW3 answers with `invalidArgument`; the first reservation (RHW9); the
+   swapchain, naming the one it replaces, if there is one, as `oldSwapchain`;
+   its images, the rest of the reservation, the semaphores and fences. A
+   failed native call gives what RHW1's table says, and a failed reservation
+   `outOfMemory`.
+7. _Bound._ If the presenter holds more images of this swapchain than the
+   bound below, the result is `timeout`. An image of a retired generation
+   counts only against its own swapchain.
+8. _Request._ The native acquire, in slices of what is left of the timeout,
+   with a reading of the loss mark after each. An image gives a lease, or,
+   where that reading finds a loss, is never leased and belongs to the
+   presenter's native state (RHW7). Without one the result is `timeout`; out
+   of date, which retires the generation; surface lost, which retires every
+   generation of the surface; or `outOfMemory`. Any other native result marks
+   the device lost.
+
+An image is _held_ from its native
 acquisition until it is presented or released to the swapchain, and a result
-that acquires nothing starts no signal cycle (RHW9). Out of date and surface
-lost retire the generation, so that a later acquire rebuilds the swapchain,
-after a lost surface once its leases have ended (RHW5); an unmapped native
-result gives `deviceLost` and marks the device lost. Before it
-requests an image, an acquire that is not paused **must** run the
-presenter's outstanding cleanup (RHW9), waiting, with no lock held and for
-at most its timeout, for the consuming points of the images it is to
-release; what the cleanup discharged stays discharged whatever the acquire
-returns. If the presenter then still holds more images of the current
-swapchain than it lets it acquire with a guarantee of progress, the acquire
-**must** return `timeout` without requesting one, at once when the program's
-own leases of that swapchain alone exceed that bound, its cleanup then waiting
-for nothing; an image of a retired
-generation counts only against its own swapchain. Every creation of a
+that acquires nothing starts no signal cycle (RHW9). Every creation of a
 swapchain **must** ask for one image more than the minimum the surface reports
 for the promised mode, or for the maximum it reports there, if that is less
 and not zero, which means none, so that the program can hold one lease while
@@ -225,11 +271,8 @@ that mode (RHW8), Vulkan's own progress bound is the same number. That refusal
 is the library's rule, stricter than Vulkan's, which forbids only an infinite
 wait past the bound.
 
-The budget there covers the cleanup's wait, any wait for the present fences
-that a retired swapchain's destruction needs (RHW5), the wait for queue zero's
-lock that the cleanup's resubmissions take (RHW6), and the native
-acquire. No driver ends one of them for a loss the library itself has marked,
-so every wait a presenter's call makes, with a timeout or, in a present, a
+No driver ends a wait for a loss the library itself has marked, so every wait
+a presenter's call makes, with a timeout or, in a present, a
 discard and a destruction, without one, **must** be made in _slices_: a slice
 asks for 250 ms, or for what is left of the timeout if that is less, from
 which the time that has passed since the call began is taken. After each
@@ -238,10 +281,7 @@ found, the call **must** read the loss mark, and a loss ends the waiting, so
 that a mark or a quarantine ends a blocked call within one slice (RHQ5), a
 destruction then parking or retaining its state (RHW7). A slice that ends with
 nothing reached is no `timeout` of the call until the timeout itself is used
-up. An image a native acquire hands over in a slice after which the loss is
-found **must not** be leased: the acquire returns `deviceLost`, and the image
-is the
-presenter's native state (RHW7). The native present takes no timeout and is
+up. The native present takes no timeout and is
 not cut ([RHI-D159](./decisions.md#rhi-d159-a-presenter-waits-in-slices)). A
 slice of the wait for the lock is made by the lock's deadline form
 ([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)), its deadline the
@@ -256,11 +296,7 @@ progress cannot be guaranteed for the surface
 that is only while an image of a retired generation is held, since Vulkan does
 not say whether that image counts there (RHI-D114); the native argument is the
 smaller of that value and
-the slice. If waiting for the lock uses the whole budget, the acquire **must**
-return `timeout`, or surface lost on a surface known to be lost (RHW5), make
-no native acquire and keep the cleanup outstanding for its
-next call. A native acquire with a zero timeout that reports the image not
-ready **must** return `timeout`. The presenter **must** make every layout
+the slice. The presenter **must** make every layout
 transition the native swapchain needs itself, out of sight of the program
 (RHS6). It **must** create every swapchain unclipped, whether or not it allows
 copies from a lease, so that a pixel another window covers keeps what the
@@ -484,41 +520,23 @@ allowed
 ([RHI-D179](./decisions.md#rhi-d179-an-image-is-never-returned-twice)). A call
 **must** take the steps due in phases: the consuming submissions to be made,
 then the observations of the points and the waits for them, then the images'
-returns, then, one generation after another, the checks and waits that let it
-go (RHW5) and, in an acquire, its release. Within a phase it **must** go by
-the order of the acquisitions, across generations. An
-acquire has all four; a present and a discard have the first three, without a
+returns, then the checks and waits that let a generation go (RHW5).
+Each of the first three **must** go by the order of the acquisitions, across
+generations, and the fourth by the creation of the generations, oldest first,
+with or without an acquisition
+([RHI-D206](./decisions.md#rhi-d206-generations-go-in-the-order-they-were-made)).
+An acquire has all four, in steps 2 and 3 of RHW2's acquire; a present and a discard have
+the first three, without a
 wait, after their own consuming submission; a destruction has all four, and
 the consuming submissions of the leases it discards take their places in the
 first
 ([RHI-D184](./decisions.md#rhi-d184-one-order-for-the-steps-of-a-cleanup)).
-Before each step, such a release and that of a lost surface included, and
-after one that failed, it **must** read the loss mark: a loss found there,
-whichever thread marked it, ends the cleanup, and an acquire
-then returns `deviceLost`, a destruction parks or retains (RHW7), and the
-outcomes a present or a discard has decided stand.
-A release begun before a loss was observed completes, like a destruction's
-(RHW7, [RHI-D200](./decisions.md#rhi-d200-a-generation-is-released-whole)). A
-wait for a point that runs out leaves its step due and does not end the
-cleanup. The first step refused for memory on entry to an acquire **must** end
-its cleanup
-at once: the steps done stay done, the others outstanding, and no
-image is requested. The extent is judged only after the cleanup, before
-anything is reserved or created for it. Of the results that then compete, an
-acquire **must** return the first of these: what RHW6's checks give, and
-`deviceLost` for a loss found since, the last reading being made when
-everything else is known; surface lost, on a surface known to be
-lost whose swapchains RHW5 does not yet let it destroy; `outOfMemory` of a
-step; `timeout`, of a step's wait for a lock or of RHW5's recovery;
-`unsupported` (RHW5); `invalidArgument` for the extent
-([RHI-D181](./decisions.md#rhi-d181-the-first-refusal-ends-an-acquire-s-cleanup)).
-What a native call of a rebuild gives (RHW1) is returned where it is met, and
-what the request of an image gives comes last.
-Cleanup,
-retries included, **must** run only inside the presenter's own calls: on
-entry to an acquire that is not paused (RHW2), and in a present, a discard
-and the presenter's destruction; a paused acquire **must not** make a
-native call and retries nothing. The consuming submissions belong to no
+Before each step, and after one that failed, it **must** read the loss mark: a
+loss found there, whichever thread marked it, ends the cleanup, a destruction
+then parks or retains (RHW7), and the outcomes a present or a discard has
+decided stand. Cleanup, retries included, **must** run only inside the
+presenter's own calls: an acquire, a present, a discard and the destruction.
+The consuming submissions belong to no
 job: cancelling a job does not stop them
 ([RHQ11](./submission.md#_3-retiring-and-joining)). A discard, and a present
 whose accepted frame leaves its render-finished semaphore to the presenter,
@@ -639,34 +657,22 @@ device that lacks swapchain present fences is outside this contract
 ([decisions Q3](./decisions.md#q3-an-older-device-tier)).
 
 A retired swapchain **must** live until every lease of it has ended. What the
-program **may** do with the lease, and what the next
-acquire does, depend on why the generation retired
+program **may** do with the lease depends on why the generation retired
 ([RHI-D114](./decisions.md#rhi-d114-a-lease-outlives-its-generation)):
 
-| The generation retired because                  | The lease                                                                                                                                                      | The next acquire that is not paused                                                                                                                                                                    |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| it is out of date, or the swapchain was rebuilt | **may** be presented or discarded; a present's outcome is whatever the window system answers, out of date included, and says nothing of the current generation | creates a swapchain that names the old one as `oldSwapchain`, and requests an image of it; where a creation already named it, recovers as below                                                        |
-| the surface is lost                             | **must** be discarded: presenting it is refused with `invalidArgument`, nothing submitted and the lease held                                                   | runs its cleanup, returns surface lost and requests no image until every lease of that surface has ended and its swapchains are destroyed (RHW9); it then releases the surface, and creates both again |
+| The generation retired because                  | The lease                                                                                                                                                      |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| it is out of date, or the swapchain was rebuilt | **may** be presented or discarded; a present's outcome is whatever the window system answers, out of date included, and says nothing of the current generation |
+| the surface is lost                             | **must** be discarded: presenting it is refused with `invalidArgument`, nothing submitted and the lease held                                                   |
 
 Creating a swapchain retires the one it names even when the creation fails, or
 when the new swapchain is destroyed for want of memory (RHW9). The presenter
 then has no current swapchain, no retired one **may** be named again, and a
-creation that names none can be refused while the window still has one, so it
-**must** recover in this order
-([RHI-D139](./decisions.md#rhi-d139-recovery-waits-for-the-old-swapchains)):
-
-1. The leases of the retired swapchains keep what the table gives them, and the
-   presenter serves them as before.
-2. While the program holds such a lease, an acquire that is not paused runs its
-   cleanup without waiting, creates nothing and returns `timeout`, since only
-   the program can end the lease.
-3. Once it holds none, the acquire waits, within its budget, for the
-   observations and the present fences that let each retired swapchain of the
-   surface be destroyed, and destroys it (RHW9). If the budget ends first it
-   returns `timeout`, and the next acquire goes on from there.
-4. Only once all are destroyed does it create a swapchain that names none and
-   request an image of it. A creation that fails now, for memory with
-   `outOfMemory`, leaves the same state, with nothing left to wait for.
+creation that names none can be refused while the window still has one. So it
+_recovers_: its acquires return `timeout` until step 3 of RHW2's acquire has released
+every old swapchain, which takes the end of their leases, and only then does
+one create a swapchain that names none
+([RHI-D139](./decisions.md#rhi-d139-recovery-waits-for-the-old-swapchains)).
 
 Every rebuild **must** first check, on the surface it will use, a new one
 included, what a creation checks there: that queue zero can present to it
@@ -675,47 +681,26 @@ it offers a format of RHW1's list, that it offers the promised mode (RHW8)
 and,
 if the presenter was
 created to allow copies, that its images can be copied from (RHW2). Where one
-fails the acquire **must** return `unsupported` and name one that failed to
-the diagnostic callback, and **must not** pass the mode to any other query,
-create a
-swapchain or request an image
+fails it **must** name one that failed to the diagnostic callback, and **must
+not** pass the mode to any other query
 ([RHI-D186](./decisions.md#rhi-d186-a-new-surface-is-checked-like-the-first)).
 It **must** keep the format and colour space of the last lease granted since
 the presenter was created or last reattached, where the surface still offers
 the pair, and otherwise, or before such a lease, choose from RHW1's list, as a
 creation and a reattachment always do; each lease names its own format
 ([RHI-D194](./decisions.md#rhi-d194-a-rebuild-keeps-the-format-last-leased)).
-A rebuild that fails, there or at any other step, releases what it made, a
-surface included (RHW1). Where it had not named an old swapchain yet, the
-swapchains and leases from before stay as they were, unless the device or the
-surface is lost. On a live device the next acquire that is not paused tries
-the rebuild again, from the creation of the surface if there is none, where
-one is still needed: for a surface lost, a swapchain out of date or already
-named by a creation, or an image extent (RHW3) that the swapchain does not
-have. Otherwise it uses the swapchain it has
-([RHI-D199](./decisions.md#rhi-d199-a-rebuild-is-retried-while-it-is-needed)).
-A rebuild that finds the window in use by another owner's
-swapchain (RHW1) **must** treat its surface as lost: the device stays live,
-and each later acquire follows the table's second row, until one finds the
-window free
+A rebuild that fails releases what it made, a surface included (RHW1). Where
+it had not named an old swapchain yet, the swapchains and leases from before
+stay as they were, unless the device or the surface is lost, and the next
+acquire chooses anew (step 5 of RHW2's acquire;
+[RHI-D199](./decisions.md#rhi-d199-a-rebuild-is-retried-while-it-is-needed)).
+A rebuild that finds the window in use by another owner's swapchain (RHW1)
+**must** treat its surface as lost, the device staying live
 ([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device)).
 
-An acquire that returns surface lost or `unsupported` returns once its cleanup
-is done, whatever is left of its timeout, and the library never sleeps in its
-place, so the program **must** pace its retries itself, by the window's events
-or a timer.
-
-A surface found lost during a rebuild or a recovery follows the table's second
-row instead.
-On
-a surface known to be lost that row's answer comes before every `timeout` RHW2
-or this requirement names, whichever wait used up the budget, a lock's
-included, and whatever leases the program holds
-([RHI-D160](./decisions.md#rhi-d160-a-lost-surface-comes-before-a-timeout)),
-and before the `outOfMemory` of a step refused for memory, which comes before
-the `timeout` of steps 2 and 3 (RHW9).
-An
-out of date or suboptimal answer to a
+The library never sleeps in place of an acquire that returns surface lost or
+`unsupported`, so the program **must** pace its retries itself, by the
+window's events or a timer. An out of date or suboptimal answer to a
 lease of a retired generation **must not** retire the current one; a lost
 surface retires every generation of that surface.
 

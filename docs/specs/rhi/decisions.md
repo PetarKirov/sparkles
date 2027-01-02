@@ -4055,7 +4055,8 @@ lists with round 31.
 ### RHI-D198: One extent is judged
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-makes RHI-D193 exact · **Revisit with** RHI-D193.
+makes RHI-D193 exact; when the extent is read is RHI-D205's · **Revisit with**
+RHI-D193.
 
 RHW3 refused "the surface's own or the one passed", so a size of zero passed for
 a surface that by then had a usable extent of its own could be read both ways.
@@ -4153,6 +4154,66 @@ settle.
 
 Nobody has read what RHI-D198 to RHI-D201 add to P1, which the plan lists with
 round 32.
+
+### RHI-D204: An acquire is one list of steps
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D181, RHI-D192 or RHI-D200.
+
+Since RHI-D179 nearly every review of the presenter asked in what order a
+Vulkan acquire does its work and where it reads the loss mark. The answer was
+spread over seven requirements, each round added a sentence to one of them, and
+the next round found where it met another. RHW2 now lists the steps, and the
+other requirements keep what a present, a discard, a destruction or the drain
+shares with them.
+
+The list adds one rule: a reading when the cleanup is done. A loss marked
+inside the last release was found before the next native call in one
+implementation and after the native acquire in another, which then left the
+drain an acquisition to wait for.
+
+Writing the list showed four places where two sentences did not agree or left a
+choice:
+
+- RHW9 had an acquire release every retired generation whose checks pass, and
+  RHW5 had it name an out-of-date one as `oldSwapchain`. It is named: step 3
+  leaves it to step 6, as RHW5's table of retired generations had it.
+- RHW2 refused a request past the bound of the current swapchain, and RHW5
+  rebuilt for a new extent, and a new swapchain has no image held. The bound is
+  that of the swapchain the image is asked of, so it comes after the choice.
+- A wait for queue zero's lock that runs out ended the acquire in RHW2, and
+  RHW9 put the `outOfMemory` of a step before that `timeout`. The cleanup ends
+  at whichever comes first, as at a refusal, so the two never compete.
+- RHW3 judged the extent once the surface's predicates held, but a rebuild for a
+  new extent cannot be chosen before the extent is known. It is read in the
+  choice and judged in its old place.
+
+### RHI-D205: Every acquire reads the surface's extent
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a frame profile shows the query.
+
+Where a surface states an extent of its own, that extent decides whether the
+swapchain still fits (RHW3), and it can change while the program passes the same
+size. Read only when the passed size changes, or when a native call answers
+suboptimal, the presenter grants a lease at the old extent for as long as the
+driver lets it, and another implementation rebuilds at once. An acquire that
+gets past its cleanup therefore reads it every time, and needs no state to
+remember when it last did, or whether the surface states one.
+
+The cost is one query for each frame: a round trip to the server on X11, none on
+Wayland, whose surfaces state no extent.
+
+### RHI-D206: Generations go in the order they were made
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+makes RHI-D184 exact · **Revisit with** RHI-D184.
+
+RHI-D184 orders a cleanup by the acquisitions, and a generation whose first
+native acquire already found the surface lost has none. Which of two swapchains
+goes first then decides which one a loss between them leaves. The release phase
+goes by the creation of the generations, oldest first, which is the order of
+their acquisitions wherever both have one.
 
 ## Open questions
 
