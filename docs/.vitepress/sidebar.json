@@ -2809,6 +2809,10 @@
             "link": "/libs/ui-app/reference/font-library"
           },
           {
+            "text": "Wake signal",
+            "link": "/libs/ui-app/reference/wake-signal"
+          },
+          {
             "text": "Unicode showcase",
             "link": "/libs/ui-app/reference/unicode-showcase"
           },

@@ -365,6 +365,7 @@ mixin template HostState(size_t opCapacity = frameOpCapacity,
     private import sparkles.base.term_control : CursorShape, TextCursor;
     private import sparkles.ui.paragraph_state : CellSpan;
     private import sparkles.base.term_color : RgbColor;
+    private import sparkles.ui_app.wake : WakeSignal;
     private import sparkles.ui.tokens : capabilitiesOf, meet, Profile,
         TargetCapabilities;
 
@@ -474,6 +475,23 @@ mixin template HostState(size_t opCapacity = frameOpCapacity,
     private Duration _wakeIn = Duration.max;
 
     /**
+    The signal that makes a frame pass due from any thread (`HST23`). The same one for
+    the whole run; it outlives the host, and a raise after the run does nothing.
+
+    Empty a queue that another thread fills in each frame, and have that thread raise the
+    signal after it has put something: nothing waits for a deadline then. Call this on
+    the loop's thread.
+    */
+    WakeSignal wakeSignal() @safe pure nothrow
+    {
+        if (_wakeSignal is null)
+            _wakeSignal = new WakeSignal;
+        return _wakeSignal;
+    }
+
+    private WakeSignal _wakeSignal;
+
+    /**
     The modifier keys held right now (`HST17`).
 
     A level, not an edge, and deliberately not folded from the event stream:
@@ -581,6 +599,8 @@ mixin template HostState(size_t opCapacity = frameOpCapacity,
     /// `mustDraw` marks a frame onto a fresh surface ($(LREF skipFrame)).
     private void beginFrameState(bool mustDraw = false) @safe pure nothrow @nogc
     {
+        if (_wakeSignal !is null)
+            _wakeSignal.beginPass();
         _frameRequested = false;
         _skipFrame = false;
         _mustDraw = mustDraw;
@@ -634,6 +654,9 @@ enum bool canSpawnDaemon(H) = __traits(compiles, (ref H h) {
 
 /// ditto
 enum bool canWake(H) = __traits(compiles, (ref H h) { h.wake(); });
+
+/// Whether a host has the signal that other threads raise (`HST23`).
+enum bool canSignal(H) = __traits(compiles, (ref H h) { h.wakeSignal.raise(); });
 
 /**
 The clipboard read errand (`INP25`, `HST8`), capability-by-presence: a host

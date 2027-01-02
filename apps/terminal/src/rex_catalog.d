@@ -15,6 +15,7 @@ import sparkles.rex : RexBootstrapRequest, RexClient, RexControl, RexEndpoint, R
     RexEvent, RexEventDroppedPayload, RexEventOrder, RexEventScope, RexLoop, RexSessionInfo,
     RexSessionView, RexSessionViewChangedPayload, RexTask, scopeOf;
 import sparkles.rex.json : decodeWire;
+import sparkles.ui_app.wake : WakeSignal;
 
 /// What a catalog sends the frame loop.
 enum RexCatalogUpdateKind : ubyte
@@ -55,6 +56,7 @@ class RexCatalog
     RexCatalogSpec spec;
     private RexTask task;
     private Mutex updateLock;
+    private WakeSignal updateSignal;
     private RexCatalogUpdate[] updates;
 
     this(RexCatalogSpec spec) @safe pure nothrow
@@ -77,6 +79,13 @@ class RexCatalog
         task = null;
     }
 
+    /// Raises `signal` after each update from now on.
+    void wakes(WakeSignal signal) @system
+    {
+        auto g = updateLock.guard();
+        updateSignal = signal;
+    }
+
     /// Drains the updates collected since the last call.
     RexCatalogUpdate[] pollUpdates() @system
     {
@@ -90,6 +99,8 @@ class RexCatalog
     {
         auto g = updateLock.guard();
         updates ~= u;
+        if (updateSignal !is null)
+            updateSignal.raise();
     }
 
     private void pushKind(RexCatalogUpdateKind kind, string message = null) @system

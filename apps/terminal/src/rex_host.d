@@ -22,6 +22,7 @@ import sparkles.rex : RexApcKind, RexApcParser, RexApcPart, RexApcPartKind,
     SnapshotBuffer, RexTask, rexTerminalSubprotocol, scopeOf;
 import sparkles.rex.loop : inScope;
 import sparkles.rex.json : decodeWire;
+import sparkles.ui_app.wake : WakeSignal;
 import sparkles.wired : WireName, WireOptional, WireSkip;
 
 /// What a data connection sends the frame loop.
@@ -559,6 +560,7 @@ class RexController
     private RexCommand[] commands;
     private Mutex updateLock;
     private RexUpdate[] updates;
+    private WakeSignal updateSignal; // raised after each
     private Mutex bridgeLock;
     private RexPaneBridge[string] bridges;
     // From here on, what belongs to the loop's thread.
@@ -697,6 +699,13 @@ class RexController
     /// Queues attaching to another session.
     void attachSession(string id)
         => queue(RexCommand(RexCmdKind.attachSession, sessionId: id));
+    /// Raises `signal` after each update from now on.
+    void wakes(WakeSignal signal) @system
+    {
+        auto g = updateLock.guard();
+        updateSignal = signal;
+    }
+
     /// Drains the updates collected since the last call.
     RexUpdate[] pollUpdates()
     {
@@ -727,6 +736,8 @@ class RexController
     {
         auto g = updateLock.guard();
         updates ~= u;
+        if (updateSignal !is null)
+            updateSignal.raise();
     }
 
     // A data connection began or ended.

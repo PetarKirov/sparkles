@@ -216,6 +216,38 @@ struct WorkspaceHost
 
     private InputCapabilities hostInput;
 
+    /// Applies what the Rex connections have sent. They raise the host's signal for
+    /// each update, which makes the next pass due (`HST23`); a host whose loop does not
+    /// notice that comes around every 50 ms while there is a connection.
+    private void pollRex(H)(ref H h) @system
+    {
+        import core.time : msecs;
+        import sparkles.ui_app.host : canSignal;
+
+        bool isSignalled;
+        static if (canSignal!H)
+        {
+            auto signal = h.wakeSignal;
+            isSignalled = signal.isAttached;
+            // Before the queues are emptied: what comes later raises it.
+            if (rex !is null)
+                rex.wakes(signal);
+            foreach (ref host; rexCatalogs)
+                if (host.ctl !is null)
+                    host.ctl.wakes(signal);
+        }
+        static if (__traits(compiles, h.wakeIn(50.msecs)))
+            if (!isSignalled && (rex !is null || rexCatalogs.length))
+                h.wakeIn(50.msecs);
+        if (rex !is null)
+            foreach (u; rex.pollUpdates())
+                applyRexUpdate(u);
+        foreach (ref host; rexCatalogs)
+            if (host.ctl !is null)
+                foreach (u; host.ctl.pollUpdates())
+                    applyCatalogUpdate(host.spec.id, u);
+    }
+
     /// `viewer.lineNumbers` and `viewer.codeLineNumbers`: a new viewer pane
     /// starts with them; `l` and `c` still toggle them in the pane.
     bool viewerLineNumbers, viewerCodeLineNumbers;
@@ -1824,18 +1856,7 @@ struct WorkspaceHost
         // frame did not ask for is freed (`INP27`).
         hits.beginFrame();
         adoptHost(h);
-        if (rex !is null || rexCatalogs.length)
-        {
-            static if (__traits(compiles, h.wakeIn(50.msecs)))
-                h.wakeIn(50.msecs);
-        }
-        if (rex !is null)
-            foreach (u; rex.pollUpdates())
-                applyRexUpdate(u);
-        foreach (ref host; rexCatalogs)
-            if (host.ctl !is null)
-                foreach (u; host.ctl.pollUpdates())
-                    applyCatalogUpdate(host.spec.id, u);
+        pollRex(h);
 
         // Files programs asked to open (`TDV1`) become panes before the layout
         // is read; a quarter-second wake bounds how long a request waits on an
@@ -5101,6 +5122,59 @@ version (unittest)
         view.windows = [w];
         return view;
     }
+}
+
+/// The host's part that `pollRex` sees.
+version (unittest)
+private struct SignalledHost
+{
+    import core.time : Duration;
+    import sparkles.ui_app.wake : WakeSignal;
+
+    WakeSignal wakeSignal;
+    Duration asked = Duration.max;
+
+    void wakeIn(Duration d) { asked = min(asked, d); }
+}
+
+@("workspace_host.pollRex.isWokenByUpdatesAndNotByTime")
+@system unittest
+{
+    import core.thread : Thread;
+    import core.time : Duration, msecs, seconds;
+    import sparkles.base.sync : AutoResetEvent, WaitStatus;
+    import sparkles.rex.endpoint : RexEndpoint;
+    import sparkles.rex.mock_server : MockRexServer;
+    import sparkles.ui_app.wake : WakeSignal;
+
+    auto server = new MockRexServer(true);
+    scope (exit) server.stop();
+    auto host = new WorkspaceHost;
+    host.paneOptions = (in PaneSpec spec, bool shell) => TerminalViewOptions.init;
+    scope (exit) cast(void) host.pool.closeAll();
+
+    auto h = SignalledHost(new WakeSignal);
+    AutoResetEvent sleeping;
+    h.wakeSignal.attach(() nothrow @nogc { sleeping.set(); });
+    host.attachRex(new RexController(RexEndpoint.parse(server.endpoint).value, "host", null, "dev",
+        null, 1000, 500, true, 20, false));
+    scope (exit) host.rex.stop();
+
+    // The passes of a loop that sleeps until it is woken.
+    for (const deadline = MonoTime.currTime + 10.seconds; !host.rexAttached;)
+    {
+        h.wakeSignal.beginPass();
+        host.pollRex(h);
+        assert(h.asked == Duration.max, "no timed wake");
+        if (host.rexAttached)
+            break;
+        assert(sleeping.waitUntil(deadline) == WaitStatus.ok, "an update that nobody was woken for");
+    }
+
+    // One that does not notice a raise comes around by itself.
+    h.wakeSignal.detach();
+    host.pollRex(h);
+    assert(h.asked == 50.msecs);
 }
 
 @("workspace_host.detachRex.keepsLocalPanesAlive")
