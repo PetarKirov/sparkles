@@ -524,17 +524,30 @@ nothing tells whether the image went back, and a second return of it is not
 allowed
 ([RHI-D179](./decisions.md#rhi-d179-an-image-is-never-returned-twice)). A call
 **must** take the steps due in phases: the consuming submissions to be made,
-then the observations of the points and the waits for them, then the images'
-returns, then the checks and waits that let a generation go (RHW5).
+then the observations of the points of such submissions, and of no others, and
+the waits for them, then the images' returns, then the checks and waits that
+let a retired generation go (RHW5).
 Each of the first three **must** go by the order of the acquisitions, across
 generations, and the fourth by the creation of the generations, oldest first,
 with or without an acquisition, and within one by the order of its
 acquisitions
 ([RHI-D206](./decisions.md#rhi-d206-generations-go-in-the-order-they-were-made)).
+In the fourth a call **must** look, by its check or its wait, for each
+acquisition, first at the frame's
+point, where the release still needs it and no observation has it, and then at
+the armed present fence, where it is unobserved, and at the fence even if the
+point was not reached, and with another lease of the generation still held
+too; the generation goes only with every proof (RHW5). Of a
+generation that still grants, whose state is reused on the same two proofs, a
+call **must** look at them in the third, in the same way, after the
+acquisition's return if one is due, and wait for neither; the image of an
+enqueued present goes back with its fence, by no call of the presenter's
+([RHI-D213](./decisions.md#rhi-d213-the-point-is-looked-at-before-the-fence)).
 An acquire has all four, in steps 2 and 3 of RHW2's acquire; a present and a
 discard have the first three, polling the points and waiting for none, after
-their own consuming submission; a destruction has all four, and
-the consuming submissions of the leases it discards take their places in the
+their own consuming submission; a destruction has all four, every generation
+counting as retired, and the consuming submissions of the leases it discards
+take their places in the
 first
 ([RHI-D184](./decisions.md#rhi-d184-one-order-for-the-steps-of-a-cleanup)).
 Before each step, and after one that failed, it **must** read the loss mark: a
@@ -556,8 +569,9 @@ has ended either way. Every discard, and every
 present whose submission was accepted, an
 enqueued one too, **must** then, its own outcomes decided and the device still
 live, take on the older steps that need no wait for a point: submit a rejected
-consuming submission again, poll the points of the accepted, and return the
-images of those reached, where RHW6 allows it. The first cleanup step refused
+consuming submission again, poll the points of the accepted, return the images
+of those reached, where RHW6 allows it, and look at the two proofs of a
+generation that still grants. The first cleanup step refused
 for memory, its own consuming submission included, ends that call's cleanup,
 and what
 becomes of an older step changes no outcome of the call. A present whose

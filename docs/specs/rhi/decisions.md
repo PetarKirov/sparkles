@@ -4308,6 +4308,31 @@ settles.
 Nobody has read what RHI-D209 to RHI-D211 add to P1, which the plan lists with
 round 34.
 
+### RHI-D213: The point is looked at before the fence
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+makes RHI-D184 and RHI-D211 exact · **Revisit with** RHI-D184.
+
+A presented frame owes a release two proofs, its submission's point and its
+present fence, and neither implies the other. RHI-D184 ordered the acquisitions
+and not the two proofs of one. With the point's look refused for memory and the
+fence's answered with `VK_ERROR_UNKNOWN`, one reading gave `outOfMemory` and a
+live device, another a lost device.
+
+- The second phase observes the points of the presenter's own consuming
+  submissions alone. A frame's point belongs to the release, in the fourth.
+- There the point comes first, since a refusal for memory is the milder failure,
+  and the fence is looked at even if the point was not reached: both are due, and
+  a poll that misses stops no other step. A lease of the generation still held
+  puts off its release, not these looks, as RHW2's "every retired generation" had
+  it.
+- A generation that still grants has no fourth phase, and RHW5 reuses its
+  semaphores and fences on the same proofs. They are looked at in the third, in
+  the same order. Nothing waits for them, since the native acquire already waits
+  for an image.
+- No native return is owed for an enqueued present: the window system has the
+  image, and its fence tells when the state is free.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

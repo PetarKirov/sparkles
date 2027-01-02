@@ -614,8 +614,8 @@ for, RHI-D192 and RHI-D200 what a loss between two steps of a call does and
 who releases what, RHI-D193 and RHI-D198 the size a presenter is made at, and
 RHI-D199 when a failed rebuild is tried again, RHI-D204 to RHI-D206 and
 RHI-D209 the steps of an acquire, its read of the extent, the order of its
-releases and the choice of its waits, and RHI-D210 what a destruction does
-with the window.
+releases and the choice of its waits, RHI-D213 the order of a frame's two
+proofs, and RHI-D210 what a destruction does with the window.
 RHI-D170, with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
