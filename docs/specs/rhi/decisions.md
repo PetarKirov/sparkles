@@ -4922,6 +4922,24 @@ or its declarations: one report for each, `unsupported` in every case. A command
 after either, or after `end`, is dropped, and RHC11 and RHG1 say what is
 reported of it.
 
+### RHI-D246: Two readings at 124ce0690, and a pointer that closes a cycle
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** R7 compiles the wire schemas with Apple's compiler.
+
+A Claude model classified the three runs of P1 that RHI-D243 had left to one
+reader. It derived them from the requirements, having seen part of the page's
+result beside them, and agrees with astra, who read them again at `124ce0690`,
+and with the page. Every trace has its two readings. Two wordings it found loose
+are now exact: each fence is let through after the first look of the call under
+test, and the destruction holds no lease.
+
+Oracle 26 asks that a struct with a pointer to itself compiles. Slang 2026.20
+fails on one for Metal, "circularity during codegen". Spelling the pointer that
+closes the cycle as a 64-bit address, cast where it is used, gave Metal code with
+the same layout in astra's probe. RHP3 fixes the layout and now allows that
+spelling, and the test stays.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

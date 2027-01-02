@@ -27,7 +27,7 @@ The specification is a draft. Its gate requires:
       acceptance to the independent reviewer's verdict (RHI-D116), so the item
       stays open until that verdict is given. It was given by name for R1 to
       R5 and R7 at `d4c4701ba` (2027-01-02), again for R1, R4 and R5 at
-      `a8db2a591`, and R6 and R8 have none.
+      `124ce0690`, and R6 and R8 have none.
 - [x] A first cold read of the abstract and introduction, per
       [Writing Specification Prose](../../guidelines/spec-prose.md#test-the-opening-with-a-cold-read),
       and a first adversarial review; their findings are addressed.
@@ -142,7 +142,7 @@ The specification is a draft. Its gate requires:
       to count as the second reading; the fixtures RHI-D87 to RHI-D101 add
       have no second classification. The later fixtures are the
       next item's.
-- [ ] Two readers classify each fixture of oracle 23 that is newer than that
+- [x] Two readers classify each fixture of oracle 23 that is newer than that
       amendment, and agree. The eighteenth round's reader, astra, a GPT-6.3
       model and so the first that is not a Claude model, classified every
       trace at `3af473450` (RHI-D115). With the returning reader's tables of
@@ -250,9 +250,10 @@ The specification is a draft. Its gate requires:
       `d4c4701ba` by both (`rhi-review-d4c4701ba-astra-39/`,
       `rhi-review-d4c4701ba-traces/`), who agree (RHI-D234). What RHI-D233
       added, a present, a discard and a destruction after that timeline is gone,
-      was read at `a8db2a591` by astra alone (`rhi-review-a8db2a591-astra-40/`),
-      who agrees with the page (RHI-D243). The item stays open for a second
-      reading of those three runs.
+      was read at `a8db2a591` by astra (`rhi-review-a8db2a591-astra-40/`),
+      and at `124ce0690` by a Claude model (`rhi-review-124ce0690-traces/`) and
+      again by astra (`rhi-review-124ce0690-astra-41/`), who agree
+      (RHI-D246), so no trace lacks a reading.
       Oracle 33, which stands
       for
       P1
@@ -506,18 +507,24 @@ The specification is a draft. Its gate requires:
       which the author took under the owner's delegation, answer the findings,
       and RHI-D243 records the reading of three traces
       (`rhi-review-a8db2a591-astra-40/`).
-- [ ] The forty-first independent round, of the RHI-D239 to RHI-D243 amendment,
+- [x] The forty-first independent round, of the RHI-D239 to RHI-D243 amendment,
+      at `124ce0690` (2027-01-02): R1, R4 and R5 ready; R2 and R7 not, for
+      blend inputs without an interval, and R3 not, for a timestamp that owed
+      both no report and one; no verdict on R6 and R8. The decisions RHI-D244
+      and RHI-D245, which the author took under the owner's delegation, answer
+      the findings, and RHI-D246 records the readings of the traces
+      (`rhi-review-124ce0690-astra-41/`).
+- [ ] The forty-second independent round, of the RHI-D244 to RHI-D246 amendment,
       for R2, R3 and R7.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
 ([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4
-and R5 are cleared, at `a8db2a591`. R2, R3 and R7 were cleared at `d4c4701ba`,
-and not as RHI-D235 to RHI-D238 amended them; the forty-first round is to judge
-them as RHI-D239 to RHI-D242 amend them again. R6 and R8 have no verdict, so
-neither is cleared to start. The open items
-above hold only the slices that verdict does not clear, and the traces a slice
-relies on still need their two readings.
+and R5 are cleared, at `124ce0690`. R2, R3 and R7 were cleared at `d4c4701ba`,
+and not as RHI-D235 to RHI-D243 amended them; the forty-second round is to judge
+them as RHI-D244 and RHI-D245 amend them again. R6 and R8 have no verdict, so
+neither is cleared to start. The open items above hold only the slices that
+verdict does not clear, and the traces have their two readings.
 
 ## Slices
 
@@ -583,7 +590,7 @@ error, RHI-D113 that its stage is a lower bound and never `host`, RHI-D143
 what its tests can hold and probe, RHI-D150 and RHI-D189 which value each
 failure gives, RHI-D195 what a pool past its reservation hands out, RHI-D202
 when a far timeline value is refused early, RHI-D151 that a dropped command
-uses nothing, and RHI-D235 to RHI-D242 how far a blend may be off and what
+uses nothing, and RHI-D235 to RHI-D245 how far a blend may be off and what
 R2's code asked of clears, shader capabilities, refusals and pointees.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
@@ -636,7 +643,7 @@ the slice is being built and has had no review.
 **Obligations:** RHV1–RHV9, and the debug-mode halves of RHD7, RHM4, RHM9,
 RHC4, RHS2 and RHG4. **Prerequisites:** R2; RHI-D142 settles what the history
 keeps until a submission's outcome is known, RHI-D143 how a `submit` is held,
-RHI-D155 and RHI-D242 which commands of a poisoned recording are checked and
+RHI-D155, RHI-D242 and RHI-D245 which commands of a poisoned recording are checked and
 which refusals are reported, and RHI-D195 that an overflow buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
@@ -776,8 +783,12 @@ the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
 RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
 RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
-the parts every backend shares, and RHI-D235, RHI-D237 to RHI-D239, RHI-D241
-and RHI-D242 as for R2.
+the parts every backend shares, and RHI-D235, RHI-D237 to RHI-D239, RHI-D241, RHI-D242,
+RHI-D244 and RHI-D245 as for R2. The wire schema of a struct that points to
+itself, directly or through others, needs care: Slang 2026.20 fails to emit Metal
+code for the cycle, so the declaration for Metal spells the pointer that closes
+it as a 64-bit address, at the same offset, and the shader casts it (RHI-D246).
+Apple's compiler and a readback (oracle 26) are to confirm it.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and
 shader validation, the corpus

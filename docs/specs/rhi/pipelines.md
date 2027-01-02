@@ -94,7 +94,9 @@ aligned to 8, and what it points to **must** itself meet this schema, checked
 wherever a schema holds the pointer, and be no array: an array behind a
 pointer **must** be wrapped in a struct, so that stepping the pointer steps by
 the array's size. Two different structs of one name in the generated
-declarations **must** be an error at compile time. A schema's size and its
+declarations **must** be an error at compile time. A backend's declaration
+**may** spell a pointer as a 64-bit unsigned integer in the same place, which
+the shader casts where it uses it. A schema's size and its
 alignment **must** be reported apart,
 and the generated D code **must** assert every field's offset, every array's
 stride and the struct's size.

@@ -1021,8 +1021,8 @@ directory, produced by the code committed beside it; all were recorded between
       the two frames name their fences alone. That call is an acquire, and in
       runs of their own a present of a lease acquired before the second
       present, whose frame signals another timeline, a discard of such a
-      lease, and the presenter's destruction, each fence let through only once the
-      first look at it has missed it: a destruction waits for the two in turn, so
+      lease, and the presenter's destruction with no lease held, each fence let through only once that
+      call's first look at it has missed it: a destruction waits for the two in turn, so
       holding the first until both were missed would stall it. So it is, with an acquire, in a run on
       a device with two queues or in the model, where the program does not ask
       that timeline but observes the point of a join on another queue and
@@ -1643,7 +1643,9 @@ directory, produced by the code committed beside it; all were recorded between
     before any GPU run. A struct behind a pointer with padding it does not
     declare, a pointer to an array, and two structs of one name from two modules,
     each met directly and through a second pointer, fail to compile, while a
-    struct that holds a pointer to itself and one named twice compile; two
+    struct that holds a pointer to itself and one named twice compile, for every
+    path, and a shader that follows the pointer to itself reads the value behind
+    it; two
     elements of a struct that holds three floats and nothing else, read through
     a pointer, lie 12 bytes apart on both APIs (RHI-D238). The compiled address arithmetic of each module, read
     from its disassembly, is checked against a CPU model at the indices
