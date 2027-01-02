@@ -172,7 +172,7 @@ private void converse(alias serve, alias fn)(WebSocketOptions options = WebSocke
 {
     simulated((ref world) {
         auto listener = move(world.net.listen(ipv4("10.0.0.1", 80)).value);
-        cast(void) withScope!((ref sc) {
+        together!((ref sc) {
             Throwable failure;
             sc.spawn(() {
                 try
@@ -284,7 +284,7 @@ private string next(S)(ref S socket, size_t maximum = 1 << 20)
         WebSocketError error;
         simulated((ref world) {
             auto listener = move(world.net.listen(ipv4("10.0.0.1", 80)).value);
-            cast(void) withScope!((ref sc) {
+            together!((ref sc) {
                 sc.spawnDaemon(() {
                     auto stream = listener.accept;
                     if (stream.hasError)
@@ -648,7 +648,7 @@ private string next(S)(ref S socket, size_t maximum = 1 << 20)
             }
 
             const before = world.sched.waits;
-            cast(void) withScope!((ref mine) {
+            together!((ref mine) {
                 world.sched.atWait(before + at, () { cancelled = true; mine.cancel(); });
                 talk();
             })(*world.sched);
@@ -705,7 +705,7 @@ private string next(S)(ref S socket, size_t maximum = 1 << 20)
         counted.refuseFrom = from;
         simulated((ref world) {
             auto listener = move(world.net.listen(ipv4("10.0.0.1", 80)).value);
-            cast(void) withScope!((ref sc) {
+            together!((ref sc) {
                 sc.spawnDaemon(() {
                     auto stream = listener.accept;
                     if (stream.hasError)
@@ -824,7 +824,7 @@ private void everyOperation(ref Sched exec) @safe nothrow @nogc
                 auto row = systemRow(sched);
                 auto listener = move(row.cap!"net".listen(ipv4("127.0.0.1", 0)).value);
                 const url = text(isSecure ? "wss" : "ws", "://localhost:", listener.localAddress.value.port, "/");
-                cast(void) withScope!((ref sc) {
+                together!((ref sc) {
                     sc.spawn(() {
                         auto stream = listener.accept;
                         assert(!stream.hasError);
@@ -858,4 +858,12 @@ private void everyOperation(ref Sched exec) @safe nothrow @nogc
     if (failure !is null)
         throw failure;
     assert(!r.hasError);
+}
+
+// A scope for a test: what one of its fibers asserts in vain fails the test too.
+private void together(alias fn, X)(ref X sched)
+{
+    auto outcome = withScope!fn(sched);
+    if (outcome.hasError && outcome.error.defect !is null)
+        throw outcome.error.defect;
 }
