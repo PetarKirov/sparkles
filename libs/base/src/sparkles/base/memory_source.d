@@ -76,6 +76,9 @@ if (__traits(isPOD, T))
     /// The items. The memory stays where it is until something is added.
     inout(T)[] opSlice() inout return scope @trusted => _items[0 .. _length];
 
+    /// Where the memory comes from.
+    MemorySource memory() const scope @trusted => cast(MemorySource) _memory;
+
     /// Keeps the first `n` items.
     void truncate(size_t n) scope
     in (n <= _length)
