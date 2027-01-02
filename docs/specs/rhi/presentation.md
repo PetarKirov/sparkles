@@ -596,7 +596,7 @@ goes on as RHW7 says; and
 every other call **must** return `invalidArgument` before it does anything, an
 acquire for a window with no area included, and a reattachment and
 `releaseParkedPresenters` whatever the state of the drain. A step of cleanup
-that **may** touch the connection, an image's return to its swapchain among
+that might touch the connection, an image's return to its swapchain among
 them, is made, where a borrow is required, only in a call with a ready one: a
 present without one, and a discard, which takes none, leave it outstanding for
 a later call
@@ -730,17 +730,18 @@ for that image's consuming submission, which parking keeps. Each ends in one
 of these ways:
 
 - Accepted: it is never made again, and a later `waitIdle` submits only those
-  still left. - Refused for memory: it stays outstanding, and `waitIdle` returns
-  `outOfMemory`, the drain not established, and can be called again. - A device
-  loss the driver reports, here, in the native wait or in any earlier call, is a
-  native loss, and the drain is established as
-  [RHQ6](./submission.md#_2-device-loss) has it. - Any other failure leaves
-  unknown whether a queue waits for the semaphore, and a second wait for it is
-  not allowed, so no proof can follow: the device **must** be quarantined and
-  `waitIdle` return `driverError`. So it **must** where the native wait
-  succeeds, no driver has reported the loss, and an earlier submission that
-  waits for an acquisition had an unmapped native result (RHQ14), a lease's or a
-  consuming one alike.
+  still left.
+- Refused for memory: it stays outstanding, and `waitIdle` returns
+  `outOfMemory`, the drain not established, and can be called again.
+- A device loss the driver reports, here, in the native wait or in any earlier
+  call, is a native loss, and the drain is established as
+  [RHQ6](./submission.md#_2-device-loss) has it once the native wait returns.
+- Any other failure leaves unknown whether a queue waits for the semaphore, and
+  a second wait for it is not allowed, so no proof can follow: the device
+  **must** be quarantined and `waitIdle` return `driverError`. So it **must**
+  where the native wait succeeds, no driver has reported the loss, and an
+  earlier submission that waits for an acquisition, a lease's or a consuming
+  one, had an unmapped native result (RHQ14).
 
 A `waitIdle` that itself marks the device lost after its native wait, by a
 counter ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), **must** do
