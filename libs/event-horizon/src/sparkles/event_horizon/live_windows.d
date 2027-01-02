@@ -2055,16 +2055,22 @@ version (unittest)
 {
     import sparkles.event_horizon.capability : hasCaps;
     import sparkles.event_horizon.clock : isClock;
-    import sparkles.event_horizon.live_shared : Env, RingClock, RingNet, RingProc, capture,
-        canWaitProcesses, liveEnv, testCaptureReadErrno;
+    // Names nothing: this module and that one import each other, and if a program imports
+    // that one first, its names are not known here yet.
+    import sparkles.event_horizon.live_shared;
     import sparkles.event_horizon.net : isNet;
     import sparkles.event_horizon.proc : isProc;
 
-    static assert(isClock!RingClock);
-    static assert(isNet!RingNet);
-    static assert(isProc!RingProc);
-    static assert(canWaitProcesses);
-    static assert(hasCaps!(Env, "clock", "net", "proc", "fs"));
+    @("live.windows.capabilities")
+    @safe pure nothrow @nogc
+    unittest
+    {
+        static assert(isClock!RingClock);
+        static assert(isNet!RingNet);
+        static assert(isProc!RingProc);
+        static assert(canWaitProcesses);
+        static assert(hasCaps!(Env, "clock", "net", "proc", "fs"));
+    }
 
     /// Skips unless ConPTY can run here: Wine's is not a test target.
     private void requireConPty() @safe
