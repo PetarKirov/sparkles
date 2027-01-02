@@ -201,20 +201,56 @@ copies and the destruction of what they keep **may** take it.
 an Apple GPU family that supports it.
 
 **RHB11: Mapping.** GPU heaps **must** be placement heaps holding one buffer
-each, whose GPU address is the heap's, in one residency set that every queue
-uses. The root **must** be argument-table slot 0, the texture heap's base
+each, whose GPU address is the heap's, in one residency set that the device's
+queue uses. The root **must** be argument-table slot 0, the texture heap's
+base
 resource identifier slot 1 and the sampler heap slot 2. Texture descriptor
 heaps **must** be texture view pools whose resource identifiers are
-contiguous. Timelines **must** be shared events, and each queue **must** have a
+contiguous. Timelines **must** be shared events, and the queue **must** have a
 completion event of its own, which it signals after every operation admitted
-to it, commits, event waits and signals, and drawable waits and signals
+to it, commits, event signals, and drawable waits and signals
 ([RHW4](./presentation.md#requirements)) alike.
+
+**RHB20: One queue, and no wait that can expire.** The device **must** report
+one queue, a general one (RHQ1), and the backend **must not** make a native
+event wait on it, since a wait that times out on a Metal 4 command queue lets
+the work behind it run
+([RHI-D132](./decisions.md#rhi-d132-metal-has-one-queue-and-no-event-wait)).
+Every point a legal wait names (RHQ3) is then one of two kinds:
+
+- A value at or below the timeline's initial value: it covers no work, and the
+  backend does nothing for it.
+- Any greater one, reached or not: only this queue signals the timeline, so
+  everything the wait covers is earlier work of this queue, and the backend
+  orders it with a barrier.
+
+For the second kind, ahead of the submission's own command buffers, in the
+same commit, it **must** commit a command buffer of its own holding one
+producer barrier from every stage `allCommands` names to every one of them,
+with full device visibility. That orders the earlier work before every command
+of this submission and of every later one (RHS5). One such buffer serves all
+of a submission's waits.
+
+A submission with no command buffers that waits **must** commit that buffer
+alone, so that its waits serve later submissions too; the submission's point,
+signalled after all the queue's earlier work is complete, then certifies what
+the join waited for (RHQ2, RHQ4). The buffer **must** come from memory the
+queue reserved at creation (RHG8).
+
+Nothing else on this path **may** rest on a native event wait. The CPU's waits
+for a point and in `waitIdle` are host calls that say whether the value was
+reached, so one that expires is a `timeout` and proves nothing (RHQ4, RHB17).
+A drawable's wait orders the window system against the queue, not one
+submission against another, and Apple does not say whether it can expire: no
+point, no release and no drain **may** depend on its having lasted, and none
+does, since the event signals that follow it wait for the work itself.
 
 **RHB12: Barriers.** A barrier **must** give the ordering and visibility of
 [RHS1](./commands.md#_2-synchronization) for every pair of stages it names,
 and for every chain RHS1 forms, across encoder boundaries, against earlier
-submissions to its queue (RHS5), and for copy and host destinations too;
-a timeline wait **must** give the reach and visibility RHS5 states. Metal
+submissions to its queue (RHS5), and for copy and host destinations too; a
+timeline wait **must** give the reach and visibility RHS5 states, by the
+barrier of RHB20. Metal
 does not chain two barriers through a stage they share unless work in that
 stage runs between them, so the backend **must** close the chains itself.
 It **must** give the first barrier of each command buffer every stage
@@ -258,7 +294,8 @@ fourteenth independent round's `host_chain.d` lost 3,261 of 144,178
 ordered host pairs and 778 of 37,604 visible ones, and none once the
 first barrier's destination always took `host`, later barriers staying
 narrow; whether an Apple GPU shows the difference is untested. No chain,
-cross-submission barrier or wait has run on Metal; the hazard corpus run
+cross-submission barrier or wait's barrier has run on Metal; the hazard corpus
+run
 there gates the backend (R7).
 
 **RHB13: Clip space.** The backend **must** mirror every viewport and set
@@ -305,23 +342,22 @@ limit on every path
 returning `VK_SUCCESS` or `VK_ERROR_DEVICE_LOST` on the lost device
 **must** be what establishes the drain
 ([RHQ6](./submission.md#_2-device-loss)). On Metal, the drain **must** be
-established only once the last operation admitted to each queue is proved
-finished: a commit by its feedback, and an event or drawable wait or signal
-outside any commit, such as an empty join's or a present's, by the queue's
-completion event (RHB11) reaching a value signalled after it. A drawable wait
+established only once the last operation admitted to the queue is proved
+finished: a commit by its feedback, and an event signal or a drawable's wait
+or signal outside any commit, such as a present's, by the queue's completion
+event (RHB11) reaching a value signalled after it. The queue signals that
+event itself, and no event wait stands before it (RHB20). A drawable wait
 the window system never ends therefore keeps the drain from being established.
-A device where some queue's proof cannot be
-obtained **must** be quarantined (RHQ15).
+A device whose proof cannot be obtained **must** be quarantined (RHQ15).
 
 _Rationale:_ Vulkan's rules for a lost device make the wait return and
 report every object's pending and in-use state as finished, which is what
 releasing objects needs; whether memory imported from the host is safe
 from a device a hang left half reset is not settled by it, and is
 [open question Q6](./decisions.md#q6-importing-caller-memory). Metal has no
-device-wide wait, and reports the end of each commit but not of event waits
-and signals encoded outside one: a join with no command buffers commits
-nothing, so counting commits alone can declare the drain while a wait is
-still blocked.
+device-wide wait, and reports the end of each commit but not of signals and
+drawable waits made outside one, so counting commits alone can declare the
+drain while one of those is still to run.
 
 **RHB14: Build-time selection.** A build for macOS **must** select the Vulkan
 backend by default until the Metal presenter's run on a visible session is

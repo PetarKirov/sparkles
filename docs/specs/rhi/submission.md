@@ -37,7 +37,10 @@ submissions to a window, is on [its own page](./presentation.md).
 
 **RHQ1: Queues.** A device **must** expose its queues by flat index, general
 queues first, then compute-only, then copy-only. Queue zero **must** be a
-general queue. On a device with presentation enabled, a queue reserved for presents ([RHW6](./presentation.md#requirements)) is not exposed.
+general queue. A device **may** have no other queue, and on Metal it **must**
+report that one alone ([RHB20](./backends.md#_3-metal-4)). On a device with
+presentation enabled, a queue reserved for presents
+([RHW6](./presentation.md#requirements)) is not exposed.
 
 **RHQ2: Submission.** `submit(device, desc, queue)` **must** wait on the GPU
 for every timeline point in `desc.waits` before any command of the

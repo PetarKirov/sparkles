@@ -400,28 +400,34 @@ MoltenVK and pre-1.4 drivers until Q3.
 
 ### R7: Metal 4
 
-**Obligations:** RHB10–RHB14, RHB19, RHP10, RHB15, RHB17, RHG9–RHG14 and RHS7
+**Obligations:** RHB10–RHB14, RHB19–RHB20, RHP10, RHB15, RHB17, RHG9–RHG14 and RHS7
 for Metal, and RHW1–RHW9 with their Metal parts. **Prerequisites:** R2 and R3;
 for the presenter RHI-D119 to RHI-D125, which resolve Q8, and R5's tests of
 the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and
 shader validation, the corpus
-with its barrier chains, barriers that reach earlier submissions and
-waits that reach later ones and another timeline's prefix, and
-observations that certify earlier command buffers, which gates
+with its barrier chains, barriers that reach earlier submissions and the
+barriers that stand for waits, which reach later submissions and another
+timeline's prefix (RHB20), and observations that certify earlier command
+buffers, which gates
 the backend (RHB12, RHI-D69, RHI-D75), the chain that crosses command
 buffers among them, with the first barrier of each command buffer taking
 every stage on both sides (RHI-D77) and later barriers widened only by
 those after the first (RHI-D84), a render pass followed by a
 compute-to-compute barrier and a chain that reaches the host through the
-first barrier, whose destination always takes `host`, among them, whose cost in time is measured, and the
-Metal drain model of oracle 8 holds (RHB17); the Metal presenter passes oracle
+first barrier, whose destination always takes `host`, among them, whose cost
+in time is measured, and the Metal drain model of oracle 8 holds (RHB17); the
+device reports one queue, every trace and scenario that needs two is
+classified by the model and recorded as unavailable on Metal, never as passed,
+and the record of native calls shows no event wait in any run (RHB20,
+RHI-D132); the Metal presenter passes oracle
 33 under API and shader validation: a layer that answers `nil`, runs out,
 answers late or for an old size, every exit of RHW9's Metal table, a resize,
 two windows, a loss, a reattachment and a failed one. One recorded run on an
 unlocked, visible session gates making Metal the macOS default (RHB14,
-RHI-D125) and nothing else of the slice. **Excludes:** Metal before Metal 4.
+RHI-D125) and nothing else of the slice. **Excludes:** Metal before Metal 4,
+and a second Metal queue (RHI-D132).
 
 ### R8: Painters
 

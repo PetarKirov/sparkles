@@ -2554,6 +2554,38 @@ Capping what the presenter acquires at the smaller reservation would have
 avoided the second step, and would also have changed the bound of RHW2 into
 one that depends on the host's memory.
 
+### RHI-D132: Metal has one queue and no event wait
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** Apple documents a wait between queues that cannot expire, or
+one whose expiry keeps the work behind it from running or reports the loss
+before it runs.
+
+Apple's page on
+[`MTLEvent`](https://developer.apple.com/documentation/metal/mtlevent) says
+that "wait commands can time out", and that those "that time out in an
+`MTL4CommandQueue` unblock subsequent work in the queue". It gives no length,
+and no exception for a wait whose signal is already committed. A consumer on
+one queue could thus read what a long producer on another has not written, and
+the point it signals would certify work still running. Neither the SDK's headers
+nor the page on `MTLSharedEvent` adds a guarantee. No such expiry has been seen
+on the project's Mac, and a run that sees none proves nothing.
+
+With one queue the danger has no place. Every point a program can wait for was
+signalled by earlier work of the same queue, which a barrier orders without
+waiting for an event. Nothing in the contract needs a second queue: a device
+may have one, lavapipe does, and presentation is on queue zero. What is lost
+is overlap between queues, which no painter here uses; on RADV a synthetic
+frame gained a third from it ([Q7](#q7-split-barriers-and-events)), and on
+Metal nothing was measured.
+
+The alternative was to keep the queues and confirm each named point on the CPU
+before committing the work that depends on it. That makes `submit` block for as
+long as the producer runs, and needs its own rule for loss and for drawables.
+The older command queue ends the command buffer with an error when a wait
+expires, which is safe and is not Metal 4. A statement by Apple that fits the
+revisit line lifts the limit; a measurement can only confirm the danger.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

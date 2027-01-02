@@ -214,7 +214,9 @@ Then, holding queue zero's lock, the backend **must** call `waitForDrawable`,
 commit, `signalDrawable` once and then the signals of the submission's point
 and of the queue's completion event (RHB11), in that order, and leave by no
 other path; a `SubmitDesc` with no command buffers commits an empty one of the
-library's, so no wait is queued without a commit. After releasing the lock it
+library's, or [RHB20](./backends.md#_3-metal-4)'s barrier buffer if it names
+waits, so no drawable's wait is queued without a commit. After releasing the
+lock it
 calls the drawable's `present`, never before the signal. A loss observed while
 those calls are made stops none of them: the submission is accepted. The
 library **must** read the loss mark once more before `present`, and if it is

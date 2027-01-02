@@ -375,7 +375,9 @@ rather than with a placeholder value. A program **must
 not** size root data by any capability: the root is always one pointer.
 
 _Rationale:_ A push-data size of 256 bytes means nothing on Metal, which has
-no push data, and Metal's queues are software queues. A placeholder that
+no push data, and Metal makes as many command queues as it is asked for, which
+says nothing of how safely they wait for each other
+([RHB20](./backends.md#_3-metal-4)). A placeholder that
 looks like a measurement is worse than none.
 
 **RHG6: Device selection fails with a reason.** Device creation **must**
