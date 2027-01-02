@@ -102,7 +102,10 @@ address, declared spans, stages and provenance, never reading that data on
 the CPU nor scanning the memory it reaches. It **must** also enter the
 submission's effects into its history before the native call, so that a
 submission another thread makes after observing the point finds them, and
-withdraw them if the submission is rejected. Until the outcome is known
+withdraw them if the submission is rejected. Of a submission it does not
+replay, the effects are its initializations alone, without their writes
+(RHC5), entered and withdrawn in the same way, and a report that depends on
+them waits for the outcome like the pairs below. Until the outcome is known
 ([RHQ14](./submission.md#_1-queues-and-submissions)), every entry those
 effects would subsume **must** stay in the history beside them, and another
 submission's replay made meanwhile **must** find both. A pair it finds that
@@ -227,7 +230,8 @@ reads it (RHD4, RHS4); a texture that a command or an exact declaration uses
 before its `initializeTexture`, a lease's texture excepted (RHW2), at the
 first such use: a shader read or write,
 a copy or a blit from it or to it, whole or partial, and a render pass that
-attaches it, whether it loads, clears or discards (RHM8); on a live device, an
+attaches it, whether it loads, clears or discards (RHM8), a use in a
+submission that is not replayed (RHC5) being none; on a live device, an
 object destroyed, a command pool included, or a command pool reset, while one
 of these still uses it: a recorded command buffer not yet discarded, but for
 the pool it came from and for the handles of an ended lease (RHW2), a

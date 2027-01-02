@@ -2085,7 +2085,18 @@ directory, produced by the code committed beside it; all were recorded between
     queue and with no wait, reads X and Y, each in a command of its own. The
     result is the chain's error and one hazard, A with C on X. With the chain
     whole, in a second run, it is two hazards, B with C on X and on Y. Both
-    are captured. A submission
+    are captured. _Initializations in a broken chain:_ A initializes a texture
+    O; B, on the same queue, has a barrier, initializes N, placed over exactly
+    O's bytes, copies into a third texture that nothing initialized, and ends
+    with a broken chain on other textures; C, on another queue and with no
+    wait, copies into all of N. The result is the chain's error and one
+    hazard, A with C. With O for N in C, one error is added, for O, which is
+    no longer initialized, and with a copy into the third texture added to C,
+    one for that. With B's native call failing for memory, the chain's error
+    stays and B's initialization does not: C's copy into N then has the error,
+    and one into O does not, each beside the hazard with A. With the chain
+    whole and no copy into the third texture, the first C is one hazard, B
+    with C. All are captured (RHM8, RHM9, RHV3, RHI-D272). A submission
     of a broken chain with a poisoned buffer in it returns that buffer's value
     and adds no error (RHC5, RHI-D255). _Arguments:_ each creation, each write
     and copy of descriptors and each call on a queue or a timeline is given,

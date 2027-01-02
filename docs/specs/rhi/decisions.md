@@ -5389,7 +5389,7 @@ them for two finds their stores in conflict. One checker then reports the
 chain's error, another the error and a hazard. The error says what is wrong, and
 Vulkan promises nothing of the work, so there is nothing to replay. The
 submission leaves no accesses behind either, and a hazard with a later one is
-found once the chain is whole.
+found once the chain is whole. Its initializations count (RHI-D272).
 
 ### RHI-D270: A record of no work keeps its bounds
 
@@ -5428,6 +5428,28 @@ the completion of the submission that waits, so its value counts until then.
 Complete is what the submission's own completion point says, whether or not the
 program has observed it. A backend that has not looked may still refuse early
 under RHI-D202, and a debug mode that reports an error looks first.
+
+### RHI-D272: An initialization in a broken chain counts
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D269.
+
+RHI-D269 leaves nothing of a submission whose chain is broken, and an
+initialization is a write, so the next use of a texture initialized there was a
+second error, for a missing initialization that the program had recorded. The
+chain's error is the one the program made.
+
+An initialization does two things. It is a write, which could hide an older
+access or meet a later one, and that is left out like the submission's other
+accesses. And it says which texture holds the bytes: its own, and no longer an
+older one placed there (RHM9), whose slots it invalidates (RHD8). That is known
+however the passes end, and it counts. The uses in the submission itself are not
+judged, and a texture that only they used has its error at its first use in a
+submission that is replayed.
+
+It counts as in any other submission: from before the native call, so that a
+thread which has seen the point finds it, and not at all if the submission is
+rejected (RHI-D142). The older texture is then still the one over the bytes.
 
 ## Open questions
 

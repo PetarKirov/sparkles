@@ -165,7 +165,13 @@ that failed (RHC11), is not checked for it
 ([RHI-D255](./decisions.md#rhi-d255-a-suspended-pass-is-a-chain-in-the-submission)).
 A submission with that error is not replayed
 ([RHV3](./debug.md#_1-the-tracker)), so it adds no hazard, there or later
-([RHI-D269](./decisions.md#rhi-d269-a-broken-chain-is-not-replayed)).
+([RHI-D269](./decisions.md#rhi-d269-a-broken-chain-is-not-replayed)): it
+leaves no access and subsumes none, and no use in it is reported for a missing
+initialization. Each `initializeTexture` in it counts as done all the same
+once it is accepted, in the order of its commands and but for the write: the
+texture is initialized, and any other over its bytes no longer is ([RHM8,
+RHM9](./memory.md#_2-texture-heaps-and-placement),
+[RHI-D272](./decisions.md#rhi-d272-an-initialization-in-a-broken-chain-counts)).
 
 _Rationale:_ Vulkan forbids every action and synchronization command, a copy
 included, and every other render pass between a suspending and a resuming

@@ -113,7 +113,11 @@ earlier and later accesses like any write (RHS1, RHS5) and publishes
 nothing by itself: a later access needs the barrier or wait any transfer
 write would, and it leaves every
 subresource's content undefined. It **may** be recorded again, discarding
-again. A read of a subresource nothing wrote since the last initialization
+again. In an accepted submission that breaks
+[RHC5](./commands.md#_1-recording)'s chain it still initializes the texture,
+and its write alone is not counted
+([RHI-D272](./decisions.md#rhi-d272-an-initialization-in-a-broken-chain-counts)).
+A read of a subresource nothing wrote since the last initialization
 returns undefined values; it is not a programmer error.
 
 **RHM9: Aliasing.** A texture **may** be placed over bytes that another
