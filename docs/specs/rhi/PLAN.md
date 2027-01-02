@@ -146,13 +146,18 @@ The specification is a draft. Its gate requires:
       trace at `3af473450` (RHI-D115). With the returning reader's tables of
       rounds 12 to 17, that gives the fixtures of RHI-D69 to RHI-D96 two
       readings, but for the parts astra read differently, which RHI-D104,
-      RHI-D107, RHI-D109 and RHI-D110 rewrote: S3, L1, the end of L3, F1's
-      fence reset and P1's blocked acquire and long timeout. The fixtures of
-      RHI-D97 to RHI-D101 have astra's reading alone, and the rewritten ones
-      and those RHI-D103 to RHI-D117 add have none yet, nor does oracle 33,
-      which stands for P1 and F1 on Metal and is no trace of theirs. Oracle 23
-      requires
-      two readers of a trace before a slice relies on it.
+      RHI-D107, RHI-D109 and RHI-D110 rewrote. Astra and a Claude model read
+      those, and the fixtures of RHI-D97 to RHI-D101 and RHI-D103 to RHI-D117,
+      at `3f83c2ff7` (`rhi-review-3f83c2ff7-astra-19/`,
+      `rhi-review-3f83c2ff7-traces/`), and the author counts the pair as two
+      readings (RHI-D136), neither blind. What they agreed on needs no more.
+      The item stays open for what was rewritten after them: L1, the reports
+      at the end of L3, F1's cancellation before the present call, and P1's
+      recorded caps, lost surface as an answer, kept recording, two-step
+      reservation and mixed pair. Oracle 33, which stands for P1 and F1 on
+      Metal and is no trace of oracle 23, needs no second reading, though both
+      read it. Oracle 23 requires two readers of a trace before a slice relies
+      on it.
 - [x] Two independent reviews of the RHI-D56 to RHI-D68 amendment, the
       tenth and eleventh rounds, both at `fe248d3cc` (2026-12-22): both
       accept with mandatory amendments. The owner's decisions RHI-D69 to
@@ -218,8 +223,15 @@ The specification is a draft. Its gate requires:
       seven of them and its lower ones, and RHI-D119 to RHI-D125, from
       prototype P9, the eighth, Metal's presenter
       (`rhi-review-3af473450-astra-18/`).
-- [ ] The independent reviewer's next round, of the RHI-D103 to RHI-D125
-      amendment, with a verdict for each slice by name.
+- [x] The nineteenth independent round, of the RHI-D103 to RHI-D125 amendment,
+      at `3f83c2ff7` (2027-01-02), by astra, with a verdict for each slice by
+      name and nine blocking findings: R1 ready; R2, R3, R4, R5 and R7 not
+      ready; no verdict on R6 and R8. The decisions RHI-D126 to RHI-D135, which
+      the author took under the owner's delegation, answer the findings, and
+      RHI-D136 the readings of the traces
+      (`rhi-review-3f83c2ff7-astra-19/`).
+- [ ] The twentieth independent round, of the RHI-D126 to RHI-D136 amendment,
+      with a verdict for each slice by name but R1.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too

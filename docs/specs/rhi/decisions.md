@@ -2640,6 +2640,45 @@ certain: an exact one, of a submission that was not rejected. Keeping both
 would make the history
 grow with every overwrite, which is what subsumption is for (RHI-D107).
 
+### RHI-D136: Two readings at 3f83c2ff7, and what they corrected
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the owner wants a second reading that is blind, or the next
+round classifies the rewritten fixtures.
+
+Two readers classified at `3f83c2ff7` the fixtures of oracle 23 that were newer
+than their last reading: astra, a GPT model, in the nineteenth round, and a
+Claude model, each writing its answers before seeing the other's. They count as
+the two readings oracle 23 asks for. The limit is that the second was not
+blind, and neither was the first: the page states a verdict in the sentence
+that defines each trace, so a reader sees the answer with the question. The
+owner **may** overrule the count.
+
+Both agreed with the page, or differed only in a word, on the first column. The
+second was wrong or open, was rewritten, and has no reading of its new text:
+
+| Trace                       | Two agreeing readings                                                                                                  | Rewritten, unread                                                |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| S3                          | every case                                                                                                             | none                                                             |
+| L1                          | that the old accesses outlive the texture; the new heap's control                                                      | the queues, the one-queue barrier and the view (RHI-D129)        |
+| L3, its end                 | what is legal                                                                                                          | the reports, and the third negative (RHI-D128)                   |
+| F1                          | the fence reset with no cancellation, or one during or after the call; the rules for the explorer (RHI-D100, RHI-D101) | a cancellation before the call                                   |
+| F2                          | the fibers (RHI-D97)                                                                                                   | none                                                             |
+| P1, waits                   | the blocked acquire, the held lock, the 584 years, the conversions                                                     | the cap each call records, with an older image held              |
+| P1, leases                  | out of date, a rejected present, a discard, the known lost surface                                                     | a lost surface as the answer to an old lease                     |
+| P1, destruction             | the consuming submissions and image returns                                                                            | a kept recording (RHI-D130), the two-step reservation (RHI-D131) |
+| P1, the lock and extensions | the reserved and the shared queue, the `EXT` pair, neither pair                                                        | how the mixed pair is made                                       |
+
+Three of the page's verdicts were wrong: a job whose admission has closed makes
+no present call, whatever a reset would have returned (RHQ11); a lost surface
+retires the generation that replaced the old one too (RHW5); and L1's missing
+wait was not missing on every queue.
+
+Stating each verdict apart from its definition would let the next reading be
+blind. It was not done here: the traces are running text whose verdict is often
+the clause that says what the case is, so parting them is a rewrite of the
+fixtures, which would need readings of its own.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

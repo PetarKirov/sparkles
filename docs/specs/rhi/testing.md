@@ -66,18 +66,18 @@ capability is one
 the test hook removes from what the driver enumerates and from what the
 library enables, so that the library can neither see nor use it.
 
-| Check                                               | Slice  | Native                                                                        | Model or mock                                                            | Hidden capability                                                                   |
-| --------------------------------------------------- | ------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
-| Two queues: S1–S5, L1–L3, oracle 27                 | R2–R4  | RADV: one general and four compute-only queues                                | lavapipe, which has one general queue                                    | none                                                                                |
-| Compute-only queues: oracles 9 and 25               | R2, R3 | RADV                                                                          | lavapipe                                                                 | none                                                                                |
-| Copy-only queues: oracles 9 and 25, RHC10           | R2, R3 | unavailable: no owned device has such a family                                | both: a made-up family, the native calls captured                        | none                                                                                |
-| Timeline distance: oracle 27                        | R3     | the reported limit, compared with the driver's, which is `UINT64_MAX` on both | the boundary, with `maxTimelineStep` lowered to 2^31 − 1 for the test    | none                                                                                |
-| Device refused for a missing requirement: oracle 16 | R2     | the system Mesa 25.2.6, which lacks the three extensions of RHB1              | none                                                                     | each other requirement in turn, on the pinned Mesa                                  |
-| Presenter on the `EXT` maintenance pair: P1         | R5     | the pinned Mesa, which enumerates both pairs                                  | none                                                                     | the `KHR` pair, the test confirming that the `EXT` entry points are the ones called |
-| Presenter refused with a mixed pair or none: P1     | R5     | the pinned Mesa                                                               | none                                                                     | one extension of a pair, or both pairs                                              |
-| Presents on a reserved queue: P1                    | R5     | unavailable: on no owned device does queue zero's family have a second queue  | both verdicts in a mock: the library's lock passes, the wrong lock fails | none                                                                                |
-| Presents on the shared queue: P1                    | R5     | RADV and lavapipe, with no verdict                                            | the wrong-lock mock                                                      | none                                                                                |
-| Loss, and each native failure: oracles 8 and 10, F1 | R2, R5 | injected on both                                                              | none                                                                     | none                                                                                |
+| Check                                               | Slice  | Native                                                                        | Model or mock                                                            | Hidden capability                                                                                   |
+| --------------------------------------------------- | ------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| Two queues: S1–S5, L1–L3, oracle 27                 | R2–R4  | RADV: one general and four compute-only queues                                | lavapipe, which has one general queue                                    | none                                                                                                |
+| Compute-only queues: oracles 9 and 25               | R2, R3 | RADV                                                                          | lavapipe                                                                 | none                                                                                                |
+| Copy-only queues: oracles 9 and 25, RHC10           | R2, R3 | unavailable: no owned device has such a family                                | both: a made-up family, the native calls captured                        | none                                                                                                |
+| Timeline distance: oracle 27                        | R3     | the reported limit, compared with the driver's, which is `UINT64_MAX` on both | the boundary, with `maxTimelineStep` lowered to 2^31 − 1 for the test    | none                                                                                                |
+| Device refused for a missing requirement: oracle 16 | R2     | the system Mesa 25.2.6, which lacks the three extensions of RHB1              | none                                                                     | each other requirement in turn, on the pinned Mesa                                                  |
+| Presenter on the `EXT` maintenance pair: P1         | R5     | the pinned Mesa, which enumerates both pairs                                  | none                                                                     | the `KHR` pair, the test confirming that the `EXT` entry points are the ones called                 |
+| Presenter refused with a mixed pair or none: P1     | R5     | the pinned Mesa                                                               | none                                                                     | both pairs, or the `EXT` swapchain extension and the `KHR` surface one, which leaves the mixed pair |
+| Presents on a reserved queue: P1                    | R5     | unavailable: on no owned device does queue zero's family have a second queue  | both verdicts in a mock: the library's lock passes, the wrong lock fails | none                                                                                                |
+| Presents on the shared queue: P1                    | R5     | RADV and lavapipe, with no verdict                                            | the wrong-lock mock                                                      | none                                                                                                |
+| Loss, and each native failure: oracles 8 and 10, F1 | R2, R5 | injected on both                                                              | none                                                                     | none                                                                                                |
 
 R7's checks run on the Metal configuration, which has one queue (RHB20), so
 what needs two, oracle 27's two-queue cases and the traces' among them, runs
@@ -406,7 +406,8 @@ directory, produced by the code committed beside it; all were recorded between
     - **S3:** every case starts with no earlier submission on any of its
       queues, so a negative inherits no wait. On three queues: A on queue 0
       writes X; B on queue 1 waits for A; C on queue 0, which records no
-      barrier, waits for B and reads X: ordered, through B's wait for A.
+      barrier before its read (the one to `host` for the readback follows it,
+      RHS3), waits for B and reads X: ordered, through B's wait for A.
       Without C's wait: a hazard, since queue order alone orders nothing and
       B's wait reaches only queue 1 (RHS5). The same with an unrelated D on
       queue 2 that waits for A: still a hazard, since D's wait reaches only
@@ -555,8 +556,14 @@ directory, produced by the code committed beside it; all were recorded between
       each also raced with a cancellation; the outcome, the pending uses, the
       fence states and the native destructions must match the model (RHQ14,
       RHQ11, RHW9). The fence reset is injected with each result Vulkan lists,
-      each crossed with no cancellation and with one before, during and after
-      the present call (RHI-D110). Success: the native submission is made and
+      each crossed with no cancellation, with one requested before the present
+      call whose admission closes only after the call was admitted, and with
+      one during and after the call (RHI-D110). A cancellation that has closed
+      the job's admission before the call is a case of its own, with no result
+      to cross: the job makes no present call (RHQ11), no reset runs and no
+      frame is submitted, there is no outcome, and the program discards the
+      lease, which the presenter consumes outside the job (RHW9, RHI-D136).
+      Success: the native submission is made and
       the outcomes are RHQ14's and RHW9's. A memory failure: no native
       submission, the submission rejected, the presentation not attempted, the
       lease held and no fence armed; the retry succeeds, and under a
@@ -743,15 +750,21 @@ directory, produced by the code committed beside it; all were recorded between
       passes the largest native value by about 10 ms, and the lock is held 50
       ms, so what remains fits again: the native acquire's recorded argument
       is exactly the recorded remainder in nanoseconds, neither saturated nor
-      wrapped, and the remainder is the timeout less a time between the lock's
-      hold and the call's whole duration (RHI-D109). Saturation is checked at
+      wrapped, and the remainder is the timeout less a time between the 50 ms,
+      counted from the acquire's entry to the lock's release, and the call's
+      whole duration (RHI-D109). Saturation is checked at
       the conversion itself, with no lock: a remainder of `Duration.max`, and
       the least one that passes the cap, each become the cap, and the greatest
       one that fits, and zero, convert exactly; under both caps of the
       acquire, `UINT64_MAX` and one below it where forward progress cannot be
-      guaranteed, and under the cleanup's wait's. An acquire and a cleanup's
+      guaranteed or an older image is held, and under the cleanup's wait's. An
+      acquire and a cleanup's
       wait that start with `Duration.max` and nothing to wait for before them
-      record the cap of their surface. Each is observed through the timeout
+      each record the cap of their own native call: the acquire `UINT64_MAX`,
+      or one below it where progress cannot be guaranteed or while an image of
+      a retired generation is held, and the cleanup's wait the largest value
+      `vkWaitSemaphores` takes, which no surface changes. Each is observed
+      through the timeout
       argument the test build records for
       every native wait, since a call that returns at once cannot reveal it
       (RHW2, RHQ9, RHI-D99). The timing leg:
@@ -825,17 +838,23 @@ directory, produced by the code committed beside it; all were recorded between
       image counts follow the present mode's minimum, the swapchain is
       created with a present-mode list naming only that mode, and the bound
       uses the image count read from the swapchain; lease A is held while
-      acquiring B reports out of date by injection: the next acquire grants a
-      lease of a new generation, its bound not counting A, and A, its handles
-      still usable, is then presented, whatever the window system answers
-      leaving the new generation in place; the twins present A with a
+      acquiring B reports out of date by injection: the next acquire, made
+      with `Duration.max`, records the lower cap and grants a lease of a new
+      generation, its bound not counting A, and A, its handles still usable,
+      is then presented: enqueued, suboptimal and out of date each leave the
+      new generation in place, and a lost surface, injected as the answer
+      while the new lease is held, retires it too, so that the new lease can
+      only be discarded and the surface is rebuilt once both have ended (RHW5,
+      RHI-D136); the twins present A with a
       submission that is rejected once and then retried, and discard A; in
       each, A's swapchain is destroyed only after A has ended and RHW5's
       proofs have arrived; with the surface lost by injection while A is held,
       presenting A is refused with `invalidArgument` and nothing is submitted,
       each acquire returns surface lost and makes no native acquire, and after
-      A is discarded an acquire releases the swapchains, then the surface, and
-      grants a lease on a new surface (RHW5, RHI-D114); a presenter is
+      A is discarded, an acquire that observes A's consuming point releases
+      the swapchains, then the surface, and grants a lease on a new surface,
+      while one whose budget ends before that point still returns surface lost
+      (RHW5, RHI-D114); a presenter is
       created on a device with only the predecessor `EXT` swapchain and
       surface maintenance extensions, the pinned Mesa with its `KHR` pair
       hidden from enumeration and from enabling, the test confirming that the
@@ -851,7 +870,7 @@ directory, produced by the code committed beside it; all were recorded between
       counting (RHG3, RHW1, RHW2, RHW6, RHW7, RHW8, RHW9, RHI-D37,
       RHI-D39, RHI-D40, RHI-D41, RHI-D43, RHI-D45, RHI-D46, RHI-D48,
       RHI-D49, RHI-D52, RHI-D54, RHI-D55, RHI-D61, RHI-D66, RHI-D76, RHI-D114,
-      RHI-D117, RHI-D130, RHI-D131).
+      RHI-D117, RHI-D130, RHI-D131, RHI-D136).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
