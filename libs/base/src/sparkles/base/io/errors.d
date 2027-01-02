@@ -103,6 +103,7 @@ enum OpKind : ubyte
     readMultishot,   /// armed read stream into kernel-selected buffers
     linkAt,          /// create a hard link relative to a directory
     setPermissions,  /// set an open file's permission bits
+    lockFile,        /// take or drop an advisory lock on an open file
 }
 
 /// Which stage of an operation's life produced the failure.

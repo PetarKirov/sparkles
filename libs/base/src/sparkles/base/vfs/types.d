@@ -24,11 +24,12 @@ enum Rights : ushort
     createShared = 1 << 6,   /// also create entries others may access (VFO5)
     remove = 1 << 7,         /// remove entries
     rename = 1 << 8,         /// rename entries
+    chmod = 1 << 9,          /// change an entry's own permission bits, a file's through its handle
 
     /// look up, list, stat and read
     readOnly = lookup | list | stat | read,
     /// every right
-    all = lookup | list | stat | read | write | create | createShared | remove | rename,
+    all = lookup | list | stat | read | write | create | createShared | remove | rename | chmod,
 }
 
 /// Whether `have` contains every member of `need`.
@@ -76,7 +77,7 @@ string rightsText(Rights r) @safe pure nothrow
     static assert(rightsText(Rights.readOnly) == "lookup | list | stat | read");
     static assert(rightsText(Rights.none) == "none");
     static assert(rightsText(Rights.all)
-        == "lookup | list | stat | read | write | create | createShared | remove | rename");
+        == "lookup | list | stat | read | write | create | createShared | remove | rename | chmod");
 }
 
 /// How a walk treats a symbolic link (VFP4, VFP5).
@@ -106,6 +107,55 @@ enum Resolution : ubyte
 {
     componentWalk,   /// one entry at a time, by `sparkles.base.vfs.walk`
     kernelWholePath, /// the backend's whole-path resolver
+}
+
+/// The kind of advisory lock `lockFile` takes (VFB10).
+enum LockKind : ubyte
+{
+    shared_,   /// any number of holders at once
+    exclusive, /// one holder, and no shared ones
+}
+
+/// A file system's kind, as the kernel reports it (VFB11).
+enum FsType : ubyte
+{
+    unknown,  /// not reported
+    ext4,     /// Linux's ext2/ext3/ext4 family, which shares one magic number
+    xfs,      ///
+    btrfs,    ///
+    tmpfs,    /// memory, `MemVfs` included
+    apfs,     /// macOS
+    overlay,  /// Linux overlayfs
+    zfs,      ///
+    f2fs,     ///
+    nfs,      /// a network file system
+    smb,      /// SMB or CIFS, a network file system
+    fuse,     /// a file system in user space
+    ninep,    /// Plan 9's protocol, as virtual machines share host directories
+    virtiofs, /// a virtual machine's share of a host directory
+    other,    /// reported, but none of the above
+}
+
+/// What `fsInfo` reports of the file system an open handle is on (VFB11).
+struct FsInfo
+{
+    FsType type;         /// the kernel's kind
+    bool mountRoot;      /// the handle names the root of a mount, a bind mount included
+    bool mountRootKnown; /// whether the platform could tell; `mountRoot` is false when not
+    /// For `tmpfs`: whether it was mounted with `inode64`, so its inode
+    /// numbers are 64-bit and never wrap into reuse (store A5, ST32).
+    bool inode64;
+    bool inode64Known;   /// whether the platform could tell; `inode64` is false when not
+    /// What `inode64` was told from, or why it could not be: for a refusal
+    /// to name (store ST32). Null for a file system other than `tmpfs`.
+    string inode64Basis;
+    /// The mount's own type as the kernel lists it (`/proc/self/mountinfo`
+    /// on Linux), where the platform reads it: `ext4`, say, where `type`
+    /// says only the ext family. Empty when not read.
+    char[16] mountType;
+    ubyte mountTypeLength; /// ditto
+    /// ditto, as text.
+    const(char)[] mountTypeName() const return @safe pure nothrow @nogc => mountType[0 .. mountTypeLength];
 }
 
 /// How a root detects mount crossings (VFR2, VFP8).
@@ -381,6 +431,11 @@ struct Stat
     bool ctimeSettable;
     version (Posix)
         uint permissions; /// the mode's permission bits
+    /// Whether `links` was filled: always on POSIX, never on Windows yet.
+    bool hasLinks;
+    /// The number of names the file has (`st_nlink`): a store refuses to
+    /// publish a regular file with more than one (store ST8).
+    ulong links;
 }
 
 /// One listing entry. `name` is a slice of the caller's buffer, valid until

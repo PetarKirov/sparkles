@@ -19,7 +19,7 @@ import core.lifetime : move;
 import std.traits : isInstanceOf;
 
 import sparkles.base.io.errors : ErrorKind, IoError, IoErrorStage, IoResult, OpKind, ioErr, ioOk;
-import sparkles.base.vfs.concept : hasMap, hasWholePathResolver, isVfs, mountCheckOf, openDirAtFor,
+import sparkles.base.vfs.concept : hasFileLock, hasFsInfo, hasMap, hasSetPermissions, hasWholePathResolver, isVfs, mountCheckOf, openDirAtFor,
     openRootDirFor, resolverWithdrawn;
 import sparkles.base.vfs.names : checkLinkTarget, checkName, lexicalError;
 import sparkles.base.vfs.remove : removeTreeAt;
@@ -130,6 +130,16 @@ if (isVfs!V)
             return ioOk();
         core.open = false;
         return core.vfs.close(core.handle);
+    }
+
+    /**
+    Leaves the directory open and this `Dir` empty: nothing is closed, now
+    or later. For a process that inherited the descriptor by a fork and must
+    not touch it (store ST36), as `File.abandon`.
+    */
+    void abandon() scope
+    {
+        core.open = false;
     }
 
     /// A borrow with the same rights (VFH2).
@@ -302,6 +312,39 @@ mixin template DirOperations(V, Rights R)
             return emptyHandle!(Stat)();
         return self.vfs.fstat(self.handle, mask);
     }
+
+    /**
+    Flushes the directory to stable storage: the entries made, removed and
+    renamed in it, so a crash keeps them (VFM8). Needs no right: it changes
+    nothing a reader can see.
+    */
+    IoResult!void sync()() scope
+    {
+        if (!alive)
+            return emptyHandle!(void)();
+        return self.vfs.sync(self.handle);
+    }
+
+    /// The file system the directory is on, and whether it is a mount root
+    /// (VFB11), where the backend can tell.
+    static if (hasFsInfo!V)
+        IoResult!FsInfo fsInfo()() scope
+        {
+            if (!alive)
+                return emptyHandle!(FsInfo)();
+            return self.vfs.fsInfo(self.handle);
+        }
+
+    /// Sets the directory's own permission bits (`fchmod`), where the
+    /// backend can (store ST8 makes a published tree read-only).
+    static if (hasSetPermissions!V)
+        IoResult!void setPermissions()(uint bits) scope
+        {
+            need!(Rights.chmod, "setPermissions"); // the right a directory gives its files too (codex review 20)
+            if (!alive)
+                return emptyHandle!(void)();
+            return self.vfs.setPermissions(self.handle, bits);
+        }
 
     /// Stats the entry `name` itself (VFO2, VFO6).
     IoResult!Stat statAt()(scope const(char)[] name, StatMask mask = StatMask.basic) scope
@@ -563,7 +606,11 @@ mixin template DirOperations(V, Rights R)
 Rights fileRights(Rights R, OpenMode mode) @safe pure nothrow @nogc
 {
     Rights r = cast(Rights)(mode.rights & (Rights.read | Rights.write));
-    return cast(Rights)(r | (R & Rights.stat));
+    // `chmod` is the directory's authority, whatever the description's
+    // access: a file opened for reading from a directory with it may be
+    // sealed, one from a read-only directory may not (codex review 19,
+    // finding 10).
+    return cast(Rights)(r | (R & (Rights.stat | Rights.chmod)));
 }
 
 /// The longest entry name a listing holds: 255 bytes on POSIX, and 255 UTF-16
@@ -695,14 +742,77 @@ if (isVfs!V)
         return vfs.fstat(handle, mask);
     }
 
-    /// Flushes the file to stable storage.
+    /// Flushes the file to stable storage. A file opened for reading only
+    /// may be flushed too: POSIX flushes the file, whatever the description
+    /// (a backend that cannot, as NT, fails it at run time).
     IoResult!void sync()() scope
     {
-        static assert(hasRights(R, Rights.write), "sync needs a file opened for writing");
+        static assert(hasRights(R, Rights.write) || hasRights(R, Rights.read),
+            "sync needs a file opened for reading or writing");
         if (!open)
             return ioErr!(void)(ErrorKind.other, OpKind.none, 9,
                 IoErrorStage.completion, "empty handle");
         return vfs.sync(handle);
+    }
+
+    /// The file system the open file is on, and whether it is a mount root
+    /// (VFB11): a file bind-mounted over another is one.
+    static if (hasFsInfo!V)
+        IoResult!FsInfo fsInfo()() scope
+        {
+            if (!open)
+                return ioErr!(FsInfo)(ErrorKind.other, OpKind.none, 9,
+                    IoErrorStage.completion, "empty handle");
+            return vfs.fsInfo(handle);
+        }
+
+    /// Sets the open file's permission bits (`fchmod`), where the backend
+    /// can: its owner may, whatever the description's access, given the
+    /// `chmod` right of the directory it was opened from.
+    static if (hasSetPermissions!V)
+        IoResult!void setPermissions()(uint bits) scope
+        {
+            static assert(hasRights(R, Rights.chmod),
+                "setPermissions needs the chmod right of the directory the file was opened from");
+            if (!open)
+                return ioErr!(void)(ErrorKind.other, OpKind.none, 9,
+                    IoErrorStage.completion, "empty handle");
+            return vfs.setPermissions(handle, bits);
+        }
+
+    /**
+    Takes a `kind` advisory lock on the open file (VFB10), where the backend
+    offers file locks. Without `wait`, a conflicting lock another open file
+    holds fails with `wouldBlock`.
+    */
+    static if (hasFileLock!V)
+        IoResult!void lock()(LockKind kind, bool wait) scope
+        {
+            if (!open)
+                return ioErr!(void)(ErrorKind.other, OpKind.none, 9,
+                    IoErrorStage.completion, "empty handle");
+            return vfs.lockFile(handle, kind, wait);
+        }
+
+    /// Drops the lock the open file holds, if any (VFB10).
+    static if (hasFileLock!V)
+        IoResult!void unlock()() scope
+        {
+            if (!open)
+                return ioErr!(void)(ErrorKind.other, OpKind.none, 9,
+                    IoErrorStage.completion, "empty handle");
+            return vfs.unlockFile(handle);
+        }
+
+    /**
+    Leaves the file open, with any lock it holds, and this `File` empty:
+    nothing is closed, now or later. For a process that inherited the
+    descriptor by a fork and must not touch it (store ST36); it closes when
+    the process exits or runs another program, if it is close-on-exec.
+    */
+    void abandon() scope
+    {
+        open = false;
     }
 
     /// Lends the operating-system descriptor, where the backend has one, so
@@ -800,4 +910,122 @@ if (isVfs!V)
     // Nor can a read-only handle make the link.
     auto readOnly = openRoot!(Rights.readOnly)(vfs, "out", ambientAuthority());
     static assert(!__traits(compiles, readOnly.value.symlinkTo("w", store.value, "p")));
+}
+
+/// VFB10 through a handle: `lock` and `unlock` on a `File` where the backend
+/// offers file locks, belonging to the open file; `abandon` leaves the file
+/// open and the lock held, as a forked child must (store ST36).
+@("vfs.handles.VFB10.fileLocks")
+@safe unittest
+{
+    import sparkles.base.vfs.mem : MemVfs, testVfs;
+
+    auto vfs = testVfs();
+    vfs.writeFile("d/owner", null);
+    auto root = openRoot!(Rights.all)(vfs, "d", ambientAuthority());
+    assert(!root.hasError);
+    auto mine = root.value.openFile!(OpenMode.read)("owner");
+    auto probe = root.value.openFile!(OpenMode.read)("owner");
+    assert(!mine.value.lock(LockKind.exclusive, false).hasError);
+    assert(probe.value.lock(LockKind.shared_, false).error.kind == ErrorKind.wouldBlock);
+    assert(!mine.value.unlock().hasError);
+    assert(!probe.value.lock(LockKind.shared_, false).hasError);
+    assert(!probe.value.unlock().hasError);
+
+    // Abandoned, the file stays open and its lock stays held.
+    assert(!mine.value.lock(LockKind.exclusive, false).hasError);
+    const open = vfs.openHandles;
+    mine.value.abandon();
+    assert(mine.value.lock(LockKind.shared_, false).error.context == "empty handle");
+    assert(!mine.value.close().hasError);
+    assert(vfs.openHandles == open);
+    assert(probe.value.lock(LockKind.shared_, false).error.kind == ErrorKind.wouldBlock);
+}
+
+/// A directory's `sync` flushes its entries: a file created in it survives a
+/// crash once both are flushed, and not before the directory is (VFM8).
+@("vfs.handles.dirSync")
+@safe unittest
+{
+    import sparkles.base.vfs.mem : testVfs;
+
+    auto vfs = testVfs();
+    vfs.mkdirs("d");
+    vfs.startCrashLog();
+    auto d = openRoot!(Rights.all)(vfs, "d", ambientAuthority());
+    auto f = d.value.openFile!(OpenMode.createNew)("f");
+    assert(!f.value.sync().hasError);
+    bool keepNone(size_t) @safe nothrow @nogc => false;
+    auto image = testVfs();
+    assert(vfs.buildCrashImage(*image, &keepNone));
+    assert(!image.exists("d/f"));
+    assert(!d.value.sync().hasError);
+    image = testVfs();
+    assert(vfs.buildCrashImage(*image, &keepNone));
+    assert(image.exists("d/f"));
+}
+
+/// `Dir.abandon` empties the handle without closing it, as `File.abandon`
+/// does: for a forked child that must not touch what it inherited (store
+/// ST36).
+@("vfs.handles.dirAbandon")
+@safe unittest
+{
+    import sparkles.base.vfs.mem : testVfs;
+
+    auto vfs = testVfs();
+    vfs.mkdirs("d/e");
+    auto d = openRoot!(Rights.all)(vfs, "d", ambientAuthority());
+    auto e = d.value.walk("e");
+    const open = vfs.openHandles;
+    e.value.abandon();
+    assert(!e.value.alive);
+    assert(!e.value.close().hasError);
+    assert(vfs.openHandles == open, "abandon closed the descriptor");
+}
+
+/// Store ST8: a directory's and a file's own permission bits are set
+/// through their handles, and every entry reports its link count.
+@("vfs.handles.setPermissionsAndLinks")
+@safe unittest
+{
+    import std.conv : octal;
+    import sparkles.base.vfs.mem : MemNode, MemVfs;
+
+    auto vfs = new MemVfs(new MemNode[64], new ubyte[1 << 12]);
+    vfs.mkdirs("r/d");
+    auto r = openRoot!(Rights.all)(vfs, "r", ambientAuthority());
+    assert(!r.value.writeFileAtomic("f", "x").hasError);
+    {
+        auto f = r.value.openFile!(OpenMode(Access.write, Disposition.existing))("f");
+        assert(!f.value.setPermissions(octal!444).hasError);
+    }
+    auto d = r.value.walk("d");
+    assert(!d.value.setPermissions(octal!555).hasError);
+    {
+        // Read access with the directory's `chmod` right: allowed; from a
+        // read-only directory: refused at compile time (codex review 19,
+        // finding 10).
+        auto f = r.value.openFile!(OpenMode(Access.read, Disposition.existing))("f");
+        assert(!f.value.setPermissions(octal!444).hasError);
+        auto ro = openRoot!(Rights.readOnly)(vfs, "r", ambientAuthority());
+        auto g = ro.value.openFile!(OpenMode(Access.read, Disposition.existing))("f");
+        static assert(!__traits(compiles, g.value.setPermissions(octal!644)));
+        // A directory's own chmod needs the same right, not `write` (codex
+        // review 20): attenuated either way.
+        enum noChmod = cast(Rights)(Rights.all & ~Rights.chmod);
+        enum chmodOnly = cast(Rights)(Rights.readOnly | Rights.chmod);
+        auto w = openRoot!noChmod(vfs, "r", ambientAuthority());
+        static assert(!__traits(compiles, w.value.setPermissions(octal!755)));
+        auto c = openRoot!chmodOnly(vfs, "r", ambientAuthority());
+        auto cd = c.value.walk("d");
+        assert(!cd.value.setPermissions(octal!555).hasError);
+    }
+    auto fs = r.value.statAt("f");
+    assert(fs.value.hasLinks && fs.value.links == 1);
+    version (Posix)
+    {
+        assert(fs.value.permissions == octal!444);
+        assert(r.value.statAt("d").value.permissions == octal!555);
+    }
 }

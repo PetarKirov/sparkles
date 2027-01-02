@@ -46,7 +46,7 @@ open file's permission bits exactly, regardless of the umask.
 module sparkles.base.vfs.concept;
 
 import sparkles.base.io.errors : IoResult;
-import sparkles.base.vfs.types : EntryKind, MountCheck, OpenMode, ResolvePolicy, Rights,
+import sparkles.base.vfs.types : EntryKind, FsInfo, LockKind, MountCheck, OpenMode, ResolvePolicy, Rights,
     Sharing, Stat, StatMask;
 
 /// Whether `V` is a capability VFS backend (VFB1).
@@ -185,7 +185,32 @@ enum hasLinkAt(V) = __traits(compiles, (ref V v, V.Handle h, scope const(char)[]
     IoResult!void r = v.linkAt(h, n, h, n);
 });
 
+/**
+Whether `V` offers advisory whole-file locks (VFB10): `lockFile(file, kind,
+wait)` takes a `LockKind` lock on the file a handle names, failing with
+`wouldBlock` when another open file holds a conflicting one and `wait` is
+false; `unlockFile(file)` drops it. A lock belongs to the open file (on POSIX,
+the open file description, as `flock` locks are): two opens of one file
+conflict even in one process, and the lock ends when the open file is
+closed. Taking a lock of the other kind on a handle that holds one converts
+it.
+*/
+enum hasFileLock(V) = __traits(compiles, (ref V v, V.Handle h, LockKind k) {
+    IoResult!void r = v.lockFile(h, k, false);
+    IoResult!void u = v.unlockFile(h);
+});
+
 /// Whether `V` can set an open file's permission bits exactly (VFB8).
 enum hasSetPermissions(V) = __traits(compiles, (ref V v, V.Handle h, uint bits) {
     IoResult!void r = v.setPermissions(h, bits);
+});
+
+/**
+Whether `V` reports the file system an open handle is on (VFB11):
+`fsInfo(handle)` gives its kernel-reported `FsType` and whether the handle
+names the root of a mount, a bind mount of one file or of a directory of the
+same file system included.
+*/
+enum hasFsInfo(V) = __traits(compiles, (ref V v, V.Handle h) {
+    IoResult!FsInfo r = v.fsInfo(h);
 });
