@@ -239,8 +239,10 @@ releasing parked presenter state
 ([RHW7](./presentation.md#requirements)) and destroying the device **must**
 have exclusive access: they are quiesced operations, and the program
 stops its other threads' use of the device first, so that no other call on
-the device, a recording call included, is in progress; a command buffer
-left open between recording calls is no such call. The library **must not**
+the device, a recording call included, is in progress; a command buffer left
+open between recording calls is no such call. A presenter's calls are calls on
+its device, and a reattachment is one on the old device and on the new. The
+library **must not**
 take a lock on the recording path.
 
 A presenter, a retire queue and the diagnostic callback's configuration
@@ -348,8 +350,11 @@ command pools included, **must** be destroyed before the device, on a
 lost device too. A live device **must** be destroyed only after all its
 submissions have been observed complete, and its destruction waits for
 every native semaphore the library still owns
-([RHQ4](./submission.md#_1-queues-and-submissions)); a lost one only after
-its drain is established, or under quarantine. A presenter whose cleanup cannot be
+([RHQ4](./submission.md#_1-queues-and-submissions)); a lost one only after its
+drain is established, or under quarantine. Where the wait of a live device's
+destruction finds a loss, RHQ6 says whether the drain is established, and
+where it fails in any other way it is not: the device is then lost, and
+quarantined as RHQ8 says. A presenter whose cleanup cannot be
 discharged marks its device lost and quarantined
 ([RHQ15](./submission.md#_2-device-loss)).
 

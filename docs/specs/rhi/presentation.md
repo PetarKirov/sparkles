@@ -44,6 +44,19 @@ that still has a presenter, attached, detached, parked or retained (RHW7),
 **must** fail with `invalidArgument` before any native call, and the debug
 mode reports it. A device **must** never own a window.
 
+An _attempt_ is a creation or a reattachment (RHW7), each from its first
+native creation on, or, on Vulkan, a rebuild (RHW5). At its end, whether it
+has made
+everything or failed, it **must** read the loss mark of the device it makes
+the presenter on. With a loss found it has failed with `deviceLost`, whatever
+else it met; with none, what it made is the presenter's from that reading on,
+and a later loss is one of a presenter's device like any other. An attempt
+that fails **must** release at once, in its own call, every object it made, on
+a device marked lost or quarantined meanwhile too: no acquisition and no
+submission has named one. What the presenter had before the attempt keeps the
+rules of RHW5 and RHW7
+([RHI-D192](./decisions.md#rhi-d192-an-attempt-releases-what-nobody-used)).
+
 _On Vulkan_, the predicates are these. A presenter **must** fail with
 `unsupported` when
 queue zero cannot present to the window's surface, when the surface offers
@@ -75,9 +88,8 @@ the swapchain's creation, the reading of its images, the semaphores and fences
 | `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` | `invalidArgument` from a creation or a reattachment; surface lost from a rebuild (RHW5); the device stays live in each case |
 | a device loss, and any other        | `deviceLost`, the device the presenter was being made on marked lost                                                        |
 
-A creation or a reattachment that fails **must** release at once what it had
-made, on a device just marked lost too, since no submission used any of it,
-and **must** leave every other presenter as it was.
+An attempt that fails **must** leave every other presenter as it was, but that
+a loss ends their leases too.
 
 _On Metal_, a presenter is created from the window's `CAMetalLayer`, which it
 **must** retain. It **must** fail with `invalidArgument`, the layer
@@ -458,12 +470,17 @@ wait, after their own consuming submission; a destruction has all four, and
 the consuming submissions of the leases it discards take their places in the
 first
 ([RHI-D184](./decisions.md#rhi-d184-one-order-for-the-steps-of-a-cleanup)).
+Before each step, and after one that failed, it **must** read the loss mark: a
+loss found there, whichever thread marked it, ends the cleanup, and an acquire
+then returns `deviceLost`, a destruction parks or retains (RHW7), and the
+outcomes a present or a discard has decided stand.
 The first step refused for memory on entry to an acquire **must** end its
 cleanup at once: the steps done stay done, the others outstanding, and no
 image is requested. The extent is judged only after the cleanup, before
 anything is reserved or created for it. Of the results that then compete, an
 acquire **must** return the first of these: what RHW6's checks give, and
-`deviceLost` for a loss found since; surface lost, on a surface known to be
+`deviceLost` for a loss found since, the last reading being made when
+everything else is known; surface lost, on a surface known to be
 lost whose swapchains RHW5 does not yet let it destroy; `outOfMemory` of a
 step; `timeout`, of a step's wait for a lock or of RHW5's recovery;
 `unsupported` (RHW5); `invalidArgument` for the extent
@@ -482,8 +499,9 @@ whose accepted frame leaves its render-finished semaphore to the presenter,
 found; only a step that failed or is outstanding is left to a later one. A
 discard of a held lease on a live device **must** return `none` once the lease
 is handed back, its consuming submission refused for memory included, and
-`deviceLost` if that submission finds or marks a loss; a loss found after that
-leaves `none`, and the lease has ended either way. Every discard, and every
+`deviceLost` if that submission, or a reading of the loss mark before it,
+finds or marks a loss; a loss found after that leaves `none`, and the lease
+has ended either way. Every discard, and every
 present whose submission was accepted, an
 enqueued one too, **must** then, its own outcomes decided and the device still
 live, take on the older steps that need no wait for a point: submit a rejected
@@ -503,7 +521,8 @@ only once the swapchain exists, since a driver **may** make more than it is
 asked for, so every creation of a swapchain, a presenter's first, a rebuild's
 (RHW5) and a reattachment's (RHW7), reserves in two steps
 ([RHI-D131](./decisions.md#rhi-d131-the-reservation-is-settled-once-the-images-are-counted)).
-Before any native creation it **must** reserve a share for the images it will
+Before it creates a swapchain, and in a reattachment before it releases
+anything, it **must** reserve a share for the images it will
 ask for, beside the shares of the retired generations that still have a lease
 or an outstanding step; a failure there is `outOfMemory` and leaves everything
 as it was, an old swapchain that could still grant leases included. After it
@@ -527,8 +546,9 @@ fails because the device is lost parks with the rest of the presenter's
 native state (RHW7); once the drain is established, it has discharged
 every outstanding step, and destruction releases. Native release begins
 only after every step is discharged, and issues no wait, submission or
-image release of its own. If a step still fails on a
-live device, past those retries or with an unmapped result, the presenter
+image release of its own. If a step still fails on a device that the reading
+after it finds live, past those retries or with an unmapped result, the
+presenter
 **must** mark the device lost and quarantined
 ([RHQ15](./submission.md#_2-device-loss)): the presenter's native state —
 its swapchain, surface, semaphores and fences — and the device's are
@@ -632,9 +652,10 @@ swapchain or request an image
 ([RHI-D186](./decisions.md#rhi-d186-a-new-surface-is-checked-like-the-first)).
 It **must** keep the format of the leases before where the surface still
 offers it, and otherwise choose as RHW1 does; each lease names its own.
-A rebuild that fails, there or at any other step, **must** release what it
-made, a surface included. Where it had not named an old swapchain yet, the
-swapchains and leases from before stay as they were, and the next acquire that
+A rebuild that fails, there or at any other step, releases what it made, a
+surface included (RHW1). Where it had not named an old swapchain yet, the
+swapchains and leases from before stay as they were, unless the device or the
+surface is lost, and the next acquire that
 is not paused tries the rebuild again, from the creation of the surface if
 there is none. A rebuild that finds the window in use by another owner's
 swapchain (RHW1) **must** treat its surface as lost: the device stays live,

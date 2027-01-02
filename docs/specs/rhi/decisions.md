@@ -3925,6 +3925,35 @@ window, or for more leases at once.
   around the acquire would spin. The program knows when its window changes and
   the library does not, so the program waits (RHW5).
 
+### RHI-D192: An attempt releases what nobody used
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D185 or RHQ15.
+
+Another thread **may** mark a loss, or quarantine the device, between any two
+steps of a presenter's call. While a presenter is made this met two rules: RHW1
+releases what a failed creation made at once, and RHQ15 releases nothing of a
+quarantined device. Retaining would strand a window of whose presenter the
+program has no handle. A swapchain nobody acquired from and no submission
+named is unused on any device, so releasing it is safe, and it is a third
+exception of RHQ15. A rebuild does the same: its old swapchains stay with the
+device, its new one goes.
+
+Every presenter's call was then set against a loss, a quarantine and the drain
+between its steps. The drain never falls there, since `waitIdle` has the device
+to itself, which now covers both devices of a reattachment. Four answers were
+missing:
+
+- A creation during which another thread marks the loss, while its own calls
+  succeed. One reading at its end decides, as the last one before a native
+  present decides that.
+- A cleanup between two steps. It reads the mark before each, so a lost device
+  gets no submission but the drain's.
+- A destruction whose step fails while another thread marks the loss. It parks;
+  only a failure on a live device quarantines.
+- The destruction of a live device whose own wait fails. Nothing proves it idle,
+  so it is quarantined.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

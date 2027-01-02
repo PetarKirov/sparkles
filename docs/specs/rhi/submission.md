@@ -266,9 +266,9 @@ program: that return _establishes the drain_, as each backend defines it
 ([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)), and on a
 Vulkan device with a presenter, attached or parked, only by the steps
 [RHW7](./presentation.md#requirements) gives `waitIdle`, which then decide its
-result. Without one, a `waitIdle` that marks the device lost after its native
-wait returned — a
-counter below the last accepted value or above the greatest value handed
+result. Without one, a `waitIdle` that finds the device marked lost after its
+native wait returned, by a native callback, or marks it itself — a counter
+below the last accepted value or above the greatest value handed
 to the driver, or a counter read mapped to a loss (RHQ14)
 ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)) — returns
 `deviceLost` and so establishes the drain as RHB17 defines it. If the driver's
@@ -292,10 +292,11 @@ unverified, and the stronger guarantee that imported host memory is safe is
 requirement does not settle.
 
 **RHQ15: Quarantine.** A device whose drain cannot be established **must**
-stay quarantined: its native objects and the memory behind them **must
-not** be released for the rest of the process, except by a presenter's native
-release begun before the loss was observed (RHW7) and by its giving up a
-drawable it had decided to release or to present before then (RHW9), while the
+stay quarantined: its native objects and the memory behind them **must not**
+be released for the rest of the process, except by a presenter's native
+release begun before the loss was observed (RHW7), by its giving up a drawable
+it had decided to release or to present before then (RHW9) and by a failed
+attempt to make a presenter, of what it made and nobody used (RHW1), while the
 destroy calls and
 `destroyDevice` release only host-side state. A program **may** call
 `quarantineDevice` on a lost device whose drain is not established, giving
@@ -305,7 +306,7 @@ be discharged at the presenter's destruction (RHW9), or `waitIdle` meets an
 acquisition nothing can prove finished (RHW7), and admission
 closes as for any loss (RHQ5). From the mark on, whichever call made it,
 `waitIdle` **must** never establish the drain, no native object of the device
-is released but by those two exceptions, and the retire queue abandons the
+is released but by those three exceptions, and the retire queue abandons the
 releases it holds
 instead of completing them (RHQ10, RHQ12), so that the device's children
 can be destroyed before it (RHG4). An abandonment that frees memory the
@@ -339,8 +340,9 @@ Every destroy call of an object RHG4 names on a lost device, made in the order R
 for the GPU; a presenter's destruction also returns whether it released,
 parked or retained its native state (RHW7). Until the drain is established (RHQ6), a destroy **must**
 release only the object's host-side state and defer the native release, and
-the memory behind it, to the drain, except a presenter's native release
-begun before the loss was observed, which completes (RHW7); once it is
+the memory behind it, to the drain, except a presenter's native release begun
+before the loss was observed, which completes (RHW7), and what a failed
+attempt to make a presenter releases (RHW1); once it is
 established, a destroy releases both at once, but for a presenter's without a
 ready borrow, which parks the native state (RHW7). The program **must** still
 destroy children
