@@ -1,0 +1,340 @@
+/**
+Command pools, and the commands of this stage: barriers and copies between GPU
+heaps ($(LINK2 ../../../../../docs/specs/rhi/commands.md, commands and
+synchronization)).
+
+No recording call takes a lock or allocates (RHG3, RHG8). Each one passes
+`admit`, which counts it against the pool's reservation and drops it once the
+buffer is poisoned or the device lost.
+*/
+module sparkles.rhi.vulkan.commands;
+
+import sparkles.base.sync.platform : NativePlatform, Order;
+
+import sparkles.rhi.host : make, makeArray, Pinned, unmake, unmakeArray;
+import sparkles.rhi.record : CommandKind, CommandRecord, CommandRecords;
+import sparkles.rhi.stages : Access, BarrierSide, effectiveScope, offeredStages, Stage;
+import sparkles.rhi.types;
+import sparkles.rhi.vulkan.convert : accessesOf, stagesOf;
+import sparkles.rhi.vulkan.state;
+import sparkles.vulkan.structure_type : vkInfo;
+import sparkles.vulkan.vulkan_c;
+
+package(sparkles.rhi) @system nothrow @nogc:
+
+CommandPool* createCommandPool(Device* device, ref const CommandPoolDesc desc)
+{
+    const pinned = Pinned.enter();
+    auto d = st(device);
+    enum call = "createCommandPool";
+    if (isLost!"admission"(*d))
+        return lostNull!CommandPool(*d, call);
+    if (desc.queue >= d.queues.length)
+        return refused!CommandPool(*d, call, GpuError.invalidArgument, "no such queue");
+    auto state = make!PoolState();
+    auto part = make!NativePool();
+    const room = state !is null && part !is null;
+    auto error = room ? GpuError.none : GpuError.outOfMemory;
+    if (!room)
+        cast(void) hostFull!CommandPool(*d, call);
+    else
+    {
+        auto info = vkInfo(VkCommandPoolCreateInfo(queueFamilyIndex: d.queues[desc.queue].family));
+        error = creationError(*d, native!"CreateCommandPool"(*d, d.handle, &info, null, &part.pool),
+            "vkCreateCommandPool");
+    }
+    if (part !is null)
+        part.part.release = &releasePool;
+    if (error == GpuError.none)
+    {
+        state.device = d;
+        state.native = part;
+        state.queue = desc.queue;
+        state.offered = offeredStages(d.queues[desc.queue].kind, d.caps.meshShading);
+        error = grow(*state, desc.commandBuffers, desc.commands);
+    }
+    if (error != GpuError.none)
+    {
+        if (part !is null)
+            discard(*d, &part.part, pinned);
+        unmake(state);
+        return null;
+    }
+    state.chunk = state.firstChunk;
+    state.commandsLeft = state.commandCount;
+    state.overflow = BufferState(pool: state, poison: GpuError.outOfMemory);
+    NativePlatform.fetchAdd!(Order.acqRel)(d.alive, 1u);
+    return cast(CommandPool*) state;
+}
+
+/// Adds room, all of it or none.
+private GpuError grow(ref PoolState pool, uint buffers, uint commands)
+{
+    auto d = pool.device;
+    static GpuError full(ref DeviceState d)
+    {
+        cast(void) hostFull!CommandPool(d, "a command pool's reservation");
+        return GpuError.outOfMemory;
+    }
+
+    if (commands > uint.max - pool.commandCount)
+        return full(*d);
+    CommandRecord[] records;
+    bool ok = true;
+    if (d.recordAccesses)
+        records = makeArray!CommandRecord(cast(size_t) pool.commandCount + commands, ok);
+    if (!ok)
+        return full(*d);
+    if (buffers != 0)
+    {
+        auto chunk = make!BufferChunk();
+        bool a, b;
+        if (chunk !is null)
+            chunk.buffers = makeArray!BufferState(buffers, a);
+        auto handles = makeArray!VkCommandBuffer(buffers, b);
+        GpuError error;
+        if (chunk is null || !a || !b)
+            error = full(*d);
+        else
+        {
+            auto info = vkInfo(VkCommandBufferAllocateInfo(commandPool: pool.native.pool,
+                level: VK_COMMAND_BUFFER_LEVEL_PRIMARY, commandBufferCount: buffers));
+            error = creationError(*d, native!"AllocateCommandBuffers"(*d, d.handle, &info, handles.ptr),
+                "vkAllocateCommandBuffers");
+        }
+        if (error != GpuError.none)
+        {
+            unmakeArray(handles);
+            unmakeArray(records);
+            if (chunk !is null)
+                unmakeArray(chunk.buffers);
+            unmake(chunk);
+            return error;
+        }
+        foreach (i, ref buffer; chunk.buffers)
+            buffer = BufferState(pool: &pool, handle: handles[i]);
+        unmakeArray(handles);
+        auto end = &pool.firstChunk;
+        while (*end !is null)
+            end = &(*end).next;
+        *end = chunk;
+    }
+    if (d.recordAccesses)
+    {
+        records[0 .. pool.recordCount] = pool.records[0 .. pool.recordCount];
+        unmakeArray(pool.records);
+        pool.records = records;
+    }
+    pool.commandCount += commands;
+    pool.commandsLeft += commands;
+    return GpuError.none;
+}
+
+GpuError reservePool(CommandPool* commandPool, uint buffers, uint commands)
+{
+    auto pool = st(commandPool);
+    if (isLost!"admission"(*pool.device))
+        return GpuError.deviceLost;
+    const error = grow(*pool, buffers, commands);
+    if (pool.chunk is null)
+        pool.chunk = pool.firstChunk;
+    return error;
+}
+
+private void releasePool(ref DeviceState d, NativePart* part)
+{
+    auto pool = cast(NativePool*) part;
+    if (pool.pool !is null)
+        native!"DestroyCommandPool"(d, d.handle, pool.pool, null);
+    unmake(pool);
+}
+
+void destroyCommandPool(CommandPool* commandPool)
+{
+    auto pool = st(commandPool);
+    if (pool is null)
+        return;
+    const pinned = Pinned.enter();
+    pool.uses.drain();
+    releaseNative(*pool.device, &pool.native.part, pinned);
+    while (pool.firstChunk !is null)
+    {
+        auto chunk = pool.firstChunk;
+        pool.firstChunk = chunk.next;
+        unmakeArray(chunk.buffers);
+        unmake(chunk);
+    }
+    unmakeArray(pool.records);
+    unmake(pool);
+}
+
+GpuError resetCommandPool(CommandPool* commandPool)
+{
+    auto pool = st(commandPool);
+    auto d = pool.device;
+    if (isLost!"admission"(*d))
+        return GpuError.deviceLost;
+    const result = native!"ResetCommandPool"(*d, d.handle, pool.native.pool, 0u);
+    if (result != VK_SUCCESS)
+        return mapFailure(*d, result, "vkResetCommandPool");
+    for (auto chunk = pool.firstChunk; chunk !is null; chunk = chunk.next)
+        foreach (ref buffer; chunk.buffers)
+            buffer = BufferState(pool: pool, handle: buffer.handle);
+    pool.chunk = pool.firstChunk;
+    pool.used = 0;
+    pool.commandsLeft = pool.commandCount;
+    pool.recordCount = 0;
+    return GpuError.none;
+}
+
+/// Past the reservation, the pool's overflow buffer, which stands for the
+/// failure and records nothing (RHC11).
+CommandBuffer* beginCommands(CommandPool* commandPool)
+{
+    auto pool = st(commandPool);
+    auto d = pool.device;
+    while (pool.chunk !is null && pool.used == pool.chunk.buffers.length && pool.chunk.next !is null)
+    {
+        pool.chunk = pool.chunk.next;
+        pool.used = 0;
+    }
+    if (pool.chunk is null || pool.used == pool.chunk.buffers.length)
+    {
+        d.diagnostics.report("beginCommands: more command buffers than the pool reserved; see reservePool");
+        return cast(CommandBuffer*) &pool.overflow;
+    }
+    auto buffer = &pool.chunk.buffers[pool.used++];
+    buffer.phase = BufferPhase.recording;
+    if (isLost!"recording"(*d))
+        buffer.poison = GpuError.deviceLost;
+    else
+    {
+        auto info = vkInfo(VkCommandBufferBeginInfo(flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT));
+        const result = native!"BeginCommandBuffer"(*d, buffer.handle, &info);
+        if (result != VK_SUCCESS)
+            buffer.poison = mapFailure(*d, result, "vkBeginCommandBuffer");
+    }
+    return cast(CommandBuffer*) buffer;
+}
+
+GpuError endCommands(CommandBuffer* commands)
+{
+    auto buffer = st(commands);
+    auto d = buffer.pool.device;
+    if (!buffer.isOverflow)
+    {
+        if (buffer.phase != BufferPhase.recording)
+            return GpuError.invalidArgument;
+        buffer.phase = BufferPhase.executable;
+    }
+    if (isLost!"recording"(*d))
+        return GpuError.deviceLost;
+    if (buffer.poison == GpuError.none)
+    {
+        const result = native!"EndCommandBuffer"(*d, buffer.handle);
+        if (result != VK_SUCCESS)
+            buffer.poison = mapFailure(*d, result, "vkEndCommandBuffer");
+    }
+    return buffer.poison;
+}
+
+/// Poisons a recording with what its next command failed of, unless it already
+/// is (RHC11).
+void poison(CommandBuffer* commands, GpuError error, string message)
+{
+    auto buffer = st(commands);
+    if (!takes(*buffer))
+        return;
+    buffer.poison = error;
+    buffer.pool.device.diagnostics.report(message);
+}
+
+/// Whether `buffer` takes commands. One after its `end` is dropped and reported
+/// in every build, a poisoned buffer's too, so the phase comes first (RHG1).
+/// What a poisoned or an overflow buffer or a lost device drops is no error.
+private bool takes(ref BufferState buffer)
+{
+    if (buffer.isOverflow || isLost!"recording"(*buffer.pool.device))
+        return false;
+    if (buffer.phase != BufferPhase.recording)
+    {
+        // An ended buffer may be in flight: leave it as it is.
+        buffer.pool.device.diagnostics.report("a command was recorded into a buffer that is not recording");
+        return false;
+    }
+    return buffer.poison == GpuError.none;
+}
+
+/// Whether the next command may be recorded; counts it if so.
+private bool admit(ref BufferState buffer)
+{
+    if (!takes(buffer))
+        return false;
+    if (buffer.pool.commandsLeft == 0)
+    {
+        poison(cast(CommandBuffer*) &buffer, GpuError.outOfMemory,
+            "a command past the pool's reservation; see reservePool");
+        return false;
+    }
+    --buffer.pool.commandsLeft;
+    return true;
+}
+
+private void keep(ref BufferState buffer, ref const CommandRecord record)
+{
+    auto pool = buffer.pool;
+    if (!pool.device.recordAccesses)
+        return;
+    const index = pool.recordCount++;
+    pool.records[index] = record;
+    (buffer.lastRecord == 0 ? buffer.firstRecord : pool.records[buffer.lastRecord - 1].next) = index + 1;
+    buffer.lastRecord = index + 1;
+}
+
+/// What `commands` recorded, on a device that keeps it.
+CommandRecords recordsOf(CommandBuffer* commands)
+{
+    auto buffer = st(commands);
+    return CommandRecords(buffer.pool.records, buffer.firstRecord);
+}
+
+void barrier(CommandBuffer* commands, Stage before, Access beforeAccess, Stage after, Access afterAccess)
+{
+    auto buffer = st(commands);
+    if (!admit(*buffer))
+        return;
+    const CommandRecord record = { kind: CommandKind.barrier, before: before, beforeAccess: beforeAccess,
+        after: after, afterAccess: afterAccess };
+    keep(*buffer, record);
+    const offered = buffer.pool.offered;
+    const first = effectiveScope(before, beforeAccess, offered, BarrierSide.before);
+    const second = effectiveScope(after, afterAccess, offered, BarrierSide.after);
+    // A side that names nothing orders and chains with nothing.
+    if (first.empty || second.empty)
+        return;
+    auto memory = vkInfo(VkMemoryBarrier2(srcStageMask: stagesOf(first), srcAccessMask: accessesOf(first),
+        dstStageMask: stagesOf(second), dstAccessMask: accessesOf(second)));
+    auto dependency = vkInfo(VkDependencyInfo(memoryBarrierCount: 1, pMemoryBarriers: &memory));
+    native!"CmdPipelineBarrier2"(*buffer.pool.device, buffer.handle, &dependency);
+}
+
+void copyMemory(CommandBuffer* commands, GpuRange destination, GpuRange source)
+{
+    auto buffer = st(commands);
+    if (destination.size != source.size)
+        return poison(commands, GpuError.invalidArgument, "copyMemory: the ranges differ in size");
+    if (source.size == 0)
+        return cast(void) takes(*buffer);
+    if (!admit(*buffer))
+        return;
+    const CommandRecord record = { kind: CommandKind.copyMemory, source: source, destination: destination };
+    keep(*buffer, record);
+    enum uint bound = VK_ADDRESS_COMMAND_FULLY_BOUND_BIT_KHR;
+    auto region = vkInfo(VkDeviceMemoryCopyKHR(srcFlags: bound, dstFlags: bound));
+    region.srcRange.address = source.address;
+    region.srcRange.size = source.size;
+    region.dstRange.address = destination.address;
+    region.dstRange.size = destination.size;
+    auto info = vkInfo(VkCopyDeviceMemoryInfoKHR(regionCount: 1, pRegions: &region));
+    native!"CmdCopyMemoryKHR"(*buffer.pool.device, buffer.handle, &info);
+}

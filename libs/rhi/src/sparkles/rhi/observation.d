@@ -101,6 +101,9 @@ struct CounterT(P)
     /// call failed asks this after setting the mark, never before (RHQ14).
     bool hasReached()(ulong value) => P.load!(Order.seqCst)(attempted) >= value;
 
+    /// The greatest value an observation has found.
+    ulong greatestObserved()() => P.load!(Order.seqCst)(attempted);
+
     /// The greatest value ever handed to the driver.
     ulong greatestHanded()() => P.load!(Order.seqCst)(handed);
 

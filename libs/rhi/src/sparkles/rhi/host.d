@@ -6,18 +6,39 @@ module sparkles.rhi.host;
 
 import core.lifetime : emplace;
 import core.stdc.stdlib : calloc, free;
+import core.time : MonoTime;
 
 import sparkles.base.sync.address_wait : waitWhile, wakeAll;
 import sparkles.base.sync.parker : pin, unpin;
 import sparkles.base.sync.platform : NativePlatform, Order;
+import sparkles.rhi.types : nativeTimeout;
 
 package(sparkles.rhi) nothrow @nogc
 {
 
+/// How often this thread asked the C heap for memory (RHG8).
+version (RhiTestHooks) uint allocations;
+
+/// Which of this thread's next requests finds the host out of memory, counted
+/// from one; zero for none.
+version (RhiTestHooks) uint failsAt;
+
+/// Counts a request; whether a test wants it to fail.
+private bool refused() @safe
+{
+    version (RhiTestHooks)
+    {
+        ++allocations;
+        return failsAt != 0 && --failsAt == 0;
+    }
+    else
+        return false;
+}
+
 /// A `T` in its initial state, or null when the host is out of memory.
 T* make(T)() @system
 {
-    auto p = cast(T*) calloc(1, T.sizeof);
+    auto p = refused ? null : cast(T*) calloc(1, T.sizeof);
     return p is null ? null : emplace(p);
 }
 
@@ -40,7 +61,7 @@ T[] makeArray(T)(size_t length, out bool ok) @system
     ok = true;
     if (length == 0)
         return null;
-    auto p = cast(T*) calloc(length, T.sizeof);
+    auto p = refused ? null : cast(T*) calloc(length, T.sizeof);
     if (p is null)
     {
         ok = false;
@@ -58,6 +79,9 @@ void unmakeArray(T)(ref T[] array) @system
     free(array.ptr);
     array = null;
 }
+
+/// Nanoseconds from `start` to now.
+ulong nanosecondsSince(MonoTime start) @safe => nativeTimeout(MonoTime.currTime - start);
 
 /// Pins its thread's fiber until destroyed (RHG3): a wait inside blocks the
 /// thread, and no other fiber of it enters the library meanwhile.
@@ -87,7 +111,7 @@ struct Pinned
 /**
 How many calls are inside an object (RHQ16). The object's destruction closes
 it, which waits for them: on a live device there are none, and on a lost one
-each returns promptly.
+each returns promptly. A call gets in through $(LREF countIn) alone.
 */
 struct Uses
 {
@@ -96,10 +120,10 @@ struct Uses
     private shared uint word;
 
     /// A call enters.
-    void enter() => cast(void) NativePlatform.fetchAdd!(Order.acqRel)(word, 2u);
+    private void enter() => cast(void) NativePlatform.fetchAdd!(Order.acqRel)(word, 2u);
 
     /// It leaves, and touches the object no more.
-    void leave()
+    private void leave()
     {
         // The object may be gone once the count falls, so the wake uses its
         // address only as a key.
@@ -120,6 +144,38 @@ struct Uses
 
     /// How many calls are inside.
     uint count() => NativePlatform.load!(Order.acquire)(word) / 2;
+}
+
+/// A call inside the objects it names, until destroyed.
+struct Inside(Names)
+{
+@system nothrow @nogc:
+    private Names names;
+    bool lost; /// What the loss mark read once the call was counted.
+
+    @disable this(this);
+
+    ~this()
+    {
+        names.each((ref Uses uses) => uses.leave());
+    }
+}
+
+/**
+Counts a call into every object `names.each` visits, and only then asks
+`isLost`. The order is what RHQ16 rests on: a destruction on a lost device
+either finds the count and waits for the call, or came first, and then the call
+finds the loss. Asked the other way around, a call that found the device live
+could meet a destruction before it was counted, and go on with freed memory.
+
+The count protects nothing from a handle that was destroyed before the call
+began: the call then writes its count into freed memory. Such a call was never
+admitted before the destruction, which RHQ16 leaves to the program.
+*/
+Inside!Names countIn(Names)(Names names, scope bool delegate() nothrow @nogc isLost) @system
+{
+    names.each((ref Uses uses) => uses.enter());
+    return Inside!Names(names, isLost());
 }
 
 }

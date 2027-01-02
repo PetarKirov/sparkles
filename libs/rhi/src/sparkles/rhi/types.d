@@ -8,12 +8,12 @@ exception (RHG1).
 */
 module sparkles.rhi.types;
 
+import core.time : Duration;
+
 import std.typecons : Nullable;
 
 import sparkles.rhi.format : Format, formatCount;
 import sparkles.rhi.stages : QueueKind;
-
-@safe pure nothrow @nogc:
 
 // Opaque handles, defined by the backend.
 struct Device; /// A GPU opened for this program.
@@ -38,7 +38,9 @@ enum GpuError : ubyte
     invalidArgument, /// The arguments break a rule every build checks.
     outOfMemory, /// Memory, or a reservation the program sized, ran out.
     deviceLost, /// The device is lost. Sticky (RHQ6).
-    driverError, /// `waitIdle` failed, and the drain is not established.
+    /// A native call failed for a reason of its own: in `waitIdle` the drain is
+    /// not established, and a creation made nothing.
+    driverError,
 }
 
 /// A pair of 32-bit values, such as a size in texels.
@@ -252,6 +254,7 @@ enum FormatUse : ushort
 /// How far a timestamp may be from the work it follows (RHC9).
 enum TimestampPrecision : ubyte
 {
+    absent, /// There are no timestamps.
     stage, /// No earlier than the selected stage.
     boundary, /// A marker in the command buffer, with no stage.
 }
@@ -290,20 +293,29 @@ struct DeviceCaps
 
     ulong textureHeapAlignment; /// A multiple of every texture's alignment.
     uint rootAlignment; /// What a root address is a multiple of (RHP11).
-    ulong maxTimelineStep; /// How far apart pending values may be (RHQ3).
+    /// How far apart pending values may be (RHQ3). Past half of it a value may be
+    /// refused for a wait that has completed, until the host has seen that.
+    ulong maxTimelineStep;
     uint maxTexture2D; /// The largest two-dimensional texture's side.
     uint maxIndexValue; /// The largest 32-bit index.
     ulong maxHeapSize; /// The largest GPU heap.
-    Nullable!uint maxLiveHeaps; /// How many GPU heaps may live at once (RHM5).
+    /// How many GPU heaps may live at once (RHM5). A driver's limit counts
+    /// texture heaps too, so each one alive leaves room for one fewer.
+    Nullable!uint maxLiveHeaps;
     Nullable!uint descriptorCapacity; /// Slots all descriptor heaps share (RHB5).
     Nullable!float timestampPeriodNs; /// Nanoseconds of one timestamp tick.
     TimestampPrecision timestampOutsidePass; /// RHC9's classes.
     TimestampPrecision timestampInsidePass; /// ditto
 
-    bool readbackCached; /// Whether the CPU caches `MemoryType.readback`.
+    /// Whether the CPU caches `MemoryType.readback`. It is what the library
+    /// prefers, not a promise for each heap: one made when cached memory is full
+    /// may lie in memory the CPU reads slowly (RHM2).
+    bool readbackCached;
     bool meshShading; /// Mesh and task stages exist.
     bool atomics32; /// RHP12's atomics.
     bool largeIndices; /// Shaders may step pointers by indices from 2^31 up.
+    bool samplerAnisotropy; /// `SamplerDesc.anisotropic` has an effect.
+    bool depthBiasClamp; /// `RasterizationState.depthBiasClamp` may be other than zero.
     bool shaderDrawParameters; /// Features no clause relies on, for shaders that use them.
     bool shaderInt16; /// ditto
     bool shaderInt64; /// ditto
@@ -747,4 +759,33 @@ struct IndirectRange
     GpuRange arguments;
     uint count = 1;
     uint stride; /// Zero is the record's size.
+}
+
+package(sparkles.rhi)
+{
+    /**
+    The unsigned nanoseconds a native wait takes for what is left of a timeout:
+    zero polls, and `Duration.max` is the native "without limit".
+    */
+    ulong nativeTimeout(Duration left) @safe pure nothrow @nogc
+    {
+        if (left <= Duration.zero)
+            return 0;
+        // A `Duration` counts hectonanoseconds in 63 bits; past a 100th of
+        // `ulong.max` the product would wrap.
+        const ulong hnsecs = left.total!"hnsecs";
+        return hnsecs >= ulong.max / 100 ? ulong.max : hnsecs * 100;
+    }
+}
+
+///
+@("rhi.types.nativeTimeout")
+@safe pure nothrow @nogc unittest
+{
+    import core.time : hnsecs, msecs;
+
+    assert(nativeTimeout(Duration.min) == 0 && nativeTimeout(Duration.zero) == 0);
+    assert(nativeTimeout(1.hnsecs) == 100 && nativeTimeout(1.msecs) == 1_000_000);
+    assert(nativeTimeout(Duration.max) == ulong.max);
+    assert(nativeTimeout(Duration.max - 1.hnsecs) == ulong.max);
 }
