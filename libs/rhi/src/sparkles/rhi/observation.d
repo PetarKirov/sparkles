@@ -33,7 +33,7 @@ import sparkles.rhi.fence : FencedPlatform;
 /// A device's loss mark over the platform `P`. It is set once and stays set (RHQ6).
 struct LossMarkT(P)
 {
-    private P.Atomic!uint word;
+    package(sparkles.rhi) P.Atomic!uint word;
 
     /// Marks the device lost.
     void set()() => P.store!(Order.seqCst)(word, 1u);
@@ -108,7 +108,7 @@ struct CounterT(P)
     ulong greatestHanded()() => P.load!(Order.seqCst)(handed);
 
     /// An atomic maximum.
-    private void raise()(ulong value)
+    package(sparkles.rhi) void raise()(ulong value)
     {
         ulong current = P.load!(Order.seqCst)(attempted);
         // A word already at or above the value needs no write: the thread that
