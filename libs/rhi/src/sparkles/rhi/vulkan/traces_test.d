@@ -859,6 +859,32 @@ bool mayRace(const(Operation)[] first, const(Operation)[] second) @safe pure not
     }
 }
 
+/// A barrier is judged as it is given, on each queue, and not by what the queue
+/// leaves of it: two of these have the same effective access kinds, none, and one
+/// of the two is an error (oracle 23, S1; RHI-D261).
+@("rhi.vulkan.traces.barriersAsGiven")
+@system unittest
+{
+    static struct Case
+    {
+        Stage after;
+        Access access;
+        bool faulty;
+    }
+
+    auto t = Track.make(Gpu.lavapipe, Reach.captured, Queues(1, 1));
+    with (Stage) with (Access)
+        foreach (each; [Case(transfer, shaderRead, true), Case(transfer, Access.none), Case(fragment, shaderRead),
+                Case(host, hostRead), Case(allCommands, hostRead, true)])
+            foreach (queue; 0 .. 3)
+            {
+                t.steps = null;
+                t.submit((c) => barrier(c, Stage.compute, shaderWrite, each.after, each.access), queue);
+                assert(t.verdict == Findings(barriers: each.faulty), text(each, " on queue ", queue));
+                t.finish();
+            }
+}
+
 /// Whether the machine has this GPU, for a test that does more than its part.
 bool present(Gpu gpu)
 {

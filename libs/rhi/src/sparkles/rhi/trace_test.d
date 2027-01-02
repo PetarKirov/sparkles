@@ -15,7 +15,7 @@ version (unittest):
 import std.conv : text;
 
 import sparkles.rhi.hazard_test : Command, Job, Model, order, Point, touch;
-import sparkles.rhi.stages : Access, Stage;
+import sparkles.rhi.stages : Access, BarrierSide, singleStages, Stage, validAccesses;
 import sparkles.rhi.types : GpuRange;
 
 /// Something the program did, in the order it did it.
@@ -43,6 +43,7 @@ struct Findings
     size_t hostHazards; /// Host accesses that no observation allows (RHS3, RHS4).
     size_t uninitialized; /// Textures used without being the last initialized there (RHM8, RHM9).
     size_t brokenChains; /// Submissions whose suspended passes do not go on as they must (RHC5).
+    size_t barriers; /// Barriers with an access kind that no stage named beside it has (RHS1).
 
     /// Whether nothing is.
     bool clean() const @safe pure nothrow @nogc => this == Findings.init;
@@ -57,6 +58,24 @@ Findings judge(const(Step)[] steps, Stage[uint] offered = null) @safe pure nothr
     foreach (ref step; steps)
         judge.take(step);
     return judge.found;
+}
+
+/**
+Whether a barrier names, on either side, an access kind that none of the stages
+there has. It is judged as it was given: a stage that the queue or the device
+lacks counts, which the effective scopes no longer show (RHI-D261).
+*/
+bool isFaulty(ref const Command barrier) @safe pure nothrow @nogc
+{
+    static bool odd(Stage stages, Access accesses, BarrierSide side)
+    {
+        if (stages & Stage.allCommands)
+            stages |= singleStages & ~Stage.host;
+        return (accesses & ~validAccesses(stages, side)) != 0;
+    }
+
+    return odd(barrier.stage, barrier.access, BarrierSide.before)
+        || odd(barrier.after, barrier.afterAccess, BarrierSide.after);
 }
 
 /// ditto: of a program still going on, a step at a time, each before it is made.
@@ -77,6 +96,7 @@ struct Judge
             found.brokenChains += step.breaksChain;
             foreach (ref command; step.job.commands)
             {
+                found.barriers += command.isBarrier && isFaulty(command);
                 if (command.texture == 0)
                     continue;
                 if (command.initializes)
@@ -172,6 +192,32 @@ Step observe(uint queue, ulong value) @safe pure nothrow => Step(Step.Kind.obser
     assert(judge([submit(0, 1, [write]), submit(1, 1, [write])]) == Findings(hazards: 1));
     steps ~= submit(0, 2, [order(Stage.compute, Access.shaderWrite, Stage.compute, Access.shaderWrite)]);
     assert(needless(steps).length == 1);
+}
+
+/// A kind no stage beside it has is an error, one for the barrier; a stage the
+/// queue lacks is none (oracle 23, S1).
+@("rhi.trace.judge.barriers")
+@safe pure unittest
+{
+    with (Stage) with (Access)
+    {
+        static bool faulty(Stage before, Access beforeAccess, Stage after, Access afterAccess)
+        {
+            const barrier = order(before, beforeAccess, after, afterAccess);
+            return isFaulty(barrier);
+        }
+
+        assert(faulty(compute, shaderWrite, transfer, shaderRead) && !faulty(compute, shaderWrite, transfer, Access.none));
+        assert(!faulty(compute, shaderWrite, fragment, shaderRead) && !faulty(compute, shaderWrite, host, hostRead));
+        assert(faulty(compute, shaderWrite, allCommands, hostRead) && !faulty(allCommands, shaderWrite, allCommands,
+            shaderRead | transferWrite | colorRead));
+        assert(!faulty(compute, shaderWrite, allCommands | host, hostRead));
+        // On the other side, among several, and on both at once.
+        assert(faulty(transfer, shaderWrite, compute, shaderRead) && faulty(host, hostRead, compute, shaderRead));
+        assert(faulty(compute | transfer, shaderWrite | colorWrite, compute, shaderRead));
+        assert(!faulty(compute | transfer, shaderWrite | transferWrite, compute, shaderRead));
+        assert(judge([submit(0, 1, [order(compute, colorWrite, transfer, shaderRead)])]) == Findings(barriers: 1));
+    }
 }
 
 /// A texture counts as initialized until another one is over its bytes.
