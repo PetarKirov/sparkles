@@ -5356,6 +5356,26 @@ Nothing else of such a range is waived but the heap it lies in: an address off
 its alignment and a stride below the record are mistakes that do not depend on
 the count, and a program learns of them while its counts are still zero.
 
+### RHI-D268: The points of one submission
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHQ3.
+
+RHQ3 compares the points of one submission with each other, and the debug mode's
+list named only the counter and what earlier submissions left. A submission at
+the counter's 2 that waits for 1 and signals the step plus 2 is refused for the
+distance between its own two points, and a checker found one error, two or none.
+Each point of such a pair is wrong beside the other, and an error belongs to a
+point, so there are two. Where only an earlier submission's value is too far
+off, the submission's one point has the one error.
+
+The same list spoke of a wait for a point that no submission signals. A timeline
+at 0 on which 2 is to be signalled passes 1 without a submission that signals
+it, and a wait for 1 ends there. Vulkan and Metal take it, and it cannot wait
+for ever, which is what the rule guards against. It is allowed, and what it
+orders is read from the value asked for: nothing, if no submission signals 1 or
+less. A program that wants the work of 2 waits for 2.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

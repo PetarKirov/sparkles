@@ -1778,8 +1778,9 @@ directory, produced by the code committed beside it; all were recorded between
     do not increase, values one past `maxTimelineStep` from the current
     value, from a value still pending or from a value still waited for, a wait
     for a reached point one past `maxTimelineStep` behind the current value,
-    and waits for points no accepted submission signals and not yet reached
-    are each reported, and refused with `invalidArgument` without the debug
+    and waits for a value above the greatest that an accepted submission
+    signals and that the counter has reached are each reported, and refused
+    with `invalidArgument` without the debug
     mode too; values
     exactly `maxTimelineStep` away and a wait for the initial value, each with
     no older wait outstanding or not yet observed complete, and every other
@@ -1799,11 +1800,21 @@ directory, produced by the code committed beside it; all were recorded between
     `Duration.max`, no native argument longer than a piece and none wrapped;
     with `Duration.max` it goes on until a submission signals the value, or
     returns `deviceLost` at an injected loss, and a wait for M + 1 only the
-    last (RHQ4, RHQ5). With L for that lowered step, each in a run of its own:
-    at the current value L + 1 a wait for 0 is refused and reported, and one
-    for 1 accepted; at 2, a wait for 1 is refused and reported while an
-    accepted signal of L + 2 is held back, and a signal of L + 2 while a
-    submission that waits for 1 is; at 2, with a submission that waited for 1
+    last (RHQ4, RHQ5). _Values nobody signals:_ on a timeline made at 0, a
+    submission that signals 2 is accepted and held back, and submissions that
+    wait for 1 and for 2 are accepted, while one that waits for 3 is refused
+    and is one error. A host wait for 1 returns `none` once the counter is at 2.
+    On another queue, a reader of what the held submission writes is clean
+    after the wait for 2 and a hazard after the wait for 1, which covers
+    nothing (RHQ3, RHS5, RHI-D268). In this case and in those that follow, a
+    submission's completion is on a timeline of its own, unless the case has
+    it signal the one under test. With L
+    for that lowered step, each in a run of its own: at the current value L +
+    1 a wait for 0 is refused and reported, and one
+    for 1 accepted; at 2, a wait for 1 is refused and reported, as one error,
+    while an accepted signal of L + 2 is held back, and a signal of L + 2, as
+    one, while a submission that waits for 1 is; at 2, with a submission that
+    waited for 1
     complete but not
     observed, and one that waits for 2 held back, a signal of 1 + 2^30 − 1,
     half the step past 1 rounded down, is accepted, and one of L + 2 accepted
@@ -1813,8 +1824,8 @@ directory, produced by the code committed beside it; all were recorded between
     retiring allocator's returned point is checked at the submission that
     waits for it, against new signals too: with the timeline's current value 2
     and the last retirement at 1, a submission signalling L + 2 while waiting
-    for
-    the returned 1 is reported, one signalling L + 1 and waiting for 1 is
+    for the returned 1 is refused and is two errors, one for each of its
+    points, one signalling L + 1 and waiting for 1 is
     not, and one signalling L + 2 and waiting for a later point 2, which
     the program substituted, is not (RAL10, RHQ3). The
     two-queue cases run natively on a device with two queues (RADV) and
