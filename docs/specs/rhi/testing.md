@@ -1980,7 +1980,17 @@ directory, produced by the code committed beside it; all were recorded between
     format has, by one over zero, which comes out exact. In the model, a source of 1025 × 2^−22
     by one and a destination of 2020/2048 by one minus its alpha of 2021/4096
     accept the 16-bit float 0.50048828125, which arithmetic rounded to nearest
-    at every step gives. Clears of `r32Uint`, and of each 8- and 16-bit integer
+    at every step gives. The oracle computes one minus an 8-bit code as a code and
+    takes an exact sRGB value from the decoded table, with no tolerance, which
+    would hide a small input. On a format of unsigned floats, over 0.75: a source
+    of −0.5 by one plus the destination, and one of 0.5 by one minus a source
+    alpha of 2 plus the destination, each give 0.25 in every component, and the
+    minimum with −0.5 gives 0, in the model always and on a device that reports
+    the format blended. White over black with a NaN in the constant alpha is
+    unspecified by that alpha over zero, which the oracle says and no run checks,
+    and exactly white by one over zero and as the maximum, where nothing uses the
+    constant; a NaN source by zero is unspecified too (RHI-D244). Clears of
+    `r32Uint`, and of each 8- and 16-bit integer
     format the device can clear, signed and unsigned, to a value above the range,
     2^32 among them, and to one below give the nearest end of it, 2.75 gives 2,
     −2.75 gives −2 in a signed one and 0 in an unsigned, a NaN 0, and a clear of

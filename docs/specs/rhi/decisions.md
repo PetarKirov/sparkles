@@ -4876,6 +4876,32 @@ first is let through. P1 now lets each through after its own first miss. Oracle
 26 names the types that must compile beside those that must not, since a check
 that refuses a struct with a pointer to itself would pass it.
 
+### RHI-D244: Which inputs a blend's interval covers
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D239.
+
+Round 41 found two inputs for which RHI-D239's steps give nothing: a value below
+zero on the way, in a float format that has no negative values, and a NaN.
+Three devices keep the sign until the result is stored, so RHG12 rounds to the
+format's values and their negatives there and raises only the result to zero.
+
+Every class of input, format, factor and operation was then listed, and each has
+one answer. In range, zero, negative or above one, an input has an interval,
+after the clamp of a normalized or sRGB format. Past a float format's largest
+value, on the way too, the result is unspecified. A NaN or an infinity that the
+component's blend uses makes it unspecified on every target. A destination alpha
+the format lacks is one, as Vulkan substitutes it, which the page did not say.
+Integer formats are not blended.
+
+The source and the destination count as used under a factor of zero, since
+hardware may multiply them, and zero times a NaN is a NaN, or skip the product.
+A program that blends by zero over a float target with unspecified contents
+therefore cannot rely on the result; it turns blending off instead. A constant
+or an alpha that no factor names is never read, and the minimum and the maximum
+read no factor at all. A NaN that is converted without a blend was unspecified
+for a float target alone and is now for all but an integer's clear.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

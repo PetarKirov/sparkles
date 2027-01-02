@@ -573,7 +573,8 @@ texel from a boundary. Copies convert nothing.
 A clear value for an integer format **must** be saturated by the library to
 the range of the format's components, before the driver sees it, after its
 fraction is dropped; a NaN gives 0. It is given as a float, so a whole number
-is exact up to 2^24.
+is exact up to 2^24. In any other conversion, a blend's apart, a NaN gives an
+unspecified value.
 
 A blend has an interval of its own in place of the table's last column, since
 an implementation **may** compute it one step at a time, each at the
@@ -591,15 +592,25 @@ destination's format, and leaves one that is such a value as it is:
    destination alpha, that of an alpha is one.
 3. The source times its factor, and the destination times its own.
 4. Their sum or difference, clamped to 0–1 unless the format is float. This
-   step's interval is the result's, the conversion included. What is below zero
-   becomes zero in a float format without a sign.
+   step's interval is the result's, the conversion included.
 
 The minimum and the maximum take no factor: the smaller, or the larger, of the
 source's interval after step 1 and the destination. The values rounded to are
-those of the component being written; on an sRGB target a colour's are the
+those of the component being written. On an sRGB target a colour's are the
 decoded ones, and an alpha or an alpha constant, and one minus it, are rounded
-to alpha's. A float blend one of whose intervals reaches past the format's
-largest value, of either sign, is unspecified.
+to alpha's. In a float format without a sign they are the component's finite
+values, in its own range and precision, and their negatives; there the result
+alone, that of the minimum and the maximum included, is raised to zero where
+it is below. A float blend is unspecified where an end of one of these
+intervals, before it is rounded, lies past the component's largest value, of
+either sign.
+
+A blend of the component _uses_ the source's and the destination's component,
+whatever the factors, zero included, and each further colour, alpha or constant
+that a factor names, where the operation takes factors. An input it uses that is
+not finite makes the component unspecified, on every target, and one it does not
+use is ignored. A destination alpha that the format lacks is one. An integer
+format is never blended, and RHG9 refuses a PSO that asks for it.
 
 With `step(x)` the distance between the values about `x`, blending by the source
 alpha `a` and one minus it is off by at most about `(S + D) * step(a) + a *
