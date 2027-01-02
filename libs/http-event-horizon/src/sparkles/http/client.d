@@ -470,7 +470,7 @@ struct Response(C)
         for (;;)
         {
             const left = _ex.engine.bodyLeft;
-            if (left != ulong.max && left > maximum - all)
+            if (!isDecoded && left != ulong.max && left > maximum - all)
                 return tooLong();
             auto piece = read();
             if (piece.hasError)
@@ -489,6 +489,9 @@ struct Response(C)
     private ClientResult!void tooLong()
         => clientErr!void(ClientError(HttpError(HttpErrorKind.limit, HttpPhase.receiveBody, Processed.yes,
             HttpLimit.decodedBody, rule: "the body is longer than the program reads"), attempts: _ex.attempts));
+
+    /// HC34: whether the body is decoded. The head describes it as it was coded.
+    bool isDecoded() const => _ex.isDecoded;
 
     /// What became of the request's body (HC3).
     RequestBody requestBody() const => _ex.requestBody;

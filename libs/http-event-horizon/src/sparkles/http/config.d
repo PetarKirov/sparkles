@@ -10,6 +10,7 @@ import sparkles.event_horizon.connector : ConnectOptions;
 
 import sparkles.http.credentials : Credential;
 import sparkles.http.fields : Fields;
+import sparkles.http.decoding : Decoding;
 import sparkles.http.limits : ClientLimits;
 import sparkles.http.proxy : ProxyRules;
 import sparkles.http.retry : RetryPolicy;
@@ -71,6 +72,16 @@ struct ClientConfig
     /// HC24: whether requests are repeated that the server, or the way to it, refused
     /// for now.
     RetryPolicy retry;
+
+    /// HC33: how bodies are decoded; left out, they are not. See $(LREF decode).
+    Decoding decoding;
+
+    /// HC34: asks for the codings that `Decoder` knows, such as that of
+    /// `sparkles:content-coding`, and decodes bodies up to `maximum` bytes.
+    void decode(Decoder)(ulong maximum)
+    {
+        decoding = Decoding.with_!Decoder(maximum);
+    }
 }
 
 /// Times of one request (HC20). Zero means the client's.

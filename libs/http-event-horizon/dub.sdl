@@ -30,6 +30,7 @@ configuration "aws-lc" {
 
 configuration "unittest" {
     dependency "sparkles:test-runner" path="../.."
+    dependency "sparkles:content-coding" path="../.."
     dependency "sparkles:test-utils" path="../.." // for the tests in the sources of `sparkles:tls`
     sourcePaths "src" "test"
     importPaths "src" "test"
@@ -40,6 +41,7 @@ configuration "unittest-aws-lc" {
     subConfiguration "sparkles:tls" "aws-lc"
     subConfiguration "sparkles:tls-event-horizon" "aws-lc"
     dependency "sparkles:test-runner" path="../.."
+    dependency "sparkles:content-coding" path="../.."
     dependency "sparkles:test-utils" path="../.." // for the tests in the sources of `sparkles:tls`
     sourcePaths "src" "test"
     importPaths "src" "test"

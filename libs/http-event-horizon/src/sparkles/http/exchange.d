@@ -13,6 +13,7 @@ import sparkles.event_horizon.clock : timeUntil;
 import sparkles.event_horizon.errors : ErrorKind, IoError;
 import sparkles.event_horizon.scope_ : checkCancellation, protect, Scope, withDeadline, withScope;
 
+import sparkles.http.decoding : DecodedBody;
 import sparkles.http.errors : HttpError, HttpErrorKind, HttpLimit, HttpPhase, Processed;
 import sparkles.http.failure : ClientError, unsent;
 import sparkles.http.fields : Fields;
@@ -62,6 +63,7 @@ package struct Exchange(C)
     RedirectStop redirectStop;
     ulong number;  /// of the request, for the observer
     bool isLast;   /// the program has this one
+    bool offersCodings; /// HC34: this client asked for them, and decodes
     private
     {
         bool _isHandedOver, _wasAsked;
@@ -72,6 +74,7 @@ package struct Exchange(C)
         IoError _sendError;   // sending has failed, and the response may still come
         bool _sendFailed;
         bool _headReceived, _isOver;
+        DecodedBody _decoded;
 
         MonoTime _progressAt, _totalUntil = MonoTime.max;
         MonoTime _sentAt = MonoTime.max;  // the request, or as much as will be sent
@@ -420,6 +423,8 @@ package struct Exchange(C)
                 case Http1Event.head:
                     _headReceived = true;
                     timings.headReceived = now;
+                    if (offersCodings && engine.bodyLeft != 0)
+                        _decoded.begin(client.config.decoding, engine.fields, client.memory);
                     timings.answeredIn = engine.isHttp11 ? HttpVersion.http11 : HttpVersion.http10;
                     goto case;
                 case Http1Event.interim:
@@ -440,6 +445,33 @@ package struct Exchange(C)
 
     /// The next piece of the response's body; empty at its end.
     const(ubyte)[] read() return
+    {
+        if (!_decoded.isActive)
+            return readCoded();
+        while (_failure.kind == HttpErrorKind.none)
+        {
+            if (_decoded.needsInput)
+            {
+                auto coded = readCoded();
+                if (_failure.kind != HttpErrorKind.none)
+                    break;
+                _decoded.give(lent(coded)); // it stays until the next one
+            }
+            ClientError why;
+            auto piece = _decoded.step(why);
+            if (why.kind != HttpErrorKind.none)
+                cast(void) failed(why);
+            else if (piece.length != 0 || _decoded.isOver)
+                return piece;
+        }
+        return null;
+    }
+
+    /// Whether what $(LREF read) gives was decoded.
+    bool isDecoded() const => _decoded.isActive;
+
+    // As it was received.
+    private const(ubyte)[] readCoded() return
     {
         while (!_isOver && _failure.kind == HttpErrorKind.none)
         {

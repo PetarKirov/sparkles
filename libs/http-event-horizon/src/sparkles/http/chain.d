@@ -263,7 +263,7 @@ package struct Chain(C)
         ClientError why;
         _route = routeOf(_url.origin);
         _lastOrigin = _url.origin;
-        const isFit = keepFields(own, none, more, why) && addFields(*own, more, now, why);
+        const isFit = keepFields(own, none, more, why) && addFields(*own, more, now, ex.offersCodings, why);
         ex.url = move(_url);
         if (!isFit)
             return ex.fail(why);
@@ -324,7 +324,8 @@ package struct Chain(C)
     }
 
     // HC7, HC28, HC31.
-    private bool addFields(ref const Fields own, ref Fields more, in RequestSeen now, ref ClientError why)
+    private bool addFields(ref const Fields own, ref Fields more, in RequestSeen now, ref bool offersCodings,
+        ref ClientError why)
     {
         bool isMissing(scope const(char)[] name) => own.get(name).isMissing && more.get(name).isMissing;
 
@@ -367,6 +368,13 @@ package struct Chain(C)
             }
             if (!add("Proxy-Authorization", _route.proxy.authorization, true))
                 return false;
+        }
+        const decoding = (() @trusted => &_client.config.decoding)();
+        if (decoding.type !is null && _protocol.length == 0 && isMissing("Accept-Encoding") && isMissing("Range"))
+        {
+            if (!add("Accept-Encoding", decoding.type.accepted, false))
+                return false;
+            offersCodings = true;
         }
         auto added = NewFields(more);
         _client.observe!"addFields"(now, added);

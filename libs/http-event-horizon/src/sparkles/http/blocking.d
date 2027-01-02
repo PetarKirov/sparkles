@@ -185,6 +185,8 @@ struct BlockingResponse
     ///
     ref const(Timings) timings() const return scope => _inner.timings;
     ///
+    bool isDecoded() const => _inner.isDecoded;
+    ///
     RequestBody requestBody() const => _inner.requestBody;
 
     /// The next piece of the body, valid until the next operation on this response, or an
