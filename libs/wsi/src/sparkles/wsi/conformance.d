@@ -775,7 +775,7 @@ ConformanceOutcome checkWsiConformance(Backend, Hooks)(ref Backend wsi,
 
     // Property: a standard cursor shape applies through the shared
     // PointerShape or fails with a typed unsupported — never silently —
-    // and cursor visibility round-trips.
+    // and cursor visibility round-trips where the backend has it.
     static if (is(typeof(wsi.setCursor(WindowId.init, PointerShape.init))))
     {
         auto shaped = wsi.setCursor(id, PointerShape.text);
@@ -785,10 +785,13 @@ ConformanceOutcome checkWsiConformance(Backend, Hooks)(ref Backend wsi,
         static if (is(typeof(hooks.checkCursorApplied(PointerShape.init))))
             if (!shaped.hasError)
                 hooks.checkCursorApplied(PointerShape.text);
-        assert(!wsi.setCursorVisible(id, false).hasError,
-            "hiding the cursor failed");
-        assert(!wsi.setCursorVisible(id, true).hasError,
-            "showing the cursor failed");
+        static if (is(typeof(wsi.setCursorVisible(WindowId.init, true))))
+        {
+            assert(!wsi.setCursorVisible(id, false).hasError,
+                "hiding the cursor failed");
+            assert(!wsi.setCursorVisible(id, true).hasError,
+                "showing the cursor failed");
+        }
         ++outcome.checked;
     }
     else
