@@ -174,13 +174,21 @@ and the presenter's destruction; a paused acquire **must not** make a
 native call and retries nothing. The consuming submissions belong to no
 job: cancelling a job does not stop them
 ([RHQ11](./submission.md#_3-retiring-and-joining)). A discard **must**
-submit its consuming submission itself. Presenter creation **must**
-reserve the library's memory that its destruction's consuming submissions
-need (RHQ14), and a rebuild (RHW5) or reattachment (RHW7) that needs more
-**must** reserve it first, failing with `outOfMemory` and leaving the old
-state intact; so destruction never fails for want of the library's memory.
-Destruction takes the display borrow and **must** discharge every
-outstanding step; a step the driver refuses for memory, in a consuming
+submit its consuming submission itself. Presenter creation **must** reserve
+the library's memory that its destruction's consuming submissions need
+(RHQ14): one for each image the presenter can hold at once, which for one
+swapchain is its image bound (RHW2) plus one. A rebuild (RHW5) or reattachment
+(RHW7) **must** reserve the new swapchain's share first, beside the shares of
+the retired generations that still have a lease or an outstanding step,
+failing with `outOfMemory` and leaving the old state intact; so destruction
+never fails for want of the library's memory, however many generations the
+held leases span. A retired generation's share **may** be reused once it has
+neither. Destruction takes the display borrow. It **must** first discard every
+lease the program still holds, of every generation, as a discard call would,
+so that each ends and its handles are an ended lease's (RHW2), and then
+discharge every outstanding step
+([RHI-D117](./decisions.md#rhi-d117-destruction-discards-the-leases-still-held));
+a step the driver refuses for memory, in a consuming
 submission or an observation, it retries at once, without sleeping, up to
 three times, four attempts in all. While a lost device's drain is not established, a step that
 fails because the device is lost parks with the rest of the presenter's

@@ -2255,6 +2255,26 @@ clears it by name with the slices it depends on. The owner delegated the
 acceptance of scope, boundaries and requirements to that verdict on
 2027-01-02; Stage 0's item for it stays unticked until the verdict is given.
 
+### RHI-D117: Destruction discards the leases still held
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program needs destruction to refuse while it holds a lease.
+
+RHW9 did not say what destroying a presenter on a live device does to a lease
+the program holds. Vulkan allows no swapchain to be destroyed before the uses
+of its images are complete, and an acquired image's semaphore is still to be
+consumed, so the lease cannot be ignored. Destruction discards it, as the
+program could have a moment before: refusing would make every shutdown path
+find its leases first, for the same native calls.
+
+The memory reserved at creation has to cover it. An acquire asks for an image
+while the presenter holds no more than the swapchain's bound, so one swapchain
+has at most the bound plus one held at a time; leases of retired generations
+add to that without a limit of their own (RHI-D114). Each rebuild therefore
+reserves for its new swapchain beside what the older leases still need, and a
+program that keeps leases across many resizes meets `outOfMemory` at a rebuild,
+where it can act, and never at destruction.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8); the numbering of the others is kept.

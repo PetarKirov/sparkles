@@ -726,8 +726,17 @@ between 2026-12-12 and 2026-12-17.
       while the library's allocations fail leaves no step outstanding and
       window 2 alive, the reservation made at creation, while a driver
       memory failure injected at its consuming submission three times is
-      retried and succeeds, and injected four times marks the device lost
-      and quarantined;
+      retried and succeeds, and injected four times marks the device lost and
+      quarantined; window 1 is destroyed on a live device, with the library's
+      allocations failing, while the program holds the most leases it can of
+      the current swapchain and one of each of two retired ones: each is
+      consumed once and its image returned once, no native present is made,
+      the presenter reports released, and a command buffer recorded with one
+      of their handles and submitted afterwards is an ended lease's use
+      (RHV4), its twin, with every lease discarded before the destroy, making
+      the same native calls; a rebuild whose reservation fails while an older
+      lease is held returns `outOfMemory` and leaves that lease and the old
+      swapchain usable (RHW9, RHI-D117);
       image counts follow the present mode's minimum, the swapchain is
       created with a present-mode list naming only that mode, and the bound
       uses the image count read from the swapchain; lease A is held while
@@ -756,8 +765,8 @@ between 2026-12-12 and 2026-12-17.
       is reported by the debug mode, a command buffer merely left open not
       counting (RHG3, RHW1, RHW2, RHW6, RHW7, RHW8, RHW9, RHI-D37,
       RHI-D39, RHI-D40, RHI-D41, RHI-D43, RHI-D45, RHI-D46, RHI-D48,
-      RHI-D49, RHI-D52, RHI-D54, RHI-D55, RHI-D61, RHI-D66, RHI-D76,
-      RHI-D114).
+      RHI-D49, RHI-D52, RHI-D54, RHI-D55, RHI-D61, RHI-D66, RHI-D76, RHI-D114,
+      RHI-D117).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
