@@ -219,12 +219,13 @@ a rule it refers to, ends an acquire early.
    runs out ends it with `timeout`, for step 4 to return; what was done stays
    done, and the rest is left to a later call
    ([RHI-D181](./decisions.md#rhi-d181-the-first-refusal-ends-an-acquire-s-cleanup)).
-3. _Releases._ RHW9's fourth phase, for every retired generation but one that
-   step 6 is still to name: the checks and waits that let it go (RHW5), and its
-   release, but for the semaphores and fences the presenter keeps for reuse;
-   and that of a lost surface with no generation left. A reading of the loss
-   mark comes before each release; one that finds no loss starts it, and it
-   then completes, whatever is marked meanwhile
+3. _Releases._ RHW9's fourth phase, for every generation that is retired when
+   the phase begins, one that step 2 has just retired included, but not one
+   that step 6 is still to name: the checks and waits that let it go (RHW5),
+   and its release, but for the semaphores and fences the presenter keeps for
+   reuse; and that of a lost surface with no generation left. A reading of the
+   loss mark comes before each release; one that finds no loss starts it, and
+   it then completes, whatever is marked meanwhile
    ([RHQ15](./submission.md#_2-device-loss),
    [RHI-D200](./decisions.md#rhi-d200-a-generation-is-released-whole)). Waits
    and refusals are step 2's.
@@ -555,7 +556,8 @@ acquisitions
 ([RHI-D206](./decisions.md#rhi-d206-generations-go-in-the-order-they-were-made)).
 In the fourth a call **must** look, by its check or its wait, for each
 acquisition, first at the frame's
-point, where the release still needs it and no observation has it, and then at
+point, where the release still needs it and no observation, the program's
+included, has it, and then at
 the armed present fence, where it is unobserved, and at the fence even if the
 point was not reached, and with another lease of the generation still held
 too; the generation goes only with every proof (RHW5). Of a

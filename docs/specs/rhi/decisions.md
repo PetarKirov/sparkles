@@ -4416,6 +4416,21 @@ The cost is memory: a retired swapchain stays until a later call finds its
 proofs, as it did for an acquire with a timeout of zero. RHW2 states the choice
 as a table, RHI-D209's two conditions its first rows.
 
+### RHI-D219: What round 35's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D213 or RHI-D218.
+
+- The release phase takes the generations that are retired when it begins
+  (RHW2, step 3). An image's return that finds the surface lost retires the
+  swapchain that could still grant, so a fence can be looked at twice in one
+  acquire.
+- A frame's point needs no look where the program has observed it (RHW9): an
+  observation is the same whoever made it (RHQ4).
+- The rule that a slice which reached nothing is no `timeout` has its exception
+  at the cleanup's lock alone (RHW2). The native acquire goes on for as long as
+  the timeout lasts.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

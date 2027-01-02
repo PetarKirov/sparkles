@@ -919,14 +919,16 @@ directory, produced by the code committed beside it; all were recorded between
       `deviceLost`, and, with no lease held and every other acquisition
       covered, the drain submits one batch (RHW1, RHW2, RHW7,
       RHI-D211). Of a swapchain retired by a rebuild, two images were
-      acquired, of index 2 and then 0, and presented, both submissions are
-      observed complete, and both fences are unobserved: the first one's wait,
+      acquired, of index 2 and then 0, and presented, the program has observed
+      both submissions complete, and both fences are unobserved: the first
+      one's wait,
       or its status, answered with a memory
       failure and the second's with `VK_ERROR_UNKNOWN`, the next acquire
       returns `outOfMemory` without looking at the second, the device live;
       with the first answered as signalled, it returns `deviceLost` (RHW9,
-      RHI-D211). One lease kept across a rebuild is then presented, and
-      neither its frame's point, nor a later one that covers it, nor its fence
+      RHI-D211). One lease kept across a rebuild is then presented, the new
+      swapchain's first lease still held, and neither its frame's point, nor a
+      later one that covers it, nor its fence
       is observed; the answers that follow are armed once the present has
       returned. With the look at the point answered with a memory failure
       and the one at the fence with `VK_ERROR_UNKNOWN`, the next acquire
@@ -937,6 +939,10 @@ directory, produced by the code committed beside it; all were recorded between
       was made and the frame was presented to the swapchain that still grants;
       with its point and its fence both withheld there, and an image ready,
       the acquire waits for neither and grants a lease (RHW5, RHW9, RHI-D213).
+      Where a frame of that swapchain has its fence withheld and the return of
+      a later discarded lease's image is answered with a lost surface, one
+      acquire looks at the fence before that return and again after it, in its
+      release phase, and returns surface lost (RHW2, RHI-D219).
       On a presenter with no older work, a memory failure armed before a
       present, once and for the first look at its frame's point, is not met by
       that present: it is enqueued with no report, the next acquire returns
@@ -1451,7 +1457,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
       RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
-      RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218).
+      RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218, RHI-D219).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
