@@ -23,7 +23,9 @@ they depend on are made.
 The specification is a draft. Its gate requires:
 
 - [ ] The owner accepts the scope, the library boundaries and the
-      requirements, or names the changes.
+      requirements, or names the changes. On 2027-01-02 the owner delegated this
+      acceptance to the independent reviewer's verdict (RHI-D116), so the item
+      stays open until that verdict is given.
 - [x] A first cold read of the abstract and introduction, per
       [Writing Specification Prose](../../guidelines/spec-prose.md#test-the-opening-with-a-cold-read),
       and a first adversarial review; their findings are addressed.
@@ -91,8 +93,9 @@ The specification is a draft. Its gate requires:
 - [x] A review of the RHI-D56 to RHI-D68 amendment by a reviewer other than
       the author: three rounds, the last finding nothing blocking on
       2026-12-22 (`rhi-review-author-side/d56-d68-round-*.md`).
-- [x] Two readers classify each trace of oracle 23 independently and agree
-      on its legality, release owners, outcomes, native cleanup and
+- [x] Two readers classify each trace of oracle 23, as it stood with the
+      RHI-D56 to RHI-D68 amendment, independently and agree on its legality,
+      release owners, outcomes, native cleanup and
       expected coverage. The third review's appendix is one reading of the
       traces before the L3, F1 and P1 revisions; the independent review's
       frozen table is one reading of them at `f12488934`, and its second round
@@ -135,13 +138,19 @@ The specification is a draft. Its gate requires:
       second reading. The seventeenth round, at `08bc38198`, by the same
       returning reader, agreed with oracle 23's verdicts and again declined
       to count as the second reading; the fixtures RHI-D87 to RHI-D101 add
-      have no second classification. The second is owed for the fixtures
-      of the RHI-D69 to RHI-D101 amendments: once the other returning
-      reader, who wrote the ninth and eleventh, classifies them, the two count,
-      with
-      RHI-D60's caveat that both are Claude models and neither is new.
-      Oracle 23 still requires two readers of a trace before a slice
-      relies on it.
+      have no second classification. The later fixtures are the
+      next item's.
+- [ ] Two readers classify each fixture of oracle 23 that is newer than that
+      amendment, and agree. The eighteenth round's reader, astra, a GPT-6.3
+      model and so the first that is not a Claude model, classified every
+      trace at `3af473450` (RHI-D115). With the returning reader's tables of
+      rounds 12 to 17, that gives the fixtures of RHI-D69 to RHI-D96 two
+      readings, but for the parts astra read differently, which RHI-D104,
+      RHI-D107, RHI-D109 and RHI-D110 rewrote: S3, L1, the end of L3, F1's
+      fence reset and P1's blocked acquire and long timeout. The fixtures of
+      RHI-D97 to RHI-D101 have astra's reading alone, and the rewritten ones
+      and those RHI-D103 to RHI-D114 add have none yet. Oracle 23 requires
+      two readers of a trace before a slice relies on it.
 - [x] Two independent reviews of the RHI-D56 to RHI-D68 amendment, the
       tenth and eleventh rounds, both at `fe248d3cc` (2026-12-22): both
       accept with mandatory amendments. The owner's decisions RHI-D69 to
@@ -200,8 +209,20 @@ The specification is a draft. Its gate requires:
       of the original's presentation, by a reviewer other than the author:
       two rounds, the last finding nothing blocking on 2027-01-02
       (`rhi-review-author-side/d102-round-*.md`).
+- [x] The eighteenth independent round, of the whole specification as an
+      implementer would read it, at `3af473450` (2027-01-02), by astra, a new
+      reader: not ready, with eight blocking findings. The decisions RHI-D103
+      to RHI-D116, which the author took under the owner's delegation, answer
+      seven of them and its lower ones; the eighth, Metal's presenter, is Q8
+      (`rhi-review-3af473450-astra-18/`).
+- [ ] The independent reviewer's next round, of the RHI-D103 to RHI-D116
+      amendment, with a verdict for each slice by name.
 
-No slice starts before the gate.
+A slice **may** start once the independent reviewer's verdict clears it by
+name, and every slice it depends on too
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)); the open
+items above hold only the slices that verdict does not clear, and the traces a
+slice relies on still need their two readings.
 
 ## Slices
 
@@ -377,7 +398,9 @@ MoltenVK and pre-1.4 drivers until Q3.
 
 **Obligations:** RHB10–RHB14, RHB19, RHP10, RHB15, RHB17, RHG9–RHG14 and RHS7
 for Metal, and the
-Metal presenter once Q8 settles its contract. **Prerequisites:** R2, R3, Q8.
+Metal presenter once Q8 settles its contract. **Prerequisites:** R2, R3, and
+for the presenter Q8, which blocks that half of the slice and not only the
+macOS default.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and
 shader validation, the corpus

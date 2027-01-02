@@ -806,9 +806,10 @@ S2's three omissions each have their own expected report (oracle 23).
 
 **State:** accepted (owner, 2026-12-22); its condition met (owner,
 2026-12-23), as its last paragraph says; the fixtures of RHI-D69 to
-RHI-D76 have one classification, the twelfth round's, by a returning
-reader, and count as read twice once the other returning reader
-classifies them, on the understanding below (owner, 2026-12-24) ·
+RHI-D76 have one classification, the twelfth round's, by a returning reader,
+and count as read twice once the other returning reader classifies them, on
+the understanding below (owner, 2026-12-24); that second reading is the
+eighteenth round's, by a reader of another model family (RHI-D115) ·
 **Revisit:** none.
 
 The eighth independent round's frozen table counts as the second reading
@@ -2215,6 +2216,45 @@ images "currently acquired", without saying from which swapchain. The library
 counts the current swapchain's alone and, to be safe under the wider reading,
 never asks for an unbounded native wait while it holds an older image.
 
+### RHI-D115: Astra's reading of oracle 23 counts as an independent one
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the fixtures that have fewer than
+two readings.
+
+The eighteenth round classified every trace of oracle 23 at `3af473450`. Its
+reader, astra, is a GPT-6.3 model and wrote none of the earlier rounds, so it
+is not a returning reader, and it is the first that is not a Claude model. It
+counts as
+one reading: a second for a fixture the returning reader had classified, the
+first for RHI-D97 to RHI-D101's. It agreed with the text on S1, S2, S4, S5, L2
+and F2. Where it differed, the text was changed:
+
+| Trace                   | Astra's reading                                                       | Settled by                                                             |
+| ----------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| S3                      | the negatives hold only if C inherits no earlier wait from its queue  | RHI-D104, which names each submission's queue                          |
+| L1                      | the overlap must still be reported after the old texture is destroyed | RHI-D107, which keeps the history with the heap's bytes                |
+| L3, its end             | T cannot be destroyed while a later batch still waits on it           | RHI-D104, which keeps T in use until every batch naming it is observed |
+| F1, the fence reset     | an unmapped failure loses the device instead of rejecting             | RHI-D110, which gives each native result one outcome                   |
+| P1, the blocked acquire | the timeout does not bound the other window's delay                   | RHI-D109, which records the delay and checks the waits requested       |
+| P1, 584 years           | what the lock leaves fits the native range, so nothing saturates      | RHI-D109, which checks saturation at the conversion                    |
+| P1, the `EXT` pair      | the verdict needs a device that meets RHB1                            | RHI-D111, which hides the `KHR` pair on the pinned Mesa                |
+
+The rewritten fixtures have no reading of their new text, and PLAN's Stage 0
+counts them as owed.
+
+### RHI-D116: Each slice has its own gate
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a slice fails for a defect its verdict passed.
+
+One gate held every slice until the whole specification was accepted, so a
+question about Metal's presenter delayed the range allocators, which depend on
+nothing of it. A slice now starts once the independent reviewer's verdict
+clears it by name with the slices it depends on. The owner delegated the
+acceptance of scope, boundaries and requirements to that verdict on
+2027-01-02; Stage 0's item for it stays unticked until the verdict is given.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8); the numbering of the others is kept.
@@ -2284,10 +2324,11 @@ checks. Until then the figures speak for that workload on that GPU only.
 ### Q8: Presenting on Metal 4
 
 **Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49, RHI-D53, RHI-D61, RHI-D76, RHI-D81, RHI-D109, RHI-D110, RHI-D114. **Resolver:** the owner, after a Metal
-presenter prototype. **Blocks:** making the Metal backend the macOS default
-(R7).
+presenter prototype. **Blocks:** R7's Metal presenter,
+and with it making the Metal backend the macOS default.
 
-No Metal 4 presenter has been specified or built. It would present a
+No Metal 4 presenter has been specified or built. A prototype, P9, is running,
+and its contract comes as a later amendment. It would present a
 `CAMetalLayer` drawable, which has no swapchain generation, no binary
 semaphores and no present fences, and whose drawable count and display
 synchronization are layer properties. It keeps the lease and the two
