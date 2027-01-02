@@ -227,10 +227,14 @@ directory, produced by the code committed beside it; all were recorded between
    twin at the fragment stage is clean; outside one, a timestamp at `host`, at
    no stage and at two stages are each flagged, and the twin at `allCommands`
    is clean. So they are where the queue has no valid bits, and a stage that
-   breaks two rules, `host` inside a render pass, is one error (RHI-D245). A
+   breaks two rules, `host` inside a render pass, is one error (RHI-D245). On a
+   general queue of a device whose mesh shading the test hides, a timestamp at
+   `mesh` and one at `task`, outside a render pass, are each flagged once, with valid
+   bits and without; where a device offers them, both are clean (RHI-D247). A
    second timestamp in one slot is flagged, and its twins, one in
    another slot and one in the same slot after the pool's reset, are clean. One in
-   the slot after the pool's last is flagged, and its twin in the last is clean. On a
+   the slot after the pool's last, counted in the slots the pool was asked for, is
+   flagged, and its twin in the last is clean. On a
    device with mesh shading a `draw` with a mesh PSO bound and a `drawMesh` with a
    vertex one are each flagged, in the model, no native call made (RHC4, RHI-D245). A
    viewport that is the render area exactly is clean, and one that
@@ -1860,7 +1864,9 @@ directory, produced by the code committed beside it; all were recorded between
     queue whose valid bits the test hides gives `unsupported` (RHC8,
     RHI-D237), told to the callback. At `allCommands` it gives no API error, and at `host`
     one, for the stage, as on a queue with valid bits, where the twin at
-    `allCommands` is clean (RHC11, RHV8, RHI-D245). A `drawMesh` on a device
+    `allCommands` is clean (RHC11, RHV8, RHI-D245). In a slot the pool lacks it gives
+    `unsupported` too, with one API error at `allCommands` and two at `host`, and
+    `invalidArgument` once the bits are shown again (RHI-D247). A `drawMesh` on a device
     whose mesh shading the test hides gives `unsupported`, with no API error after a
     vertex PSO and one with no PSO bound in the recording. Each check comes
     before the reservation: after a valid command, for the repeated timestamp its
@@ -1992,9 +1998,14 @@ directory, produced by the code committed beside it; all were recorded between
     format has, by one over zero, which comes out exact. In the model, a source of 1025 × 2^−22
     by one and a destination of 2020/2048 by one minus its alpha of 2021/4096
     accept the 16-bit float 0.50048828125, which arithmetic rounded to nearest
-    at every step gives. The oracle computes one minus an 8-bit code as a code and
-    takes an exact sRGB value from the decoded table, with no tolerance, which
-    would hide a small input. On a format of unsigned floats, over 0.75: a source
+    at every step gives. The oracle computes with linear 8-bit codes, an sRGB
+    target's alpha among them, in whole numbers, one minus a code, a product and a
+    sum alike, and takes an exact sRGB colour from the decoded table, its
+    complement in linear values, with no tolerance, which
+    would hide a small input. On `r8Srgb` over black, a source of 1 with an alpha
+    of 2^−10, by that alpha over zero, and the same with a constant alpha, accept
+    the codes 0 to 13 and no other, in the model and, where the device blends the
+    format, read back (RHI-D247). On a format of unsigned floats, over 0.75: a source
     of −0.5 by one plus the destination, and one of 0.5 by one minus a source
     alpha of 2 plus the destination, each give 0.25 in every component, and the
     minimum with −0.5 gives 0, in the model always and on a device that reports

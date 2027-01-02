@@ -514,15 +514,21 @@ The specification is a draft. Its gate requires:
       and RHI-D245, which the author took under the owner's delegation, answer
       the findings, and RHI-D246 records the readings of the traces
       (`rhi-review-124ce0690-astra-41/`).
-- [ ] The forty-second independent round, of the RHI-D244 to RHI-D246 amendment,
-      for R2, R3 and R7.
+- [x] The forty-second independent round, of the RHI-D244 to RHI-D246 amendment,
+      at `938eb2460` (2027-01-02): R1, R4 and R5 ready; R2, R3 and R7 not, for
+      four cases that a second listing of the blends and the recording errors
+      found with no answer or with two; no verdict on R6 and R8. The decision
+      RHI-D247, which the author took under the owner's delegation, answers them
+      (`rhi-review-938eb2460-astra-42/`).
+- [ ] The forty-third independent round, of the RHI-D247 amendment, for R2, R3
+      and R7.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
 ([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4
-and R5 are cleared, at `124ce0690`. R2, R3 and R7 were cleared at `d4c4701ba`,
-and not as RHI-D235 to RHI-D243 amended them; the forty-second round is to judge
-them as RHI-D244 and RHI-D245 amend them again. R6 and R8 have no verdict, so
+and R5 are cleared, at `938eb2460`. R2, R3 and R7 were cleared at `d4c4701ba`,
+and not as RHI-D235 to RHI-D246 amended them; the forty-third round is to judge
+them as RHI-D247 amends them again. R6 and R8 have no verdict, so
 neither is cleared to start. The open items above hold only the slices that
 verdict does not clear, and the traces have their two readings.
 
@@ -590,7 +596,7 @@ error, RHI-D113 that its stage is a lower bound and never `host`, RHI-D143
 what its tests can hold and probe, RHI-D150 and RHI-D189 which value each
 failure gives, RHI-D195 what a pool past its reservation hands out, RHI-D202
 when a far timeline value is refused early, RHI-D151 that a dropped command
-uses nothing, and RHI-D235 to RHI-D245 how far a blend may be off and what
+uses nothing, and RHI-D235 to RHI-D247 how far a blend may be off and what
 R2's code asked of clears, shader capabilities, refusals and pointees.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
@@ -643,7 +649,7 @@ the slice is being built and has had no review.
 **Obligations:** RHV1–RHV9, and the debug-mode halves of RHD7, RHM4, RHM9,
 RHC4, RHS2 and RHG4. **Prerequisites:** R2; RHI-D142 settles what the history
 keeps until a submission's outcome is known, RHI-D143 how a `submit` is held,
-RHI-D155, RHI-D242 and RHI-D245 which commands of a poisoned recording are checked and
+RHI-D155, RHI-D242, RHI-D245 and RHI-D247 which commands of a poisoned recording are checked and
 which refusals are reported, and RHI-D195 that an overflow buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
@@ -784,7 +790,7 @@ which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
 RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
 RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
 the parts every backend shares, and RHI-D235, RHI-D237 to RHI-D239, RHI-D241, RHI-D242,
-RHI-D244 and RHI-D245 as for R2. The wire schema of a struct that points to
+RHI-D244, RHI-D245 and RHI-D247 as for R2. The wire schema of a struct that points to
 itself, directly or through others, needs care: Slang 2026.20 fails to emit Metal
 code for the cycle, so the declaration for Metal spells the pointer that closes
 it as a 64-bit address, at the same offset, and the shader casts it (RHI-D246).

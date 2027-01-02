@@ -100,11 +100,11 @@ effect outside a render pass.
 **RHC4: PSO binding across a render pass.** A render pass boundary **must**
 end the current PSO selection. A draw or dispatch **must** be preceded by a
 `bindPso` recorded in the same command buffer, and a dispatch after a render
-pass by one recorded after that pass. A `drawMesh`
-**must** have a PSO with a mesh stage bound, and any other draw one with a vertex
-stage. A draw or dispatch without
-such a binding is a programmer error on every backend, which the debug mode
-**must** report.
+pass by one recorded after that pass. A draw or dispatch without such a
+binding is a programmer error on every backend, which the debug mode
+**must** report. So is a draw other than `drawMesh` whose bound PSO has no
+vertex stage and, on a device with mesh shading, a `drawMesh` whose bound PSO
+has no mesh stage.
 
 _Rationale:_ On Metal a render pass ends the compute encoder and its
 bindings; the Vulkan backends keep them. Stating the rule for every backend
@@ -229,7 +229,7 @@ error of the first buffer it names that has one, an overflow buffer's
 driver. A command that would need more **must** fail with `outOfMemory`, one
 whose formats or filter [RHG11](./SPEC.md#_5-the-portable-profile) does not
 allow, whose pitches or sizes RHC7 does not, or that writes a timestamp slot
-twice or one its pool lacks (RHC8) with `invalidArgument`, a timestamp on a queue that has none, or
+twice or one its pool lacks (RHC8) with `invalidArgument`, a timestamp on a queue that has none, whatever its slot, or
 a `drawMesh` on a device without mesh shading, with `unsupported`, and a
 failed native call, that of `end` included, gives the
 value [RHQ14](./submission.md#_1-queues-and-submissions) maps its result to. A
@@ -264,10 +264,11 @@ the capability's timestamp period, no earlier than the completion of the
 selected stage of every earlier command of its command buffer. The stage is a
 lower bound: the time
 **may** be that of any later moment, so a program **must not** read it as the
-moment the stage ended. The selection **must** be one stage the command
-buffer's queue offers ([section 3](#_3-stages-and-access-kinds)) other than
-`host`, or `allCommands`, which stands for every stage that queue offers, so a
-compute-only queue selects no vertex or fragment stage; any other, `host`, no
+moment the stage ended. The selection **must** be one stage that both the device and the command
+buffer's queue offer ([section 3](#_3-stages-and-access-kinds)) other than
+`host`, or `allCommands`, which stands for every stage both offer, so a
+compute-only queue selects no vertex or fragment stage, and a device without
+mesh shading no mesh or task stage; any other, `host`, no
 stage or a set of several included, is a programmer error the debug mode
 **must** report. Inside a render pass
 only the vertex and fragment stages **may** be selected, and any other
@@ -277,7 +278,7 @@ submission being read, wrote it as zero, or wrote it in an earlier use of
 the slot. The capability record **must** report the number of valid bits
 for each queue, and a timestamp **must** be written only on a queue whose
 count is not zero: on any other it **must** poison the command buffer with
-`unsupported`, whatever its stage. A slot **must** be written at most once in
+`unsupported`, whatever its stage and its slot. On a queue that has timestamps, a slot **must** be written at most once in
 one recording of a
 command buffer, and a second write, or one to a slot the pool does not
 have, is a programmer error that **must** poison it with `invalidArgument` (RHC11). A difference of two times **must** be taken

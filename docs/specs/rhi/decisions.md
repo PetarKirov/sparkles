@@ -4930,6 +4930,10 @@ boundary or for the place of a command, which is the one report. On a device wit
 mesh shading no mesh PSO exists, so a `drawMesh` there is not reported for the
 kind, or a lack of support would always be an error as well.
 
+What a dropped draw would have reached through its root or a slot is not read:
+its declarations are checked as far as its arguments and its PSO tell, and the
+memory may still change before a submission that never comes (RHC2, RHG7).
+
 ### RHI-D246: Two readings at 124ce0690, and a pointer that closes a cycle
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
@@ -4947,6 +4951,27 @@ fails on one for Metal, "circularity during codegen". Spelling the pointer that
 closes the cycle as a 64-bit address, cast where it is used, gave Metal code with
 the same layout in astra's probe. RHP3 fixes the layout and now allows that
 spelling, and the test stays.
+
+### RHI-D247: Four cases the second listing found
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D244 or RHI-D245.
+
+Round 42 listed the blends and the recording errors again, independently, and
+found one case without an answer and three with two.
+
+- An sRGB format without an alpha, `r8Srgb`, gave no values to round a source's
+  alpha or a constant alpha to. They are those of a linear 8-bit alpha on every
+  8-bit sRGB format. Keeping the alpha exact would be tighter, and no API
+  promises it.
+- A slot the pool lacks, on a queue without timestamps, had to give both
+  `unsupported` and `invalidArgument`. The lack of support decides, whatever the
+  slot and the stage, as RHI-D245 has it, and each other error keeps its report.
+- A timestamp at a mesh or a task stage was allowed by the queue on a device
+  without mesh shading, where Vulkan forbids it. The device must offer the stage
+  too, as a barrier's effective stages already require.
+- RHC4 asked for a report of every `drawMesh` without a mesh PSO, and oracle 29
+  for none on a device where no such PSO can exist. RHC4 now says what RHV4 does.
 
 ## Open questions
 

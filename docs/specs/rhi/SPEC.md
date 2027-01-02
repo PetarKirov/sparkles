@@ -598,7 +598,7 @@ The minimum and the maximum take no factor: the smaller, or the larger, of the
 source's interval after step 1 and the destination. The values rounded to are
 those of the component being written. On an sRGB target a colour's are the
 decoded ones, and an alpha or an alpha constant, and one minus it, are rounded
-to alpha's. In a float format without a sign they are the component's finite
+to the 256 values of a linear 8-bit alpha, also where the format stores none. In a float format without a sign they are the component's finite
 values, in its own range and precision, and their negatives; there the result
 alone, that of the minimum and the maximum included, is raised to zero where
 it is below. A float blend is unspecified where an end of one of these

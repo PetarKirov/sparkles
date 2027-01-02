@@ -188,7 +188,7 @@ profile does not pair, whose region leaves its mip level, is empty or breaks
 the granule, whose two regions differ in extent, for a texture copy, or, for a
 blit, whose two sides are one subresource (RHG10,
 RHG11); a viewport or a scissor outside RHG13's ranges; a timestamp at `host`,
-at no stage, at several, or at one its command buffer's queue does not offer,
+at no stage, at several, or at one its device or its command buffer's queue does not offer,
 or inside a render pass at a stage other than the vertex and fragment stages,
 a stage being one error however many of these rules it breaks, a second
 timestamp in one slot of a recording, or one in a slot its pool lacks (RHC8);
