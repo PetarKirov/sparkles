@@ -1087,7 +1087,11 @@ between 2026-12-12 and 2026-12-17.
     pass, with no setter called, blends by the constant colour and writes as
     with zero; a pass that sets the constants is followed by one that does
     not and must write as the first (RHP6, RHG14). The depth-stencil state,
-    the viewport and the scissor are checked in the same way. _Upload:_ a 5×3
+    the viewport and the scissor are checked in the same way. _Empty scissor:_
+    between two draws that write, a third under a scissor of zero width, and a
+    fourth of zero height at the area's far corner, change no pixel, and a PSO
+    bound while the scissor was empty is the one the next draw uses (RHG13,
+    RHI-D118). _Upload:_ a 5×3
     `rgba8Unorm` region goes to offset (2, 1) of a larger texture from rows 32
     bytes apart, the padding holding a value that must appear nowhere, then
     back to memory with another pitch, equal byte for byte (RHG10, RHC7).

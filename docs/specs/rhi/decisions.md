@@ -2275,6 +2275,22 @@ reserves for its new swapchain beside what the older leases still need, and a
 program that keeps leases across many resizes meets `outOfMemory` at a rebuild,
 where it can act, and never at destruction.
 
+### RHI-D118: A scissor may be empty
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** R7 measures an empty scissor on Metal.
+
+The profile refused an empty scissor. A scissor is what a painter has left
+after intersecting its clips, and disjoint clips leave nothing, so an empty
+one is an ordinary answer. P2's painter computes that intersection too, drops
+what it would draw there before recording it, and clamps a negative size to
+zero, so none of its frames passes one; a painter without that test should not
+be broken by it. Vulkan's valid usage allows an extent of zero
+(VUID-vkCmdSetScissor-x-00595 to offset-00597 bound only the offset and the
+sum), and Apple's pages do not say what one does, so the Metal backend skips
+the draw. A skipped draw runs no vertex shader, whose writes Vulkan would
+make, so those are left unspecified.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8); the numbering of the others is kept.

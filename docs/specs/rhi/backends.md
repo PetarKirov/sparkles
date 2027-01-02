@@ -262,7 +262,10 @@ there gates the backend (R7).
 
 **RHB13: Clip space.** The backend **must** mirror every viewport and set
 the front face so that clip space, the front of every triangle and the pixel
-results are those of [RHG13](./SPEC.md#_5-the-portable-profile).
+results are those of [RHG13](./SPEC.md#_5-the-portable-profile). It **must
+not** give Metal an empty scissor, whose meaning Apple documents nowhere: it
+skips the draws recorded while the scissor is empty, and keeps every other
+state set meanwhile.
 
 **RHB19: Copies and blits.** A blit **must** be drawn by a render pass of
 the backend's own, with the positions of

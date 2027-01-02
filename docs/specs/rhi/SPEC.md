@@ -505,8 +505,10 @@ publishes no bound there, so the one value further is chosen here.
   Depth runs from z = 0, which maps to the viewport's minimum depth, to
   z = w, its maximum; primitives are clipped to that range.
 - A viewport has a positive width and height, and depths with
-  0 ≤ minimum ≤ maximum ≤ 1. A scissor is not empty and lies within the
-  render area. Either broken is a programmer error.
+  0 ≤ minimum ≤ maximum ≤ 1. A scissor lies within the render area and **may**
+  be empty, with a width or a height of zero: a draw under an empty one covers
+  no pixel, and whether its vertex, task or mesh shaders run is unspecified.
+  Any other viewport or scissor is a programmer error.
 - The front of a triangle is the side whose vertices run counter-clockwise
   in the image as displayed. `CullMode` names the winding it removes, and
   culling **must not** change which side is the front: the front and back
