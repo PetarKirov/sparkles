@@ -194,8 +194,13 @@ directory, produced by the code committed beside it; all were recorded between
    timestamp at the compute stage inside a render pass is flagged, and its
    twin at the fragment stage is clean; outside one, a timestamp at `host`, at
    no stage and at two stages are each flagged, and the twin at `allCommands`
-   is clean. A time read back is checked to be this
-   submission's or absent, never for the stage it fell in (RHC8, RHV4,
+   is clean. A viewport that is the render area exactly is clean, and one that
+   starts one sixteenth of a texel outside each edge in turn, one wider than
+   the area, one of zero or negative width or height, one with a NaN or an
+   infinity in any field and one whose depths are out of order are each
+   flagged, in the model, no native call made (RHG13, RHI-D126). A time read
+   back is checked to be this submission's or absent, never for the stage it
+   fell in (RHC8, RHV4,
    RHI-D113). A
    texture never
    initialized is flagged once, as an API error, at each first use apart: a
@@ -1092,7 +1097,12 @@ directory, produced by the code committed beside it; all were recorded between
     depths, with 16-bit and with 32-bit indices. Each of the three cull modes
     leaves exactly the triangles it should, and the stencil values written,
     which differ for the front and the back, show the counter-clockwise one as
-    the front in all three (RHG13). _Blend constants:_ the first draw of a
+    the front in all three: for each value in turn, a later pass that loads
+    the stencil draws the whole target in that value's colour under an equal
+    test, and the colour target is read back, since the combined format is not
+    copied (RHG9, RHG13). The same scene is drawn through a viewport that is
+    the whole render area and through one that touches its far corner
+    (RHI-D126). _Blend constants:_ the first draw of a
     pass, with no setter called, blends by the constant colour and writes as
     with zero; a pass that sets the constants is followed by one that does
     not and must write as the first (RHP6, RHG14). The depth-stencil state,
@@ -1109,9 +1119,13 @@ directory, produced by the code committed beside it; all were recorded between
     off the granule is accepted, and the same extent short of the edge, an
     offset off the granule, one at the edge included, and a partial region
     under zero granularity are reported (RHV4); the accepted ones that a queue
-    of the device can run are run. _Pairs:_ every pair of formats in RHG9's
-    table, under both filters: the copies and blits RHG10 and RHG11 allow
-    give the CPU's texels, and every other one, a nearest blit from
+    of the device can run are run. A texture copy whose two regions differ in
+    extent is reported, and one between mip levels of different sizes, the
+    same extent in both, gives the source's texels. _Pairs:_ every pair of
+    formats in RHG9's table, once as a copy and as a blit under each filter:
+    those RHG10 and RHG11 allow give the CPU's texels, a nearest blit any
+    texel RHG11 permits at a position on a boundary, and every other one, a
+    nearest blit from
     `r32Uint` to `rgba8Unorm` among them, leaves `end` returning
     `invalidArgument` and the submission rejected (RHC11). _Conversion:_
     values halfway between two of a format's, 0, 1 and values outside 0–1,

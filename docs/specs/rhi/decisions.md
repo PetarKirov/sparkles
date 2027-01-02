@@ -2440,6 +2440,30 @@ fault-inject the presenter without them. Making Metal what macOS users get
 does, so RHB14 keeps the Vulkan backend as the default until `run.sh all`, or
 the library's own equivalent, has run on an unlocked, visible session.
 
+### RHI-D126: A viewport lies within the render area
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a painter needs a viewport larger than its target.
+
+RHG13 let a viewport have any positive size, and Vulkan does not: its width,
+height and edges stay within limits that differ between devices
+([`VkViewport`](https://docs.vulkan.org/refpages/latest/refpages/source/VkViewport.html)),
+32,768 pixels on one owned driver and 16,384 on the other. Clamping would move
+every vertex, so the program has to keep the rule. One within the render area
+needs no limit of its own, since Vulkan requires the viewport limits to cover
+the largest attachment a device can make. P2's painter, P1's tests and P3's
+harness set the whole target, and the reference canvas and its effect chain the
+target or a rectangle of it, so nothing that runs today is refused.
+
+Reported limits would have allowed more: a viewport past the edge scales a
+scene without changing its vertices. Nobody asked for it, and it would bring a
+query into the profile.
+
+Two rules beside it were loose. A texture copy has one extent for both sides,
+as Vulkan's and Metal's copies do, and only a blit scales. And the combined
+depth-stencil format is not copied (RHG9), so a test reads the stencil through
+a pass that tests it.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

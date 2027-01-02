@@ -434,8 +434,10 @@ level's. A region **must** lie within its mip level.
 
 A copy between textures **must** have the same format and the same number of
 slices on both sides, in a format RHG9 or the capability record marks as
-copied; it **must** preserve every bit. Its two mip levels **may** differ in
-size, and its two regions **may** lie in one texture, where they **must not**
+copied; it **must** preserve every bit. Its two regions **must** have the same
+extent in texels, which satisfies the granule rule at both mip levels. Those
+levels **may** differ in size, and the two regions **may** lie in one texture,
+where they **must not**
 overlap. A copy to or from memory
 lays the region out as rows of blocks, the first row the region's top row,
 its pitches as [RHC7](./commands.md#_1-recording) says.
@@ -521,8 +523,9 @@ publishes no bound there, so the one value further is chosen here.
 - Clip space has x = −w at the viewport's left edge and y = −w at its top.
   Depth runs from z = 0, which maps to the viewport's minimum depth, to
   z = w, its maximum; primitives are clipped to that range.
-- A viewport has a positive width and height, and depths with
-  0 ≤ minimum ≤ maximum ≤ 1. A scissor lies within the render area and **may**
+- A viewport lies within the render area, edges included, its offset, width
+  and height finite and the last two positive, and has depths with 0 ≤ minimum
+  ≤ maximum ≤ 1. A scissor lies within the render area and **may**
   be empty, with a width or a height of zero: a draw under an empty one covers
   no pixel, and whether its vertex, task or mesh shaders run is unspecified.
   Any other viewport or scissor is a programmer error.
