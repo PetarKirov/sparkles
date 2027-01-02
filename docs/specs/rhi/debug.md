@@ -228,8 +228,9 @@ discarded after its end, or to another presenter than its own (RHW2); a
 presenter call from a thread other than its connection's owner thread (RHW6);
 a presenter reattached while its device is live (RHW7); a presenter created
 for a window that still has a presenter,
-attached, detached, parked or retained (RHW1); a drained device destroyed while presenter state is still parked
-with it, or a lost device destroyed, drained or not, while a presenter
+attached, detached, parked or retained (RHW1); a drained device destroyed
+while presenter state, a claim on a window included, is still parked with it,
+or a lost device destroyed, drained or not, while a presenter
 is still attached to it (RHW7); a quiesced
 operation — waiting for the device to idle, releasing parked presenter
 state or destroying the device — called while another call on the device,

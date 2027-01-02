@@ -356,8 +356,10 @@ destroy children
 before parents — views before their textures, textures before their
 texture heap, everything before the device (RHG4) — so a parent is never
 destroyed while a child it backs is alive, whichever side of the drain each
-destroy falls on; deferred native releases **must** run in the order of
-their destroys. Destroying the device before its drain is established
+destroy falls on; deferred native releases **must** run in the order of their
+destroys, but for a parked presenter's, which `releaseParkedPresenters` makes
+for one connection at a time ([RHW7](./presentation.md#requirements)).
+Destroying the device before its drain is established
 **must** quarantine it (RHQ15). The loss lifts the restrictions on GPU use
 only; the host-side state a destroy releases is governed by RHQ16. To continue,
 the program **must** create a new device and remake its heaps, textures,

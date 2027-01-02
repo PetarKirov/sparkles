@@ -876,9 +876,10 @@ directory, produced by the code committed beside it; all were recorded between
       with the loss alone, a destruction before the drain, and in a second run
       one after it given no ready borrow where one is required, reports
       parked, and another presenter for the window is refused as a duplicate
-      until `releaseParkedPresenters` has returned `none` after the drain;
-      then it is made on a live device. After the drain and with a ready
-      borrow the destruction reports released, and under quarantine retained
+      until `releaseParkedPresenters` has returned `none` for that window's
+      connection after the drain; then it is made on a live device. After the
+      drain and with a ready borrow, or where none is required, the
+      destruction reports released, and under quarantine retained
       (RHW1, RHW7, RHI-D210). With the loss alone the same objects are
       released after the drain. Where two swapchains were retired by rebuilds
       and a third, no lease of it held, is usable with an image ready, a loss
@@ -909,10 +910,12 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D205). On a swapchain that fits, that read of the extent fails for
       memory, with a lost surface and with `VK_ERROR_UNKNOWN`, in turn: the
       acquire returns `outOfMemory`, nothing retired, surface lost, every
-      generation retired, and `deviceLost`, and requests no image. One that
+      generation retired, and `deviceLost`, the callback told each time, and
+      requests no image. One that
       succeeds while another thread marks a loss is followed by the native
       acquire: an image it gives is not leased, the acquire returns
-      `deviceLost`, and the drain submits one batch (RHW1, RHW2, RHW7,
+      `deviceLost`, and, with no lease held and every other acquisition
+      covered, the drain submits one batch (RHW1, RHW2, RHW7,
       RHI-D211). Of a swapchain retired by a rebuild, two images were
       acquired, of index 2 and then 0, and presented, both submissions are
       observed complete, and both fences are unobserved: the first one's wait,
@@ -1034,12 +1037,13 @@ directory, produced by the code committed beside it; all were recorded between
       and the next acquire after the lock is free retries it (RHW2, RHI-D76).
       In the model, an older swapchain's lease was discarded and its consuming
       submission rejected, and the program holds two leases of the current
-      one, one more than its bound: with that lock held for the first 5 ms, an
-      acquire of 50 ms returns `timeout` after one try at the lock, without
+      one, one more than its bound: with that lock held, in the model's time,
+      at the acquire's one immediate try and free 5 ms later, an acquire of 50
+      ms returns `timeout` after that try, without
       the extent's query, whether or not the surface's own extent has changed;
       with the lock free, it makes that submission, and returns `timeout`
-      where the extent has not changed and a lease of a new swapchain where it
-      has (RHW2, RHI-D209).
+      where the extent has not changed and, its image ready, a lease of a new
+      swapchain where it has (RHW2, RHI-D209).
       In the same leg, two fibers on the owner thread call acquire on one
       presenter while that lock is held: the second does not enter the
       call while the first waits, and no binary semaphore is waited for
@@ -1407,7 +1411,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
       RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
-      RHI-D211, RHI-D213).
+      RHI-D211, RHI-D213, RHI-D214).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

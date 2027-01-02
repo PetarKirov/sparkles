@@ -204,16 +204,18 @@ at the first that gives it a result
 ([RHI-D204](./decisions.md#rhi-d204-an-acquire-is-one-list-of-steps)). After
 step 1 it returns nothing before a reading of the loss mark made once the
 result is known, and a loss found there, or by any reading below, makes the
-result `deviceLost`.
+result `deviceLost`. No reading but those this list names, its own or those of
+a rule it refers to, ends an acquire early.
 
 1. _Checks._ RHW6's, with its results. Then a passed size without area is
    `paused`.
 2. _Cleanup._ The first three phases of RHW9's cleanup: submissions, points and
    returns. Its waits, with no lock held, ask for at most what is left of the
    timeout. They ask for nothing, in step 3 neither, where on entry the
-   program's own leases alone exceed the bound below of the swapchain that can
-   then still grant, if there is one, or, on a surface not lost, keep step 4 at
-   `timeout`; whatever is not there at once has then run out, a lock included
+   program's own leases of the swapchain that can then still grant, if there is
+   one, alone exceed that one's bound below, or, on a surface not lost, its
+   leases alone keep step 4 at `timeout`; whatever is not there at once has
+   then run out, a lock included
    ([RHI-D209](./decisions.md#rhi-d209-a-cleanup-s-waits-are-chosen-on-entry)).
    A wait for a point or a present fence that runs out leaves its step due, and
    the cleanup goes on. The first step refused for memory ends the cleanup,
@@ -238,7 +240,8 @@ result `deviceLost`.
    swapchains are left and a creation has named each of them (RHW5).
 5. _Choice._ It reads the extent the surface reports, if it has a surface,
    whatever size was passed, by a query that does not name the present mode; a
-   failure of that query gives what RHW1's table says of a rebuild
+   failure of that query gives what RHW1 says of one in a rebuild, its report
+   included
    ([RHI-D205](./decisions.md#rhi-d205-every-acquire-reads-the-surface-s-extent)).
    A rebuild is needed where the presenter has no surface or no swapchain, or
    where its swapchain is out of date or does not have the image extent (RHW3).
@@ -286,7 +289,8 @@ found, the call **must** read the loss mark, and a loss ends the waiting, so
 that a mark or a quarantine ends a blocked call within one slice (RHQ5), a
 destruction then parking or retaining its state (RHW7). A slice that ends with
 nothing reached is no `timeout` of the call until the timeout itself is used
-up. The native present takes no timeout and is
+up, but where step 2 asks for nothing. The native present takes no timeout and
+is
 not cut ([RHI-D159](./decisions.md#rhi-d159-a-presenter-waits-in-slices)). A
 slice of the wait for the lock is made by the lock's deadline form
 ([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)), its deadline the
@@ -877,15 +881,15 @@ to leave them with the device, and an attached presenter's claim is parked or
 retained also where no native object is left
 ([RHI-D210](./decisions.md#rhi-d210-the-claim-on-the-window-is-parked-too)).
 
-| The presenter, and its device at the decision               | The borrow (RHW6)          | It reports | Who releases the native state                      | The claim on the window     |
-| ----------------------------------------------------------- | -------------------------- | ---------- | -------------------------------------------------- | --------------------------- |
-| attached, live                                              | ready, or none is required | released   | the destruction, after RHW9's cleanup              | free                        |
-| attached, live on entry and marked lost by this destruction | required and missing       | parked     | `releaseParkedPresenters`, once the drain is there | held until that release     |
-| attached, lost, the drain not established                   | any                        | parked     | `releaseParkedPresenters`, once the drain is there | held until that release     |
-| attached, lost and drained                                  | ready, or none is required | released   | the destruction                                    | free                        |
-| attached, lost and drained                                  | required and missing       | parked     | `releaseParkedPresenters`                          | held until that release     |
-| attached, quarantined, whichever call marked it (RHQ15)     | any                        | retained   | nobody                                             | held as long as the process |
-| detached, whatever the device                               | any                        | released   | there is none                                      | free                        |
+| The presenter, and its device at the decision                                                   | The borrow (RHW6)          | It reports | Who releases the native state                      | The claim on the window     |
+| ----------------------------------------------------------------------------------------------- | -------------------------- | ---------- | -------------------------------------------------- | --------------------------- |
+| attached, live                                                                                  | ready, or none is required | released   | the destruction, after RHW9's cleanup              | free                        |
+| attached, live on entry and marked lost by this destruction, unless quarantined at the decision | required and missing       | parked     | `releaseParkedPresenters`, once the drain is there | held until that release     |
+| attached, lost, the drain not established, unless quarantined at the decision                   | any                        | parked     | `releaseParkedPresenters`, once the drain is there | held until that release     |
+| attached, lost and drained                                                                      | ready, or none is required | released   | the destruction                                    | free                        |
+| attached, lost and drained                                                                      | required and missing       | parked     | `releaseParkedPresenters`                          | held until that release     |
+| attached, quarantined, whichever call marked it (RHQ15)                                         | any                        | retained   | nobody                                             | held as long as the process |
+| detached, whatever the device                                                                   | any                        | released   | there is none                                      | free                        |
 
 Destruction decides once, when its native release begins, or
 would if it had one, and from the device's state read then, whether it
@@ -925,9 +929,8 @@ quarantine, it **must** return `deviceLost` and
 release nothing, the state
 staying parked or retained; after the drain it returns `none`, also where
 nothing is parked for that connection, and a later call finds nothing to
-release; destroying a drained device while state is
-still
-parked is a programmer error the debug mode reports. Under quarantine,
+release; destroying a drained device while state or a claim is still parked is
+a programmer error the debug mode reports. Under quarantine,
 parked state and its windows are retained for the rest of the process.
 `waitIdle` and `destroyDevice` never touch the window system.
 

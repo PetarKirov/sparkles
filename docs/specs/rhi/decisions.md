@@ -4333,6 +4333,25 @@ live device, another a lost device.
 - No native return is owed for an enqueued present: the window system has the
   image, and its fence tells when the state is free.
 
+### RHI-D214: What round 34's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D204, RHI-D209 or RHI-D210.
+
+- A failed read of the extent is reported to the callback like a rebuild's
+  failure, though no rebuild is under way (RHW2, step 5).
+- An acquire ends at no reading of the loss mark the list does not name (RHW2):
+  one more after step 5 would save the drain a batch and make two records of
+  native calls right.
+- The bound that the choice of the waits goes by counts the leases of the
+  swapchain that can still grant, and no older ones (RHW2, step 2). A cleanup
+  that asks for nothing may return `timeout` before the timeout is used up.
+- A quarantine before the decision of a destruction outranks a loss in RHW7's
+  table, whichever row the presenter came by.
+- Parked presenters are released by connection, and so in no order of their
+  destroys (RHQ8). A claim with no native object behind it is parked state too
+  when the device is destroyed (RHV4).
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
