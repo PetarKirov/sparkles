@@ -317,7 +317,9 @@ memory, and where one that the replay cannot place is of a buffer, while a
 heap the CPU can address is live at the `submit`: a draw or a dispatch, not
 empty, whose PSO reads a root and has no declaration, or writes elsewhere, or
 declares a pointer in a root that is not the CPU's (RHV11). What a slot
-reaches is a texture and no such access. The report says that the submission
+reaches is a texture and no such access. A heap made while the outcome is
+unknown shares RHV11's doubt and asks for no such report. The report says that
+the submission
 may have touched it, and enters nothing into the history
 ([RHI-D294](./decisions.md#rhi-d294-the-host-s-report-rests-on-what-is-known)).
 The

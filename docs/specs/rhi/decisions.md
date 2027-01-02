@@ -5857,7 +5857,8 @@ bytes, when, and how the replay learns of it:
 - _The GPU by an address the replay may not read._ The root is the GPU's, or the
   pipeline declares nothing, or it follows a pointer behind a pointer. The last
   could not be declared, and now can. Every mapped byte is then in doubt. RHP11
-  and RHC2 leave no more: the access stays within a heap alive at the `submit`.
+  and RHC2 leave no more: the access stays within a heap alive at the `submit`, or
+  made before its outcome is known (RHI-D293).
 - _A submission that is not replayed,_ or a write for which there was no room.
   The same.
 - _A submission whose outcome is not known._ It counts as made. A function cannot

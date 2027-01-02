@@ -2407,8 +2407,20 @@ directory, produced by the code committed beside it; all were recorded between
     W's point, has its root in B: the function is not called, and E's pipeline
     has its incomplete coverage. With W rejected, which the tracker is told,
     and E waiting for nothing, or with A kept and B made elsewhere after W's
-    outcome, the CPU writing B's root in both, it is called once (RHV11,
-    RHI-D293). _The host's report:_ with no host tracking, a submission of its
+    outcome, the CPU writing B's root in both, it is called once. With a
+    second such submission on another queue held beside W when B is made, and
+    the two rejected in turn, in either order, a root in B is not followed
+    after the first rejection and is after the second. With no mapped heap
+    live at W's `submit` and B the first one, made while W is held, W has its
+    pipeline's report alone, and after its acceptance a root in B is not
+    followed all the same (RHV9, RHV11, RHI-D293, RHI-D294). _A heap destroyed
+    before the outcome:_ a submission reaches a heap by nothing but a declared
+    pointer in a root that the CPU wrote, is held after its replay, and
+    another thread destroys that heap. Once the submission is accepted that is
+    one API error where the pointer is declared exactly and one possible
+    hazard where it is declared conservatively, and once it is rejected none
+    (RHV4, RHV8, RHI-D293). _The host's report:_ with no host tracking, a
+    submission of its
     own has one dispatch with a root in a `gpuOnly` heap, which an earlier one
     wrote and ordered before it; the dispatch declares a read of 8 bytes by a
     pointer, and a mapped and a `gpuOnly` heap are live besides. Whichever of
