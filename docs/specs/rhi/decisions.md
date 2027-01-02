@@ -211,7 +211,8 @@ program's alternative when it cannot afford the retained memory.
 
 ### RHI-D16: A presenter survives loss, and an acquired image is a lease
 
-**State:** accepted (owner, 2026-12-19) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-19); what a lease allows once its
+generation has retired settled by RHI-D114 · **Revisit:** Q8.
 
 The presenter object and its window survive a device loss, and only the
 native surface and swapchain state is rebuilt when it is reattached (RHI-D53), which waits for
@@ -522,7 +523,8 @@ lost device that retains its memory while the rebuild needs more.
 
 ### RHI-D41: The acquire's image bound follows the present mode
 
-**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-20); the images it counts are the current
+swapchain's (RHI-D114) · **Revisit:** Q8.
 
 The bound past which an acquire returns `timeout` uses the minimum image
 count the surface reports for the swapchain's present mode, through
@@ -2143,6 +2145,33 @@ submission signals (RHQ3), for none. It answers for the last extent handed out
 or
 grown, so the allocator keeps one word and not a table of live extents.
 
+### RHI-D114: A lease outlives its generation
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** Q8.
+
+RHW5 forbade new leases on a retired generation and did not say what becomes
+of one already held. It stays the program's until presented or discarded, and
+it may be presented: Vulkan allows presenting an image acquired from a retired
+swapchain until the present reports out of date
+([vkQueuePresentKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html)),
+and releasing one
+([vkReleaseSwapchainImagesKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkReleaseSwapchainImagesKHR.html)).
+Forcing a discard would drop a finished frame at every resize.
+
+A lost surface cannot be restored, and it is destroyed only after its
+swapchains (VUID-vkDestroySurfaceKHR-surface-01266), each only after the uses
+of its images (VUID-vkDestroySwapchainKHR-swapchain-01282). Rebuilding
+therefore waits for the surface's leases, and an acquire says so rather than
+blocking on the program's own lease. Vulkan would accept a present to a lost
+surface and answer that it is lost; the library refuses it, since a program
+that holds such a lease has already been told.
+
+Vulkan states its progress bound for one swapchain's image count and for the
+images "currently acquired", without saying from which swapchain. The library
+counts the current swapchain's alone and, to be safe under the wider reading,
+never asks for an unbounded native wait while it holds an older image.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8); the numbering of the others is kept.
@@ -2211,7 +2240,7 @@ checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49, RHI-D53, RHI-D61, RHI-D76, RHI-D81. **Resolver:** the owner, after a Metal
+**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49, RHI-D53, RHI-D61, RHI-D76, RHI-D81, RHI-D109, RHI-D110, RHI-D114. **Resolver:** the owner, after a Metal
 presenter prototype. **Blocks:** making the Metal backend the macOS default
 (R7).
 

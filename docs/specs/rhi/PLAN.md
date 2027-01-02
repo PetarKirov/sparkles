@@ -336,7 +336,9 @@ allocation from several threads.
 the lease check; RHI-D90 settles that a presenter admits one call at a
 time, a fiber's included, and RHI-D93 and RHI-D99 the acquire's longest
 timeout, compared with the room left on the clock and converted without
-wrapping.
+wrapping, RHI-D109 what P1 bounds and only records, RHI-D110 each failure to
+prepare the present fence, and RHI-D114 what a lease allows once its
+generation has retired.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an

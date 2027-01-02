@@ -53,19 +53,22 @@ return a lease: a render view and a texture for the next swapchain image,
 its extent and format, the swapchain generation, an acquisition serial and
 whether the swapchain is suboptimal; or `paused` when the window has no
 area, having made no native call. Every other result acquires nothing and
-starts no signal cycle: `timeout`; out of date or surface lost, which
-retire the generation (RHW5) so that the next acquire rebuilds the
-swapchain; `outOfMemory`; or `deviceLost`, which an unmapped native result
+starts no signal cycle: `timeout`; out of date or surface lost, which retire
+the generation, so that a later acquire rebuilds the swapchain, after a lost
+surface once its leases have ended (RHW5); `outOfMemory`; or `deviceLost`,
+which an unmapped native result
 also gives, marking the device lost. An image is _held_ from its native
 acquisition until it is presented or released to the swapchain. Before it
 requests an image, an acquire that is not paused **must** run the
 presenter's outstanding cleanup (RHW9), waiting, with no lock held and for
 at most its timeout, for the consuming points of the images it is to
 release; what the cleanup discharged stays discharged whatever the acquire
-returns. If the presenter then still holds more images than the swapchain
-lets it acquire with a guarantee of progress, the acquire **must** return
-`timeout` without requesting one, at once when the program's own leases
-alone exceed that bound. The bound is the swapchain's image count, read
+returns. If the presenter then still holds more images of the current
+swapchain than it lets it acquire with a guarantee of progress, the acquire
+**must** return `timeout` without requesting one, at once when the program's
+own leases of that swapchain alone exceed that bound; an image of a retired
+generation counts only against its own swapchain. The bound is the swapchain's
+image count, read
 from the swapchain after creation, less the minimum image count the
 surface reports for the swapchain's present mode, read through the surface
 maintenance extension RHW1 requires. Because the swapchain names only that
@@ -85,8 +88,10 @@ together, each requesting at most what the earlier ones left. The
 conversion of what the timeout leaves to the nanoseconds of a native
 wait, the cleanup's and the native acquire's, **must** saturate, never
 wrap: at the largest value each native call accepts, for the acquire
-below `UINT64_MAX` where forward progress cannot be guaranteed for the
-surface (VUID-vkAcquireNextImageKHR-surface-07783, RHI-D99). The budget
+below `UINT64_MAX` where forward progress cannot be guaranteed for the surface
+(VUID-vkAcquireNextImageKHR-surface-07783, RHI-D99), and while an image of a
+retired generation is held, since Vulkan does not say whether that image
+counts there (RHI-D114). The budget
 bounds what the call asks to wait, not the time it takes: a driver
 **may** round a wait up, so the elapsed time can pass the timeout, and a
 test records it apart.
@@ -212,9 +217,32 @@ for RHW5's observations of the submissions that used the images.
 per-frame presentation state, and destroy an old swapchain, only once the
 present fences that prove it unused have signalled, and every submission
 that used one of its images has been observed complete, without waiting for
-the device to idle; on a lost device, once the drain is established (RHW7). A retired generation **must not** grant new leases. A
+the device to idle; on a lost device, once the drain is established (RHW7). A
+retired generation **must not** grant new leases. A
 device that lacks swapchain present fences is outside this contract
 ([decisions Q3](./decisions.md#q3-an-older-device-tier)).
+
+A lease held when its generation retires stays the program's until it is
+presented or discarded, and its swapchain **must** live until every lease of it
+has ended. What the program **may** do with the lease, and what the next
+acquire does, depend on why the generation retired
+([RHI-D114](./decisions.md#rhi-d114-a-lease-outlives-its-generation)):
+
+| The generation retired because                  | The lease                                                                                                                                                      | The next acquire that is not paused                                                                                                                                                                             |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| it is out of date, or the swapchain was rebuilt | **may** be presented or discarded; a present's outcome is whatever the window system answers, out of date included, and says nothing of the current generation | creates a swapchain that names the old one as `oldSwapchain`, and requests an image of it                                                                                                                       |
+| the surface is lost                             | **must** be discarded: presenting it is refused with `invalidArgument`, nothing submitted and the lease held                                                   | runs its cleanup, returns surface lost and requests no image until every lease of that surface has ended and its swapchains **may** be destroyed; it then releases them and the surface, and creates both again |
+
+Creating a swapchain retires the one it names even when the creation fails, so
+the next attempt **must** name none. An out of date or suboptimal answer to a
+lease of a retired generation **must not** retire the current one; a lost
+surface retires every generation of that surface.
+
+_Rationale:_ Vulkan lets a program present images it acquired from a swapchain
+before that swapchain retired, for as long as the window system accepts them,
+and release them unpresented. It offers a lost surface no way back, and a
+surface cannot be destroyed before its swapchains, nor a swapchain before the
+uses of its images are complete.
 
 **RHW6: Display borrowing.** Every presenter call that may touch the window
 system's connection — creation, acquire, present, present wait,
