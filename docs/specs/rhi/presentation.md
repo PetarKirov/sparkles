@@ -554,8 +554,14 @@ been observed complete, or the drain is established.
 **RHW6: Display borrowing.** Every presenter call that may touch the window
 system's connection — creation, acquire, present, present wait,
 reattachment and destruction — **must** take the borrow of that connection as
-a parameter when the window system requires one. The borrow is the window
-system's: on a connection whose window system confines it to one thread, as
+a parameter when the window system requires one. Wayland and AppKit require
+one; X11, Win32 and Android do not, and no presenter call there takes one, so
+that a destruction on a live device there is always RHW9's. A _connection_ is
+Wayland's display or X11's connection, and on Win32, AppKit and Android the
+owner thread of the windows
+([RHI-D175](./decisions.md#rhi-d175-a-parked-release-names-its-connection)).
+The borrow is the window system's: on a connection whose window system
+confines it to one thread, as
 Wayland's and AppKit's do, it **may** be taken only on that owner thread, and
 it is not reentrant. The program **must** make it _ready_ there before the
 call, and take the connection back after it, or after several. Both are calls
@@ -594,8 +600,10 @@ none, or one that is not ready, a present submits as always, and the
 presentation of an accepted submission is not attempted (RHW9); a destruction
 goes on as RHW7 says; and
 every other call **must** return `invalidArgument` before it does anything, an
-acquire for a window with no area included, and a reattachment and
-`releaseParkedPresenters` whatever the state of the drain. A step of cleanup
+acquire for a window with no area included, and a reattachment whatever the
+state of the drain. So **must** `releaseParkedPresenters`, whatever the state
+of the drain, on every window system, when its connection argument (RHW7) is
+missing or not ready. A step of cleanup
 that might touch the connection, an image's return to its swapchain among
 them, is made, where a borrow is required, only in a call with a ready one: a
 present without one, and a discard, which takes none, leave it outstanding for
@@ -631,7 +639,8 @@ submissions (RHW9) run only inside its calls.
 
 _On Metal_, where nothing has to be made ready, a borrow is ready once the
 program has taken it, and the presentation of an accepted submission is not
-attempted only when the present is given none. An acquire uses the borrow
+attempted only when the present is given none, or one that has ended or
+belongs to another connection. An acquire uses the borrow
 while it sets the layer's
 properties and not while it waits for the acquisition thread, which calls
 `nextDrawable` without one, and a present uses it for the drawable's
@@ -701,13 +710,18 @@ the device have to stay for as long as the process lives. Once
 the drain is established,
 `releaseParkedPresenters(device, borrow)`, a quiesced operation called with exclusive access to
 the device as `waitIdle` is (RHG3), on the owner thread of the borrow's
-connection, **must** release the state parked for that connection's
-windows; the borrow is passed where the window system requires one (RHW6),
-as for every presenter call. Once RHW6's checks have passed, and before the
+connection, **must** release the state parked for that connection's windows
+and no other's. Its second argument names the connection on every window
+system: where a borrow is required (RHW6) it is the ready borrow, and
+elsewhere a token of the open connection, which the window system's package
+gives out with or without a window and which nothing has to make ready. Any
+connection's is good, whether or not anything is parked for it. Once RHW6's
+checks have passed, and before the
 drain is established, or under quarantine, it **must** return `deviceLost` and
 release nothing, the state
-staying parked or retained; after the drain it returns `none`, and a later
-call finds nothing to release; destroying a drained device while state is
+staying parked or retained; after the drain it returns `none`, also where
+nothing is parked for that connection, and a later call finds nothing to
+release; destroying a drained device while state is
 still
 parked is a programmer error the debug mode reports. Under quarantine,
 parked state and its windows are retained for the rest of the process.

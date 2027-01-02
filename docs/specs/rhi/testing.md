@@ -823,7 +823,18 @@ directory, produced by the code committed beside it; all were recorded between
       `releaseParkedPresenters` returns `invalidArgument` and releases nothing
       without a ready borrow, before the drain, after it and under quarantine,
       as does a reattachment, and releases that state with one after the drain
-      (RHW6, RHW7, RHW9, RHI-D162). The blocked-acquire leg, with no cleanup
+      (RHW6, RHW7, RHW9, RHI-D162). The two-connection leg runs on Xvfb, two
+      X11 connections, A and B, opened on one owner thread, each with a window
+      on one device. A third window, of A, destroyed first on the live device,
+      which takes no borrow, is torn down as usual and reports released, the
+      device not lost. Then the device is lost, both presenters are destroyed
+      and report parked, and after the drain the release given no token
+      returns `invalidArgument` and releases nothing; the one given B's token
+      releases B's state alone, after which B's window takes a new presenter
+      on another device and A's still refuses one, until the release given A's
+      token. In a second run B has no window, and the release given its token
+      returns `none`, A's state staying parked (RHW1, RHW6, RHW7, RHI-D175).
+      The blocked-acquire leg, with no cleanup
       outstanding and no
       rebuild: a render
       thread submits window 2's off-screen pass, which names no lease, to
@@ -1154,7 +1165,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
-      RHI-D170, RHI-D171, RHI-D173, RHI-D174).
+      RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1818,9 +1829,11 @@ The runs are the T-numbers of [section 2](#_2-runs).
   collection, on `sparkles:event-horizon`'s scheduler, the presenter and
   the retire queue still models; no run drove a real presenter or retire
   queue from fibers.
-- **One window system's borrow was read.** The owner-thread rule of RHW6
-  comes from `sparkles:wsi`'s Wayland and AppKit connections; X11 and
-  Win32 were not checked, and no two-window run drove a compositor session.
+- **Window systems' borrows were read, not run.** The owner-thread rule of
+  RHW6 comes from `sparkles:wsi`'s backends, and so does which of them lends
+  its connection: only Wayland's does, and RHW6 asks for a borrow on AppKit by
+  its own choice. No run had two connections, and no two-window run drove a
+  compositor session.
   RADV's graphics family and lavapipe expose one queue each, so the
   reserved present queue of RHW6 cannot be exercised on the project's
   hardware; only its absence is.

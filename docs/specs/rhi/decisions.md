@@ -3548,6 +3548,37 @@ Where a presenter has nothing uncovered, the first native wait already covers
 all there is, and a second would add only a way to fail. A device with no
 presenter keeps its single wait, so nothing changes for it.
 
+### RHI-D175: A parked release names its connection
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a window system without a borrow turns out to need one.
+
+`releaseParkedPresenters` releases what one connection's windows left, and was
+given that connection only as a borrow, where the window system requires one.
+RHW6 never said which do. `sparkles:wsi` has the answer: its specification asks
+for the pair of calls around a native use of Wayland's display alone, and no
+other backend has such a pair. Its X11 backend opens a connection for each
+call, so a thread can own two, and nothing then told the two apart.
+
+| Window system | A borrow is required                                                                  | What the connection is                         |
+| ------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Wayland       | yes: the event loop's pending read has to end before a driver reads the display       | the display                                    |
+| AppKit        | yes, with nothing to prepare: it shows that the main thread lends the layer           | the main thread, the only one                  |
+| X11           | no: `sparkles:wsi` keeps no read of it pending, and XCB lets several readers share it | the connection, of which a thread may own many |
+| Win32         | no: a window belongs to its thread, and nothing is lent                               | the owner thread; the process has one instance |
+| Android       | no: the surface belongs to the activity, and one owner thread serves the process      | the owner thread                               |
+
+Two forms were open. A separate connection argument, for the systems without a
+borrow, gives the call two signatures or an argument that repeats the other. The
+other keeps the two arguments and has the second always name the connection: a
+ready borrow already does, and elsewhere a token does, with nothing to make
+ready. It is the smaller change, and the one taken. The token is asked for by
+this call alone. Had every X11 call to take one, a live destruction that omits
+it would lose the device, for a lack of preparation that X11 does not have.
+
+An empty connection succeeds because a program that ends a connection cannot
+be expected to know whether anything of it was parked.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

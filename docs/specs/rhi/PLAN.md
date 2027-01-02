@@ -503,7 +503,10 @@ finite deadline, and
 RHI-D162 and RHI-D169 that the program makes the borrow ready and what a
 destruction does without it, and RHI-D170 what the drain waits for once a
 device has a presenter, and RHI-D171 the order of a present's locks and where
-cleanup waits for a borrow. RHI-D170 is this slice's alone: R2's `waitIdle`
+cleanup waits for a borrow, RHI-D173 and RHI-D174 what an unknown wait ends in
+and which step gives `waitIdle`'s result, and RHI-D175 which window systems
+require a borrow and how a parked release names its connection. RHI-D170, with
+RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
 the means to go there and wait again when it marks the loss itself, and
 nothing else changes there. RHI-D162 asks for two
@@ -517,7 +520,12 @@ drives the cancellation, so that such a callback cannot borrow a second time:
 today it sets its flag only afterwards. And it holds when such a callback
 stops the loop (`EventLoop.stop`), after which `runOnce` dispatches nothing
 and the cancellation never ends: it finishes with the stop still requested, or
-returns an error with the poll still owned. `sparkles:vulkan-wsi`'s
+returns an error with the poll still owned. Every backend of `sparkles:wsi`
+gives out, on its owner thread and with no window needed, the value that names
+its connection (RHI-D175): on Wayland and AppKit the borrow, on AppKit a new
+pair of calls with nothing to prepare, which R7 uses too, and on X11, Win32
+and Android a token, where today the only name is the display handle read from
+a window that is ready. `sparkles:vulkan-wsi`'s
 `presentFrame` and `rebuild` call the two around each native call, and return
 the second's error in place of an image already acquired or a present already
 made; they take the ready borrow and leave both calls to their caller.
@@ -561,7 +569,8 @@ of native
 calls, and for
 the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
-RHI-D145, RHI-D147, RHI-D148, RHI-D151 and RHI-D161, and R5's tests of
+RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169 and RHI-D175, and
+R5's tests of
 the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and
