@@ -4717,7 +4717,8 @@ does not forbid it, and the contract does.
 
 Vulkan does not saturate an integer clear value: it casts an unsigned one to
 fewer bits and leaves a signed one out of range undefined. The library
-saturates it, so every path gives one result. The clear value of an attachment
+saturates it, and drops a fraction and a NaN first, so every path gives one
+result. The clear value of an attachment
 is four floats for every format, so a whole number above 2^24 may not be exact;
 a shader writes such a value instead.
 

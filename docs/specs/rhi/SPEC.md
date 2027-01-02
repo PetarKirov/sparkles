@@ -567,8 +567,9 @@ step Vulkan allows, and a test of a nearest blit positions at least 1/8 of a
 texel from a boundary. Copies convert nothing.
 
 A clear value for an integer format **must** be saturated by the library to
-the range of the format's components, before the driver sees it. It is given
-as a float, so a whole number is exact up to 2^24.
+the range of the format's components, before the driver sees it, after its
+fraction is dropped; a NaN gives 0. It is given as a float, so a whole number
+is exact up to 2^24.
 
 A blend has a bound of its own in place of the table's last column, since an
 implementation **may** round the blend's operands, each to one of the two
