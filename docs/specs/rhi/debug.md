@@ -176,7 +176,8 @@ draw or dispatch with no PSO ever bound in its command
 buffer, a dispatch after a render pass with no `bindPso` since, and a draw
 in a render pass that relies on a PSO bound before that pass began, a
 `drawMesh` with a vertex PSO bound, on a device with mesh shading, and any other
-draw with a mesh PSO bound (RHC4);
+draw with a mesh PSO bound, and a draw whose PSO has other targets than the pass
+(RHC4); a render pass that RHC3 refuses, one error however many of its rules it breaks;
 a GPU range that spans two heaps (RHM4), overlapping copy ranges or ranges of
 unequal size, a copy
 row pitch that is not a whole number of texel blocks, is shorter than a row of

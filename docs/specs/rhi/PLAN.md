@@ -525,11 +525,13 @@ The specification is a draft. Its gate requires:
       on R6 and R8. Its one note, that a misplaced draw after a compute PSO is
       one error, made a word of RHC4 exact
       (`rhi-review-63350f74c-astra-43/`).
+- [ ] The forty-fourth independent round, of RHI-D248, which the reviews of R2's
+      code asked for.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
 ([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1 to R5
-and R7 are cleared, at `63350f74c`. R6 and R8 have no verdict, so
+and R7 are cleared, at `63350f74c`, before RHI-D248. R6 and R8 have no verdict, so
 neither is cleared to start. The open items above hold only the slices that
 verdict does not clear, and the traces have their two readings.
 

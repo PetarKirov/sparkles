@@ -236,7 +236,10 @@ directory, produced by the code committed beside it; all were recorded between
    the slot after the pool's last, counted in the slots the pool was asked for, is
    flagged, and its twin in the last is clean. On a
    device with mesh shading a `draw` with a mesh PSO bound and a `drawMesh` with a
-   vertex one are each flagged, in the model, no native call made (RHC4, RHI-D245). A
+   vertex one are each flagged, in the model, no native call made (RHC4, RHI-D245).
+   So is a draw whose PSO has one colour target more than the pass, one less, one
+   of another format, a depth-stencil format where the pass has no such attachment,
+   and none where it has one; the PSO of the pass's own formats is clean (RHI-D248). A
    viewport that is the render area exactly is clean, and one that
    starts one sixteenth of a texel outside each edge in turn, one wider than
    the area, one of zero or negative width or height, one with a NaN or an
@@ -1859,7 +1862,10 @@ directory, produced by the code committed beside it; all were recorded between
     reported to the callback and one API error (RHG1, RHV4, RHI-D195). A copy
     between ranges of unequal size gives a buffer whose `end` returns
     `invalidArgument` (RHC7, RHC11, RHI-D189), and so do a pitch of each
-    kind oracle 30 lists, a second timestamp in one slot and one in a slot the pool
+    kind oracle 30 lists, a render pass without an attachment, with nine colour
+    attachments, with a depth view as a colour attachment, with a colour view as the
+    depth-stencil one, and with an area that is empty or leaves an attachment by one
+    texel in x or in y, its offset at 2^32 − 1 among them (RHC3, RHI-D248), a second timestamp in one slot and one in a slot the pool
     lacks; a timestamp on a
     queue whose valid bits the test hides gives `unsupported` (RHC8,
     RHI-D237), told to the callback. At `allCommands` it gives no API error, and at `host`

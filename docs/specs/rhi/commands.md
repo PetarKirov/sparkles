@@ -95,7 +95,12 @@ attachment and at most eight colour attachments, and **must** set the
 viewport, the scissor, the depth-stencil state and the blend constants to the
 values of [RHG14](./SPEC.md#_5-the-portable-profile). `setViewport`,
 `setScissor`, `setDepthStencil` and `setBlendConstants` **must** have no
-effect outside a render pass.
+effect outside a render pass. A colour attachment **must** be a view of a format with a
+colour aspect, and the depth-stencil attachment one of a format with a depth or
+a stencil aspect. The render area **must** not be empty and **must** lie within
+every attachment; an extent of 0 × 0 stands for all that lies past the offset, and one with a single zero is empty. A
+pass that breaks one of these rules is a programmer error and **must** poison
+the command buffer with `invalidArgument` (RHC11).
 
 **RHC4: PSO binding across a render pass.** A render pass boundary **must**
 end the current PSO selection. A draw or dispatch **must** be preceded by a
@@ -104,7 +109,9 @@ pass by one recorded after that pass. A draw or dispatch without such a
 binding is a programmer error on every backend, which the debug mode
 **must** report. So is a draw other than `drawMesh` whose bound raster PSO has no
 vertex stage and, on a device with mesh shading, a `drawMesh` whose bound raster PSO
-has no mesh stage.
+has no mesh stage, and so is any draw whose bound raster PSO has not the pass's
+targets: as many colour targets, each of its attachment's format, and the format
+of the depth-stencil attachment, or none where the pass has none.
 
 _Rationale:_ On Metal a render pass ends the compute encoder and its
 bindings; the Vulkan backends keep them. Stating the rule for every backend
@@ -228,7 +235,7 @@ error of the first buffer it names that has one, an overflow buffer's
 `outOfMemory` included, however often it is named, with nothing handed to the
 driver. A command that would need more **must** fail with `outOfMemory`, one
 whose formats or filter [RHG11](./SPEC.md#_5-the-portable-profile) does not
-allow, whose pitches or sizes RHC7 does not, or that writes a timestamp slot
+allow, whose pitches or sizes RHC7 does not, whose render pass RHC3 does not, or that writes a timestamp slot
 twice or one its pool lacks (RHC8) with `invalidArgument`, a timestamp on a queue that has none, whatever its slot, or
 a `drawMesh` on a device without mesh shading, with `unsupported`, and a
 failed native call, that of `end` included, gives the

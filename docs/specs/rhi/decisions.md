@@ -4973,6 +4973,21 @@ found one case without an answer and three with two.
 - RHC4 asked for a report of every `drawMesh` without a mesh PSO, and oracle 29
   for none on a device where no such PSO can exist. RHC4 now says what RHV4 does.
 
+### RHI-D248: A render pass and a PSO that do not fit it
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHC3 or RHI-D242.
+
+The reviews of R2's code found two mistakes the pages did not name. A view of a
+depth texture given as a colour attachment reached the driver, and the values by
+which R2 refuses a pass without attachments, with too many or with an area
+outside them were its own choice. RHC3 now states the rules of a pass and one
+value, which every build returns: the checks are cheap and made once a pass.
+
+A PSO whose targets differ from the pass's was seen by Vulkan's validation layer
+alone. Both APIs forbid it, and RHC4 now does. It is checked for each draw, so
+it is the debug mode's to report and poisons nothing.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
