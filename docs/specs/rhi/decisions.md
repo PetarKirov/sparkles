@@ -4132,9 +4132,10 @@ fixed size keeps the lowest value of a group until the whole group has been
 observed complete. It is never too high, so nothing past the limit reaches the
 driver, but it can be too low and refuse a legal value.
 
-RHQ3 allows that from half the step on, measured from the lowest value waited
-for since the host last knew of no pending wait, so a program that keeps within
-half the step is never refused. The review of R2's code measured such refusals
+RHQ3 allows that strictly past half the step, measured from the lowest value
+waited for since the host last knew of no pending wait, so a program that
+keeps within half the step is never refused. The review of R2's code measured
+such refusals
 at 60 % of a lowered limit (`rhi-review-d18302b22-r2a-code/`, G-4). It is no
 programmer error, since the program cannot see the record, and the debug mode,
 which reports errors, stays silent. The drivers at hand report `UINT64_MAX`,
@@ -4214,6 +4215,21 @@ native acquire already found the surface lost has none. Which of two swapchains
 goes first then decides which one a loss between them leaves. The release phase
 goes by the creation of the generations, oldest first, which is the order of
 their acquisitions wherever both have one.
+
+### RHI-D207: What round 32's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D192 or RHI-D202.
+
+- A rebuild is an attempt from its first reservation on (RHW1), so a loss
+  marked while that fails gives `deviceLost`. A reattachment's first reservation
+  comes before its attempt, and gives `outOfMemory` (RHI-D201).
+- `paused` is an answer to the size passed, whatever the surface reports (RHW2).
+- The reading before a release decides it (RHW2): a loss or a quarantine marked
+  after that reading, before the first native call too, lets it complete.
+- What the early refusal of a far value accepts and refuses is the same with
+  the debug mode and without (RHV1), though only the debug mode needs the exact
+  record to tell a mistake from an early refusal (RHQ3).
 
 ## Open questions
 

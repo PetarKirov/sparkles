@@ -805,8 +805,8 @@ directory, produced by the code committed beside it; all were recorded between
       callback told, and submits no older one (RHW9, RHI-D180); a discard
       whose consuming submission the driver accepts, and in a second run
       refuses for memory, returns `none`, its lease ended, where another
-      thread marks the loss while the driver has the submission (RHW9,
-      RHI-D201);
+      thread marks the loss while the driver has the submission, and the drain
+      submits a batch for it in the second run alone (RHW7, RHW9, RHI-D201);
       with two
       discarded leases, A and B, whose consuming submissions were both
       rejected, an acquire whose first resubmission, A's, is refused returns
@@ -842,8 +842,8 @@ directory, produced by the code committed beside it; all were recorded between
       whose first reservation fails returns `outOfMemory` with nothing
       released, the presenter still attached, also where another thread marks
       the loss of the new device before that failure, which a later
-      reattachment to it meets as `deviceLost` (RHW1, RHW7, RHW9, RHI-D185,
-      RHI-D201). A
+      reattachment to it meets as `deviceLost`; a presenter already detached
+      stays so after that failure (RHW1, RHW7, RHW9, RHI-D185, RHI-D201). A
       rebuild answered with each at each of its native calls returns as RHW1's
       table says. With a creation, a reattachment and a rebuild for a new
       extent held before the new swapchain's images are read, another thread
@@ -854,8 +854,10 @@ directory, produced by the code committed beside it; all were recorded between
       then the surface where that call made it; the presenter reattached is
       detached, and the one rebuilt keeps its old swapchain and surface until
       the drain, or for the rest of the process. A rebuild whose images'
-      reading gives `VK_ERROR_UNKNOWN` does the same with no other thread
-      (RHW1, RHQ15, RHI-D192). A loss marked between two of a cleanup's
+      reading gives `VK_ERROR_UNKNOWN` does the same with no other thread, and
+      one whose first reservation fails while another thread marks the loss
+      returns `deviceLost` too, with nothing released (RHW1, RHQ15, RHI-D192,
+      RHI-D207). A loss marked between two of a cleanup's
       submissions leaves the second unmade: the acquire returns `deviceLost`,
       an enqueued present and a discard keep their results, and a destruction
       parks, or retains where the other thread quarantined (RHW9, RHI-D192).
@@ -1211,8 +1213,9 @@ directory, produced by the code committed beside it; all were recorded between
       whose first reservation fails returns `outOfMemory` with no native
       creation, and the old lease can be presented, and then the old
       swapchain, asked at its own extent again with the failure still armed,
-      grants another of the same generation, with no creation asked for (RHW5,
-      RHI-D199); with every
+      grants another of the same generation, with no creation asked for, while
+      an out-of-date one, asked at its own extent, is rebuilt again (RHW2,
+      RHW5, RHI-D199); with every
       earlier frame of the old swapchain observed complete and its present
       fence seen signalled, so that only the held lease is left, the new
       swapchain's enumeration giving one image more than was asked for, by
@@ -1358,7 +1361,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
       RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
-      RHI-D201, RHI-D204, RHI-D205, RHI-D206).
+      RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1491,22 +1494,27 @@ directory, produced by the code committed beside it; all were recorded between
     and waits for points no accepted submission signals and not yet reached
     are each reported, and refused with `invalidArgument` without the debug
     mode too; values
-    exactly `maxTimelineStep` away and a wait for the initial value are not
-    (RHQ3, RHV4). The distances are checked with `maxTimelineStep` lowered to
+    exactly `maxTimelineStep` away and a wait for the initial value, each with
+    no older wait outstanding and every other distance legal, are not (RHQ3,
+    RHV4). The distances are checked with `maxTimelineStep` lowered to
     2^31 − 1, since the owned drivers report `UINT64_MAX` and no value of RHQ3
     lies that far away; that the record reports the driver's true limit is
     checked apart, and no submission the debug mode reports is sent to the
-    driver (RHI-D111). With the current value 2, a submission that waited for
-    1 complete but not observed, and one that waits for 2 held back by the
-    event, a submission signalling half of
-    `maxTimelineStep` past 1 is accepted, and one signalling exactly
-    `maxTimelineStep` past 2 is accepted or refused with `invalidArgument`,
-    and not reported; refused, it is accepted once both have been observed
-    complete (RHQ3, RHI-D202). A retiring allocator's returned point is
-    checked at the
-    submission that waits for it, against new signals too: with
-    `maxTimelineStep` L = 2^31 − 1, the timeline's current value 2 and the
-    last retirement at 1, a submission signalling L + 2 while waiting for
+    driver (RHI-D111). With L for that lowered step, each in a run of its own:
+    at the current value L + 1 a wait for 0 is refused and reported, and one
+    for 1 accepted; at 2, a wait for 1 is refused and reported while an
+    accepted signal of L + 2 is held back, and a signal of L + 2 while a
+    submission that waits for 1 is; at 2, with a submission that waited for 1
+    complete but not
+    observed, and one that waits for 2 held back, a signal of 1 + 2^30 − 1,
+    half the step past 1 rounded down, is accepted, and one of L + 2 accepted
+    or refused with `invalidArgument`, and not reported; refused, it is
+    accepted once both have been observed complete. Each is accepted or
+    refused alike with the debug mode and without (RHQ3, RHV1, RHI-D202). A
+    retiring allocator's returned point is checked at the submission that
+    waits for it, against new signals too: with the timeline's current value 2
+    and the last retirement at 1, a submission signalling L + 2 while waiting
+    for
     the returned 1 is reported, one signalling L + 1 and waiting for 1 is
     not, and one signalling L + 2 and waiting for a later point 2, which
     the program substituted, is not (RAL10, RHQ3). The
