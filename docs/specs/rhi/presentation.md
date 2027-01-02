@@ -411,10 +411,15 @@ a destruction, which quarantines as said below. For an image's return every
 failure but a lost surface counts as unmapped: Vulkan lists none for memory,
 nothing tells whether the image went back, and a second return of it is not
 allowed
-([RHI-D179](./decisions.md#rhi-d179-an-image-is-never-returned-twice)). A step
-refused for
-memory on entry to an acquire stays outstanding, and the acquire **must**
-return `outOfMemory` and request no image. Cleanup,
+([RHI-D179](./decisions.md#rhi-d179-an-image-is-never-returned-twice)). The
+first step refused for memory on entry to an acquire **must** end its cleanup
+at once: the steps done stay done, the others outstanding, and no image is
+requested. Of the results that then compete, an acquire **must** return the
+first of these: what RHW6's checks give, and `deviceLost` for a loss found
+since; surface lost, on a surface known to be lost whose swapchains RHW5 does
+not yet let it destroy; `outOfMemory`; `timeout`
+([RHI-D181](./decisions.md#rhi-d181-the-first-refusal-ends-an-acquire-s-cleanup)).
+Cleanup,
 retries included, **must** run only inside the presenter's own calls: on
 entry to an acquire that is not paused (RHW2), and in a present, a discard
 and the presenter's destruction; a paused acquire **must not** make a
@@ -562,7 +567,9 @@ A surface found lost in this state follows the table's second row instead. On
 a surface known to be lost that row's answer comes before every `timeout` RHW2
 or this requirement names, whichever wait used up the budget, a lock's
 included, and whatever leases the program holds
-([RHI-D160](./decisions.md#rhi-d160-a-lost-surface-comes-before-a-timeout)).
+([RHI-D160](./decisions.md#rhi-d160-a-lost-surface-comes-before-a-timeout)),
+and before the `outOfMemory` of a step refused for memory, which comes before
+the `timeout` of steps 2 and 3 (RHW9).
 An
 out of date or suboptimal answer to a
 lease of a retired generation **must not** retire the current one; a lost

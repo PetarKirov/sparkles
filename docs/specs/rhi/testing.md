@@ -790,7 +790,11 @@ directory, produced by the code committed beside it; all were recorded between
       borrow, of a lease held since before, which is enqueued; a present whose
       own submission is rejected submits it not; a discard whose own consuming
       submission is refused for memory returns `none`, its lease ended and the
-      callback told, and submits no older one (RHW9, RHI-D180);
+      callback told, and submits no older one (RHW9, RHI-D180); with two
+      discarded leases, A and B, whose consuming submissions were both
+      rejected, an acquire whose first resubmission is refused returns
+      `outOfMemory` without trying the second, and a destruction without a
+      borrow, made next, leaves two batches to the drain (RHW9, RHI-D181);
       both presenters run
       on the connection's owner thread, and a call from another thread is
       refused with `invalidArgument` before any native call, on a lost device
@@ -1104,7 +1108,10 @@ directory, produced by the code committed beside it; all were recorded between
       the new
       swapchain is destroyed without an acquire or a consuming submission, and
       the old lease can still be presented or discarded; while it is held,
-      each further acquire returns `timeout` and creates nothing; after it is
+      each further acquire returns `timeout` and creates nothing, and in
+      another run, with a second lease of that swapchain discarded and its
+      consuming submission rejected, one refused for memory again returns
+      `outOfMemory`; after it is
       presented, and the present enqueued, an acquire of 50 ms returns
       `timeout`, with no creation either, while the present fence's status is
       withheld though the submission is observed, and in another run while the
@@ -1156,7 +1163,10 @@ directory, produced by the code committed beside it; all were recorded between
       returns surface lost, not `timeout`, and makes no native acquire, and
       once the lock is free the next acquire submits that consuming
       submission, which is accepted once and never repeated, and returns
-      surface lost again (RHW2, RHW9, RHI-D160); on a presenter created to
+      surface lost again; in its twin that next acquire takes the lock at
+      once, the submission is refused for memory again, and it returns surface
+      lost, not `outOfMemory` (RHW2, RHW9, RHI-D160, RHI-D181); on a presenter
+      created to
       allow copies, each lease
       granted is cleared through its view in a pass, the recording ended, and
       the lease discarded, until a grant brings back an image already seen,
@@ -1199,7 +1209,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
-      RHI-D180).
+      RHI-D180, RHI-D181).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

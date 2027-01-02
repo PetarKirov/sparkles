@@ -3680,6 +3680,23 @@ recovery sooner if the discard says so.
 After a refusal for memory the rest of the cleanup waits for the next call. The
 driver has just said that it has none to give.
 
+### RHI-D181: The first refusal ends an acquire's cleanup
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D160.
+
+RHI-D176 had an acquire return `outOfMemory` when a step of its cleanup is
+refused for memory, and left open whether the other steps are still tried. That
+shows: after a destruction that parks, the drain submits a batch for each
+acquisition still waiting. Stopping at once is the one rule that needs no list
+of what may follow, and the next acquire goes on from there.
+
+RHW5 gave its own answers to the same acquire, surface lost and the recovery's
+`timeout`. A lost surface stays first, for RHI-D160's reason: nothing is granted
+until the program lets its leases go, however much memory there is. `outOfMemory`
+comes before `timeout`, since it says why the call gave up, and a program that
+frees memory can do something about it.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
