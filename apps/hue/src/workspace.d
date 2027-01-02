@@ -4602,6 +4602,8 @@ unittest
 @system
 unittest
 {
+    import core.thread : Thread;
+    import core.time : seconds;
     import sparkles.ui_app.host : RunConfig;
     import sparkles.ui_app.run_app : runAppRecorded;
     import sparkles.ui_app.record : RecordingHost;
@@ -4613,6 +4615,15 @@ unittest
     // draws, and a `requestFrame`-free run that stops there.
     WorkspaceTui w;
     auto tmp = fixtureWorkspace(w, "hue-workspace-idle-test");
+
+    // The explorer's first `git status` runs on a thread of its own, and its
+    // landing rightly redraws: it has to land before the passes compared here.
+    const giveUp = MonoTime.currTime + 30.seconds;
+    while (w.tree.git.refreshing && !w.tree.git.poll())
+    {
+        assert(MonoTime.currTime < giveUp, "the fixture's git status never ended");
+        Thread.sleep(1.msecs);
+    }
 
     RunConfig cfg;
     auto rec = runAppRecorded(w, cfg, null,
