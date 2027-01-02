@@ -203,8 +203,9 @@ a command buffer of another device or queue, not ended, named twice or
 accepted already, which is `invalidArgument`, rejected. The other is a command
 buffer used out of its state, on a live device: a command recorded after its
 `end` is dropped and reported to the callback, unless one of its leases has
-ended ([RHW2](./presentation.md#requirements)), and a second `end` returns
-`invalidArgument`, a poisoned buffer's too. An overflow buffer
+ended ([RHW2](./presentation.md#requirements)), a second `end` returns
+`invalidArgument`, a poisoned buffer's too, and an `end` with a render pass
+open poisons ([RHC10](./commands.md#_1-recording)). An overflow buffer
 ([RHC11](./commands.md#_1-recording)) has no such state: it **may** be ended,
 recorded into and named again at any time, and only its device and queue are
 checked. The requirements name a few more where they stand. A handle

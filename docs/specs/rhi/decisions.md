@@ -4976,7 +4976,7 @@ found one case without an answer and three with two.
 ### RHI-D248: A render pass and a PSO that do not fit it
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-its pass rules extended by RHI-D250 · **Revisit with** RHC3 or RHI-D242.
+its pass rules extended by RHI-D250 and RHI-D251 · **Revisit with** RHC3 or RHI-D242.
 
 The reviews of R2's code found two mistakes the pages did not name. A view of a
 depth texture given as a colour attachment reached the driver, and the values by
@@ -5032,6 +5032,18 @@ native APIs found six more.
   recording, holds what Metal needs.
 - Vulkan writes no depth while the depth test is off, and Metal keeps the two
   apart. Vulkan's rule holds.
+
+### RHI-D251: A pass begins outside and ends inside
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHC10 or RHC11.
+
+RHC10 placed every command but the two that open and close a pass. Vulkan
+forbids a begin inside a pass, an end outside one and the end of a command
+buffer with one open. The recorder keeps a flag for the setters already, so
+every build refuses the three with `invalidArgument`, at no cost, before the
+driver sees them. The place and the description are two rules, so a malformed
+begin inside a pass is two errors.
 
 ## Open questions
 

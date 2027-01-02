@@ -169,7 +169,8 @@ reader is pending leaves every snapshot the library could take unchanged.
 
 **RHV4: Programmer errors.** Besides hazards, the debug mode **must**
 report: a barrier inside a render pass (RHS2), or a command recorded where
-RHC10 forbids it or after its buffer's `end`, a second `end`, and a `submit`
+RHC10 forbids it or after its buffer's `end`, a second `end`, an `end` with a
+render pass open (RHC10), and a `submit`
 of a buffer of another device or queue, not ended, named twice or accepted
 already, but for an overflow buffer's state (RHG1, RHC11); a
 draw or dispatch with no PSO ever bound in its command
@@ -178,7 +179,7 @@ in a render pass that relies on a PSO bound before that pass began, a
 `drawMesh` with a vertex PSO bound, on a device with mesh shading, and any other
 draw with a mesh PSO bound, and a draw whose PSO has other targets than the pass
 (RHC4); a render pass that RHC3 refuses, one error however many of its rules
-it breaks;
+it breaks, beside the one for its place;
 a GPU range that spans two heaps (RHM4), overlapping copy ranges or ranges of
 unequal size, a copy
 row pitch that is not a whole number of texel blocks, is shorter than a row of

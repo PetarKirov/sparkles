@@ -155,17 +155,28 @@ legal only where this table allows, inside or outside a render pass and in
 a command buffer whose pool's queue (RHC1) is of a kind the table names
 ([RHQ1](./submission.md#_1-queues-and-submissions)), and any other place is a
 programmer error the debug mode **must** report, but for a timestamp on a
-queue without valid bits, which is a lack of support (RHC8). A render pass
-**must** be begun only on a general queue:
+queue without valid bits, which is a lack of support (RHC8):
 
 | Commands                                                                                                                          | Render pass | Queues                                                                                                     |
 | --------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
+| `beginRenderPass`                                                                                                                 | outside     | general                                                                                                    |
+| `endRenderPass`                                                                                                                   | inside      | general                                                                                                    |
 | draws (direct, indexed, indirect), `bindPso` of a raster PSO, `setViewport`, `setScissor`, `setDepthStencil`, `setBlendConstants` | inside      | general                                                                                                    |
 | dispatches, `bindPso` of a compute PSO                                                                                            | outside     | general, compute-only                                                                                      |
 | blits                                                                                                                             | outside     | general                                                                                                    |
 | copies, `initializeTexture`, barriers                                                                                             | outside     | general, compute-only, copy-only                                                                           |
 | `setTextureDescriptorHeap`, `setSamplerDescriptorHeap`                                                                            | either      | general, compute-only                                                                                      |
 | timestamps (RHC8)                                                                                                                 | either      | general; compute-only and copy-only where the capability record reports non-zero valid bits for that queue |
+
+At most one render pass is open in a command buffer, and a pass, a segment
+that suspends included, **must** be ended in the recording that began it. In
+every build a `beginRenderPass` inside a pass and an `endRenderPass` outside
+one **must** poison the command buffer with `invalidArgument` (RHC11), and so
+does an `end` with a pass open, which makes no native call and returns that
+value. An `end` whose command buffer is poisoned already or has lost a lease
+([RHW2](./presentation.md#requirements)), or that begins after an observed
+loss, has its own result and is no such error
+([RHI-D251](./decisions.md#rhi-d251-a-pass-begins-outside-and-ends-inside)).
 
 A copy between memory and a depth or stencil texture **must** be recorded only
 on a general queue. A barrier on a compute-only or copy-only queue
@@ -254,7 +265,8 @@ error of the first buffer it names that has one, an overflow buffer's
 driver. A command that would need more **must** fail with `outOfMemory`, one
 whose formats or filter [RHG11](./SPEC.md#_5-the-portable-profile) does not
 allow, whose pitches or sizes RHC7 does not, whose render pass RHC3 does not,
-or that writes a timestamp slot twice or one its pool lacks (RHC8) with
+that begins a render pass inside another or ends one outside any (RHC10), or
+that writes a timestamp slot twice or one its pool lacks (RHC8) with
 `invalidArgument`, a timestamp on a queue that has none, whatever its slot, or
 a `drawMesh` on a device without mesh shading, with `unsupported`, and a
 failed native call, that of `end` included, gives the
@@ -272,7 +284,7 @@ ordinary failure, told to the diagnostic callback, and the command it refuses
 is checked for the others all the same. A command that enters a recording
 already poisoned is checked for an ended lease's handle alone
 ([RHW2](./presentation.md#requirements)). Ending a
-recording already poisoned makes no native call, and
+recording already poisoned, or one with a pass open, makes no native call, and
 on Metal its pool finishes the native encoding as
 RHW2 says
 ([RHI-D155](./decisions.md#rhi-d155-the-command-that-poisons-is-still-checked)).
