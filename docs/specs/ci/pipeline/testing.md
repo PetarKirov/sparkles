@@ -39,7 +39,8 @@ independently of the implementation.
   members, and a target without `members` lists one; the throwing and the
   import-from-derivation attributes fail the plan, naming each, after every
   other target was evaluated; packing places outputs longest first within
-  budget; an over-budget output and one whose closure needs it are left out
+  budget; a builder's target length makes more, shorter jobs and leaves no
+  output out; an over-budget output and one whose closure needs it are left out
   with the command that builds them; outputs of a `buildTogether` list pack
   into one job, whose facts carry the builder's memory and each output's
   claim, and a claim of zero or a list of one is refused.

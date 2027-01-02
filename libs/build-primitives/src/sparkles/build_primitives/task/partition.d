@@ -109,13 +109,13 @@ struct BudgetPacking
 
 /**
 Pack `items` into jobs of about `budget` weight each: the total weight of the
-items that fit, divided by the budget and rounded up, at least one job and at
-most `maxJobs`, filled as $(LREF pack) fills shards. An unrecorded item weighs
+items that fit, divided by `target` (the budget, when 0) and rounded up, at
+least one job and at most `maxJobs`, filled as $(LREF pack) fills shards. An unrecorded item weighs
 `defaultWeight`; an item heavier than the budget goes to `overBudget` and into
 no job. No items, no jobs.
 */
 BudgetPacking packByBudget(in string[] items, in ulong[string] weights, ulong budget, ulong defaultWeight,
-    uint maxJobs) @safe pure
+    uint maxJobs, ulong target = 0) @safe pure
 in (budget > 0 && maxJobs > 0)
 {
     ulong weightOf(string p) @safe pure
@@ -143,7 +143,8 @@ in (budget > 0 && maxJobs > 0)
     ulong[string] resolved;
     foreach (p; fitting)
         resolved[p] = weightOf(p);
-    const wanted = (total + budget - 1) / budget;
+    const each = target ? target : budget;
+    const wanted = (total + each - 1) / each;
     const n = cast(uint) (wanted < 1 ? 1 : wanted > maxJobs ? maxJobs : wanted);
     foreach (job; pack(fitting, resolved, n))
         if (job.length)
@@ -164,6 +165,9 @@ unittest
     assert(packByBudget(["d", "c", "b", "a", "new"], weights, 60, 15, 2).jobs.length == 2, "capped");
     assert(packByBudget(["a", "b"], weights, 60, 15, 8) == packByBudget(["b", "a"], weights, 60, 15, 8));
     assert(packByBudget([], weights, 60, 15, 8).jobs.length == 0);
+    // A target below the budget makes shorter jobs and leaves nothing more out.
+    const t = packByBudget(["d", "c", "b", "a", "huge", "new"], weights, 60, 15, 8, 30);
+    assert(t.jobs.length == 5 && t.jobs[0] == ["a"] && t.overBudget == ["huge"]);
 }
 
 /// `K/N`, 1-based, as a shard option takes it.

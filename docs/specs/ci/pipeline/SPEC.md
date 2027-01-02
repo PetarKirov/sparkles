@@ -213,10 +213,16 @@ that system's build jobs by the median of their recorded build durations on
 `refs/perf/data`; an output with no record weighs the default weight. An
 output whose own weight exceeds the per-job budget is left out as `over
 budget` (CIP6). The number of jobs is the remaining total weight divided by
-the budget, rounded up, at least one and at most the builder's
-`maxBuildJobs`; outputs go longest first onto the least-loaded job, as
+the builder's `targetMinutes`, or by the budget where it has none, rounded up,
+at least one and at most the builder's `maxBuildJobs`; outputs go longest first onto the least-loaded job, as
 placements' shards do. A build job runs at most the builder's
 `maxParallelBuilds` Nix builds at once.
+
+_Rationale:_ the budget is the longest build worth waiting for, which is far
+more than a job should take. Run 53221142760 put 23 outputs in one job of the
+45-minute budget, and it took 65 minutes, since most claim too much memory to
+build beside another. The macOS builder has no target, because its jobs wait
+for a runner longer than they would save.
 
 **CIP29: Builds fit the runner's memory.** Where a builder has a `memoryGiB`,
 a build job **must** start an output only while the claims of the outputs it
