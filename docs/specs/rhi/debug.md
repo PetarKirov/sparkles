@@ -177,7 +177,8 @@ buffer, a dispatch after a render pass with no `bindPso` since, and a draw
 in a render pass that relies on a PSO bound before that pass began, a
 `drawMesh` with a vertex PSO bound, on a device with mesh shading, and any other
 draw with a mesh PSO bound, and a draw whose PSO has other targets than the pass
-(RHC4); a render pass that RHC3 refuses, one error however many of its rules it breaks;
+(RHC4); a render pass that RHC3 refuses, one error however many of its rules
+it breaks;
 a GPU range that spans two heaps (RHM4), overlapping copy ranges or ranges of
 unequal size, a copy
 row pitch that is not a whole number of texel blocks, is shorter than a row of
@@ -228,7 +229,8 @@ or submitted in a command buffer recorded before the lease ended, one report
 at that `submit`, after the thread check and the loss and before every other
 check, none of which is made of a command that enters a recording already
 poisoned or one whose lease has ended, while the command that poisons a
-recording is checked like any other (RHW2, RHC11); a lease presented or
+recording is checked like any other (RHW2, RHC11); a lease
+presented or
 discarded after its end, or to another presenter than its own (RHW2); a
 presenter call from a thread other than its connection's owner thread (RHW6);
 a presenter reattached while its device is live (RHW7); a presenter created

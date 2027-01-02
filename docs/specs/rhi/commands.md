@@ -95,12 +95,29 @@ attachment and at most eight colour attachments, and **must** set the
 viewport, the scissor, the depth-stencil state and the blend constants to the
 values of [RHG14](./SPEC.md#_5-the-portable-profile). `setViewport`,
 `setScissor`, `setDepthStencil` and `setBlendConstants` **must** have no
-effect outside a render pass. A colour attachment **must** be a view of a format with a
-colour aspect, and the depth-stencil attachment one of a format with a depth or
-a stencil aspect. The render area **must** not be empty and **must** lie within
-every attachment; an extent of 0 × 0 stands for all that lies past the offset, and one with a single zero is empty. A
-pass that breaks one of these rules is a programmer error and **must** poison
-the command buffer with `invalidArgument` (RHC11).
+effect outside a render pass. A _render view_ is one mip level and one slice
+of a texture made to be attached; creating one of anything else **must**
+return null. Each colour attachment **must** be a view, never null, of a
+format with a colour aspect, and the depth-stencil attachment one of a format
+with a depth or a stencil aspect. No two colour attachments **may** be the
+same mip level and slice of one texture, through one view or two. The render
+area **must not** be empty and **must** lie within every attachment. An extent
+of 0 × 0 ends at the smallest width and the smallest height among the
+attachments, each taken at its mip level, and one with a single zero is empty.
+A pass that breaks one of these rules is a programmer error and **must**
+poison the command buffer with `invalidArgument` (RHC11).
+
+When a pass begins, a load keeps what the render area holds, a clear sets it
+and a discard leaves it undefined; when it ends, a store keeps it and a
+discard leaves it undefined. None of them **may** change a texel outside the
+render area. They are made once in a suspended pass (RHC5), as its first
+segment begins and as its last ends, and those of an aspect the format lacks
+are ignored, with its clear value. For the rules of section 2 a load is a
+read, and every
+other one, a store included, a write, of the whole attachment in `colorOutput`
+or `depthStencilTests`. A depth or stencil test of an aspect the pass lacks
+counts as switched off, and with the depth test off no depth is written
+([RHI-D250](./decisions.md#rhi-d250-what-a-pass-does-to-its-attachments)).
 
 **RHC4: PSO binding across a render pass.** A render pass boundary **must**
 end the current PSO selection. A draw or dispatch **must** be preceded by a
@@ -122,9 +139,10 @@ with no PSO ever bound crashed lavapipe outright.
 **RHC5: Suspended render passes.** The segments of one suspended and resumed
 render pass **must** be submitted together, in one submission, in recording
 order, with nothing between them but other segments of the same pass. Each
-segment **must** be begun with the same description — attachments,
-formats, render area, layer count, load and store operations and clear
-values — apart from suspending and resuming; the first does not resume and
+segment **must** be begun with the same description — attachments, with their
+mip levels and slices, formats, render area, load and store operations and
+clear values — apart from suspending and resuming; the first does not resume
+and
 the last does not suspend.
 
 _Rationale:_ Vulkan forbids any command between a suspending and a resuming
@@ -138,8 +156,7 @@ a command buffer whose pool's queue (RHC1) is of a kind the table names
 ([RHQ1](./submission.md#_1-queues-and-submissions)), and any other place is a
 programmer error the debug mode **must** report, but for a timestamp on a
 queue without valid bits, which is a lack of support (RHC8). A render pass
-**must**
-be begun only on a general queue:
+**must** be begun only on a general queue:
 
 | Commands                                                                                                                          | Render pass | Queues                                                                                                     |
 | --------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
@@ -150,8 +167,8 @@ be begun only on a general queue:
 | `setTextureDescriptorHeap`, `setSamplerDescriptorHeap`                                                                            | either      | general, compute-only                                                                                      |
 | timestamps (RHC8)                                                                                                                 | either      | general; compute-only and copy-only where the capability record reports non-zero valid bits for that queue |
 
-A copy between memory and a depth or stencil texture **must** be recorded
-only on a general queue. A barrier on a compute-only or copy-only queue
+A copy between memory and a depth or stencil texture **must** be recorded only
+on a general queue. A barrier on a compute-only or copy-only queue
 keeps only the stages and access kinds that queue offers
 ([section 3](#_3-stages-and-access-kinds)).
 
@@ -167,8 +184,9 @@ Descriptor heaps set in a command buffer **must** stay set across render
 pass boundaries until the command buffer ends. Nothing set in one command
 buffer **must** carry into another. Two draws of one render pass **must not** make conflicting accesses
 (RHS1) other than through the pass's attachment operations, which
-rasterization order keeps (RHS2), and no draw **may** sample, read or write
-as storage a texture bound as an attachment its pass writes. A program that
+rasterization order keeps (RHS2), and no draw **may** sample, read or write as
+storage a texture its pass attaches, a depth attachment no draw writes
+included, since the pass's end writes it (RHC3). A program that
 needs either ends the pass, records a barrier and begins a pass that loads
 the attachments.
 
@@ -235,8 +253,9 @@ error of the first buffer it names that has one, an overflow buffer's
 `outOfMemory` included, however often it is named, with nothing handed to the
 driver. A command that would need more **must** fail with `outOfMemory`, one
 whose formats or filter [RHG11](./SPEC.md#_5-the-portable-profile) does not
-allow, whose pitches or sizes RHC7 does not, whose render pass RHC3 does not, or that writes a timestamp slot
-twice or one its pool lacks (RHC8) with `invalidArgument`, a timestamp on a queue that has none, whatever its slot, or
+allow, whose pitches or sizes RHC7 does not, whose render pass RHC3 does not,
+or that writes a timestamp slot twice or one its pool lacks (RHC8) with
+`invalidArgument`, a timestamp on a queue that has none, whatever its slot, or
 a `drawMesh` on a device without mesh shading, with `unsupported`, and a
 failed native call, that of `end` included, gives the
 value [RHQ14](./submission.md#_1-queues-and-submissions) maps its result to. A
@@ -252,8 +271,9 @@ there. A lack of support is itself no such error and adds no report: it is an
 ordinary failure, told to the diagnostic callback, and the command it refuses
 is checked for the others all the same. A command that enters a recording
 already poisoned is checked for an ended lease's handle alone
-([RHW2](./presentation.md#requirements)). Ending a recording already poisoned
-makes no native call, and on Metal its pool finishes the native encoding as
+([RHW2](./presentation.md#requirements)). Ending a
+recording already poisoned makes no native call, and
+on Metal its pool finishes the native encoding as
 RHW2 says
 ([RHI-D155](./decisions.md#rhi-d155-the-command-that-poisons-is-still-checked)).
 An `end` or a `submit` that begins after a loss has been observed returns

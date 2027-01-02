@@ -4976,7 +4976,7 @@ found one case without an answer and three with two.
 ### RHI-D248: A render pass and a PSO that do not fit it
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit with** RHC3 or RHI-D242.
+its pass rules extended by RHI-D250 · **Revisit with** RHC3 or RHI-D242.
 
 The reviews of R2's code found two mistakes the pages did not name. A view of a
 depth texture given as a colour attachment reached the driver, and the values by
@@ -4985,8 +4985,53 @@ outside them were its own choice. RHC3 now states the rules of a pass and one
 value, which every build returns: the checks are cheap and made once a pass.
 
 A PSO whose targets differ from the pass's was seen by Vulkan's validation layer
-alone. Both APIs forbid it, and RHC4 now does. It is checked for each draw, so
-it is the debug mode's to report and poisons nothing.
+alone. Vulkan forbids it, and RHC4 now does for every backend: a Metal 4 pipeline
+names no depth or stencil format, but one API has one rule. It is checked for
+each draw, so it is the debug mode's to report and poisons nothing.
+
+### RHI-D249: The framebuffer limits are checked at selection
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a device the library wants reports less than 8,192.
+
+RHG9 promises attachments of 8,192 texels a side. Vulkan 1.4 promises that for
+an image and 7,680 for a framebuffer, and an image made to be attached is held
+to both. A device between the two would pass selection and refuse the texture.
+No owned device is one, so the limit becomes a condition of selection, where it
+fails with its name.
+
+### RHI-D250: What a pass does to its attachments
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHC3, or when R7 measures a partial pass on Metal.
+
+RHC3 said which attachments a pass takes and not what it does to them. Round 44
+found three programs with two results, and a listing of every field against both
+native APIs found six more.
+
+- Two colour slots on one subresource both clear it, and nothing orders the two
+  writes. The slots are disjoint by texture, mip level and slice. Refusing a
+  texture attached twice would forbid two slices of an array.
+- Vulkan's operations stay inside the render area, and Metal's act on the whole
+  attachment. The area wins, since a painter that redraws a part relies on the
+  rest, and a full pass pays nothing for it (RHB21).
+- A depth clear outside 0 to 1 is invalid in Vulkan. It is saturated like an
+  integer clear, and is no error.
+- Vulkan gives no result for an infinity as a clear value, where the table of
+  RHG12 promised a clamp. A colour's is unspecified, like a NaN's.
+- Vulkan skips the operations of a resumed segment's beginning and a suspended
+  one's end. The pages say so now: a clear that ran in each segment would lose
+  the draws of the one before.
+- Neither API has an operation for an aspect the format lacks. It is ignored.
+- A store writes, also after a pass that drew nothing, so an attachment cannot
+  be read by a shader of its pass, a depth one that no draw writes included.
+  Vulkan has a store operation that does not write. It waits for a painter that
+  needs it.
+- Vulkan skips a depth or stencil test of an aspect the pass lacks, and Metal's
+  validation refuses it. It counts as off, and the state object, made before
+  recording, holds what Metal needs.
+- Vulkan writes no depth while the depth test is off, and Metal keeps the two
+  apart. Vulkan's rule holds.
 
 ## Open questions
 

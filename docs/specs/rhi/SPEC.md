@@ -474,7 +474,10 @@ through this API.
 _Filtered_ is sampling with a linear minification, magnification or mip
 filter. _Storage_ is reading, or writing, in a shader; doing both to one
 texture in one command is a use of its own, always queried. A texture has one
-sample: the contract has no multisampled textures. A texture or a PSO that
+sample: the contract has no multisampled textures. A Vulkan device whose
+framebuffer width or height limit is below 8,192 **must not** be selected
+([RHG6](#_4-requirements-that-span-the-topics)): that is this library's
+condition, since Vulkan 1.4 promises 7,680. A texture or a PSO that
 asks for a use its format lacks **must** be refused, the texture as
 [RHM7](./memory.md#_2-texture-heaps-and-placement) refuses an unsupported
 description and the PSO by a null result; sampling an unfiltered format with
@@ -573,8 +576,12 @@ texel from a boundary. Copies convert nothing.
 A clear value for an integer format **must** be saturated by the library to
 the range of the format's components, before the driver sees it, after its
 fraction is dropped; a NaN gives 0. It is given as a float, so a whole number
-is exact up to 2^24. In any other conversion, a blend's apart, a NaN gives an
-unspecified value.
+is exact up to 2^24. A depth clear that a pass makes **must** be saturated by
+the library to 0–1 in the same way, a NaN giving 0, on every depth format. A
+stencil clear value has 8 bits, as every stencil has. In any other conversion,
+a blend's apart, a NaN gives an unspecified value, and so does an infinity as
+a colour's clear value
+([RHI-D250](./decisions.md#rhi-d250-what-a-pass-does-to-its-attachments)).
 
 A blend has an interval of its own in place of the table's last column, since
 an implementation **may** compute it one step at a time, each at the

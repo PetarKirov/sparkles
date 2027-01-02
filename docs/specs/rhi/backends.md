@@ -336,6 +336,22 @@ not** give Metal an empty scissor, whose meaning Apple documents nowhere: it
 skips the draws recorded while the scissor is empty, and keeps every other
 state set meanwhile.
 
+**RHB21: Load and store operations of a part.** Metal's load and store actions
+take no rectangle. Where a render area is smaller than an attachment, the backend
+**must** load and store that attachment whole, whatever its operations, and
+make a clear by a draw that covers the render area alone, ahead of the
+program's first, with a pipeline made before recording. The state of RHG14
+**must** hold after it. A pass over the whole attachment **must** keep the
+native actions. A depth-stencil state **must** have, from its creation
+([RHP7](./pipelines.md#_2-pipeline-state)), what a pass without one of its
+aspects needs, since Metal's validation refuses a test of an aspect the pass
+lacks, which [RHC3](./commands.md#_1-recording) counts as switched off.
+
+_Rationale:_ A partial pass costs a read and a write of the whole attachment,
+which a clear or a discard of all of it avoids on a tile-based GPU, and one
+draw for its clears
+([RHI-D250](./decisions.md#rhi-d250-what-a-pass-does-to-its-attachments)).
+
 **RHB19: Copies and blits.** A blit **must** be drawn by a render pass of
 the backend's own, with the positions of
 [RHG11](./SPEC.md#_5-the-portable-profile) and the conversions of RHG12,
