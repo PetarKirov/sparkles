@@ -2052,8 +2052,11 @@ directory, produced by the code committed beside it; all were recorded between
 31. **Slot kinds and fixed inputs** (planned). A slot written as sampled,
     rewritten as storage with a texture that has both usages, its old
     texture destroyed, then sampled; the reverse direction; an overlapping
-    copy; and a failed rewrite, which leaves the slot's previous kind and
-    view for the next use of that kind: in the model each mismatched use is
+    copy; and a failed rewrite, which leaves the slot's previous kind and view
+    for the next use of that kind, a write of slices 1 to 6 of a cube array of
+    twelve over a valid slot among them, and one of slices 6 and on, its count
+    zero, over a slot it then replaces, where the device has cube arrays
+    (RHD8, RHI-D265): in the model each mismatched use is
     reported before dispatch, and a correct rewrite of the same kind reads
     the new texture on every path (RHD8, RHV4). A dispatch whose shader
     writes the first word of its own indirect arguments, a byte next to

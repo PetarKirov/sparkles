@@ -5301,6 +5301,17 @@ It does not bound a host wait. Waiting for a value that never comes is what a
 timeout is for, and refusing it would give one more result to a call that can
 already say `timeout`.
 
+### RHI-D265: A cube's view starts at a cube
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program needs a cube made of two cubes' faces.
+
+"Whole cubes" can be counted from the view's first slice or from the texture's.
+Vulkan counts from the view's, so slices 1 to 6 are a cube there, of faces from
+two of the texture's. The page names a slice of a cube array as a face of a
+cube, so a view keeps the texture's cubes. A program that wants others makes the
+texture so. A region and a render view still take any slice.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

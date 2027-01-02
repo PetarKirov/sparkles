@@ -76,10 +76,16 @@ programmer error even when the texture has both usages, and a backend need
 keep only the view of the slot's kind. A sampled write **must** name a view
 of a texture with sampled usage, and a storage write one with storage usage,
 of an aspect and, where it names one, a compatible format that the texture
-allows. A storage slot holds one mip level, and a cube's view whole cubes. A
+allows. A view's slices are array layers, of which a 3D texture has one. A
 count of levels or slices of zero takes what remains from the base, one level
-in a storage slot. A failed write leaves the kind with the previous contents
-(RHD3). Destroying a texture, or initializing
+in a storage slot. A storage slot holds one mip level. A view of a cube or of
+a cube array, sampled or storage, holds whole cubes of the texture: its base
+slice and its count of slices, zero taken as what remains, **must** both be
+multiples of six
+([RHI-D265](./decisions.md#rhi-d265-a-cube-s-view-starts-at-a-cube)). A write
+that breaks one of these rules is refused with `invalidArgument` (RHG1), and a
+failed write leaves the kind with the previous contents (RHD3). Destroying a
+texture, or initializing
 a texture over its placement (RHM9), **must** be treated as invalidating
 every slot that holds one of its views: each such slot **must** be written
 again before any later submission reads it.
