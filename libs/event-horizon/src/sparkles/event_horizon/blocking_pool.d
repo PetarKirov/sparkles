@@ -14,7 +14,11 @@ Two lanes:
 
 $(UL
     $(LI the $(B public lane) (`run`): bounded by `queueCapacity`; saturation
-        returns `EAGAIN` immediately — a caller never parks on admission;)
+        returns `EAGAIN` immediately — a caller never parks on admission.
+        `runWhole`, for a caller with no inline fallback, has no entry
+        checkpoint and takes a full queue's $(B overflow) instead: an
+        intrusive frame-resident FIFO list, moved into the queue as workers
+        take from it, so its caller parks as an accepted one does;)
     $(LI the $(B termination-critical lane) (`runMandatory`, package-only):
         reap and teardown work that must never be refused. An intrusive
         frame-resident list, so admission needs no queue slot; serviced by one
@@ -26,20 +30,22 @@ $(UL
         bound scheduler.)
 )
 
-Cancellation: the entry checkpoint is the $(B only) cancellation point. Once
+Cancellation: the entry checkpoint is the $(B only) cancellation point, and
+`runWhole` has none. Once
 a job is accepted the caller waits under `protect` until the worker's
 completion is delivered — a started blocking call cannot be cancelled, and a
 latched interrupt is delivered at the caller's next checkpoint afterwards.
 
 Shutdown refuses new jobs (`EPIPE`), lets workers finish and $(B post) every
 accepted job exactly once, then joins them. Delivery to the parked callers
-still requires their schedulers to tick — which a scheduler with a parked
-`run` caller necessarily does.
+still requires their schedulers to tick, which a scheduler with a parked
+`run` caller does while its loop runs: one whose loop returned abnormally
+delivers to no one (SPEC §13.8).
 */
 module sparkles.event_horizon.blocking_pool;
 
 import core.atomic : atomicLoad;
-import core.stdc.errno : EAGAIN, ECANCELED, EINVAL, EPIPE;
+import core.stdc.errno : EAGAIN, ECANCELED, EDEADLK, EINVAL, EPIPE;
 import core.thread.osthread : Thread;
 import core.thread.types : ThreadID;
 
@@ -100,8 +106,9 @@ struct BlockingPool
     }
 
     /**
-    Prepares scheduler `s` for completion delivery: arms its Sched-owned
-    inbox waker (consuming one op slot the first time). Idempotent per
+    Prepares scheduler `s` for completion delivery: marks its Sched-owned
+    inbox waker, which `Sched.create` acquired, as the pool's; it takes no
+    op slot and cannot fail for want of one (SPEC §13.8). Idempotent per
     scheduler; the pool keeps no scheduler pointer outside an accepted job.
     Supervision calls this $(B before) spawning a child so that a later slab
     saturation cannot block a mandatory reap.
@@ -115,6 +122,22 @@ struct BlockingPool
     /// `@system`: the pool cannot check what `call` does with `context`.
     IoResult!void run(ref Sched s, BlockingCall call, void* context) @system
         => submit(s, call, context, false);
+
+    /**
+    Runs `call` whole on a worker, the calling fiber parked until it
+    returns, for a caller that has no inline fallback (a serial executor:
+    the build graph's store calls). Unlike `run` it has no entry
+    checkpoint, so an interrupt never refuses it, and a full public queue
+    is no `EAGAIN`: the job joins the queue's overflow, an intrusive FIFO
+    list on the parked callers' frames, and moves into the queue as workers
+    take jobs from it. The caller waits as an accepted caller does, never
+    polling, so neither an interrupt nor a full ring can make it spin
+    (codex review 24; SPEC §13.8). It fails only when the pool is shut
+    down, or when the fiber holds a pinning lock and so cannot park, both
+    before the job is published.
+    */
+    IoResult!void runWhole(ref Sched s, BlockingCall call, void* context) @system
+        => submit(s, call, context, false, checkpoint: false, overflow: true);
 
     /// The termination-critical lane: never `EAGAIN` (intrusive, frame-
     /// resident admission), reserved-worker serviced. Reap/teardown only.
@@ -134,14 +157,24 @@ struct BlockingPool
     bool closed() const @safe pure nothrow @nogc => _closing;
 
 private:
+    // `overflow`: a full public queue takes the job into its overflow
+    // instead of refusing it (`runWhole`).
     IoResult!void submit(ref Sched s, BlockingCall call, void* context,
-        bool mandatory) @system
+        bool mandatory, bool checkpoint = true, bool overflow = false) @system
     {
+        import sparkles.base.sync.parker : pins;
+
         auto waiter = s.currentContext();
         // The entry checkpoint: the ONLY cancellation point (SPEC §13.8).
-        if (interruptRequested(*waiter))
+        if (checkpoint && interruptRequested(*waiter))
             return ioErr!void(ECANCELED, OpKind.none, IoErrorStage.submit,
                 "blocking call not started: caller interrupted");
+        // A fiber that cannot park (it holds a pinning lock, SYK9) is refused
+        // before its job, which lives in its frame, is published: once
+        // queued, the frame must outlive the job (codex review 22).
+        if (pins() != 0)
+            return ioErr!void(EDEADLK, OpKind.none, IoErrorStage.submit,
+                "blocking call not started: the caller holds a pinning lock and cannot park");
         auto prepared = prepare(s);
         if (prepared.hasError)
             return prepared;
@@ -173,11 +206,24 @@ private:
                 if (_idleOrdinary > 0)
                     _publicCond.notifyOne();
             }
-            else
+            else if (_publicCount == _public.length)
             {
-                if (_publicCount == _public.length)
+                if (!overflow)
                     return ioErr!void(EAGAIN, OpKind.none, IoErrorStage.submit,
                         "blocking pool queue full");
+                // The overflow: behind every job queued before it, moved into
+                // the queue as workers take from it (`popPublic`).
+                job.next = null;
+                if (_overflowTail is null)
+                    _overflowHead = &job;
+                else
+                    _overflowTail.next = &job;
+                _overflowTail = &job;
+                if (_idleOrdinary > 0)
+                    _publicCond.notifyOne();
+            }
+            else
+            {
                 _public[(_publicHead + _publicCount) % _public.length] = &job;
                 ++_publicCount;
                 if (_idleOrdinary > 0)
@@ -195,7 +241,9 @@ private:
         return ioOk();
     }
 
-    /// Pops the oldest public job; null when empty. Caller holds the lock.
+    /// Pops the oldest public job, and moves the overflow's oldest into the
+    /// slot it freed; null when empty. Caller holds the lock. The overflow
+    /// is not empty only while the queue is full, so no job is left in it.
     BlockingJob* popPublic() @safe nothrow @nogc
     {
         if (_publicCount == 0)
@@ -204,6 +252,15 @@ private:
         _public[_publicHead] = null;
         _publicHead = (_publicHead + 1) % _public.length;
         --_publicCount;
+        if (auto next = _overflowHead)
+        {
+            _overflowHead = next.next;
+            if (_overflowHead is null)
+                _overflowTail = null;
+            next.next = null;
+            _public[(_publicHead + _publicCount) % _public.length] = next;
+            ++_publicCount;
+        }
         return job;
     }
 
@@ -303,6 +360,8 @@ private:
     uint _publicCount;
     BlockingJob* _mandatoryHead;
     BlockingJob* _mandatoryTail;
+    BlockingJob* _overflowHead; // `runWhole`'s jobs while the queue is full, oldest first
+    BlockingJob* _overflowTail;
     uint _mandatoryCount;
     uint _idleOrdinary;
     bool _closing;
@@ -336,6 +395,82 @@ package IoResult!(BlockingPool*) sharedBlockingPool() @trusted
         return ioErr!(BlockingPool*)(created.error);
     gShared = holder;
     return ioOk(holder);
+}
+
+/**
+Runs `call` on the shared blocking pool when the caller is a scheduler
+fiber, parking only that fiber until it returns; inline when the caller is
+no scheduler fiber, or when the pool cannot take the job (absent, full,
+shutting down, or an interrupt at its entry checkpoint, the only one a
+blocking call has): `call` then runs on the caller's thread as it would
+have without the pool. For a caller whose call may block for long and may
+allocate or throw: what `call` throws is thrown again on the caller's
+thread. A started call is never abandoned; it runs whole on one worker.
+*/
+R offloadBlocking(R)(scope R delegate() call) @trusted
+{
+    import std.traits : Unqual;
+    import sparkles.event_horizon.sched : currentScheduler, onScheduler;
+
+    if (!onScheduler())
+        return call();
+    auto pool = sharedBlockingPool();
+    if (pool.hasError)
+        return call();
+    static struct Job
+    {
+        R delegate() call;
+        static if (!is(R == void))
+            Unqual!R result;
+        Throwable thrown;
+    }
+    static void run(void* context) nothrow
+    {
+        auto job = cast(Job*) context;
+        try
+        {
+            static if (is(R == void))
+                job.call();
+            else
+                job.result = job.call();
+        }
+        catch (Throwable t)
+            job.thrown = t;
+    }
+    Job job;
+    job.call = call;
+    auto ran = pool.value.run(currentScheduler(), &run, &job);
+    if (ran.hasError)
+        return call(); // not taken: run here, as without the pool
+    if (job.thrown !is null)
+        throw job.thrown;
+    static if (!is(R == void))
+        return job.result;
+}
+
+@("blocking_pool.offloadBlocking.runsOnAWorkerAndCarriesItsThrow")
+@system unittest
+{
+    import core.thread.osthread : Thread;
+    import sparkles.event_horizon.sched : Sched, schedOrSkip;
+
+    // Off a scheduler: inline, on this thread.
+    const here = Thread.getThis().id;
+    assert(offloadBlocking(() => Thread.getThis().id) == here);
+    Sched s;
+    schedOrSkip(s);
+    ThreadID ranOn;
+    bool caught;
+    auto r = s.run(() {
+        ranOn = offloadBlocking(() => Thread.getThis().id);
+        try
+            offloadBlocking({ throw new Exception("thrown on the worker"); });
+        catch (Exception e)
+            caught = e.msg == "thrown on the worker";
+    });
+    assert(!r.hasError);
+    assert(ranOn != ThreadID.init && ranOn != here, "the call ran on the scheduler's thread");
+    assert(caught, "the worker's throw was not carried back");
 }
 
 /**
@@ -518,6 +653,332 @@ unittest
     assert(completedDespiteInterrupt && latchedAfter && refusedAtEntry);
 }
 
+version (unittest)
+{
+    // A job that reads a buffer on its caller's stack, as every RingVfs
+    // primitive's job reads its name.
+    private struct ReadJob
+    {
+        const(ubyte)[] buffer;
+        ubyte[16] seen;
+        int ran;
+    }
+
+    private void readCall(void* p) nothrow
+    {
+        auto j = cast(ReadJob*) p;
+        j.seen[] = j.buffer[0 .. 16];
+        ++j.ran;
+    }
+}
+
+/// A job still queued when its caller is cancelled: the caller stays parked
+/// until the job has run, so a buffer on its stack is read whole and
+/// unchanged, never after the frame is gone (the coordinator's check of the
+/// block-cloning review's declined finding, which concerns every RingVfs
+/// primitive and `offloadBlocking`).
+@("blockingPool.cancellation.queuedJobReadsItsCallersFrame")
+@system
+unittest
+{
+    import sparkles.event_horizon.cause : FiberContext, Interrupt, InterruptKind,
+        interruptFiber;
+
+    Sched s;
+    schedOrSkip(s);
+    BlockingPool pool;
+    assert(!BlockingPool.create(pool, 1, 4).hasError); // one worker
+    scope (exit) cast(void) pool.shutdown();
+
+    FiberContext* caller;
+    bool intact, returnedAfterRun, latched;
+    auto r = s.run(() {
+        // The one worker busy for a while, so the next job waits queued.
+        assert(!s.spawn(() {
+            SleepJob busy = {ms: 60};
+            cast(void) pool.run(s, &sleepCall, &busy);
+        }).hasError);
+        assert(!s.spawn(() {
+            caller = s.currentContext();
+            ubyte[16] onStack = 0x5a;
+            ReadJob job;
+            job.buffer = onStack[];
+            auto ran = pool.run(s, &readCall, &job);
+            returnedAfterRun = !ran.hasError && job.ran == 1;
+            intact = job.seen == onStack;
+            latched = interruptRequested(*s.currentContext());
+        }).hasError);
+        // Cancel the caller while its job is still queued behind the sleep.
+        assert(!s.spawn(() {
+            s.yieldNow();
+            interruptFiber(caller, Interrupt(InterruptKind.cancelled));
+        }).hasError);
+    });
+    assert(!r.hasError);
+    assert(returnedAfterRun, "the cancelled caller returned before its queued job ran");
+    assert(intact, "the queued job read its caller's buffer changed");
+    assert(latched, "the interrupt was lost");
+}
+
+/// The same for `offloadBlocking`, on the shared pool: a call reading the
+/// caller's stack, its fiber cancelled while the call runs, returns the
+/// call's own result, read from the frame whole.
+@("blocking_pool.offloadBlocking.cancelledCallerKeepsItsFrame")
+@system
+unittest
+{
+    import core.thread.osthread : Thread;
+    import core.time : msecs;
+    import sparkles.event_horizon.cause : FiberContext, Interrupt, InterruptKind,
+        interruptFiber;
+
+    Sched s;
+    schedOrSkip(s);
+    FiberContext* caller;
+    bool intact;
+    auto r = s.run(() {
+        assert(!s.spawn(() {
+            caller = s.currentContext();
+            ubyte[16] onStack = 0xa5;
+            const seen = offloadBlocking(() {
+                Thread.sleep(30.msecs);
+                ubyte[16] copy = onStack;
+                return copy;
+            });
+            intact = seen == onStack;
+        }).hasError);
+        assert(!s.spawn(() {
+            s.yieldNow();
+            interruptFiber(caller, Interrupt(InterruptKind.cancelled));
+        }).hasError);
+    });
+    assert(!r.hasError);
+    assert(intact, "a cancelled caller's frame was not what its call read");
+}
+
+/// A fiber holding a pinning lock cannot park, so its job is refused
+/// before it is published: nothing names the frame afterwards (codex
+/// review 22). `runWhole` runs a job whole whatever interrupt its caller
+/// carries, and waits for room in a full queue instead of refusing.
+@("blockingPool.admission.pinnedRefusedFirstAndRunWholeAlwaysRuns")
+@system
+unittest
+{
+    import sparkles.base.sync.mutex : Mutex;
+    import sparkles.event_horizon.cause : Interrupt, InterruptKind, interruptFiber;
+
+    Sched s;
+    schedOrSkip(s);
+    BlockingPool pool;
+    assert(!BlockingPool.create(pool, 1, 1).hasError); // one worker, one slot
+    scope (exit) cast(void) pool.shutdown();
+
+    bool pinnedRefused, interruptedRan, waitedForRoom;
+    auto r = s.run(() {
+        assert(!s.spawn(() {
+            Mutex m;
+            ReadJob job;
+            ubyte[16] bytes;
+            job.buffer = bytes[];
+            {
+                auto g = m.guard();
+                auto ran = pool.run(s, &readCall, &job);
+                pinnedRefused = ran.hasError && ran.error.code == EDEADLK && job.ran == 0;
+            }
+            // Interrupted: `run` refuses at entry, `runWhole` runs.
+            interruptFiber(s.currentContext(), Interrupt(InterruptKind.cancelled));
+            auto whole = pool.runWhole(s, &readCall, &job);
+            interruptedRan = !whole.hasError && job.ran == 1;
+        }).hasError);
+        // The one worker busy and the one slot taken: a third job waits.
+        assert(!s.spawn(() {
+            SleepJob busy = {ms: 40};
+            cast(void) pool.run(s, &sleepCall, &busy);
+        }).hasError);
+        assert(!s.spawn(() {
+            SleepJob queued = {ms: 1};
+            cast(void) pool.run(s, &sleepCall, &queued);
+        }).hasError);
+        assert(!s.spawn(() {
+            SleepJob third = {ms: 1};
+            auto ran = pool.runWhole(s, &sleepCall, &third);
+            waitedForRoom = !ran.hasError && third.ran == 1;
+        }).hasError);
+    });
+    assert(!r.hasError);
+    assert(pinnedRefused, "a pinned fiber's job was published");
+    assert(interruptedRan, "runWhole refused an interrupted caller");
+    assert(waitedForRoom, "runWhole refused on a full queue");
+}
+
+version (unittest)
+{
+    private shared bool flagSet, gaveUp;
+
+    // Waits on a worker for a flag a fiber sets after a ring timer, giving
+    // up after two seconds.
+    private void waitForFlag(void*) nothrow
+    {
+        import core.atomic : atomicLoad, atomicStore;
+        import core.thread.osthread : Thread;
+        import core.time : msecs;
+
+        foreach (_; 0 .. 200)
+        {
+            if (atomicLoad(flagSet))
+                return;
+            try
+                Thread.sleep(10.msecs);
+            catch (Exception)
+            {
+            }
+        }
+        atomicStore(gaveUp, true);
+    }
+}
+
+/// `runWhole` on a full queue waits without starving the loop's I/O: the
+/// job ahead waits for a completion only a poll of the ring delivers
+/// (codex review 23).
+@("blockingPool.runWhole.fullQueueLetsIoComplete")
+@system
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.time : msecs;
+    import sparkles.event_horizon.io : sleep;
+
+    Sched s;
+    schedOrSkip(s);
+    static if (!__traits(compiles, sleep(s, 1.msecs)))
+        return;
+    else
+    {
+        BlockingPool pool;
+        assert(!BlockingPool.create(pool, 1, 1).hasError); // one worker, one slot
+        scope (exit) cast(void) pool.shutdown();
+        atomicStore(flagSet, false);
+        atomicStore(gaveUp, false);
+        bool thirdRan;
+        auto r = s.run(() {
+            // The flag, set once a ring timer fires.
+            assert(!s.spawn(() {
+                cast(void) sleep(s, 20.msecs);
+                atomicStore(flagSet, true);
+            }).hasError);
+            assert(!s.spawn(() { cast(void) pool.run(s, &waitForFlag, null); }).hasError);
+            assert(!s.spawn(() {
+                SleepJob queued = {ms: 1};
+                cast(void) pool.run(s, &sleepCall, &queued);
+            }).hasError);
+            assert(!s.spawn(() {
+                SleepJob third = {ms: 1};
+                thirdRan = !pool.runWhole(s, &sleepCall, &third).hasError && third.ran == 1;
+            }).hasError);
+        });
+        assert(!r.hasError);
+        assert(!atomicLoad(gaveUp), "a full queue's wait starved the ring: the timer never fired");
+        assert(thirdRan);
+    }
+}
+
+version (unittest)
+{
+    // A flag of the test's own, which a worker waits for (giving up after
+    // two seconds) while a fiber sets it after a ring timer.
+    private struct FlagJob
+    {
+        shared bool started, set, gaveUp;
+    }
+
+    private void waitForOwnFlag(void* p) nothrow
+    {
+        import core.atomic : atomicLoad, atomicStore;
+        import core.thread.osthread : Thread;
+        import core.time : msecs;
+
+        auto j = cast(FlagJob*) p;
+        atomicStore(j.started, true);
+        foreach (_; 0 .. 200)
+        {
+            if (atomicLoad(j.set))
+                return;
+            try
+                Thread.sleep(10.msecs);
+            catch (Exception)
+            {
+            }
+        }
+        atomicStore(j.gaveUp, true);
+    }
+}
+
+/// An interrupted caller of `runWhole` that finds the queue full parks while
+/// it waits for room, as an uninterrupted one does: an interrupt latches
+/// instead of ending each wait at once, which would spin the fiber without
+/// yielding and stop the loop delivering the completions that drain the
+/// queue.
+@("blockingPool.runWhole.interruptedCallerWaitsWithoutSpinning")
+@system
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.time : msecs;
+    import sparkles.event_horizon.cause : Interrupt, InterruptKind, interruptFiber;
+    import sparkles.event_horizon.io : sleep;
+
+    Sched s;
+    schedOrSkip(s);
+    static if (!__traits(compiles, sleep(s, 1.msecs)))
+        return;
+    else
+    {
+        BlockingPool pool;
+        assert(!BlockingPool.create(pool, 1, 1).hasError); // one worker, one slot
+        scope (exit) cast(void) pool.shutdown();
+        FlagJob flag;
+        bool queuedIn, thirdEntered, thirdRan, stillLatched;
+        auto r = s.run(() {
+            // The flag, set on a ring timer once the third caller is in.
+            assert(!s.spawn(() {
+                while (!thirdEntered)
+                    cast(void) sleep(s, 1.msecs);
+                cast(void) sleep(s, 5.msecs);
+                atomicStore(flag.set, true);
+            }).hasError);
+            // The one worker, inside a job that waits for the flag.
+            assert(!s.spawn(() { cast(void) pool.run(s, &waitForOwnFlag, &flag); }).hasError);
+            // The one slot, taken once the worker is inside that job.
+            assert(!s.spawn(() {
+                while (!atomicLoad(flag.started))
+                    cast(void) sleep(s, 1.msecs);
+                SleepJob queued = {ms: 1};
+                queuedIn = true;
+                cast(void) pool.run(s, &sleepCall, &queued);
+            }).hasError);
+            // The queue full, an interrupted caller: room comes only after
+            // the flag, which only the loop can set.
+            assert(!s.spawn(() {
+                while (!queuedIn)
+                    cast(void) sleep(s, 1.msecs);
+                interruptFiber(s.currentContext(), Interrupt(InterruptKind.cancelled));
+                thirdEntered = true;
+                SleepJob third = {ms: 1};
+                thirdRan = !pool.runWhole(s, &sleepCall, &third).hasError && third.ran == 1;
+                // The interrupt was latched, not lost: the next checkpoint
+                // delivers it.
+                auto next = sleep(s, 1.msecs);
+                stillLatched = next.hasError && next.error.code == ECANCELED;
+            }).hasError);
+        });
+        assert(!r.hasError);
+        assert(!atomicLoad(flag.gaveUp),
+            "an interrupted caller's wait for room spun: the timer never fired");
+        assert(thirdRan);
+        assert(stillLatched, "runWhole lost its caller's interrupt");
+    }
+}
+
 @("blockingPool.shutdown.postsEveryAcceptedJobExactlyOnceThenRefuses")
 @system
 unittest
@@ -689,6 +1150,64 @@ unittest
     foreach (p; seen)
         assert(p !is null && p is seen[0], "one process-wide holder");
     assert(seen[0]._threads.length >= 3, "one worker set: ordinary workers + reserved");
+}
+
+/// `runWhole` on a full queue waits without any op slot (codex review 24;
+/// the d0afc447a review): every slot is pinned, so no timer can be
+/// submitted, and the job ahead waits for a flag only a fiber of this loop
+/// sets. The caller's job joins the overflow and the caller parks, so that
+/// fiber runs; a wait that polled on a timer would spin.
+@("blockingPool.runWhole.fullQueueNeedsNoOpSlot")
+@system
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import sparkles.event_horizon.loop : LoopConfig;
+    import sparkles.event_horizon.io : sleep;
+    import sparkles.event_horizon.sched : SchedOptions;
+
+    Sched s;
+    LoopConfig loopCfg;
+    loopCfg.opSlots = 4;
+    schedOrSkip(s, SchedOptions(), loopCfg);
+    BlockingPool pool;
+    assert(!BlockingPool.create(pool, 1, 1).hasError); // one worker, one slot
+    scope (exit) cast(void) pool.shutdown();
+    FlagJob flag;
+    bool queuedIn, thirdEntered, thirdRan;
+    auto r = s.run(() {
+        assert(!pool.prepare(s).hasError); // the waker's slot
+        // The other three slots, pinned past the worker's give-up.
+        foreach (_; 0 .. 3)
+            assert(!s.spawn(() { cast(void) sleep(s, 2500.msecs); }).hasError);
+        // The one worker, inside a job that waits for the flag.
+        assert(!s.spawn(() { cast(void) pool.run(s, &waitForOwnFlag, &flag); }).hasError);
+        // The one queue slot, once the worker is inside that job.
+        assert(!s.spawn(() {
+            while (!atomicLoad(flag.started))
+                s.yieldNow();
+            SleepJob queued = {ms: 1};
+            queuedIn = true;
+            cast(void) pool.run(s, &sleepCall, &queued);
+        }).hasError);
+        assert(!s.spawn(() {
+            while (!queuedIn)
+                s.yieldNow();
+            thirdEntered = true;
+            SleepJob third = {ms: 1};
+            thirdRan = !pool.runWhole(s, &sleepCall, &third).hasError && third.ran == 1;
+        }).hasError);
+        // The flag, set by this loop once the third caller is in.
+        assert(!s.spawn(() {
+            while (!thirdEntered)
+                s.yieldNow();
+            s.yieldNow();
+            atomicStore(flag.set, true);
+        }).hasError);
+    });
+    assert(!r.hasError);
+    assert(!atomicLoad(flag.gaveUp), "a full queue's wait spun: the loop's fiber never set the flag");
+    assert(thirdRan);
 }
 
 @("blockingPool.prepare.armsTheWakerBeforeTheSlabCanFill")

@@ -1,0 +1,21 @@
+# Review 30 prompt
+
+The prompt given to `codex exec` and to `agy -p` for review 30 ([codex](./review-30-codex.md), [agy](./review-30-agy.md)), verbatim.
+
+---
+
+Please do a rigorous correctness review of the latest changes to a build-cache implementation and its specification. This is ordinary software verification of our own open-source build tool. Look for logic errors, gaps, races, contradictions, overstated claims, and tests that would pass on broken code. Do not use web search; the repository and the local clones under /home/zlx/code/repos are enough. Do not edit any file.
+
+Repository: /home/zlx/code/tmp/store-safety-r30, a detached checkout of 5221f4e38, the tip of a block-cloning branch stacked on this branch's 33fd86b31. The previous review is in two reports, docs/research/store-concurrency/grounding/review-29-codex.md and review-29-agy.md (of 6d9cc7ddb, before a restack); the answers are in review-29-response.md beside them, which names each commit of this branch by hash and each block-cloning commit by subject. `git log --oneline e582cbb66..33fd86b31` lists this branch's answers; `git log --oneline 33fd86b31..5221f4e38` the block-cloning branch, whose last two commits answer review 29 too.
+
+What to review, against the code and the specifications (docs/specs/store/memory-model.md, docs/specs/build-primitives/build-graph/SPEC.md, docs/specs/event-horizon/SPEC.md §13.6 and §13.8, docs/specs/build-primitives/task-dag/SPEC.md where the output spool and process driver are concerned):
+
+1. For each finding of review 29, in either report: closed, partly closed, or not closed, and why. Judge the dispositions marked specified, in part and open, and each row that says no test can reach it: is that true, and is the code right without one?
+2. The new code: other entry kinds among a producer's outputs; dependentLibraries' forms (extended numbering, BSD names, compressed sections, terminators, thin archives, bitcode); results/ opened without following a link everywhere and absentDir's no-follow stat; verify's unverified reporting; publish's adoption (no required paths, the hand-off count, a throwing accepts, a failed link's reliances); the seal's fallback identity check; a cancelled making marking no producer failed; the whole-run record's format 9.
+3. The diagnostics follow-up (751590304 through b63bc1ae6): the forced end of file's read numbering and eofForcedIncomplete, the spill file's identity and trusted base, the 64 MiB cap and bounded reader, the run copy's no-follow path, the remake's memory-limit verdict, a throwing handler's run copy.
+4. The tests, new and changed: would each fail on the bug it names, and what do they miss?
+5. New hazards the fixes introduced.
+
+Out of scope: BGA9/BGA13's code and BGS6's canonical output digest and directory entries (milestone 10), except where implemented code contradicts them; and the base.sync mutex, which is reviewed apart.
+
+For each finding give: severity (blocker, major, minor), the exact schedule or input that shows it, where (file and line at 5221f4e38), and a fix. Say what you checked and found correct, and what you could not verify.

@@ -42,6 +42,7 @@ import std.algorithm : all, any, canFind, count, filter, map, sort, startsWith;
 import std.array : appender, array, join, replace, split;
 import std.conv : octal, text, to;
 import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
+import sparkles.store.seal : removeStoreTree, unsealPath;
 import std.path : absolutePath, buildNormalizedPath, buildPath, dirName;
 import std.process : thisProcessID;
 static import std.process;
@@ -54,7 +55,7 @@ static import std.stdio;
 import std.sumtype : match;
 
 import sparkles.build_graph.actions : ActionKind, Tools;
-import sparkles.build_graph.store : formatVersion, layoutVersion;
+import sparkles.build_graph.store : formatVersion, layoutVersion, recordBody, wholeRecord;
 
 /// The store's layout directory beneath `build/` (BGS10), and the next one,
 /// which oracle 17 plays another build's with.
@@ -83,7 +84,7 @@ int main(string[] args)
     mkdirRecurse(scratch);
     scope (exit)
         if (exists(scratch))
-            rmdirRecurse(scratch);
+            removeStoreTree(scratch);
     removeStaleFixtures();
 
     bool ok = true;
@@ -182,7 +183,7 @@ struct Fixture
         f.name = fixturePrefix ~ name;
         f.dir = buildPath(root, "libs", f.name);
         if (exists(f.dir))
-            rmdirRecurse(f.dir);
+            removeStoreTree(f.dir);
         foreach (path, content; files)
             f.put(path, content);
         f.recipe = readText(buildPath(root, "dub.sdl"));
@@ -196,7 +197,7 @@ struct Fixture
             return;
         write(buildPath(root, "dub.sdl"), recipe);
         if (exists(dir))
-            rmdirRecurse(dir);
+            removeStoreTree(dir);
     }
 
     /// Writes `content` to `path`, beneath the package.
@@ -219,7 +220,7 @@ void removeStaleFixtures()
 
     foreach (e; dirEntries(buildPath(root, "libs"), SpanMode.shallow))
         if (e.isDir && e.name.canFind("/" ~ fixturePrefix))
-            rmdirRecurse(e.name);
+            removeStoreTree(e.name);
     const recipe = readText(buildPath(root, "dub.sdl"));
     string kept;
     foreach (line; recipe.lineSplitter)
@@ -1026,15 +1027,19 @@ struct ScratchStore
 
     /// Writes a lease on `key` held by `holder`, another process: a line in
     /// its journal (BGS4).
+    /// A hold of `key` by the owner `holder`, in its journal `<holder>-1`
+    /// (store ST12); `alive` delegates judge such a name, which is no owner's.
     void leaseAs(string key, string holder)
     {
         import sparkles.build_graph.store : readAll;
+        import sparkles.store.journal : headerLine, holdLine;
 
-        auto holders = build.walkAll(layoutDir ~ "/holders");
-        assert(!holders.hasError);
+        auto journals = build.walkAll(layoutDir ~ "/journals");
+        assert(!journals.hasError);
         string journal;
-        cast(void) readAll(holders.value, holder, journal);
-        assert(!holders.value.writeFileAtomic(holder, journal ~ key ~ "\n").hasError);
+        if (!readAll(journals.value, holder ~ "-1", journal))
+            journal = headerLine(holder, 1);
+        assert(!journals.value.writeFileAtomic(holder ~ "-1", journal ~ holdLine(key)).hasError);
     }
 
     /// The names a directory beneath the layout holds.
@@ -1055,7 +1060,7 @@ struct ScratchStore
 Verdict[] oracle17()
 {
     import std.file : setTimes;
-    import std.datetime.systime : SysTime;
+    import std.datetime.systime : Clock, SysTime;
     import sparkles.build_graph.store : Manifest, ManifestEntry, cacheDirTag, collectOlderLayouts, resultKey;
 
     Verdict[] vs;
@@ -1066,8 +1071,8 @@ Verdict[] oracle17()
         import core.thread : Thread;
 
         auto s = ScratchStore.make("o17");
-        s.publish("compile:p.a:x", "A", 100);
-        s.publish("compile:p.b:x", "B", 100);
+        s.publish("compile:p.a:x", "a", 100);
+        s.publish("compile:p.b:x", "b", 100);
         s.store.releaseLeases();
         // A lease stamps the file's mtime from the kernel's coarse clock, one
         // tick of 1–10 ms, so a lease in the tick B was published in leaves
@@ -1079,20 +1084,19 @@ Verdict[] oracle17()
                     return e.recency;
             return long.min;
         }
-        foreach (attempt; 0 .. 1000)
-        {
-            s.store.lease("A");
-            s.store.releaseLeases();
-            if (recencyOf("A") > recencyOf("B"))
-                break;
-            Thread.sleep(1.msecs);
-        }
+        // Store ST26: a use dates it, not a lease; this one after both
+        // publications by the clock it is given.
+        s.store.useWallSeconds = () => Clock.currTime.toUnixTime + 10;
+        s.store.useMonoNs = () => long.max / 2;
+        s.store.noteUse("a");
+        s.store.useWallSeconds = s.store.useMonoNs = null;
+        s.store.releaseLeases();
         // An access time pushed far into the past changes nothing.
-        const f = buildPath(s.dir, "build", layoutDir, "results", "A", "out", "f");
+        const f = buildPath(s.dir, "build", layoutDir, "results", "a", "out", "f");
         setTimes(f, SysTime(0), SysTime.fromUnixTime(2_000_000_000));
         const report = s.store.evict(150, 1 << 20, &none);
-        vs ~= Verdict("step 1", report.evicted != ["B"] ? text("evicted ", report.evicted, ", not B")
-            : !s.store.published("A") ? "A, the more recently leased, is gone" : null,
+        vs ~= Verdict("step 1", report.evicted != ["b"] ? text("evicted ", report.evicted, ", not b")
+            : !s.store.published("a") ? "a, the more recently leased, is gone" : null,
             "B went before A, A's access time notwithstanding");
     }
 
@@ -1101,7 +1105,7 @@ Verdict[] oracle17()
         auto s = ScratchStore.make("o17");
         bool all = true;
         foreach (i; 0 .. 10)
-            all &= s.publish(text("compile:p.c", i, ":x"), text("C", i), 100);
+            all &= s.publish(text("compile:p.c", i, ":x"), text("c", i), 100);
         s.store.releaseLeases();
         const report = s.store.evict(500, 1 << 20, &none);
         vs ~= Verdict("step 2", !all ? "a publication past the bound did not complete"
@@ -1115,10 +1119,10 @@ Verdict[] oracle17()
     {
         auto s = ScratchStore.make("o17");
         foreach (i; 0 .. 5)
-            s.publish(text("compile:p.d", i, ":x"), text("D", i), 100);
+            s.publish(text("compile:p.d", i, ":x"), text("d", i), 100);
         s.store.releaseLeases();
         foreach (i; 0 .. 5)
-            s.leaseAs(text("D", i), "99999-1");
+            s.leaseAs(text("d", i), "99999-1");
         bool other(string h) => h == "99999-1";
         const held = s.store.evict(300, 1 << 20, &other);
         const resumed = s.store.evict(300, 1 << 20, &none);
@@ -1174,19 +1178,19 @@ Verdict[] oracle17()
         import std.array : appender;
 
         string[] failures;
-        foreach (op; [["remove-key=K1", "K1"], ["remove-task=compile:sparkles.p:x", "K1"],
-            ["remove-package=sparkles:q", "K3,K4"], ["remove-toolchain=t2", "K2,K4"]])
+        foreach (op; [["remove-key=k1", "k1"], ["remove-task=compile:sparkles.p:x", "k1"],
+            ["remove-package=sparkles:q", "k3,k4"], ["remove-toolchain=t2", "k2,k4"]])
         {
             auto s = ScratchStore.make("o17");
-            s.publish("compile:sparkles.p:x", "K1", 10, 'a', "t1");
-            s.publish("compile:sparkles.p:y", "K2", 10, 'b', "t2");
-            s.publish("compile:sparkles.q:x", "K3", 10, 'c', "t1");
-            s.publish("compile:sparkles.q:y", "K4", 10, 'd', "t2");
+            s.publish("compile:sparkles.p:x", "k1", 10, 'a', "t1");
+            s.publish("compile:sparkles.p:y", "k2", 10, 'b', "t2");
+            s.publish("compile:sparkles.q:x", "k3", 10, 'c', "t1");
+            s.publish("compile:sparkles.q:y", "k4", 10, 'd', "t2");
             s.store.releaseLeases();
             auto discard = appender!string;
             const status = storeOperation(s.dir, op[0], discard);
             string[] gone;
-            foreach (k; ["K1", "K2", "K3", "K4"])
+            foreach (k; ["k1", "k2", "k3", "k4"])
                 if (!s.store.published(k))
                     gone ~= k;
             if (status != 0 || gone.join(",") != op[1])
@@ -1208,7 +1212,7 @@ Verdict[] oracle17()
     // Step 8: format versions.
     {
         auto s = ScratchStore.make("o17");
-        s.publish("compile:p.f:x", "F", 10);
+        s.publish("compile:p.f:x", "f", 10);
         s.store.releaseLeases();
         // Another build's layout beside this one.
         {
@@ -1219,16 +1223,23 @@ Verdict[] oracle17()
         }
         const separate = exists(buildPath(s.dir, "build", layoutDir)) && exists(buildPath(s.dir, "build", nextLayoutDir));
         // An entry in an unknown format: a miss, left in place.
-        const record = buildPath(s.dir, "build", layoutDir, "results", "F", "record");
-        write(record, readText(record).replace(text("format ", formatVersion, "\n"), "format 99\n"));
-        const unknown = s.store.find("F") is null && exists(buildPath(s.dir, "build", layoutDir, "results", "F"));
+        const record = buildPath(s.dir, "build", layoutDir, "results", "f", "record");
+        // Whole (store ST35): a record edited without its `end` line reads
+        // as damaged, not as another format.
+        unsealPath(record); // store ST8: edited by hand
+        write(record, wholeRecord(recordBody(readText(record)).idup.replace(text("format ", formatVersion, "\n"), "format 99\n")));
+        const unknown = s.store.find("f") is null && exists(buildPath(s.dir, "build", layoutDir, "results", "f"));
         s.store.releaseLeases();
-        // The older layout goes only when no lease in it is live, and on its
-        // own only once idle: a revision that takes turns keeps it.
-        s.leaseAs("F", "99999-2");
+        // The older layout goes only when nothing holds it (its layout lock,
+        // ST28, held by the open store), and on its own only once idle: a
+        // revision that takes turns keeps it.
+        s.leaseAs("f", "99999-2");
         bool other(string h) => h == "99999-2";
         const whileLeased = collectOlderLayouts(s.build, &other, layoutVersion + 1, 0, force: true);
         const whileRecent = collectOlderLayouts(s.build, &none, layoutVersion + 1);
+        // Closed, the store releases the layout lock; its close is a use, so
+        // it comes before the stamps are set back.
+        s.store.close();
         // Its last use eight days ago: a run's pruning takes it.
         {
             import core.time : days;
@@ -1245,7 +1256,7 @@ Verdict[] oracle17()
         const afterwards = collectOlderLayouts(s.build, &none, layoutVersion + 1);
         vs ~= Verdict("step 8", !separate ? "the two layouts do not have directories of their own"
             : !unknown ? "an entry in an unknown format was served or removed"
-            : whileLeased.length ? "the older layout went while a lease in it was live"
+            : whileLeased.length ? "the older layout went while a store held it"
             : whileRecent.length ? "the older layout went though it was used within the idle threshold"
             : afterwards != [layoutDir] ? text("pruning a week idle removed ", afterwards, ", not ", layoutDir) : null,
             text(layoutDir, " and ", nextLayoutDir, " are separate; an unknown format is a miss left in place; ", layoutDir,
@@ -1786,7 +1797,7 @@ Verdict[] oracleM8()
         scope (exit)
         {
             if (exists(listings))
-                rmdirRecurse(listings);
+                removeStoreTree(listings);
             if (exists(kept))
                 std.file.rename(kept, listings);
         }
@@ -2071,7 +2082,8 @@ Verdict[] oracle8()
 /// run keeps none.
 Verdict[] oracleBgp2()
 {
-    import std.file : mkdirRecurse, remove, rmdirRecurse;
+    import std.file : mkdirRecurse, remove;
+    import sparkles.store.seal : removeStoreTree;
     import std.process : environment;
     import sparkles.build_primitives.workspace.discovery : ReadKind;
 
@@ -2227,7 +2239,7 @@ Verdict[] oracleBgp2()
             write(probed, "");
         auto appeared = run(pkg.name, cache, o);
         if (asDirectory)
-            rmdirRecurse(probed);
+            removeStoreTree(probed);
         else
             remove(probed);
         vs ~= Verdict("step 4, a probe", before4 ? before4 : failed(appeared, "the request")
@@ -2505,8 +2517,8 @@ Verdict[] oracleBgp6()
 
 // === Oracle 5: relocation ===
 
-/// The files of the published result `key` beneath `cache`, by name, but
-/// its log: what the action declared and made.
+/// The files of the published result `key` beneath `cache`, by name: what the
+/// action declared and made, its diagnostics being beside `out/` (BGA7).
 string[string] outputsOf(string cache, string key)
 {
     import std.file : dirEntries, read, SpanMode;
@@ -2516,7 +2528,7 @@ string[string] outputsOf(string cache, string key)
     if (!exists(out_))
         return files;
     foreach (e; dirEntries(out_, SpanMode.depth))
-        if (e.isFile && !e.name.endsWith("/output.log"))
+        if (e.isFile)
             files[e.name[out_.length + 1 .. $]] = cast(string) read(e.name);
     return files;
 }
@@ -3116,7 +3128,8 @@ void blockRename(string key) @trusted
     {
         const entry = buildPath(renameBlockCache, "build", layoutDir, "results", key);
         mkdirRecurse(entry);
-        write(buildPath(entry, "record"), "format 99\nin the way\n");
+        unsealPath(entry); // store ST8: edited by hand
+        write(buildPath(entry, "record"), wholeRecord("format 99\nin the way\n"));
     }
     catch (Exception) {}
 }
@@ -3190,28 +3203,36 @@ string[] storeDir(string cache, string sub)
     return exists(dir) ? dirEntries(dir, SpanMode.shallow).map!(e => baseName(e.name)).array.sort.release : null;
 }
 
-/// The keys the live lease journals of holders whose names start with `prefix`
-/// lease in the store beneath `cache` (BGS4).
+/// The keys the journals of owners whose label starts with `prefix` hold in
+/// the store beneath `cache` (store ST3, ST12): each owner file says
+/// `label <label>`, and the build graph labels an owner by its process id.
 string[] journalLeases(string cache, string prefix)
 {
-    import std.algorithm.iteration : splitter, uniq;
-    import std.string : lastIndexOf;
-    import std.file : readText;
+    import std.algorithm.iteration : uniq;
+    import std.file : read, readText;
+    import sparkles.store.journal : JournalParse, readJournal;
+    import sparkles.store.owners : isOwnerName;
 
     string[] keys;
-    foreach (h; storeDir(cache, "holders").filter!(h => h.startsWith(prefix)))
+    foreach (o; storeDir(cache, "owners").filter!isOwnerName)
     {
-        string text_;
+        string info;
         try
-            text_ = readText(buildPath(cache, "build", layoutDir, "holders", h));
+            info = readText(buildPath(cache, "build", layoutDir, "owners", o));
         catch (Exception)
             continue;
-        // Complete lines only, past the generation line: a line still being
-        // written is no lease (BGS4).
-        const ended = text_.lastIndexOf('\n');
-        foreach (k; (ended < 0 ? "" : text_[0 .. ended]).splitter('\n'))
-            if (k.length && k[0] != '#')
-                keys ~= k.idup;
+        if (!info.startsWith("label " ~ prefix))
+            continue;
+        foreach (j; storeDir(cache, "journals").filter!(j => j.startsWith(o ~ "-")))
+        {
+            const(ubyte)[] bytes;
+            try
+                bytes = cast(const(ubyte)[]) read(buildPath(cache, "build", layoutDir, "journals", j));
+            catch (Exception)
+                continue;
+            JournalParse p;
+            keys ~= readJournal(j, bytes, p).parse is null ? null : p.held;
+        }
     }
     return keys.sort.uniq.array;
 }
@@ -3572,7 +3593,7 @@ string equivalence(string pkg, out size_t tests, out bool passed, string configu
         // A shared store outlives the request; its run directory does not.
         const gone = shared_.length ? lastRunDirectory : cache;
         if (exists(gone))
-            rmdirRecurse(gone);
+            removeStoreTree(gone);
     }
     if (g.error.length)
         return "the graph could not plan it: " ~ g.error;
@@ -5597,7 +5618,7 @@ string editSequence(uint seed, ref Fixture pkg, ref Fixture lib, size_t steps, o
         auto cold = run(pkg.name, coldCache, testOutput, at);
         const step = text("seed ", seed, ", step ", i, applied.length ? " (" ~ applied[$ - 1] ~ ")" : "", ": ");
         const differs = differsFromCold(inc, cache, cold, coldCache);
-        rmdirRecurse(coldCache);
+        removeStoreTree(coldCache);
         if (differs.length)
             return step ~ differs;
         if (const why = imprecision(inc, known))
@@ -5637,7 +5658,7 @@ Verdict[] oracle21()
             if (exists(buildPath(t.dir, extra)))
                 std.file.remove(buildPath(t.dir, extra));
         if (exists(buildPath(t.dir, "a/q")))
-            rmdirRecurse(buildPath(t.dir, "a/q"));
+            removeStoreTree(buildPath(t.dir, "a/q"));
         t.put("views/data.txt", "0\n");
         lib.put("src/sparkles/zz_o21l/l.d", "module sparkles.zz_o21l.l;\n\nint value() { return 0; }\n");
     }
@@ -5723,7 +5744,7 @@ Verdict[] oracle21Replay()
                     why ~= " " ~ pkg ~ ":" ~ p;
             foreach (_, key; inc.stats.resultKeys)
                 known[key] = true;
-            rmdirRecurse(coldCache);
+            removeStoreTree(coldCache);
         }
         writeln(why.length ? "FAIL " : "pass ", commit[0 .. 12], why);
         std.stdio.stdout.flush();
@@ -5754,7 +5775,7 @@ Verdict[] oracleM9()
     const dir = buildPath(root, "build", text("oracle-m9-", thisProcessID));
     mkdirRecurse(dir);
     scope (exit)
-        rmdirRecurse(dir);
+        removeStoreTree(dir);
     // Each run of a counted example appends a line to its file.
     const counter = buildPath(dir, "runs");
     // A single-file program `name` whose `main` is `body`, its recipe from
@@ -5864,7 +5885,7 @@ Verdict[] oracleM12()
     const dir = buildPath(root, "build", text("oracle-m12-", thisProcessID));
     mkdirRecurse(dir);
     scope (exit)
-        rmdirRecurse(dir);
+        removeStoreTree(dir);
     string single(string name, string body)
     {
         DubManifest m;

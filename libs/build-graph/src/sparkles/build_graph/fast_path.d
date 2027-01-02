@@ -23,7 +23,17 @@ module sparkles.build_graph.fast_path;
 import sparkles.base.vfs.types : EntryKind, Stat;
 
 /// The record's format: a record in another is no record.
-enum uint fastRecordFormat = 7;
+/// 8: hits recorded under the declaration check that includes the declared
+/// key (codex review 20, on finding 8); a record of 7 was checked without it.
+/// 9: hits on results of the store's format 8, whose diagnostics are a
+/// transcript; a record of 8 named format-7 results, whose are not, and a
+/// run of either format serves only its own (agy review 29).
+/// 10: hits on results of the store's format 9; a record of 9 may name
+/// format-8 results, whose library names a format-9 run does not trust
+/// (codex review 31, finding 9).
+/// 11: hits on results of the store's format 10, whose library names say
+/// their reader (codex review 32, blocker 1).
+enum uint fastRecordFormat = 11;
 
 /// A keyed action the record served from the store.
 struct FastHit
@@ -411,7 +421,16 @@ bool parseFastRecord(string source, out FastRecord r, bool lists = true) @safe
     auto flipped = text_.dup;
     flipped[$ - 2] = flipped[$ - 2] == '0' ? '1' : '0';
     assert(!parseFastRecord(flipped.idup, back), "a digest that does not match");
-    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 7".length .. $], back));
+    {
+        import std.conv : to;
+
+        const rest = text_[("sparkles-fast-path " ~ fastRecordFormat.to!string).length .. $];
+        assert(!parseFastRecord("sparkles-fast-path 0" ~ rest, back));
+        // A record of format 9 may name format-8 results (codex review 31,
+        // finding 9).
+        assert(!parseFastRecord("sparkles-fast-path 9" ~ rest, back), "a format-9 record was read");
+        assert(!parseFastRecord("sparkles-fast-path 10" ~ rest, back), "a format-10 record was read");
+    }
     r.facts[0].path = "tab\there";
     assert(!writable(r));
 }

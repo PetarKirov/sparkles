@@ -178,9 +178,9 @@ private struct Walk(V)
             {
                 if (++hops > maxSymlinkHops)
                     return fail(IoError(ErrorKind.symlinkLoop, 0, OpKind.resolve));
-                const spliced = splice(c);
-                if (spliced.kind != ErrorKind.other)
-                    return fail(spliced);
+                IoError unspliced;
+                if (!splice(c, unspliced))
+                    return fail(unspliced);
                 continue;
             }
             if (kind == ErrorKind.notFound && createMissing && !retried)
@@ -233,27 +233,34 @@ private struct Walk(V)
         return false;
     }
 
-    // VFP5: replaces the link component just read with its target.
-    IoError splice(scope const(char)[] link) scope
+    // VFP5: replaces the link component just read with its target;
+    // false, with `why`, when it cannot. Never told by the error's kind: a
+    // failure without one of its own (EIO) is `ErrorKind.other`.
+    bool splice(scope const(char)[] link, out IoError why) scope
     {
+        bool no(IoError e)
+        {
+            why = e;
+            return false;
+        }
         char[maxSplicedPathLength] target;
         auto n = vfs.readlinkAt(cur, link, target[]);
         if (n.hasError)
-            return n.error;
+            return no(n.error);
         const t = target[0 .. n.value];
         if (t.length == 0 || isAbsolutePath(t))
-            return IoError(ErrorKind.escapesRoot, 0, OpKind.readlinkAt);
+            return no(IoError(ErrorKind.escapesRoot, 0, OpKind.readlinkAt));
         const rest = length - pos;
         const total = t.length + 1 + rest;
         if (total > pending.length)
-            return IoError(ErrorKind.nameTooLong, 0, OpKind.resolve);
+            return no(IoError(ErrorKind.nameTooLong, 0, OpKind.resolve));
         // target ~ "/" ~ rest, assembled behind the target and copied back.
         target[t.length] = '/';
         target[t.length + 1 .. total] = pending[pos .. length];
         pending[0 .. total] = target[0 .. total];
         length = total;
         pos = 0;
-        return IoError(ErrorKind.other);
+        return true;
     }
 
     IoResult!(V.Handle) fail(IoError e) scope
@@ -267,4 +274,22 @@ private struct Walk(V)
         }
         return ioErr!(V.Handle)(e);
     }
+}
+
+@("base.vfs.walk.VFP5.aLinkThatCannotBeReadEndsIt")
+@safe unittest
+{
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.mem : Fault, MemNode, MemVfs;
+    import sparkles.base.vfs.types : Rights;
+
+    // An EIO has no kind of its own, and is a failure all the same: passing
+    // the link over would name `r/x`, another directory.
+    auto vfs = new MemVfs(new MemNode[32], new ubyte[256]);
+    assert(vfs.mkdirs("r/there/x") && vfs.mkdirs("r/x") && vfs.symlink("r/link", "there"));
+    auto r = openRoot!(Rights.all)(vfs, "r", ambientAuthority(), ResolvePolicy(SymlinkPolicy.beneath));
+    assert(!r.value.walk("link/x").hasError);
+    assert(vfs.injectFault(Fault(OpKind.readlinkAt, null, 0, 1)));
+    auto w = r.value.walk("link/x");
+    assert(w.hasError && w.error.code == 5);
 }

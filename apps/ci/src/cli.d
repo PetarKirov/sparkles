@@ -1826,7 +1826,7 @@ struct CacheCommand
             if (collected.hasError)
                 return collected;
             // BGS10: the older layouts idle a week, or SPARKLES_STORE_LAYOUT_IDLE.
-            auto pruned = storeCommand(pruneLayoutsOp(layoutIdle()));
+            auto pruned = storeCommand(pruneLayoutsOp(layoutIdle(), run: true));
             if (pruned.hasError)
                 return pruned;
             // `reclaim`: the results it evicts leave `trash/` too, so one gc
@@ -1840,7 +1840,9 @@ struct CacheCommand
         description: "Removes the directories of older store layouts, which other revisions of ci use, "
         ~ "once unused for --older-than (default 7d; 0 for any), never one used within the last hour "
         ~ "unless --force. One a live process holds stays. Runs do this on their own for layouts "
-        ~ "idle a week (SPARKLES_STORE_LAYOUT_IDLE overrides it).",
+        ~ "with a layout lock (8 and later) idle a week (SPARKLES_STORE_LAYOUT_IDLE overrides it). "
+        ~ "A layout before 8 has no lock, so only this command removes it, and running it states "
+        ~ "that no older revision of ci runs on this machine, or starts, until it ends (store ST29).",
     ))
     struct PruneLayouts
     {
@@ -1853,11 +1855,16 @@ struct CacheCommand
         RunExpected!void run()
         {
             import std.array : replace;
+            import std.stdio : stdout, writeln;
             import graph_driver : parseAge, pruneLayoutsOp;
 
             if (olderThan.length && parseAge(olderThan).isNull)
                 return failRun("--older-than takes <n>d, <n>h, <n>m, <n>s or 0: " ~ olderThan, 2);
             const op = pruneLayoutsOp(olderThan);
+            // Said before it starts (BGS10, store ST29).
+            writeln("removing older store layouts, on your word that no revision of ci from before store layout 8 ",
+                "runs on this machine, or starts, until this ends");
+            stdout.flush();
             return storeCommand(force ? op.replace("prune-layouts", "prune-layouts-force") : op);
         }
     }

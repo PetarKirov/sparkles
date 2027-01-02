@@ -2135,6 +2135,7 @@ struct SupervisedProcessResult
     bool stdoutTruncated;           /// raw collection hit maxCapturedBytes
     bool stderrTruncated;
     bool eofForced;             /// a still-open pipe was forced closed at a drain window
+    bool eofForcedIncomplete;   /// a forced EOF may have missed bytes said before it (§13.6)
     bool terminationDegraded;   /// a REQUESTED hard tree kill fell below the tier's promise
     IoError terminationError;   /// the primary cause (pgid error first, else cgroup)
     bool residualPolicyDegraded; /// `wait` fell back to `bounded`
@@ -2203,7 +2204,37 @@ Each pipe has an independent incremental framer over arbitrary bytes. `LF`
 ends a line; one immediately preceding `CR` is removed, so LF and CRLF produce
 the same payload. Embedded NUL and invalid UTF-8 are preserved. Empty lines are
 events. EOF emits one final event with `terminated == false` iff bytes remain;
-EOF immediately after a terminator emits nothing extra. A read may contain
+EOF immediately after a terminator emits nothing extra. A forced EOF
+(`eofForced`, §13.7) is an EOF to the framer: what the stream delivered
+before it is emitted, a final unterminated fragment included, and nothing
+that arrives after it is read. The forced EOF is the drain window's
+expiry, a window that starts at the transition that opens it (the root's
+exit under `detach`, the kill settled otherwise). That transition arms
+the window's expiry on the scheduler itself, so every alarm sweep from
+then on finds the window open or expired, however late the supervisor's
+clock runs: the reads each stream's reader has made
+by then are fixed by the scheduler's alarm sweep that finds the window expired, for both streams
+at once and before any fiber runs, so neither a callback the supervisor
+is parked in, nor one a forced stream's last fragment calls, nor a reader
+resumed before the supervisor's clock moves it. A read whose completion
+the scheduler handed its reader before an earlier sweep, which found the
+window open, was made before the forced EOF, whether or not its reader
+has run since. Delivered means read: a read made before the forced EOF
+is the stream's output even while it waits in the relay behind other
+messages, or in its reader because the relay is full or the reader has
+not yet run, so the stream ends only once the supervisor has handled
+every such read; a read made after it is ignored, and every reader stops
+at it, a held one once its read is taken. Two captures are not known
+whole, and the result says so (`eofForcedIncomplete`). One is a capture
+whose reader stopped at the forced EOF short of its stream's end: the
+pipe may hold more, written before the forced EOF or after its last read.
+That is a reader the full relay held with bytes, one owed a read of bytes
+or a read that is to be retried, and one the forced EOF found waiting to
+retry a read. The other is a capture whose reader got bytes from a read
+it was waiting on at the forced EOF, or whose completion was handed it
+since the last sweep before it, taken before the forced EOF or after. A
+reader held or owed its stream's end left nothing unread.
+Reads are counted so their order never wraps. A read may contain
 many lines and a line may span many reads; kernel chunking is never observable
 as line boundaries.
 
@@ -2348,7 +2379,9 @@ non-consuming `WNOWAIT` wait through an explicit lifecycle
 `WNOHANG` probes and alarm backoff), so no second wait for the same child can
 ever be submitted; the clock owns six one-shot, ring-free alarms — timeout,
 grace, the descendant output grace, `wait`'s fallback grace, the post-kill
-drain window, the detach drain window — each armed at most once per run.
+drain window, the detach drain window — each armed at most once per run,
+the two drain windows by the transitions that open them and the rest by
+the clock itself, which says every expiry.
 Clocks and the sampler never block and never initiate termination: they
 publish level-triggered command bits carrying the epoch they were armed under
 plus one best-effort wake token, and the supervisor drains the bit set after
@@ -2514,21 +2547,42 @@ through the scheduler's own blocking-completion inbox plus `Waker` (the inbox
 is scheduler-owned: no registration, no capacity, no stale callback — a pending
 job implies a parked caller, which is what forbids destroying that scheduler).
 Public queue saturation returns `EAGAIN`; it never runs blocking work inline on
-the loop thread. A package-internal **termination-critical lane** admits reap and
+the loop thread. `runWhole` is the public lane's entry for a caller that has no
+inline fallback and must not be refused (a serial executor, such as the build
+graph's store calls): it has no entry checkpoint, and a full queue takes its
+job into an **overflow**, an intrusive frame-resident FIFO list that a worker
+moves into the queue each time it takes a job from it. Its caller parks as an
+accepted caller does, so its wait needs no op slot and no timer, and its job
+is taken from the queue after every job queued or overflowed before it
+(with several workers, jobs taken in that order may start and end in
+another). It fails, before the job is published, on `EPIPE` (shutdown) or
+`EDEADLK` (a caller holding a pinning lock) only: the scheduler's waker is
+acquired when the scheduler is created, so preparing it needs no op slot.
+Nothing else ends its wait — not an interrupt, a deadline or a shutdown
+request — so a caller whose queued job could wait on that caller's own
+progress must not use it. Its completion is delivered when its scheduler
+next ticks: a loop that returns abnormally leaves a parked caller parked,
+and its job, run or not, delivers to no one. A synchronous `shutdown` must
+not run on a scheduler whose progress an accepted job needs: it joins the
+workers, and that scheduler then cannot tick. The overflow is bounded by
+the callers parked in it, across every scheduler that submits.
+A package-internal **termination-critical lane** admits reap and
 teardown jobs beyond `queueCapacity`: intrusive and frame-resident, so admission
 needs no queue slot, serviced by one reserved worker that takes nothing else,
 with ordinary workers helping only while the public queue is empty. Its
 guarantee is eventual FIFO service under finite, terminating jobs — no numeric
 bound — and its aggregate size is the sum of the live fiber slabs of every bound
-scheduler. Preparation (`prepare(ref Sched)`, which arms the scheduler's waker
-and consumes one op slot) happens before a supervised child is spawned, so a
-later slab saturation cannot block the reap. Cancellation is the entry
-checkpoint only: an accepted job is uncancellable until its completion is
+scheduler. Preparation (`prepare(ref Sched)`, which marks the scheduler's
+waker, acquired when the scheduler was created, as the pool's; it takes no op
+slot) happens before a supervised child is spawned, so a later slab
+saturation cannot block the reap. Cancellation is the entry
+checkpoint only (`runWhole` has none): an accepted job is uncancellable until its completion is
 delivered, and a latched interrupt is delivered at the caller's next checkpoint
 afterwards. Pool shutdown rejects new jobs, lets workers finish and **post**
 every accepted completion exactly once, then joins them; delivery still
 requires the owning scheduler to tick, which a scheduler with a parked `run`
-caller necessarily does. POSIX spawn portability helpers, Darwin sampling calls,
+caller does while its loop runs: one whose loop returned abnormally delivers
+to no one (agy review 27). POSIX spawn portability helpers, Darwin sampling calls,
 and any fallback process wait use this pool; no path introduces `Thread.sleep`,
 a polling wait, or a second application scheduler.
 
@@ -2541,6 +2595,7 @@ struct BlockingPool
     static IoResult!void create(out BlockingPool pool,
         uint workers = 0, uint queueCapacity = 64);
     IoResult!void run(ref Sched s, BlockingCall call, void* context);
+    IoResult!void runWhole(ref Sched s, BlockingCall call, void* context);
     IoResult!void shutdown();
 }
 ```

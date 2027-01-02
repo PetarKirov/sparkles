@@ -441,6 +441,7 @@ unittest
     assert(runs == 120);
 }
 
+version (Posix) // Windows keeps no spill file (TDM14)
 @("build_primitives.task.reporter_plain.spilledBlocksReplayInFull")
 @system
 unittest

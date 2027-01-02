@@ -51,6 +51,15 @@ enum WakeKind : ubyte
     manual, /// `yieldNow` / a future scope join (M5)
 }
 
+/// Where a parked fiber's completion stands against the alarm sweep
+/// running now (`Sched.handedAt`).
+package enum Handed : ubyte
+{
+    notHanded,       /// no completion handed yet
+    beforeLastSweep, /// handed before the sweep before this one began
+    sinceLastSweep,  /// handed since that sweep: before this one's instant or after
+}
+
 /**
 A pooled fiber task (the `std.concurrency.Generator` pattern): subclassing
 `Fiber` makes the current task one downcast of `Fiber.getThis`, and pooling
@@ -74,6 +83,9 @@ package:
     // The park/wake mailbox: written by the completion trampoline, read
     // after `park()` returns.
     WakeKind wakeKind;
+    /// The alarm sweeps begun before the completion trampoline handed
+    /// this task its completion (`Sched.handedAt`).
+    ulong wakeSweeps;
     int wakeRes;
     CompletionFlags wakeFlags;
     Buf wakeBuf;
@@ -530,8 +542,9 @@ struct Sched
     // pending job ⇒ its caller is parked ⇒ this Sched cannot be destroyed.
 
     /**
-    Arms the loop's waker for cross-thread completion delivery (idempotent;
-    consumes one op slot the first time). `BlockingPool.prepare` calls this
+    Marks the loop's waker, which `Sched.create` acquired, for cross-thread
+    completion delivery (idempotent; it takes no op slot, SPEC §13.8).
+    `BlockingPool.prepare` calls this
     $(B before) a supervised child is spawned so that later slab saturation
     cannot block a mandatory reap.
     */
@@ -958,6 +971,26 @@ struct Sched
         alarm._armed = true;
     }
 
+    /**
+    Where the completion of the operation the fiber of `f` awaits stands
+    against the alarm sweep running now, for an alarm's expiry callback
+    (`armCallbackAlarm`) to order the operation against the expiry it
+    runs for (§13.6: a forced EOF's cutoff). A sweep begun after the
+    trampoline handed the fiber its completion saw the alarm not yet
+    due, so the operation completed before the expiry
+    (`beforeLastSweep`). One handed since that sweep may have completed
+    after it (`sinceLastSweep`), and one not handed is still to come
+    (`notHanded`). Meaningful only while the fiber is parked on the
+    operation.
+    */
+    package Handed handedAt(const(FiberContext)* f) const @trusted nothrow @nogc
+    {
+        auto task = cast(const FiberTask) f.taskBacklink;
+        if (!task.enqueued || task.wakeKind != WakeKind.cqe)
+            return Handed.notHanded;
+        return task.wakeSweeps + 1 < _alarmSweeps ? Handed.beforeLastSweep : Handed.sinceLastSweep;
+    }
+
     /// The armed waker, through which another thread reaches this one.
     package Waker waker() @safe pure nothrow @nogc => _waker;
 
@@ -1016,6 +1049,7 @@ private:
     {
         auto task = (() @trusted => cast(FiberTask) p)();
         task.wakeKind = WakeKind.cqe;
+        task.wakeSweeps = task.owner._alarmSweeps;
         task.wakeRes = done.res;
         task.wakeFlags = done.flags;
         task.wakeBuf = move(done.buf);
@@ -1099,6 +1133,7 @@ private:
     /// never an interrupt. Same thread discipline as `sweepDeadlines`.
     bool sweepAlarms() @trusted nothrow @nogc
     {
+        ++_alarmSweeps; // before any return: every sweep counts (`handedAt`)
         if (_armedAlarms is null)
             return false;
         const now = MonoTime.currTime;
@@ -1321,6 +1356,9 @@ private:
     CancelContext* _armedDeadlines;
     /// Armed wake-only alarms (same shape and discipline).
     Alarm* _armedAlarms;
+    /// The alarm sweeps begun: what orders a completion handed between
+    /// two of them against an alarm's expiry (`handedAt`).
+    ulong _alarmSweeps;
     /// The blocking-completion inbox: an intrusive lock-free stack pushed by
     /// pool workers, drained by this thread at its tick points.
     shared(BlockingJob*) _blockingInbox;
@@ -1900,6 +1938,85 @@ unittest
     });
     assert(!r.hasError);
     assert(rejected, "an armed entry cannot be armed again");
+}
+
+/// §13.6 (codex review 31, finding 5): an alarm's expiry callback orders
+/// the completion a parked fiber awaits against its expiry. Not handed,
+/// it is still to come; handed since the last sweep, it may have
+/// completed after the expiry; handed before a sweep that found the alarm
+/// not yet due, it completed before.
+@("sched.alarm.aCallbackOrdersAHandedCompletion")
+@system
+unittest
+{
+    import core.time : msecs;
+
+    Sched s;
+    schedOrSkip(s);
+
+    static struct Probe
+    {
+        Sched* s;
+        const(FiberContext)* f;
+        Handed seen;
+    }
+
+    Probe probe = {s: &s};
+    FiberTask task;
+    bool done;
+    assert(!s.spawn(() {
+        task = Sched.tryCurrent();
+        probe.f = &task.ectx;
+        cast(void) s.await(OpTimeout(KernelTimespec(0, 1)));
+        done = true;
+    }).hasError);
+    // The fiber runs and parks on its operation.
+    foreach (_; 0 .. 100)
+    {
+        if (probe.f !is null)
+            break;
+        assert(s.tick(Duration.zero).hasValue);
+    }
+    assert(probe.f !is null && !done);
+
+    Alarm a;
+    void expire()
+    {
+        a.reset();
+        s.armCallbackAlarm(a, MonoTime.currTime, (void* p) nothrow @nogc {
+            auto pr = cast(Probe*) p;
+            pr.seen = pr.s.handedAt(pr.f);
+        }, &probe);
+        cast(void) s.sweepAlarms();
+        assert(a.fired);
+    }
+
+    if (!task.enqueued) // not handed at the tick's submission point
+    {
+        expire();
+        assert(probe.seen == Handed.notHanded, "a completion not handed was");
+    }
+    // The completion handed as the tick's wait hands it, with no sweep
+    // after it yet.
+    foreach (_; 0 .. 100)
+    {
+        if (task.enqueued)
+            break;
+        cast(void) s._loop.runOnce(10.msecs);
+    }
+    assert(task.enqueued && !done, "the completion was not handed");
+    expire();
+    assert(probe.seen == Handed.sinceLastSweep, "a completion handed since the last sweep came before it");
+    expire();
+    assert(probe.seen == Handed.beforeLastSweep, "a completion handed before a sweep may have come after it");
+    foreach (_; 0 .. 100)
+    {
+        auto r = s.tick(Duration.zero);
+        assert(r.hasValue);
+        if (r.value == RunStatus.drained)
+            break;
+    }
+    assert(done);
 }
 
 @("sched.blockingInbox.crossThreadPostWakesTheParkedCaller")

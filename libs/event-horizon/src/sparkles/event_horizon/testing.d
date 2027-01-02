@@ -216,6 +216,17 @@ struct TestSched
     /// Tasks spawned and not yet finished.
     uint liveFibers() const @safe pure nothrow @nogc => _liveFibers;
 
+    /**
+    The interleaving harness's choice point: with `choose` set, each pick of
+    the next task to run asks it for the index (below `ready`) of the ready
+    task to run, in the order they became ready; unset, the first. Every
+    pick's index is appended to `picked`, so a schedule is replayable and
+    two runs' schedules compare.
+    */
+    uint delegate(uint ready) @safe nothrow choose;
+    /// ditto
+    uint[] picked;
+
 private:
     final static class TestTask : Fiber
     {
@@ -330,12 +341,30 @@ private:
         }
     }
 
-    TestTask dequeue() @safe nothrow @nogc
+    TestTask dequeue() @safe nothrow
     {
+        uint ready;
+        for (auto r = _readyHead; r !is null; r = r.nextReady)
+            ++ready;
+        uint at = choose is null ? 0 : choose(ready);
+        if (at >= ready)
+            at = ready - 1;
+        if (choose !is null)
+            picked ~= at;
+        // Unlink the `at`-th ready task.
+        TestTask prev;
         auto t = _readyHead;
-        _readyHead = t.nextReady;
-        if (_readyHead is null)
-            _readyTail = null;
+        foreach (_; 0 .. at)
+        {
+            prev = t;
+            t = t.nextReady;
+        }
+        if (prev is null)
+            _readyHead = t.nextReady;
+        else
+            prev.nextReady = t.nextReady;
+        if (_readyTail is t)
+            _readyTail = prev;
         t.nextReady = null;
         t.enqueued = false;
         return t;
@@ -639,4 +668,33 @@ unittest
         cast(void) run(at, finished);
         assert(finished == at - 1);
     }
+}
+
+/// The interleaving harness's choice point: a chooser picks which ready
+/// task runs, each pick is recorded, and the same choices replay the same
+/// schedule.
+@("testing.TestSched.chooserPicksAndRecords")
+@system unittest
+{
+    string order;
+    static void delegate() appending(string* to, char c) => () { *to ~= c; };
+    TestSched s;
+    s.choose = (uint ready) => ready - 1; // always the last ready
+    s.run(() @trusted {
+        auto sp = (() @trusted => &s)();
+        foreach (c; "abc")
+            cast(void) sp.spawnFiber(null, SpawnOptions.init, appending(&order, c));
+    });
+    assert(order == "cba", order);
+    const first = s.picked.dup;
+    string again;
+    TestSched replay;
+    size_t i;
+    replay.choose = (uint ready) => first[i++];
+    replay.run(() @trusted {
+        auto sp = (() @trusted => &replay)();
+        foreach (c; "abc")
+            cast(void) sp.spawnFiber(null, SpawnOptions.init, appending(&again, c));
+    });
+    assert(again == order && replay.picked == first);
 }

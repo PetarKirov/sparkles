@@ -1324,7 +1324,8 @@ Duration processAge() @trusted
 {
     import std.algorithm.iteration : splitter;
     import std.array : appender;
-    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.file : exists, mkdirRecurse, tempDir;
+    import sparkles.store.seal : removeStoreTree;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
     import sparkles.build_graph.actions : Action, ActionGraph, ActionKind, DeclaredOutput, defaultWeight;
@@ -1342,7 +1343,7 @@ Duration processAge() @trusted
     const top = buildPath(tempDir, text("run-report-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
     mkdirRecurse(root);
     // Two compiles, the second after the first, and a generator beside them.

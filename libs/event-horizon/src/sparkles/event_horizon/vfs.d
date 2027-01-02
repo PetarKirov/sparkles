@@ -20,8 +20,8 @@ import core.lifetime : move, moveEmplace;
 import sparkles.base.expected : Expected;
 
 import sparkles.base.io.errors : ErrorKind, IoError, IoResult, NoGcHook, ioErr, ioOk;
-import sparkles.base.vfs.concept : hasPathOf, isVfs, openDirAtFor, openRootDirFor, reopenFor, resolveWholeFor;
-import sparkles.base.vfs.types : EntryKind, MountCheck, OpenMode, ResolvePolicy, Rights, Sharing,
+import sparkles.base.vfs.concept : hasFileLock, hasFsInfo, hasPathOf, isVfs, openDirAtFor, openRootDirFor, reopenFor, resolveWholeFor;
+import sparkles.base.vfs.types : EntryKind, FsInfo, LockKind, MountCheck, OpenMode, ResolvePolicy, Rights, Sharing,
     Stat, StatMask;
 import sparkles.base.io.errors : OpKind;
 import sparkles.base.vfs.types : maxNameLength, maxSplicedPathLength;
@@ -252,6 +252,24 @@ struct RingVfs
         IoResult!void setPermissions(Handle h, uint bits)
             => offload(() => inner.setPermissions(h, bits));
 
+    // ------------------------------------------- the optional members (VFB10)
+
+    static if (__traits(hasMember, BlockingVfs, "lockFile"))
+    {
+        /// See `BlockingVfs.lockFile`; on the pool, since a waiting lock blocks.
+        IoResult!void lockFile(Handle h, LockKind kind, bool wait)
+            => offload(() => inner.lockFile(h, kind, wait));
+        /// See `BlockingVfs.unlockFile`.
+        IoResult!void unlockFile(Handle h) => offload(() => inner.unlockFile(h));
+    }
+
+    static if (__traits(hasMember, BlockingVfs, "fsInfo"))
+    {
+        /// See `BlockingVfs.fsInfo` (VFB11); called inline, as it reads only
+        /// the kernel's view of a descriptor.
+        IoResult!FsInfo fsInfo(Handle h) => inner.fsInfo(h);
+    }
+
     // ------------------------------------------- the optional members (VFB3)
 
     static if (__traits(hasMember, BlockingVfs, "wholePathFor"))
@@ -405,3 +423,5 @@ private:
 }
 
 static assert(isVfs!RingVfs);
+static assert(hasFileLock!RingVfs == hasFileLock!BlockingVfs);
+static assert(hasFsInfo!RingVfs == hasFsInfo!BlockingVfs);

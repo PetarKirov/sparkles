@@ -92,7 +92,7 @@ struct OrderedBlocks
 
         spools = new OutputSpool[taskCount];
         foreach (i, ref s; spools)
-            s = OutputSpool(memoryBudget, spillRoot.length ? spillRoot.buildPath(text(i) ~ ".log") : null);
+            s = OutputSpool(memoryBudget, spillRoot.length ? spillRoot.buildPath(text(i) ~ ".log") : null, spillRoot);
         outcomes = new TaskOutcome[taskCount];
         elapsed = new Duration[taskCount];
         done = new bool[taskCount];
@@ -271,6 +271,7 @@ unittest
     assert(released == [0, 1, 2]);
 }
 
+version (Posix) // Windows keeps no spill file (TDM14)
 @("build_primitives.task.reporter.OrderedBlocks.aFinishedTaskClosesItsSpill")
 @system
 unittest

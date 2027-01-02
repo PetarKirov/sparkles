@@ -36,6 +36,24 @@ private struct Frame(V)
 /// in it, before it reports `notEmpty`.
 enum size_t maxRelists = 16;
 
+/// What `Removal.enter` did with an entry. Never told by an error's kind: a
+/// failure the system gives no kind of its own (EIO) is `ErrorKind.other`.
+private struct Step
+{
+    enum Did : ubyte
+    {
+        entered,  /// a directory, now on the stack
+        removed,  /// not a directory, and unlinked
+        vanished, /// gone meanwhile
+        failed,   /// see `error`
+    }
+
+    Did did;
+    IoError error;
+
+    static Step failure(IoError e) @safe pure nothrow @nogc => Step(Did.failed, e);
+}
+
 private struct Removal(V)
 {
     V* vfs;
@@ -56,10 +74,10 @@ private struct Removal(V)
     IoResult!void run(scope const(char)[] name) scope
     {
         const first = enter(dir, name);
-        if (first.kind == ErrorKind.notFound || first.kind == ErrorKind.notADirectory)
+        if (first.did == Step.Did.failed)
+            return fail(first.error);
+        if (first.did != Step.Did.entered)
             return ioOk(); // vanished, or a non-directory now removed
-        if (first.kind != ErrorKind.other)
-            return fail(first);
 
         char[maxNameLength] entryName;
         while (depth > 0)
@@ -69,8 +87,8 @@ private struct Removal(V)
             if (listing.hasError)
                 return fail(listing.error);
 
-            bool removedAny, descended;
-            IoError failure = IoError(ErrorKind.other);
+            bool removedAny, descended, failed;
+            IoError failure;
             while (true)
             {
                 size_t length;
@@ -78,30 +96,28 @@ private struct Removal(V)
                 auto more = vfs.nextEntry(listing.value, entryName[], length, kind);
                 if (more.hasError)
                 {
+                    failed = true;
                     failure = more.error;
                     break;
                 }
                 if (!more.value)
                     break;
                 const step = enter(top.handle, entryName[0 .. length]);
-                if (step.kind == ErrorKind.other)
+                if (step.did == Step.Did.entered)
                 {
                     descended = true; // a directory: descend before listing further
                     break;
                 }
-                if (step.kind == ErrorKind.notADirectory)
+                if (step.did == Step.Did.failed)
                 {
-                    removedAny = true;
-                    continue;
-                }
-                if (step.kind != ErrorKind.notFound)
-                {
-                    failure = step;
+                    failed = true;
+                    failure = step.error;
                     break;
                 }
+                removedAny |= step.did == Step.Did.removed;
             }
             vfs.closeListing(listing.value);
-            if (failure.kind != ErrorKind.other)
+            if (failed)
                 return fail(failure);
             if (descended || removedAny)
                 continue; // VFD3: list again until a listing yields nothing
@@ -126,20 +142,18 @@ private struct Removal(V)
             if (depth == 0)
             {
                 const again = enter(dir, own);
-                if (again.kind != ErrorKind.other && again.kind != ErrorKind.notADirectory
-                    && again.kind != ErrorKind.notFound)
-                    return fail(again);
+                if (again.did == Step.Did.failed)
+                    return fail(again.error);
             }
         }
         return ioOk();
     }
 
     /*
-    Classifies `name` in `parent`. A directory is pushed and `other` returned;
-    a non-directory is unlinked and `notADirectory` returned; `notFound` means
-    it vanished; any other kind is the failure.
+    Classifies `name` in `parent`: a directory is pushed, anything else
+    unlinked.
     */
-    IoError enter(V.Handle parent, scope const(char)[] name) scope
+    Step enter(V.Handle parent, scope const(char)[] name) scope
     {
         auto opened = vfs.openDirAt(parent, name);
         if (opened.hasError)
@@ -149,10 +163,10 @@ private struct Removal(V)
             {
                 auto u = vfs.unlinkAt(parent, name);
                 if (u.hasError && u.error.kind != ErrorKind.notFound)
-                    return u.error;
-                return IoError(ErrorKind.notADirectory);
+                    return Step.failure(u.error);
+                return Step(Step.Did.removed);
             }
-            return opened.error;
+            return k == ErrorKind.notFound ? Step(Step.Did.vanished) : Step.failure(opened.error);
         }
         if (!crossMounts)
         {
@@ -161,21 +175,21 @@ private struct Removal(V)
             if (outer.hasError || inner.hasError || outer.value.device != inner.value.device)
             {
                 vfs.close(opened.value);
-                return outer.hasError ? outer.error : inner.hasError ? inner.error
-                    : IoError(ErrorKind.crossesMount, 0, OpKind.openAt);
+                return Step.failure(outer.hasError ? outer.error : inner.hasError ? inner.error
+                    : IoError(ErrorKind.crossesMount, 0, OpKind.openAt));
             }
         }
         if (depth == maxRemovalDepth)
         {
             vfs.close(opened.value);
-            return IoError(ErrorKind.depthExceeded, 0, OpKind.openAt);
+            return Step.failure(IoError(ErrorKind.depthExceeded, 0, OpKind.openAt));
         }
         auto f = &frames[depth++];
         f.handle = opened.value;
         f.relists = 0;
         f.nameLength = cast(ubyte) name.length;
         f.name[0 .. name.length] = name[];
-        return IoError(ErrorKind.other);
+        return Step(Step.Did.entered);
     }
 
     IoResult!void fail(IoError e) scope
@@ -184,4 +198,33 @@ private struct Removal(V)
             vfs.close(frames[--depth].handle);
         return ioErr!void(e);
     }
+}
+
+@("base.vfs.removeTree.VFD5.anUnclassifiedFailureStopsIt")
+@safe unittest
+{
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.mem : Fault, MemNode, MemVfs;
+    import sparkles.base.vfs.types : Rights;
+
+    // An EIO has no kind of its own: whichever call reports it, once or for
+    // good, the removal ends and says so.
+    foreach (op; [OpKind.openAt, OpKind.readDir, OpKind.unlinkAt, OpKind.rmdirAt, OpKind.statAt])
+        foreach (times; [1, uint.max])
+        {
+            uint fired;
+            foreach (skip; 0 .. 40)
+            {
+                auto vfs = new MemVfs(new MemNode[32], new ubyte[256]);
+                assert(vfs.mkdirs("r/t/a/b") && vfs.writeFile("r/t/a/f", null) && vfs.writeFile("r/t/g", null));
+                auto r = openRoot!(Rights.all)(vfs, "r", ambientAuthority());
+                assert(vfs.injectFault(Fault(op, null, skip, times)));
+                auto gone = r.value.removeTree("t");
+                if (!vfs.faultsFired)
+                    break;
+                ++fired;
+                assert(gone.hasError && gone.error.kind == ErrorKind.other && gone.error.code == 5);
+            }
+            assert(fired >= 2);
+        }
 }

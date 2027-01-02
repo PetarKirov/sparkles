@@ -112,7 +112,7 @@ import sparkles.event_horizon.proc : ExitStatus, KillOutcome, KillResult,
     SampleSource, StdioMode, StdioSpec, SupervisedProcessConfig,
     SupervisedProcessResult;
 import sparkles.event_horizon.sampling : TreeSampler;
-import sparkles.event_horizon.sched : Alarm, Sched;
+import sparkles.event_horizon.sched : Alarm, Handed, Sched;
 import sparkles.event_horizon.scope_ : protect, withScope;
 
 version (linux)
@@ -272,10 +272,14 @@ private struct ClockSlot
 {
     Alarm alarm;
     Duration after;
+    /// A drain clock's expiry, fixed when the transition that starts its
+    /// window requests it, not when the clock fiber arms it (§13.6).
+    MonoTime at;
     uint epoch;
     bool requested;
     bool armed;
     bool fired;
+    bool cut; /// a drain clock's expiry took the forced EOF's cutoff
 }
 
 private enum RelayKind : ubyte
@@ -299,6 +303,9 @@ private struct RelayMessage
     IoError error;
     ExitStatus status;
     Throwable defect;
+    /// A stream's message: its number among the stream's reads, from 1
+    /// (`Run.readSeq`).
+    ulong seq;
 }
 
 package alias RelayTestHook = void delegate(RelayKind kind);
@@ -349,6 +356,21 @@ private struct Run
     uint treeEpoch;
     bool stdoutFinished, stderrFinished;
     bool stdoutForced, stderrForced;
+    // The forced EOF's cutoff (§13.6; codex review 29, finding 6; codex
+    // review 30, finding 7): by stream, the reads its drain worker made
+    // and the reads the supervisor has handled; and, once the drain
+    // window's expiry took the cutoff (`cutTaken`), the reads made by
+    // then (`cutAt`). `forcing`: a forced EOF waits for those reads.
+    // `readerHeld`: the worker holds a read the full relay cannot yet
+    // take, bytes (`heldBytes`) or the stream's end. `inRead`: the worker
+    // waits on a read; `straddled`: that read was outstanding at the
+    // cutoff, or completed so near it that it may have been after; `owed`:
+    // that read completed before the cutoff, and `cutAt` counts it. The
+    // counters never wrap.
+    ulong[2] readSeq, handledSeq, cutAt;
+    bool[2] forcing, readerHeld, heldBytes, inRead, straddled, owed;
+    bool cutTaken;
+    bool eofForcedIncomplete;
     RootObserverState observer;
     IoError observerError;
     SamplerState samplerState;
@@ -404,12 +426,127 @@ private struct Run
         cast(void) relay.tryPut(move(token));
     }
 
+    /*
+    The forced EOF's cutoff, taken at the drain window's expiry by the
+    alarm sweep that finds it, before any fiber runs (§13.6; codex review
+    30, finding 7; codex review 31, finding 5): the reads each stream's
+    worker made by then are the stream's, whenever the supervisor handles
+    them, and none after. It is taken once, for both streams at once, so
+    neither a callback the supervisor is parked in, nor one a forced
+    stream's last fragment calls, nor a worker resumed before the clock
+    can move it. A worker the relay holds keeps its read, which is before
+    the cutoff; if that read is bytes, the pipe may hold more written
+    before it, and the capture is incomplete (a held end of stream leaves
+    nothing; agy review 30, finding 4). A worker handed its read's
+    completion before a sweep that found the window open made that read
+    before the cutoff: it is owed to the stream (`owed`), the last the
+    worker makes, so the capture is whole only if it is the stream's end
+    (codex review 32, finding 5; agy review 32, finding 3). Every other worker is interrupted, so it reads nothing
+    more; bytes that come back from a read it was waiting on, or that was
+    handed it since the last sweep, may have been taken before the cutoff
+    or after, and its worker says the capture is incomplete (`straddled`).
+    */
+    void takeCut() @safe nothrow @nogc
+    {
+        if (cutTaken)
+            return;
+        cutTaken = true;
+        foreach (i; 0 .. 2)
+        {
+            cutAt[i] = readSeq[i];
+            if (i == 0 ? stdoutFinished : stderrFinished)
+                continue;
+            if (readerHeld[i])
+            {
+                if (heldBytes[i])
+                    eofForcedIncomplete = true;
+                continue;
+            }
+            auto ctx = i == 0 ? stdoutCtx : stderrCtx;
+            if (inRead[i] && ctx !is null && sched.handedAt(ctx) == Handed.beforeLastSweep)
+            {
+                owed[i] = true;
+                cutAt[i] = readSeq[i] + 1; // the number its worker gives it
+                continue;
+            }
+            straddled[i] = inRead[i];
+            if (ctx !is null)
+                interruptFiber(ctx, Interrupt(InterruptKind.cancelled));
+        }
+    }
+
+    /*
+    Requests the one-shot clock `kind`, to expire `after` from now: the
+    transition that calls it is when its window starts. A drain window's
+    expiry takes the forced EOF's cutoff (`takeCut`), so it is armed on the
+    scheduler here, by the transition itself, and every alarm sweep from
+    now on finds it open or expired: a sweep run before the clock fiber
+    resumes cannot find the window open while it has already expired, and
+    so call a read handed since owed (§13.6; codex review 33, finding 7;
+    agy review 33, finding 10). The clock fiber arms every other clock, and
+    says every expiry as a command. Every drain alarm still listed when the
+    run ends is disarmed by `superviseImpl`.
+    */
+    void requestClock(ClockKind kind, Duration after) @trusted nothrow @nogc
+    {
+        auto slot = &clocks[kind];
+        if (slot.requested)
+            return; // one arming site per clock per run
+        slot.after = after;
+        slot.at = after >= Duration.max / 2 ? MonoTime.max : MonoTime.currTime + after;
+        slot.epoch = treeEpoch;
+        slot.requested = true;
+        if (kind == ClockKind.drain || kind == ClockKind.detachDrain)
+        {
+            sched.armCallbackAlarm(slot.alarm, slot.at,
+                kind == ClockKind.drain ? &drainExpired : &detachDrainExpired, cast(void*) &this);
+            slot.armed = true;
+        }
+        if (clockCtx !is null)
+            sched.wake(clockCtx);
+    }
+
+    /*
+    The forced EOF's cutoff is the drain window's expiry (§13.6), taken by
+    the alarm sweep that finds the window expired, in the state that
+    forces the EOF, before any fiber runs: a worker handed a read's
+    completion with it is ordered against it by the sweeps, not by which
+    of it and the clock resumes first (codex review 31, finding 5). The
+    clock then says the expiry as it says the others.
+    */
+    private static void drainExpired(void* p) nothrow @nogc
+        => (() @trusted => cast(Run*) p)().cutAtExpiry(ClockKind.drain, TreeState.killSettled);
+
+    /// ditto
+    private static void detachDrainExpired(void* p) nothrow @nogc
+        => (() @trusted => cast(Run*) p)().cutAtExpiry(ClockKind.detachDrain, TreeState.detached);
+
+    private void cutAtExpiry(ClockKind kind, TreeState forcing) @safe nothrow @nogc
+    {
+        if (control == ControlState.running && tree == forcing)
+        {
+            takeCut();
+            clocks[kind].cut = true;
+        }
+        if (clockCtx !is null)
+            sched.wake(clockCtx);
+    }
+
+    /// A stream's message made after the forced EOF's cutoff (§13.6).
+    bool pastCut(const ref RelayMessage msg) const @safe pure nothrow @nogc
+        => cutTaken && msg.seq > cutAt[msg.stream == ProcessStream.stdout_ ? 0 : 1];
+
     // Test seams, set only by unittests but declared in every build: a
     // consumer compiled with `-unittest` must agree with the library on
     // this struct's layout.
     int* signalAttempts;
     RelayTestHook beforeHandle;
     RelayHandledTestHook afterHandle;
+    /// The next `testReadErrors` reads of bytes a drain worker makes come
+    /// back as `testReadErrno` instead, the bytes they took dropped: a read
+    /// that is retried, for a test placing the cutoff against it (§13.6).
+    uint testReadErrors;
+    int testReadErrno;
 
     bool streamsTerminal() const @safe pure nothrow @nogc
         => stdoutFinished && stderrFinished;
@@ -856,6 +993,12 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
     auto runOwner = makeUnique!Run();
     auto run = runOwner.ptr;
     run.sched = &s;
+    // A drain window's alarm, armed by its transition whether or not the
+    // clock fiber lives (`Run.requestClock`), leaves the scheduler's list
+    // before the run it names is destroyed.
+    scope (exit)
+        foreach (ref slot; run.clocks)
+            s.disarmAlarm(slot.alarm);
     run.pool = pool;
     run.collect = cfg.collectOutput;
     run.collectCap = cfg.maxCapturedBytes;
@@ -1072,17 +1215,12 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
         // other in any order (nested functions cannot be forward-referenced)
         struct Ctl
         {
+            // A drain window starts at its transition, and its expiry is
+            // armed there: a clock fiber resumed late behind ready work
+            // neither moves it later (codex review 32, finding 5) nor lets
+            // a sweep miss it (codex review 33, finding 7).
             void armClock(ClockKind kind, Duration after)
-            {
-                auto slot = &rp.clocks[kind];
-                if (slot.requested)
-                    return; // one arming site per clock per run
-                slot.after = after;
-                slot.epoch = rp.treeEpoch;
-                slot.requested = true;
-                if (rp.clockCtx !is null)
-                    schedP.wake(rp.clockCtx);
-            }
+                => rp.requestClock(kind, after);
 
             /// Stops the evidence worker wherever it parks: its parks are all
             /// manual (the initial wait, the pool wait, the alarm backoff),
@@ -1203,28 +1341,90 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
                     armClock(ClockKind.fallback, config.outputGrace);
             }
 
+            // Ends `stream` at a forced EOF, an EOF to the framer (§13.6):
+            // the fragment the stream delivered before it is emitted, never
+            // discarded (codex review 28, finding 6).
+            void forceStream(ProcessStream stream)
+            {
+                const isOut = stream == ProcessStream.stdout_;
+                rp.eofForced = true;
+                rp.forcing[isOut ? 0 : 1] = false;
+                (isOut ? rp.stdoutFramer : rp.stderrFramer).flushEof(stream,
+                    (ProcessStream s, const(ubyte)[] bytes, bool terminated, bool truncated) {
+                        ProcessEvent ev;
+                        ev.kind = ProcessEventKind.line;
+                        ev.line = ProcessLine(s, bytes, terminated, truncated);
+                        invoke(ev);
+                    });
+                if (isOut)
+                {
+                    rp.stdoutFinished = rp.stdoutForced = true;
+                    if (rp.stdoutCtx !is null)
+                        interruptFiber(rp.stdoutCtx, Interrupt(InterruptKind.cancelled));
+                }
+                else
+                {
+                    rp.stderrFinished = rp.stderrForced = true;
+                    if (rp.stderrCtx !is null)
+                        interruptFiber(rp.stderrCtx, Interrupt(InterruptKind.cancelled));
+                }
+            }
+
+            /*
+            A forced EOF ends each stream still open at the cutoff the
+            drain window's expiry took (`Run.takeCut`), but only once the
+            reads its worker made before it are handled (codex review 29,
+            finding 6; agy review 29, finding 9): a read the relay holds,
+            or the worker holds while the relay is full, is output from
+            before the forced EOF, and a read made after it is ignored.
+            */
             void forceEof()
             {
                 foreach (stream; [ProcessStream.stdout_, ProcessStream.stderr_])
                 {
                     const isOut = stream == ProcessStream.stdout_;
-                    if (isOut ? rp.stdoutFinished : rp.stderrFinished)
+                    const i = isOut ? 0 : 1;
+                    if ((isOut ? rp.stdoutFinished : rp.stderrFinished) || rp.forcing[i])
                         continue;
-                    rp.eofForced = true;
-                    if (isOut)
+                    if (rp.handledSeq[i] < rp.cutAt[i])
                     {
-                        rp.stdoutFinished = rp.stdoutForced = true;
-                        if (rp.stdoutCtx !is null)
-                            interruptFiber(rp.stdoutCtx, Interrupt(InterruptKind.cancelled));
+                        rp.forcing[i] = true;
+                        continue;
                     }
-                    else
-                    {
-                        rp.stderrFinished = rp.stderrForced = true;
-                        if (rp.stderrCtx !is null)
-                            interruptFiber(rp.stderrCtx, Interrupt(InterruptKind.cancelled));
-                    }
+                    forceStream(stream);
                 }
                 onStreamsTerminal();
+            }
+
+            // A forced EOF that waited ends each stream once the reads made
+            // before it are handled.
+            void completeForcing()
+            {
+                bool forced;
+                foreach (stream; [ProcessStream.stdout_, ProcessStream.stderr_])
+                {
+                    const isOut = stream == ProcessStream.stdout_;
+                    const i = isOut ? 0 : 1;
+                    if (!rp.forcing[i])
+                        continue;
+                    if (isOut ? rp.stdoutFinished : rp.stderrFinished)
+                        rp.forcing[i] = false;
+                    else if (rp.handledSeq[i] >= rp.cutAt[i])
+                    {
+                        forceStream(stream);
+                        forced = true;
+                    }
+                }
+                if (forced)
+                    onStreamsTerminal();
+            }
+
+            // A stream's read handled, for the forced EOF's cutoff.
+            void handled(const ref RelayMessage msg)
+            {
+                const i = msg.stream == ProcessStream.stdout_ ? 0 : 1;
+                if (msg.seq > rp.handledSeq[i])
+                    rp.handledSeq[i] = msg.seq;
             }
 
             void onStreamsTerminal()
@@ -1379,9 +1579,9 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
                         && rp.grace == GraceKind.fallback
                         && rp.pendingEpoch[ClockKind.fallback] == rp.treeEpoch)
                         executeHardKill();
-                    if ((bits & Pending.drainExpired) && rp.tree == TreeState.killSettled)
-                        forceEof();
-                    if ((bits & Pending.detachDrainExpired) && rp.tree == TreeState.detached)
+                    // The clock took the cutoff at expiry, in the state that
+                    // forces the EOF: the forced EOF follows it.
+                    if (bits & (Pending.drainExpired | Pending.detachDrainExpired))
                         forceEof();
                     if ((bits & Pending.evidenceEmpty) && rp.tree == TreeState.waitPopulated
                         && rp.evidenceEpoch == rp.treeEpoch)
@@ -1401,6 +1601,7 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
                         invoke(ev);
                     }
                 }
+                completeForcing();
             }
 
             void recordSecondary(Throwable defect)
@@ -1420,8 +1621,9 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
                 case RelayKind.bytes:
                     rp.testObserverArmed = true;
                     const isOut = msg.stream == ProcessStream.stdout_;
-                    if (isOut ? rp.stdoutForced : rp.stderrForced)
+                    if ((isOut ? rp.stdoutForced : rp.stderrForced) || rp.pastCut(msg))
                         break; // late bytes of a forced stream are ignored
+                    handled(msg);
                     const view = msg.bytes[];
                     if (rp.collect)
                     {
@@ -1447,8 +1649,10 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
                         });
                     break;
                 case RelayKind.streamEof:
-                    if (msg.stream == ProcessStream.stdout_ ? rp.stdoutForced : rp.stderrForced)
+                    if ((msg.stream == ProcessStream.stdout_ ? rp.stdoutForced : rp.stderrForced)
+                        || rp.pastCut(msg))
                         break;
+                    handled(msg);
                     (msg.stream == ProcessStream.stdout_ ? rp.stdoutFramer : rp.stderrFramer)
                         .flushEof(msg.stream, (ProcessStream stream, const(ubyte)[] bytes,
                             bool terminated, bool truncated) {
@@ -1464,6 +1668,9 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
                     onStreamsTerminal();
                     break;
                 case RelayKind.readError:
+                    if (rp.pastCut(msg))
+                        break; // the forced EOF ends the stream
+                    handled(msg);
                     rememberError(msg.error);
                     if (msg.stream == ProcessStream.stdout_)
                         rp.stdoutFinished = true;
@@ -1922,6 +2129,7 @@ package IoResult!SupervisedProcessResult superviseImpl(ref Sched s,
     result.stdoutTruncated = run.stdoutTruncated;
     result.stderrTruncated = run.stderrTruncated;
     result.eofForced = run.eofForced;
+    result.eofForcedIncomplete = run.eofForcedIncomplete;
     result.terminationDegraded = run.terminationDegraded;
     result.terminationError = run.terminationError;
     result.residualPolicyDegraded = run.residualDegraded;
@@ -2116,40 +2324,108 @@ private final class DrainWorker
     void run()
     {
         uint retries;
-        for (;;)
+        const i = stream == ProcessStream.stdout_ ? 0 : 1;
+        // Each read is numbered when it is made, before it is queued, so a
+        // forced EOF knows the reads made before it (codex review 29,
+        // finding 6). One the relay never takes is no read: a forced EOF
+        // waiting for it ends without it, incomplete if it held bytes.
+        bool relay(ref RelayMessage msg)
+        {
+            const seq = msg.seq = ++rp.readSeq[i];
+            const bytes = msg.kind == RelayKind.bytes;
+            rp.readerHeld[i] = true;
+            rp.heldBytes[i] = bytes;
+            const ok = rp.publish(*s, move(msg));
+            rp.readerHeld[i] = rp.heldBytes[i] = false;
+            if (!ok && rp.readSeq[i] == seq)
+            {
+                rp.readSeq[i] = seq - 1;
+                if (rp.cutTaken && rp.cutAt[i] >= seq)
+                {
+                    rp.cutAt[i] = seq - 1;
+                    if (bytes)
+                        rp.eofForcedIncomplete = true;
+                    rp.wake();
+                }
+            }
+            return ok;
+        }
+        // A read owed to the stream at the cutoff that ends without a
+        // message is none: the forced EOF waits for no such read.
+        void owedNone(bool owed)
+        {
+            if (owed && rp.cutAt[i] > rp.readSeq[i])
+            {
+                rp.cutAt[i] = rp.readSeq[i];
+                rp.wake();
+            }
+        }
+        // Nothing is read after the forced EOF's cutoff: a worker the relay
+        // held, or that was owed its read, stops once that read is
+        // published, and one interrupted while it waited to retry stops
+        // there (agy review 31, finding 7).
+        while (!rp.cutTaken)
         {
             SharedBuffer!(ubyte, 512) chunk;
             chunk.length = 512;
+            rp.inRead[i] = true;
             auto got = read(f, move(chunk));
+            if (rp.testReadErrors && !got.res.hasError && got.res.value > 0)
+            {
+                --rp.testReadErrors;
+                got.res = ioErr!uint(rp.testReadErrno, OpKind.read);
+            }
+            rp.inRead[i] = false;
+            const straddled = rp.straddled[i];
+            rp.straddled[i] = false;
+            const owed = rp.owed[i];
+            rp.owed[i] = false;
             chunk = move(got.buf);
             RelayMessage msg;
             msg.stream = stream;
             if (got.res.hasError)
             {
                 if (got.res.error.code == ECANCELED)
-                    return; // an owner interrupt: forced EOF or teardown
+                    return owedNone(owed); // an owner interrupt: forced EOF or teardown
                 if (retryProcessError(got.res.error, retries++))
                 {
+                    owedNone(owed);
+                    if (rp.cutTaken)
+                        break; // no wait to retry a read the cutoff forbids
                     cast(void) sleep(*s, 1.msecs);
                     continue;
                 }
                 msg.kind = RelayKind.readError;
                 msg.error = got.res.error;
-                cast(void) rp.publish(*s, move(msg));
+                cast(void) relay(msg);
                 return;
             }
             retries = 0;
             if (got.res.value == 0)
             {
                 msg.kind = RelayKind.streamEof;
-                cast(void) rp.publish(*s, move(msg));
+                cast(void) relay(msg);
+                return;
+            }
+            // Bytes a read outstanding at the forced EOF's cutoff took,
+            // before it or after: the capture is not known whole (§13.6).
+            if (straddled)
+            {
+                rp.eofForcedIncomplete = true;
                 return;
             }
             msg.kind = RelayKind.bytes;
             msg.bytes ~= chunk[][0 .. got.res.value];
-            if (!rp.publish(*s, move(msg)))
+            if (!relay(msg))
                 return;
         }
+        // Stopped at the cutoff short of the stream's end: whatever the pipe
+        // took after this worker's last read, before the cutoff, is unread,
+        // so the capture is not known whole. That is so after a held or owed
+        // read of bytes, after an owed read that is to be retried, and after
+        // a wait to retry that the cutoff interrupted (codex review 32,
+        // finding 5; agy review 32, findings 3 and 13).
+        rp.eofForcedIncomplete = true;
     }
 }
 
@@ -2221,7 +2497,9 @@ private final class ClockWorker
         {
             foreach (kind, ref slot; rp.clocks)
             {
-                if (slot.requested && !slot.armed)
+                // Armed once: a clock that fired is done. A drain window's
+                // was armed by its transition (`Run.requestClock`).
+                if (slot.requested && !slot.armed && !slot.fired)
                 {
                     s.armAlarm(slot.alarm, slot.after);
                     slot.armed = true;
@@ -2249,10 +2527,16 @@ private final class ClockWorker
                     case ClockKind.fallback:
                         rp.pending |= Pending.fallbackExpired;
                         break;
+                    // The forced EOF follows the cutoff its expiry took
+                    // (`cutAtExpiry`), and only that.
                     case ClockKind.drain:
+                        if (!slot.cut)
+                            continue;
                         rp.pending |= Pending.drainExpired;
                         break;
                     case ClockKind.detachDrain:
+                        if (!slot.cut)
+                            continue;
                         rp.pending |= Pending.detachDrainExpired;
                         break;
                     }
@@ -4286,6 +4570,517 @@ unittest
         assert(elapsed >= 90.msecs && elapsed < 900.msecs,
             "returned at the drain window, before the residual exited");
         assert(reapRightConsumed(testLastSupervisedPid));
+    });
+    assert(!r.hasError);
+}
+
+/// §13.6 (codex review 28, finding 6): a forced EOF is an EOF to the
+/// framer: the unterminated fragment the stream delivered before it is
+/// emitted as its final line, as a natural EOF emits it, never discarded.
+@("supervise.residual.forcedEofKeepsTheFragmentAlreadyRead")
+@serial
+@safe
+unittest
+{
+    import core.time : msecs;
+
+    Sched s;
+    schedOrSkip(s);
+    auto r = s.run(() {
+        SupervisedProcessConfig cfg;
+        cfg.residualPolicy = ResidualPolicy.detach;
+        cfg.killDrainWindow = 300.msecs;
+        cfg.process.stdinSpec = StdioSpec(StdioMode.nullDev);
+        EventLog log;
+        // A whole line and an unterminated warning, then a residual that
+        // keeps both pipes open past the window.
+        auto got = supervise(s, ["sh", "-c", "echo first >&2; printf warning >&2; sleep 1 & exit 0"], cfg,
+            null, log.sink());
+        assert(got.hasValue, got.hasError ? got.error.context : "");
+        assert(got.value.end == ProcessEnd.exited && got.value.status.ok);
+        assert(got.value.eofForced, "the pipe was forced closed");
+        assert(log.lines.length == 2, "the fragment read before the forced EOF was discarded");
+        assert(log.lineBytes[0] == cast(const(ubyte)[]) "first" && log.lines[0].terminated);
+        assert(log.lineBytes[1] == cast(const(ubyte)[]) "warning" && !log.lines[1].terminated
+            && !log.lines[1].truncated);
+        assert(log.lines[1].stream == ProcessStream.stderr_);
+    });
+    assert(!r.hasError);
+}
+
+/// §13.6 (codex review 29, finding 6; agy review 29, finding 9): a forced
+/// EOF keeps what its stream's reader read before it, a read still queued
+/// behind the message being handled included. A descendant says `first`
+/// and then `warning` before the drain window ends, while the supervisor
+/// is parked in its callback for `first`: the window's expiry comes behind
+/// `warning`, which is still the stream's, and the capture is whole.
+@("supervise.residual.forcedEofKeepsTheBytesQueuedBeforeIt")
+@serial
+@safe
+unittest
+{
+    import core.time : msecs;
+
+    Sched s;
+    schedOrSkip(s);
+    auto r = s.run(() {
+        SupervisedProcessConfig cfg;
+        cfg.residualPolicy = ResidualPolicy.detach;
+        cfg.killDrainWindow = 1000.msecs;
+        cfg.process.stdinSpec = StdioSpec(StdioMode.nullDev);
+        const(ubyte)[][] lines;
+        bool[] terminated;
+        auto got = supervise(s, ["sh", "-c",
+            "(sleep 0.05; echo first >&2; sleep 0.05; printf warning >&2; sleep 3) & exit 0"], cfg, null,
+            (in ProcessEvent ev) {
+                if (ev.kind != ProcessEventKind.line)
+                    return;
+                lines ~= ev.line.bytes.dup;
+                terminated ~= ev.line.terminated;
+                // Parked past the window, `warning` read and queued meanwhile.
+                if (lines.length == 1)
+                    assert(!sleep(s, 1500.msecs).hasError);
+            });
+        assert(got.hasValue, got.hasError ? got.error.context : "");
+        assert(got.value.eofForced, "the pipe was forced closed");
+        assert(lines.length == 2, "a read queued before the forced EOF was discarded");
+        assert(lines[0] == cast(const(ubyte)[]) "first" && terminated[0]);
+        assert(lines[1] == cast(const(ubyte)[]) "warning" && !terminated[1]);
+        assert(!got.value.eofForcedIncomplete, "every read before the forced EOF was handled");
+    });
+    assert(!r.hasError);
+}
+
+/// §13.6 (codex review 29, finding 6): a forced EOF that finds a stream's
+/// reader held by a full relay cannot know the bytes left in the pipe were
+/// said after it, so it says the capture is incomplete.
+@("supervise.residual.aForcedEofBehindAFullRelayIsIncomplete")
+@serial
+@safe
+unittest
+{
+    import core.time : msecs;
+
+    Sched s;
+    schedOrSkip(s);
+    auto r = s.run(() {
+        SupervisedProcessConfig cfg;
+        cfg.residualPolicy = ResidualPolicy.detach;
+        cfg.killDrainWindow = 1000.msecs;
+        cfg.process.stdinSpec = StdioSpec(StdioMode.nullDev);
+        size_t lines;
+        // Some 40 KiB of lines after `first`: more than the relay's 32
+        // reads of 512 bytes take, so its reader waits, holding a read,
+        // while the pipe holds the rest.
+        auto got = supervise(s, ["sh", "-c", "(sleep 0.05; echo first >&2; sleep 0.05; "
+            ~ "i=0; while [ $i -lt 400 ]; do echo 0123456789012345678901234567890123456789012345678901234567890123456789"
+            ~ "012345678901234567890123456789 >&2; i=$((i+1)); done; sleep 3) & exit 0"], cfg, null,
+            (in ProcessEvent ev) {
+                if (ev.kind != ProcessEventKind.line)
+                    return;
+                if (++lines == 1)
+                    assert(!sleep(s, 1500.msecs).hasError);
+            });
+        assert(got.hasValue, got.hasError ? got.error.context : "");
+        assert(got.value.eofForced, "the pipe was forced closed");
+        assert(got.value.eofForcedIncomplete, "a full relay's held reader left the capture whole");
+        assert(lines > 1 && lines < 401, "every line was read, or none after the first");
+    });
+    assert(!r.hasError);
+}
+
+/// §13.6 (codex review 30, finding 7): the forced EOF's cutoff is the
+/// drain window's expiry, not the moment the supervisor gets to it. The
+/// supervisor is parked in its callback for `first` past the window, and
+/// a descendant says `late` after the window but before the callback
+/// returns: `late` is not the stream's, and the capture is whole.
+@("supervise.residual.aForcedEofsCutoffIsTheWindowsExpiry")
+@serial
+@safe
+unittest
+{
+    import core.time : msecs;
+
+    Sched s;
+    schedOrSkip(s);
+    auto r = s.run(() {
+        SupervisedProcessConfig cfg;
+        cfg.residualPolicy = ResidualPolicy.detach;
+        cfg.killDrainWindow = 500.msecs;
+        cfg.process.stdinSpec = StdioSpec(StdioMode.nullDev);
+        const(ubyte)[][] lines;
+        auto got = supervise(s, ["sh", "-c",
+            "(sleep 0.05; echo first >&2; sleep 0.9; echo late >&2; sleep 3) & exit 0"], cfg, null,
+            (in ProcessEvent ev) {
+                if (ev.kind != ProcessEventKind.line)
+                    return;
+                lines ~= ev.line.bytes.dup;
+                // Parked past the window and past `late`.
+                if (lines.length == 1)
+                    assert(!sleep(s, 1500.msecs).hasError);
+            });
+        assert(got.hasValue, got.hasError ? got.error.context : "");
+        assert(got.value.eofForced, "the pipe was forced closed");
+        assert(lines.length == 1, "a line said after the drain window's expiry was the stream's");
+        assert(lines[0] == cast(const(ubyte)[]) "first");
+        assert(!got.value.eofForcedIncomplete, "no read was outstanding past the cutoff");
+    });
+    assert(!r.hasError);
+}
+
+/// §13.6 (codex review 32, finding 5): the drain window starts at the
+/// transition that requests it, not when the clock fiber gets to arm it.
+/// The supervisor stays busy past the window right after the root's exit
+/// detaches the tree, ahead of the clock; a descendant says `late` after
+/// the window but before the clock runs: `late` is not the stream's.
+version (linux)
+@("supervise.residual.aDrainWindowStartsAtItsTransition")
+@serial
+@system
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+
+    Sched s;
+    schedOrSkip(s);
+    auto r = s.run(() {
+        SupervisedProcessConfig cfg;
+        cfg.residualPolicy = ResidualPolicy.detach;
+        cfg.killDrainWindow = 300.msecs;
+        cfg.process.stdinSpec = StdioSpec(StdioMode.nullDev);
+        const(ubyte)[][] lines;
+        bool busy;
+        auto got = superviseImpl(s, ["sh", "-c", "(sleep 0.6; echo late >&2; sleep 3) & exit 0"], cfg, null,
+            (in ProcessEvent ev) {
+                if (ev.kind == ProcessEventKind.line)
+                    lines ~= ev.line.bytes.dup;
+            }, null, null, 0,
+            (RelayKind kind, bool owned, bool migrated, scope const(char)[] path) {
+                // Past the window and past `late`, the clock queued behind.
+                if (kind == RelayKind.rootObserved && !busy)
+                {
+                    busy = true;
+                    Thread.sleep(1000.msecs);
+                }
+            });
+        assert(got.hasValue, got.hasError ? got.error.context : "");
+        assert(busy, "the root's exit was not handled");
+        assert(got.value.eofForced, "the pipe was forced closed");
+        assert(lines.length == 0, "a line said after the drain window was the stream's");
+    });
+    assert(!r.hasError);
+}
+
+version (Posix)
+{
+    /*
+    A stream's drain worker alone, on a pipe the test writes, driven tick by
+    tick from outside the scheduler so a test can place the forced EOF's
+    cutoff against the worker's read (§13.6): `handOnly` ticks until the
+    worker's read completion is handed it, without running it; `cutAtNext`
+    takes the cutoff in the next tick's first alarm sweep, before any fiber
+    runs, as the drain window's expiry takes it.
+    */
+    private struct DrainProbe
+    {
+        import core.sys.posix.unistd : close, pipe, write_ = write;
+        import sparkles.event_horizon.loop : RunStatus;
+
+        Sched* s;
+        Run* rp;
+        int[2] fds = [-1, -1];
+        Alarm cut;
+        Handed handedAtCut;
+
+        void start(Sched* s) @system
+        {
+            this.s = s;
+            assert(pipe(fds) == 0);
+            rp = new Run;
+            rp.sched = s;
+            rp.stderrFinished = true;
+            auto worker = new DrainWorker(rp, s, BorrowedFd(fds[0]), ProcessStream.stdout_);
+            auto shell = new WorkerShell(rp, s, &rp.stdoutCtx, &worker.run);
+            assert(!s.spawn(&shell.run).hasError);
+        }
+
+        void put(size_t n) @system
+        {
+            auto bytes = new ubyte[n];
+            assert(write_(fds[1], bytes.ptr, n) == n);
+        }
+
+        /// Ends the stream.
+        void hangUp() @system
+        {
+            close(fds[1]);
+            fds[1] = -1;
+        }
+
+        /// Ticks until the worker waits on its read of the empty pipe.
+        void parkOnRead() @system
+        {
+            foreach (_; 0 .. 100)
+            {
+                if (rp.inRead[0])
+                    break;
+                assert(s.tick(Duration.zero).hasValue);
+            }
+            assert(rp.inRead[0] && !handed, "the worker is not waiting on its read");
+        }
+
+        bool handed() @system => rp.stdoutCtx !is null && s.handedAt(rp.stdoutCtx) != Handed.notHanded;
+
+        void handOnly() @system
+        {
+            foreach (_; 0 .. 1000)
+            {
+                if (handed)
+                    return;
+                assert(s.tick(10.msecs).hasValue);
+            }
+            assert(0, "the worker's read completion was never handed it");
+        }
+
+        void cutAtNext() @system
+        {
+            s.armCallbackAlarm(cut, MonoTime.currTime, (void* p) nothrow @nogc {
+                auto probe = cast(DrainProbe*) p;
+                probe.handedAtCut = probe.s.handedAt(probe.rp.stdoutCtx);
+                probe.rp.takeCut();
+            }, &this);
+        }
+
+        /// Ticks until the worker has ended.
+        void finish() @system
+        {
+            foreach (_; 0 .. 1000)
+            {
+                auto r = s.tick(10.msecs);
+                assert(r.hasValue);
+                if (r.value == RunStatus.drained)
+                    break;
+            }
+            assert(rp.stdoutCtx is null, "the worker never ended");
+            close(fds[0]);
+            if (fds[1] >= 0)
+                close(fds[1]);
+        }
+    }
+}
+
+/// §13.6 (agy review 30, finding 4): a reader the full relay holds with its
+/// stream's end at the forced EOF leaves nothing unread, so the capture is
+/// whole; one it holds with bytes may leave more in the pipe, so it is not.
+/// The relay is filled here: how a system splits a pipe's bytes into reads is
+/// its own affair, so no child can be made to fill it exactly.
+version (Posix)
+@("supervise.drain.aHeldEndOfStreamLeavesTheCaptureWhole")
+@serial
+@system
+unittest
+{
+    Sched s;
+    schedOrSkip(s);
+    foreach (bytes; [false, true])
+    {
+        DrainProbe probe;
+        probe.start(&s);
+        while (probe.rp.relay.tryPut(RelayMessage(RelayKind.bytes, ProcessStream.stderr_)))
+        {
+        }
+        if (bytes)
+            probe.put(1);
+        else
+            probe.hangUp();
+        foreach (_; 0 .. 1000)
+        {
+            if (probe.rp.readerHeld[0])
+                break;
+            assert(s.tick(10.msecs).hasValue);
+        }
+        assert(probe.rp.readerHeld[0] && probe.rp.heldBytes[0] == bytes, "the relay does not hold the read");
+        probe.rp.takeCut();
+        // What the relay held goes through after the cutoff, and ends the worker.
+        RelayMessage msg;
+        bool ended;
+        foreach (_; 0 .. 1000)
+        {
+            while (probe.rp.relay.tryTake(msg))
+                ended |= msg.stream == ProcessStream.stdout_
+                    && msg.kind == (bytes ? RelayKind.bytes : RelayKind.streamEof);
+            if (ended)
+                break;
+            assert(s.tick(10.msecs).hasValue);
+        }
+        probe.finish();
+        assert(ended, "the held read was lost");
+        assert(probe.rp.eofForcedIncomplete == bytes,
+            bytes ? "a held read of bytes left the capture whole" : "a held end of stream made the capture incomplete");
+    }
+}
+
+/// §13.6 (codex review 32, finding 5; agy review 32, finding 3): a read
+/// of bytes owed to the stream at the cutoff is its worker's last, and the
+/// pipe may hold more written before the cutoff: the capture is not known
+/// whole, though the owed bytes are the stream's.
+version (linux)
+@("supervise.drain.anOwedReadOfBytesLeavesTheCaptureIncomplete")
+@serial
+@system
+unittest
+{
+    Sched s;
+    schedOrSkip(s);
+    DrainProbe probe;
+    probe.start(&s);
+    probe.parkOnRead();
+    probe.put(1024); // two reads' worth, before the cutoff
+    probe.handOnly();
+    probe.cutAtNext();
+    probe.finish();
+    assert(probe.handedAtCut == Handed.beforeLastSweep, "the read was not owed at the cutoff");
+    assert(probe.rp.readSeq[0] == 1 && probe.rp.cutAt[0] == 1, "the owed read was not the stream's last");
+    assert(probe.rp.eofForcedIncomplete, "bytes left in the pipe before the cutoff left the capture whole");
+}
+
+/// §13.6 (agy review 32, finding 13): an owed read that is to be retried
+/// took nothing, and the pipe may have taken bytes before the cutoff since:
+/// the worker stops at once, and the capture is not known whole.
+version (linux)
+@("supervise.drain.anOwedRetryLeavesTheCaptureIncomplete")
+@serial
+@system
+unittest
+{
+    Sched s;
+    schedOrSkip(s);
+    DrainProbe probe;
+    probe.start(&s);
+    probe.rp.testReadErrors = 1;
+    probe.rp.testReadErrno = EINTR;
+    probe.parkOnRead();
+    probe.put(1024); // the first read's taken, and fails; the rest waits
+    probe.handOnly();
+    probe.cutAtNext();
+    probe.finish();
+    assert(probe.handedAtCut == Handed.beforeLastSweep, "the read was not owed at the cutoff");
+    assert(probe.rp.testReadErrors == 0 && probe.rp.readSeq[0] == 0, "a read after the cutoff");
+    assert(probe.rp.eofForcedIncomplete, "bytes left in the pipe before the cutoff left the capture whole");
+}
+
+/// §13.6 (agy review 32, finding 13): a cutoff that interrupts a worker
+/// waiting to retry its read leaves unread what the pipe took meanwhile:
+/// the capture is not known whole.
+version (linux)
+@("supervise.drain.aCutDuringARetryWaitLeavesTheCaptureIncomplete")
+@serial
+@system
+unittest
+{
+    Sched s;
+    schedOrSkip(s);
+    DrainProbe probe;
+    probe.start(&s);
+    probe.rp.testReadErrors = 1;
+    probe.rp.testReadErrno = EINTR;
+    probe.parkOnRead();
+    probe.put(1); // taken by a read that fails: the worker waits to retry
+    bool waiting;
+    foreach (_; 0 .. 100)
+    {
+        assert(s.tick(10.msecs).hasValue);
+        if (probe.rp.testReadErrors == 0 && probe.rp.stdoutCtx !is null && !probe.rp.inRead[0])
+        {
+            waiting = true;
+            break;
+        }
+    }
+    assert(waiting, "the worker never waited to retry its read");
+    probe.put(100);
+    probe.rp.takeCut();
+    probe.finish();
+    assert(probe.rp.readSeq[0] == 0, "a read after the cutoff");
+    assert(probe.rp.eofForcedIncomplete, "bytes left in the pipe before the cutoff left the capture whole");
+}
+
+/// §13.6 (codex review 33, finding 7; agy review 33, finding 10): a drain
+/// window is in every alarm sweep from the transition that opens it. Its
+/// window has expired when a descendant writes; the worker's read is
+/// handed its completion and a sweep runs before the clock fiber resumes.
+/// Had only the clock armed the expiry, that sweep would not have seen
+/// the window, and the late read would be owed to the stream.
+version (linux)
+@("supervise.drain.aDrainWindowIsSweptFromItsTransition")
+@serial
+@system
+unittest
+{
+    Sched s;
+    schedOrSkip(s);
+    DrainProbe probe;
+    probe.start(&s);
+    probe.parkOnRead();
+    auto rp = probe.rp;
+    rp.tree = TreeState.detached;
+    rp.requestClock(ClockKind.detachDrain, Duration.zero); // expired at once
+    probe.put(100); // after the window
+    foreach (_; 0 .. 1000)
+    {
+        if (probe.handed || rp.cutTaken)
+            break;
+        assert(s.tick(10.msecs).hasValue);
+    }
+    // The clock fiber, queued behind ready work, resumes only now, and
+    // arms what is not yet armed.
+    auto slot = &rp.clocks[ClockKind.detachDrain];
+    if (!slot.armed && !slot.fired)
+    {
+        s.armCallbackAlarm(slot.alarm, slot.at, &Run.detachDrainExpired, cast(void*) rp);
+        slot.armed = true;
+    }
+    probe.finish();
+    s.disarmAlarm(slot.alarm);
+    assert(rp.cutTaken, "the window's expiry took no cutoff");
+    assert(!rp.owed[0] && rp.cutAt[0] == 0, "a read made after the drain window's expiry was the stream's");
+}
+
+/// §13.6 (codex review 30, finding 7): the cutoff is taken for both
+/// streams at once. The forced EOF ends stdout first, emitting its last
+/// fragment, and the callback for it parks; stderr's `late`, said
+/// meanwhile, is after the cutoff and not the stream's.
+@("supervise.residual.aForcedEofsCutoffDoesNotWaitForTheOtherStream")
+@serial
+@safe
+unittest
+{
+    import core.time : msecs;
+
+    Sched s;
+    schedOrSkip(s);
+    auto r = s.run(() {
+        SupervisedProcessConfig cfg;
+        cfg.residualPolicy = ResidualPolicy.detach;
+        cfg.killDrainWindow = 300.msecs;
+        cfg.process.stdinSpec = StdioSpec(StdioMode.nullDev);
+        const(ubyte)[][] lines;
+        auto got = supervise(s, ["sh", "-c",
+            "(printf frag; sleep 0.6; echo late >&2; sleep 3) & exit 0"], cfg, null,
+            (in ProcessEvent ev) {
+                if (ev.kind != ProcessEventKind.line)
+                    return;
+                lines ~= ev.line.bytes.dup;
+                // stdout's fragment, emitted by the forced EOF: parked
+                // past `late`.
+                if (lines.length == 1)
+                    assert(!sleep(s, 800.msecs).hasError);
+            });
+        assert(got.hasValue, got.hasError ? got.error.context : "");
+        assert(got.value.eofForced, "the pipes were forced closed");
+        assert(lines.length == 1, "stderr's cutoff moved while stdout's fragment was emitted");
+        assert(lines[0] == cast(const(ubyte)[]) "frag");
+        assert(!got.value.eofForcedIncomplete, "no read was outstanding past the cutoff");
     });
     assert(!r.hasError);
 }

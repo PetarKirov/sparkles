@@ -19,8 +19,10 @@ for them (BGX1).
 $(LREF ActionDriver) creates each action's directories through the VFS
 before it runs (BGF1), and runs the test-root generator in process: it
 reads each tested source's module name and writes dub's test-root module.
-Each action's standard output and error are kept in its directory's
-`output.log`, with its exit status in its task record (BGA7).
+Each action's standard output and error are kept beside its output directory,
+never in it, as `diagnostics/<id>/output.log` (its spill file beside), with
+its exit status in its task record; a published result keeps them as its
+`diagnostics` (BGA7).
 
 With a cache directory ($(LREF RunLayout.cache)), the driver uses the store
 (§6, $(REF Store, sparkles,build_primitives,plan,store)) beneath it: when the
@@ -43,6 +45,7 @@ import std.sumtype : match;
 
 import sparkles.base.text.writers : formatted, writeBytes;
 import sparkles.build_graph.actions : Action, ActionGraph, ActionKind;
+import sparkles.build_graph.deplibs : libraryReaderVersion;
 import sparkles.build_primitives.task.action : EnvEntry, InProcessAction, InertAction, ProcessAction,
     TaskAction;
 import sparkles.build_primitives.task.graph : TaskGraph;
@@ -53,7 +56,7 @@ import sparkles.build_primitives.task.model : TaskEdge, TaskId, TaskNode;
 struct RunLayout
 {
     string root;         /// the worktree, absolute
-    string runDirectory; /// absolute: `out/` and `measure/` per action
+    string runDirectory; /// absolute: `out/`, `measure/` and `diagnostics/` per action
     /// The cache directory holding the store's `build/` beside `runs/`,
     /// absolute; `runDirectory` must lie beneath it. Empty runs without a
     /// store (§6).
@@ -137,6 +140,16 @@ struct RunLayout
     /// The measurement directory of action `id`: its `$MEASURE`.
     string measureOf(TaskId id) const @safe pure nothrow => runDirectory ~ "/measure/" ~ idPath(id);
 
+    /**
+    BGA7: the diagnostics directory of action `id`, the driver's and never
+    the action's (no placeholder names it): `spill`, the process driver's
+    transcript past its memory budget, and `output.log`, the action's
+    standard output and error as one text, which publication hands the
+    store as the result's `diagnostics`. Beside `out/` and `measure/`, so
+    every output name, `output.log` included, is the action's.
+    */
+    string diagnosticsOf(TaskId id) const @safe pure nothrow => runDirectory ~ "/diagnostics/" ~ idPath(id);
+
     // A task id as a relative path, each segment a component.
     package static string idPath(TaskId id) @safe pure nothrow
     {
@@ -144,6 +157,28 @@ struct RunLayout
 
         return sandboxPath(id);
     }
+}
+
+/*
+The directory `path`, relative and of plain components, beneath `base`:
+each component made where missing and opened without following a link,
+whatever `base`'s policy, so a link in place of one is refused, not
+followed, even to a directory beneath `base` (BGA7; codex review 31,
+finding 4). Without `make`, a missing component fails.
+*/
+private IoResult!D madeBeneath(D)(ref D base, scope const(char)[] path, bool make = true)
+{
+    import core.lifetime : move;
+
+    size_t end;
+    while (end < path.length && path[end] != '/')
+        ++end;
+    if (make)
+        cast(void) base.mkdirAt(path[0 .. end]); // one there already is opened as found
+    auto first = base.openDir(path[0 .. end]);
+    if (first.hasError || end == path.length)
+        return move(first);
+    return madeBeneath(first.value, path[end + 1 .. $], make);
 }
 
 /**
@@ -274,9 +309,10 @@ private EnvEntry[] plannedEnvironment(const EnvEntry[] planned, const RunLayout 
     EnvEntry[] env;
     foreach (e; buildEnvironment())
         if (!planned.canFind!(p => p.name == e.name))
-            env ~= EnvEntry(e.name, expand(e.value, layout, self));
+            env ~= EnvEntry(e.name, expand(e.value, layout, self), e.redacted);
+    // Each keeps its redaction (codex review 27, finding 5).
     foreach (e; planned)
-        env ~= EnvEntry(e.name, expand(e.value, layout, self));
+        env ~= EnvEntry(e.name, expand(e.value, layout, self), e.redacted);
     return env;
 }
 
@@ -290,7 +326,7 @@ private EnvEntry[] declaredWith(const EnvEntry[] declared, const EnvEntry[] adde
         if (!added.canFind!(x => x.name == e.name))
             env ~= e;
     foreach (e; added)
-        env ~= EnvEntry(e.name, expand(e.value, layout, self));
+        env ~= EnvEntry(e.name, expand(e.value, layout, self), e.redacted);
     return env;
 }
 
@@ -450,15 +486,21 @@ import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpa
 import sparkles.build_primitives.task.executor : RunResult, TaskContext;
 import sparkles.build_primitives.task.live_view : LiveView, Transcript, TranscriptAndView, TranscriptLines, WithLiveView;
 import sparkles.build_primitives.task.model : OutcomeKind, TaskEvent, TaskOutcome, kindOf;
+import sparkles.build_primitives.task.output : OutputSpool;
 import sparkles.build_primitives.task.process : EventChannel, InProcessHandler, ProcessDriver, ProcessDriverOptions;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.build_graph.probes : eachAbsent, isImmutableRoot, parseProbes, Probes, under, unresolved;
 import sparkles.d_source.bodies : BodyKind, BodyParses, BodySpan, MaskedSpan, maskableSpans, maskBodies;
 import sparkles.build_graph.listings : DirectoryListings;
-import sparkles.build_graph.store : Manifest, ManifestEntry, OutputRecord, ResultRecord, Store,
-    preimageDifferences, differences, spansText,
+import sparkles.build_graph.coordination : Making;
+import sparkles.base.sync.event : ManualResetEvent;
+import sparkles.base.sync : Mutex;
+import sparkles.store.seal : removeSealed, removeStoreTree, unsealPath;
+import sparkles.store.store : digestRecordText, lastOpenRefusal, maxDiagnosticsBytes, readRecord, Removal;
+import sparkles.build_graph.store : fastRecordFile, fastRecordPayload, LookupOutcome, Manifest, ManifestEntry, OutputRecord,
+    recordBody, ResultRecord, Store, wholeRecord, preimageDifferences, differences, spansText,
     cacheDirTag, declaredKeyOf, formatVersion, hexOf, layoutDir, layoutVersion, parseHex, readAll, readBytes,
-    identityMask, resultKey, statPath, resolvedPath;
+    identityMask, isValidKey, resultKey, statPath, resolvedPath;
 import sparkles.build_graph.fast_path : entriesDigest, Fact, FactKind, FactRoot, FastHit, FastRecord, writable;
 import sparkles.store.store : StoreSpan = MaskedSpan;
 
@@ -480,8 +522,45 @@ private MaskedSpan[] fromStoreSpans(const(StoreSpan)[] spans) @safe pure nothrow
         r[i] = MaskedSpan(s.first, s.end);
     return r;
 }
-import sparkles.base.vfs.types : EntryKind, Stat;
+import sparkles.base.io.errors : IoResult;
+import sparkles.base.vfs.types : Access, Disposition, EntryKind, OpenMode, Stat;
 import sparkles.test_runner.attributes : serial;
+
+/**
+A test seam: the store's `beforeInstall` for every run that opens a
+writable store, called with the key just before a publication's install.
+Process-wide, so a test that sets it runs `@serial`. Null in every real run.
+*/
+__gshared void delegate(string key) storeBeforeInstall;
+// A test's seam: called with a task's id just before its outputs, already
+// listed, are handed to the store to publish; null but in a test.
+__gshared void delegate(string task) beforePublishing;
+// A test's seam: called on a consumer's fiber as it begins making its
+// producers (BGS5); null but in a test.
+__gshared void delegate(string consumer) beforeMaterializing;
+// A test's seam: called on a consumer's fiber just before it remakes
+// `producer` (BGS5), with the memory limit the remake runs under (TDM20)
+// and the scheduler the fiber runs on. Null but in a test.
+__gshared void delegate(string producer, ulong memoryMax, Sched* exec) beforeRemake;
+// A test's seam: called on an action's fiber just before its lookup
+// (`done` false) and just after it returns (`done` true); null but in a test.
+__gshared void delegate(string task, bool done) aroundLookup;
+// A test's seam: called on an action's fiber as building its key begins
+// (`step` "key"); at the end of each tree walk its key makes, still inside
+// the walk, where its store jobs could have parked it ("walk"); and, with
+// no task, once a check drops what the run has read ("reset"). Null but in
+// a test.
+__gshared void delegate(string task, string step) atKeyStep;
+// A test's seam: whether linking `task` to a result the whole-run record
+// serves fails, as a link that cannot be made does. Null but in a test.
+__gshared bool delegate(string task) servedLinkFails;
+// A test's seam: called on the fiber that stops the whole-run record
+// serving, just before it parks to drop that record. Null but in a test.
+__gshared void delegate() beforeFastDrop;
+
+/// A test seam: called as an `explain` run ends, before it checks its
+/// producers' generations again. Null in every real run.
+__gshared void delegate() beforeExplainSettles;
 
 // BGS12: a lookup's question about the run directory, and its answer.
 private struct RunProbe
@@ -503,6 +582,59 @@ created at one goes unseen. False in every real run.
 */
 __gshared bool dropAbsentCandidates;
 
+/// BGA7: the most diagnostics a result keeps, the store's
+/// `maxDiagnosticsBytes`; tests lower it, so a transcript past it need not
+/// be tens of MiB.
+__gshared ulong diagnosticsAtMost = maxDiagnosticsBytes;
+
+/*
+BGA7: the transcript `spool` kept, encoded, into `diagnostics`, and why it
+is not the action's whole output when it is not: a line dropped, cut or
+left unread, a spill file that does not read back, or more bytes than a
+result keeps, whose spill file is then not read at all, so no transcript
+is held past the bound (codex review 29, finding 5). What is left, its
+tail, is then `diagnostics`, for the run's copy. Null when whole.
+*/
+private string captured(ref OutputSpool spool, out string diagnostics) @safe
+    => captured(spool, diagnostics, (() @trusted => diagnosticsAtMost)());
+
+// ditto, under the bound `atMost`: a test passes its own, so no test
+// changes the run's bound under tests running beside it (agy review 30,
+// finding 6).
+private string captured(ref OutputSpool spool, out string diagnostics, ulong atMost) @safe
+{
+    import sparkles.build_primitives.task.output : encodeTranscript;
+
+    string lost;
+    void also(string why)
+    {
+        lost = lost.length ? lost ~ "; " ~ why : why;
+    }
+    if (!spool.whole)
+        also(text(spool.droppedLines, " lines dropped, ", spool.cutLines, " cut short",
+            spool.spillFailed ? ", a write to its spill file failed" : "",
+            spool.unread ? ", some left unread at a forced end of file" : ""));
+    string over(ulong bytes) => text("its transcript of ", bytes, " bytes is more than the ", atMost,
+        " a result keeps");
+    if (spool.spilled && spool.spillLength > atMost)
+    {
+        also(over(spool.spillLength));
+        diagnostics = encodeTranscript(spool.tail);
+        return lost;
+    }
+    try
+        diagnostics = spool.encoded();
+    catch (Exception e)
+    {
+        also(e.msg);
+        diagnostics = encodeTranscript(spool.tail);
+        return lost;
+    }
+    if (diagnostics.length > atMost)
+        also(over(diagnostics.length));
+    return lost;
+}
+
 /// What a run did with each kind of action: reused it from the store, or
 /// executed it.
 struct RunStats
@@ -520,6 +652,9 @@ struct RunStats
     size_t[string] misses;   /// by class (BGS8): `declared`, `manifest`, `evicted`
 
     string[] futureTimes; /// files whose modification time is later than the clock (BGK5)
+    /// Why the store found was refused (store ST32), so the run went on
+    /// without one; null when it opened or there was none.
+    string storeRefused;
     /// With `RunLayout.explain`: what each action reached would do, in the
     /// order reached, as `<task>: <what>` (BGS8).
     string[] explained;
@@ -621,6 +756,8 @@ struct RunStats
             s ~= "; " ~ text(cutOff.length) ~ " reused through unread bodies (BGK10)";
         if (futureTimes.length)
             s ~= "; " ~ text(futureTimes.length) ~ " files dated in the future, rehashed: " ~ futureTimes.join(", ");
+        if (storeRefused.length)
+            s ~= "; the store was refused, so nothing was cached: " ~ storeRefused;
         return s;
     }
 }
@@ -1141,12 +1278,14 @@ BodySpan[][string] parseBodyListing(const(char)[] text, scope string delegate(st
 The action driver of a local run: makes each action's output and
 measurement directories through the VFS (BGF1), runs the test-root
 generator in process, and runs every process through the task DAG's
-process driver, keeping its output in `<out>/output.log` (BGA7).
+process driver, keeping its output in `diagnostics/<id>/`, beside its output
+directory and never in it (BGA7).
 */
 // The one place a lookup picks its store: `explain` reads the read-only
 // one, every other run the one it opened writable. Module-level, so the
 // lambda passed in keeps only its caller's context.
-private auto withStore(alias fn)(ref ActionDriver d) => d.layout.explain ? fn(d.roStore) : fn(d.store);
+private auto withStore(alias fn)(ref ActionDriver d)
+    => d.viaPool(() => d.layout.explain ? fn(d.roStore) : fn(d.store)); // one blocking-pool job
 
 struct ActionDriver
 {
@@ -1163,17 +1302,40 @@ struct ActionDriver
     private Dir!(BlockingVfs, Rights.all) cacheRoot; // with a store: holds `build/` and the run
     private Dir!(BlockingVfs, Rights.readOnly) roCacheRoot; // `explain`: read-only cache root
     private Dir!(BlockingVfs, Rights.all) run_;
+    // BGA7: the run's `diagnostics/`, beneath which no link is followed.
+    private Dir!(BlockingVfs, Rights.all) diagnostics_;
     private Dir!(BlockingVfs, Rights.readOnly) worktree;
     private Dir!(BlockingVfs, Rights.readOnly) system; // absolute paths a manifest names
     private Store!(Dir!(BlockingVfs, Rights.all)) store;
     private Store!(Dir!(BlockingVfs, Rights.readOnly)) roStore;
+    // BGS6: per action whose lookup found an entry corrupt this run, that
+    // entry's key and generation: its publication repairs that one only
+    // (codex review 17, finding 12).
+    private Repair[][string] foundCorrupt; // every corrupt candidate (codex review 18, finding 5)
+    private static struct Repair
+    {
+        string key, generation;
+    }
+    // ST16: what a lookup found at each key it tried, in order.
+    private static struct Candidate
+    {
+        string key;
+        LookupOutcome outcome;
+        string generation;
+        bool forRecord; // a success's key, which a digest record may serve
+    }
     private bool stored;
     private const(Action)*[string] planned;
     private TaskId[string] ownId; // in a run across worktrees: each node's id as its part planned it
     private string[string] outputsDigestOf; // by task id: what a consumer's key holds (BGK1)
     private ubyte[32][string] digests;      // file digests read this run, by manifest path
     private Recorded[string] recorded;      // producers only a digest record served (BGS5)
+    // BGS5: a producer a consumer is making now, from when it leaves
+    // `recorded` until it is published or has failed: every other consumer
+    // of it waits for `done` and takes the same verdict (codex review 22).
+    private Making!ManualResetEvent[string] making;
     private ProcessAction[string] concreteProcess; // each process action as it runs
+    private ulong[string] memoryLimitOfTask; // each process action's TDM20 limit, zero for none
     private bool clocked;      // whether the store's probe read its file system's clock (BGK5)
     private long clockNs;
     private ulong clockDevice;
@@ -1201,10 +1363,46 @@ struct ActionDriver
     // its result looked up, `currentTask` names it: each fact noted then is
     // its own, and each path it consults (a file, a tree, a listing, an
     // existence) names the facts a memo answered it from.
-    private string currentTask;
+    // It is per fiber, in the fiber's store slot, and on the executor's
+    // thread the task of the job it runs: a lookup parks its fiber for
+    // each store job (ST36), so one name for the driver would be another
+    // fiber's meanwhile.
+    private @property string currentTask() @trusted nothrow
+    {
+        if (inJob)
+            return jobTask;
+        try
+            return resultsOf().task;
+        catch (Exception)
+            return null;
+    }
+    /// ditto
+    private @property void currentTask(string task) @trusted nothrow
+    {
+        try
+            resultsOf().task = task;
+        catch (Exception)
+            assert(false, "a store slot could not be made");
+    }
+    private static string jobTask; // thread-local: the running job's caller's task
+    private static bool inJob;     // thread-local: a store job runs on this thread
     private size_t[][string] factsOfTask;
     private bool[string][string] consultedOf;
-    private uint consultQuiet; // inside a tree walk, whose root was consulted
+    // The tree walks this fiber, or the running job's caller, is inside:
+    // what a walk reads lies beneath its root, which names it all. Per fiber
+    // as `currentTask` is: a walk parks its fiber for its store jobs, and
+    // another task keying meanwhile still consults what it reads (codex
+    // review 24, blocker 3).
+    private uint consultQuiet() @trusted nothrow
+    {
+        if (inJob)
+            return jobQuiet;
+        try
+            return resultsOf().quiet;
+        catch (Exception)
+            return 0;
+    }
+    private static uint jobQuiet; // thread-local: the running job's caller's walks
     private FastHit[] carried;           // the record's hits served this run, kept in the next record
     private Fact[] carriedFacts;         // the facts the record held, which `carried` indexes
     private string carriedSource; // the record's text, while the lists of `carried` are not read
@@ -1235,6 +1433,25 @@ struct ActionDriver
         import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
 
         this.layout = layout;
+        // A constructor that throws after its store opened ends what it
+        // began, as `finish` would: no run lists this driver to finish it
+        // (agy review 25).
+        // Everything `finish` ends, the sampler's threads, the early links
+        // and the listings included (agy review 26).
+        scope (failure)
+            (() @trusted {
+                try
+                    finish();
+                catch (Throwable)
+                {
+                }
+                try
+                    closeLeftover();
+                catch (Throwable)
+                {
+                }
+                stopExecutor();
+            })();
         vfs = new BlockingVfs;
         if (g !is null)
             foreach (ref a; g.actions)
@@ -1246,7 +1463,14 @@ struct ActionDriver
                 continue;
             ownId[n.id.text] = own;
             n.action.match!(
-                (ref const ProcessAction p) { concreteProcess[own.text] = ProcessAction(p.argv.dup, p.envDelta.dup, p.cwd); },
+                (ref const ProcessAction p) {
+                    // Whole, as it runs: its environment's redaction, its
+                    // completeness and its timeout too (codex review 27,
+                    // finding 5).
+                    auto q = ProcessAction(p.argv.dup, p.envDelta.dup, p.cwd, p.stdin, p.timeout, p.sandbox);
+                    q.completeEnvironment = p.completeEnvironment;
+                    concreteProcess[own.text] = q;
+                },
                 (ref const _) {});
         }
         if (layout.explain)
@@ -1261,8 +1485,20 @@ struct ActionDriver
                 {
                     roCacheRoot = move(top.value);
                     auto build = roCacheRoot.walk("build");
-                    stored = !build.hasError && (() @trusted => Store!(Dir!(BlockingVfs, Rights.readOnly)).openReadOnly(
-                        build.value, roStore))();
+                    // As the writable open: the executor first, the open its
+                    // first job (codex review 23), and every refusal said,
+                    // `build`'s own included.
+                    const started = !build.hasError && startExecutor();
+                    string refusal;
+                    stored = started && (() @trusted => viaPool(() {
+                        const ok = Store!(Dir!(BlockingVfs, Rights.readOnly)).openReadOnly(build.value, roStore);
+                        if (!ok)
+                            refusal = lastOpenRefusal();
+                        return ok;
+                    }))();
+                    if (!stored)
+                        stats.storeRefused = build.hasError ? "its build directory cannot be opened"
+                            : !started ? "its executor's thread cannot start" : refusal;
                     if (stored)
                     {
                         roStore.hashSample = 0;
@@ -1298,13 +1534,28 @@ struct ActionDriver
                     run_ = move(made.value);
                     // A store that cannot be opened (`build` a file, or refused) is
                     // no store: the run goes on without one (BGS6).
-                    stored = !build.hasError && (() @trusted => Store!(Dir!(BlockingVfs, Rights.all)).open(
-                        build.value, leaseHolder(), store))();
+                    // The executor first, and the open its first job: no store
+                    // operation, opening included, runs on a scheduler's thread
+                    // (codex review 23). Its refusal is read on the job's thread.
+                    const started = !build.hasError && startExecutor();
+                    string refusal;
+                    stored = started && (() @trusted => viaPool(() {
+                        const ok = Store!(Dir!(BlockingVfs, Rights.all)).open(build.value, leaseHolder(), store);
+                        if (!ok)
+                            refusal = lastOpenRefusal();
+                        return ok;
+                    }))();
+                    // A refusal is reported, not silent (codex review 20), and
+                    // it is this attempt's (codex review 21).
+                    if (!stored)
+                        stats.storeRefused = build.hasError ? "its build directory cannot be opened"
+                            : !started ? "its executor's thread cannot start" : refusal;
                     if (stored)
                     {
                         store.hashSample = layout.hashSample;
                         store.holderAlive = &holderRuns;
-                        clocked = store.probeClock(clockNs, clockDevice);
+                        store.beforeInstall = (() @trusted => storeBeforeInstall)(); // null but in a test
+                        clocked = (() @trusted => viaPool(() => store.probeClock(clockNs, clockDevice)))();
                     }
                 }
             }
@@ -1321,6 +1572,23 @@ struct ActionDriver
             else
                 run_ = move(made.value);
         }
+        // BGA7: the run's diagnostics directory, held from here: each task's
+        // directory below it is made and entered without following a link,
+        // so a link put in place of one never takes the run's copy of its
+        // diagnostics elsewhere (codex review 29, finding 4). The process
+        // driver's spill files lie beneath it on the same terms. Made and
+        // opened through the run's own directory, never by name and never
+        // through a link at it, and handed pinned to the driver too, so the
+        // spill files and the run's copies lie in the one directory opened
+        // here, whatever its name holds later (codex review 30, finding 8;
+        // agy review 30, finding 8).
+        if (!layout.explain && run_.alive)
+        {
+            cast(void) run_.mkdirAt("diagnostics"); // one there already is opened as found
+            auto made = run_.openDir("diagnostics");
+            if (!made.hasError)
+                diagnostics_ = move(made.value);
+        }
         auto tree = openRoot!(Rights.readOnly)(vfs, layout.root, ambientAuthority(),
             ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject, crossMounts: true));
         if (tree.hasError)
@@ -1334,10 +1602,26 @@ struct ActionDriver
         const owned = ownId;
         // An action is the OOM killer's first choice (task-DAG M7 item 2): a
         // compiler that exhausts memory goes before the desktop that ran it.
+        // Without the directory pinned, nothing spills: a long output drops
+        // its oldest lines, said, and publishes nothing.
         process = new ProcessDriver(ProcessDriverOptions(repoRoot: layout.root,
-            spillPath: (ref const TaskNode n) => layout.outOf(owned.get(n.id.text, n.id)) ~ "/output.log",
+            spillPath: diagnostics_.alive
+                ? (ref const TaskNode n) => layout.diagnosticsOf(owned.get(n.id.text, n.id)) ~ "/spill" : null,
+            spillBase: diagnostics_.alive ? layout.runDirectory ~ "/diagnostics" : null,
+            spillBaseFd: (() {
+                version (Posix)
+                    return diagnostics_.alive ? vfs.borrowFd(diagnostics_.backendHandle).fd : -1;
+                else
+                    return -1;
+            })(),
             oomScoreAdj: 1000, memoryLimitFactor: memoryLimitFactor, memoryLimitCeiling: memoryLimitCeiling),
             nodes.length);
+        // TDM20: each process action's limit, which its remake for a consumer
+        // runs under too, as its own run would (agy review 28, finding 10).
+        foreach (ref n; nodes)
+            if (auto own = n.id.text in ownId)
+                if ((own.text in concreteProcess) !is null)
+                    memoryLimitOfTask[own.text] = process.memoryLimitFor(n);
     }
 
     /// Why the driver cannot run anything; null when it can.
@@ -1360,6 +1644,26 @@ struct ActionDriver
         if (finished)
             return;
         finished = true;
+        import sparkles.event_horizon.sched : onScheduler;
+
+        // However the end goes, a throw included: the stores close, through
+        // the executor while it runs, then the listings close (codex review
+        // 24, teardown). Run in reverse order. The executor's worker is
+        // joined only off a scheduler, never on its thread, which a job may
+        // need (codex and agy review 27): here when off one, else by
+        // `closeLeftover`, which every run reaches once its scheduler stops.
+        scope (exit)
+            listings.close();
+        scope (exit)
+            if (!onScheduler())
+                stopExecutor();
+        scope (exit)
+            closeStores();
+        // Off a scheduler (the run ended abnormally), a store job may still
+        // run: the executor stops, its worker joined, before any store call
+        // here runs inline (codex and agy review 26).
+        if (!onScheduler())
+            stopExecutor();
         // BGS6: no sampled rehash outlives the run.
         if (sampler !is null)
             sampler.stop();
@@ -1373,10 +1677,102 @@ struct ActionDriver
         {
             if (!clean)
                 spoil("the run did not end cleanly");
+            // Store ST26: the run's uses, in one append, detached under their
+            // lock and appended by the executor, never under the lock or on
+            // the scheduler's thread (codex review 22).
+            string[] keys;
+            long[] at;
+            {
+                auto g = usedLock.guard();
+                keys = usedKeys;
+                at = usedAt;
+                usedKeys = null;
+                usedAt = null;
+            }
+            viaPool(() => store.noteUsesAt(keys, at));
             keepFastRecord();
-            store.close();
         }
-        listings.close();
+        // BGS8: `explain` read producers' outputs through their published
+        // paths, a borrow at a time; an explanation that read across a
+        // replacement could combine two generations, so each producer's is
+        // checked again at the end, and one that changed leaves the
+        // explanation unsettled, said so (codex review 20).
+        if (layout.explain && stored && beforeExplainSettles !is null)
+            (() @trusted => beforeExplainSettles())();
+        if (layout.explain && stored)
+            foreach (key, gen; explainedGeneration)
+            {
+                // A borrow, with its mark, condemnation and identity checks,
+                // not a bare record read (codex review 21).
+                LookupOutcome outcome;
+                const now = viaPool(() => roStore.find(key, null, outcome));
+                if (now is null || outcome != LookupOutcome.hit || now.generation != gen)
+                    stats.explained ~= text("(unsettled) result ", key,
+                        " changed while explain read it: run explain again");
+            }
+        // `explain`'s store closes with the run, its layout lock with it (codex
+        // review 23), as the guards above do on any exit.
+    }
+
+    // The run's stores, each closed once, through the executor.
+    private bool storesClosed;
+    private void closeStores()
+    {
+        import sparkles.event_horizon.sched : onScheduler;
+
+        // A close the executor refused is not tried again on a scheduler:
+        // `closeLeftover` closes it off one (agy review 27).
+        if (storesClosed || !stored || closeRefused && onScheduler())
+            return;
+        storesClosed = true;
+        void close()
+        {
+            if (layout.explain)
+                cast(void) roStore.close();
+            else
+                cast(void) store.close();
+        }
+        // Off a scheduler (the run ended abnormally), a job may still run:
+        // the executor stops first, its worker joined, and the stores close
+        // here (codex review 25, teardown).
+        if (!onScheduler())
+        {
+            stopExecutor();
+            close();
+            return;
+        }
+        // Through the executor. A close that ran and threw ran its own
+        // guards, and is not run again. One the executor refused stays to
+        // be closed off the scheduler (`closeLeftover`): joining the worker
+        // here would stop the scheduler a job may need (codex and agy
+        // review 26).
+        bool ran;
+        try
+            viaPool(() { ran = true; close(); return 0; });
+        catch (Throwable t)
+        {
+            if (!ran)
+            {
+                storesClosed = false;
+                closeRefused = true;
+            }
+            throw t;
+        }
+    }
+
+    private bool closeRefused; // a close the executor refused, left to `closeLeftover`
+
+    /// Off a scheduler, after the run: closes the stores if `finish` could
+    /// not, its executor stopped first. Nothing on a scheduler.
+    void closeLeftover()
+    {
+        import sparkles.event_horizon.sched : onScheduler;
+
+        if (!onScheduler())
+        {
+            closeStores(); // stops the executor first
+            stopExecutor(); // as `finish` on a scheduler could not
+        }
     }
 
     // BGS12: the record no longer serves this run: `why` names the action it
@@ -1388,10 +1784,14 @@ struct ActionDriver
             return;
         fastBroken = true;
         stats.fastPath = "served, until " ~ why;
-        store.dropFastRecord(layout.fastPath);
         // BGP7: what was served carries its facts into the record kept now.
+        // Recording starts before this parks: a task keyed while the record
+        // is dropped notes its facts (agy review 26).
         if (!recording)
             startRecording();
+        if (.beforeFastDrop !is null)
+            (() @trusted => .beforeFastDrop())();
+        viaPool(() => store.dropFastRecord(layout.fastPath)); // the executor's (codex review 22)
     }
 
     // Removes the link `linkServed` made for `id`; false when it is there still.
@@ -1410,16 +1810,38 @@ struct ActionDriver
     private bool finished;               // `finish` ran
     private bool[string] librariesNoted; // BGS12: served producers whose library names a lookup took
 
+    // BGS12: the run's evidence (`facts`, `factSeen`, `spoiledBy`) is written
+    // by the scheduler's fibers and by the store's executor (its evidence
+    // callback, during a lookup), so every access holds this lock (codex
+    // review 22). Never held across a park.
+    private Mutex evidenceLock;
+
     // BGS12: no record is kept for this run, for `why`.
-    private void spoil(string why) @safe pure nothrow
+    private void spoil(string why) @safe nothrow
     {
+        auto g = evidenceLock.guard();
         if (recording && !spoiledBy.length)
             spoiledBy = why;
+    }
+
+    // BGS12: whether no record will be kept, as far as is known now.
+    private bool spoiled() @safe nothrow
+    {
+        auto g = evidenceLock.guard();
+        return spoiledBy.length != 0;
+    }
+
+    // BGS12: why no record will be kept; null while one may be.
+    private string spoiledWhy() @safe nothrow
+    {
+        auto g = evidenceLock.guard();
+        return spoiledBy;
     }
 
     // BGS12: `f` among the facts this run's keys and lookups rest on, once.
     private void fact(Fact f)
     {
+        auto g = evidenceLock.guard();
         if (!recording || spoiledBy.length)
             return;
         const k = f.key;
@@ -1448,8 +1870,8 @@ struct ActionDriver
             // action's hit rests on the list it read.
             if (f.byContent && f.path.startsWith("manifests/") && (sameBytes || (k in listReaders) && listReaders[k] == [currentTask: true]))
                 facts[*i] = f;
-            else if (facts[*i] != f && !sameEntries && !sameBytes)
-                spoil(f.path ~ " was seen two ways in one run");
+            else if (facts[*i] != f && !sameEntries && !sameBytes && !spoiledBy.length)
+                spoiledBy = f.path ~ " was seen two ways in one run"; // under the lock: not `spoil`
             return;
         }
         factSeen[k] = facts.length;
@@ -1462,10 +1884,17 @@ struct ActionDriver
 
     // BGP7: the running task's key or lookup consulted `path` (worktree-
     // relative, or absolute); one ending in `/` consulted all beneath it.
-    private void consult(string path) @safe pure nothrow
+    private void consult(string path) @safe nothrow
     {
         if (recording && currentTask.length && !consultQuiet)
             consultedOf[currentTask][path] = true;
+    }
+
+    // BGS12: whether a fact of `key` is already among the run's.
+    private bool factKnown(string key)
+    {
+        auto g = evidenceLock.guard();
+        return (key in factSeen) !is null;
     }
 
     /*
@@ -1534,24 +1963,49 @@ struct ActionDriver
         blockHolds = null;
         firstPresent = null;
         stringPresent = null;
-        store.forgetProbes();
-        recording = true;
-        store.evidence = (string path, const(Stat)* st, scope const(ubyte)[] content) {
-            import sparkles.base.hash.blake3 : blake3;
+        // A directory a read held is resolved anew, as after a reset (agy
+        // review 27).
+        foreach (ref held; heldDirectories)
+            held.path = null;
+        ++readEpoch;
+        // Recording from now, set on the scheduler under the evidence lock,
+        // before this parks for the store's job: a read made while it waits
+        // notes its fact, and `fact`, which reads it on the executor's thread,
+        // reads it under the same lock (agy review 25).
+        {
+            auto g = evidenceLock.guard();
+            recording = true;
+        }
+        // The store's probe memo and its evidence change between its jobs,
+        // never during one: a job that read a probe before this cannot
+        // memoize it after (codex review 24). A job queued after this one
+        // sees its evidence; one queued before began before recording did.
+        viaPool(() {
+            store.forgetProbes();
+            store.evidence = (string path, const(Stat)* st, scope const(ubyte)[] content) {
+                import sparkles.base.hash.blake3 : blake3;
 
-            if (st is null)
-                return fact(Fact(FactKind.storeGone, FactRoot.store, path));
-            // What the lookup parsed is kept by its bytes too: a flipped bit
-            // the stat cannot see changes what the full lookup reads.
-            auto f = Fact.identified(FactKind.store, FactRoot.store, path, *st);
-            if (content !is null)
-            {
-                f.digest = blake3(content);
-                f.exists = true; // the digest is the content's
-            }
-            fact(f);
-        };
+                if (st is null)
+                    return fact(Fact(FactKind.storeGone, FactRoot.store, path));
+                // What the lookup parsed is kept by its bytes too: a flipped bit
+                // the stat cannot see changes what the full lookup reads.
+                auto f = Fact.identified(FactKind.store, FactRoot.store, path, *st);
+                if (content !is null)
+                {
+                    f.digest = blake3(content);
+                    f.exists = true; // the digest is the content's
+                }
+                fact(f);
+            };
+            return 0;
+        });
     }
+
+    // How many times the run's memos of what it read were dropped. A read
+    // spanning a store job parks its fiber, and a reset meanwhile makes what
+    // it read the answer to that read alone: it is memoized only when the
+    // epoch it began in is still current (codex review 24).
+    private ulong readEpoch;
 
     // BGP7: the digest of `a` as planned: what its key rests on besides the
     // facts its record holds, keyed. A hit for an action planned otherwise since
@@ -1598,7 +2052,7 @@ struct ActionDriver
         }
         scope (exit)
             stats.fastPathDetail = spent;
-        const source = store.fastRecord(layout.fastPath);
+        const source = viaPool(() => store.fastRecord(layout.fastPath));
         if (source is null)
             return "no record is kept for this plan";
         lap("read");
@@ -1625,8 +2079,14 @@ struct ActionDriver
         // before any of it is read.
         string[] keys;
         foreach (ref h; candidates)
+        {
             keys ~= h.result;
-        if (const k = store.holdAll(keys))
+            // ST18: registered before the acquisitions that count its
+            // hand-offs, as every other path registers before its hand-off
+            // (codex review 20).
+            mayServe(h.result, h.task);
+        }
+        if (const k = viaPool(() => store.holdAll(keys)))
             return "result " ~ k ~ " is marked, or cannot be leased";
         lap("leased");
         // The facts, checked on threads of their own; each thread takes a run
@@ -1654,7 +2114,7 @@ struct ActionDriver
                 return false;
             if (auto known = probes in blocksAgain)
                 return *known;
-            const block = store.probes(probes);
+            const block = viaPool(() => store.probes(probes)); // one blocking-pool job
             bool stable;
             // Decided by listings alone, which the next record notes: a path
             // asked for itself (a link on the way) is noted by no one here.
@@ -1739,9 +2199,13 @@ struct ActionDriver
         // waits for its own when it is reached (`awaitSample`).
         {
             auto s = new Sampler(layout.cache ~ "/build/" ~ layoutDir);
-            foreach (ref h; serving)
-                if (store.sampledHit())
-                    s.add(h.task, h.result, h.outputsDigest);
+            // Drawn on the executor, which alone reads or sets the store's
+            // sampling rate (codex review 22).
+            viaPool(() {
+                foreach (ref h; serving)
+                    if (store.sampledHit())
+                        s.add(h.task, h.result, h.outputsDigest);
+            });
             s.start(4);
             sampler = s;
         }
@@ -1775,6 +2239,241 @@ struct ActionDriver
     private size_t presentAsked;         // the paths asked for themselves, not read in a listing
     private bool[string] blocksAgain; // BGP7: each probe block decided again this run, by its digest
     private bool[string] linkedEarly; // BGS12: the served actions whose links `linkServed` made
+
+    // Store ST26: the results this run served to its actions, whose use the
+    // store records at the run's end, under `usedLock` (tasks run on threads).
+    private string[] usedKeys;
+    private long[] usedAt; // when each was served, in seconds (codex review 18, finding 20)
+    private Mutex usedLock;
+    // ST26: the run's uses, queued for one append at its end.
+    private void used(string key, string task)
+    {
+        import std.datetime.systime : Clock;
+
+        const now = Clock.currTime.toUnixTime;
+        auto g = usedLock.guard();
+        usedKeys ~= key;
+        usedAt ~= now;
+    }
+
+    /*
+    Every store operation of the run runs whole as one job of the run's
+    store executor (the owner's decision, 2026-12-06, and codex review 22):
+    a blocking pool of one worker thread, so the operations are serial, one
+    at a time, whatever fibers ask for them, and none runs on a scheduler's
+    thread. A fiber's call parks it until its operation returns; there is
+    no inline fallback on a scheduler (a full queue waits for room, an
+    interrupt does not refuse it), so no fiber ever parks inside a store
+    operation and no two operations share one thread's state. A call on a
+    fiber that cannot park (it holds a pinning lock) is a defect. Off a
+    scheduler (opening the run, and before or after its fibers run) the
+    operation runs on the calling thread, while the executor has none in
+    flight.
+
+    The store keeps an operation's results per thread (ST36). Here they
+    belong to the caller: each fiber's results live in its own slot, which
+    every operation it asks for reads them from and writes them back to,
+    when the operation throws too, and which the fiber reads them from
+    (`resultsOf`), never the store's per-thread results, which the
+    executor's thread keeps for no one between jobs. A forced rehash is the
+    fiber's (its slot's `forceRehash`), set and restored inside each of its
+    jobs, never a setting another lookup sees.
+    */
+    private static struct StoreSlot
+    {
+        typeof(store).Results mine;
+        typeof(roStore).Results ro;
+        bool forceRehash;
+        string task; // BGP7: the task whose key or lookup this fiber runs
+        uint quiet;  // BGP7: the tree walks it is inside (`consultQuiet`)
+        // BGS5: the digest of each producer the task's key read, as it read
+        // it; a producer read twice with two digests names neither
+        // (`mixedRead`). Cleared as each key is built.
+        string[string] keyedOn;
+    }
+
+    private enum mixedRead = "\0mixed";
+
+    private static final class StoreExecutor
+    {
+        import sparkles.event_horizon.blocking_pool : BlockingPool;
+
+        BlockingPool pool;
+        bool running;
+        Mutex lock; // `slots`
+        StoreSlot*[size_t] slots; // by fiber (0: a thread off any scheduler); each never moves
+        shared size_t inFlight;
+    }
+
+    private StoreExecutor executor;
+
+    // Starts the run's store executor; false when its thread cannot start,
+    // and the run then has no store.
+    private bool startExecutor() @safe
+    {
+        import sparkles.event_horizon.blocking_pool : BlockingPool;
+
+        if (executor is null)
+            executor = new StoreExecutor;
+        executor.running = !BlockingPool.create(executor.pool, 1, 256, true).hasError;
+        return executor.running;
+    }
+
+    private void stopExecutor() @safe
+    {
+        if (executor !is null && executor.running)
+        {
+            cast(void) executor.pool.shutdown();
+            executor.running = false;
+        }
+    }
+
+    // The calling fiber's results (both stores'), as its last store
+    // operation left them; it reads and writes them here, never through the
+    // store's per-thread results.
+    private StoreSlot* resultsOf() @trusted
+    {
+        import sparkles.event_horizon.sched : currentScheduler, onScheduler;
+
+        const key = onScheduler() ? cast(size_t) currentScheduler().currentContext() : 0;
+        if (executor is null)
+            executor = new StoreExecutor; // no store: slots only
+        auto g = executor.lock.guard();
+        if (auto p = key in executor.slots)
+            return *p;
+        return executor.slots[key] = new StoreSlot;
+    }
+
+    private T viaPool(T)(scope T delegate() op)
+    {
+        import sparkles.build_graph.coordination : runStoreOp;
+
+        auto g = StoreGate(&this);
+        return runStoreOp!T(g, op);
+    }
+
+    // ST36's I/O for `runStoreOp` (sparkles.build_graph.coordination): the
+    // stores' per-thread results and sampling rate, and the run's executor.
+    private static struct StoreGate
+    {
+        alias Slot = StoreSlot;
+
+        ActionDriver* d;
+        typeof(d.store.hashSample) sample;
+        typeof(d.roStore.hashSample) roSample;
+
+        Slot* slotOf() => d.resultsOf();
+
+        void install(ref Slot slot)
+        {
+            d.store.putResults(slot.mine);
+            d.roStore.putResults(slot.ro);
+            d.jobTask = slot.task; // BGP7: its facts are its caller's task's
+            d.jobQuiet = slot.quiet; // and its consultations, its caller's walks'
+            d.inJob = true;
+            sample = d.store.hashSample;
+            roSample = d.roStore.hashSample;
+            if (slot.forceRehash)
+                d.store.hashSample = d.roStore.hashSample = 1;
+        }
+
+        void uninstall(ref Slot slot)
+        {
+            d.inJob = false;
+            d.jobTask = null;
+            d.jobQuiet = 0;
+            d.store.hashSample = sample;
+            d.roStore.hashSample = roSample;
+            slot.mine = d.store.takeResults();
+            slot.ro = d.roStore.takeResults();
+            // The executor's thread keeps no caller's results.
+            d.store.putResults(typeof(d.store).Results.init);
+            d.roStore.putResults(typeof(d.roStore).Results.init);
+        }
+
+        bool mustSubmit()
+        {
+            import sparkles.event_horizon.sched : onScheduler;
+
+            return onScheduler() && d.executor !is null && d.executor.running;
+        }
+
+        void submitWhole(void delegate() whole)
+        {
+            import core.atomic : atomicOp;
+            import sparkles.base.sync.parker : pins;
+            import sparkles.event_horizon.sched : currentScheduler;
+
+            assert(pins() == 0, "a store call on a fiber holding a pinning lock: it cannot park for its job");
+            static struct Job
+            {
+                void delegate() run;
+                shared(size_t)* inFlight;
+            }
+            // The job itself ends its count, on the worker, so a caller
+            // that never resumes (its scheduler ended abnormally) leaves no
+            // count behind for cleanup off the scheduler (codex review 23).
+            static void call(void* p) nothrow
+            {
+                auto j = cast(Job*) p;
+                scope (exit)
+                    atomicOp!"-="(*j.inFlight, 1);
+                try
+                    j.run();
+                catch (Throwable)
+                    assert(false, "the store job's wrapper threw");
+            }
+            auto job = Job(whole, &d.executor.inFlight);
+            atomicOp!"+="(d.executor.inFlight, 1);
+            auto ran = (() @trusted => d.executor.pool.runWhole(currentScheduler(), &call, &job))();
+            if (ran.hasError)
+                atomicOp!"-="(d.executor.inFlight, 1); // never queued
+            assert(!ran.hasError, "the store executor refused a job: " ~ ran.error.context);
+        }
+
+        void assertIdle()
+        {
+            import core.atomic : atomicLoad;
+
+            assert(d.executor is null || atomicLoad(d.executor.inFlight) == 0,
+                "a store call off a scheduler while the executor runs one");
+        }
+    }
+
+    // Store ST18: the tasks of this run that may hold a path to each result
+    // key, under `servingLock`. One registration point: `mayServe`, which
+    // every path that can hand a key's path to a task calls before the
+    // hand-off: a lookup for each candidate key, a publication (cold, an
+    // adopted winner, a materialized producer, a replacement), and the
+    // whole-run path for each hit it serves (codex review 19, finding 1).
+    private bool[string][string] usersOf;
+    private Mutex servingLock;
+
+    /// Registers `task` as a possible holder of `key`'s path; called before
+    /// any hand-off of it to `task`.
+    private void mayServe(string key, string task)
+    {
+        auto g = servingLock.guard();
+        usersOf[key][task] = true;
+    }
+
+    // Store ST18: the word `task` may give for `key` (a replacement's, the
+    // determinism check's): none while another task of the run may hold the
+    // key's path; else the hand-off count, read under the same lock, so a
+    // task registered after the read hands off after it and changes the
+    // count the store compares.
+    // The whole decision is one executor job, the lock taken on its thread:
+    // no fiber parks holding it, nor runs the store on the scheduler (codex
+    // review 22).
+    private ulong wordFor(string key, string task)
+        => viaPool(() {
+            auto g = servingLock.guard();
+            if (auto users = key in usersOf)
+                foreach (t, _; *users)
+                    if (t != task)
+                        return typeof(store).noWord;
+            return store.handOffCount(key);
+        });
 
     /*
     BGS12: links each served action's output directory to its recorded
@@ -1974,9 +2673,9 @@ struct ActionDriver
             stats.fastPathDetail ~= text("; kept in ", (MonoTime.currTime - keepBegan).total!"usecs" / 1000.0, " ms");
         if (!hits.length && !servedDone.length)
             spoil("no keyed action was reused");
-        if (spoiledBy.length)
+        if (spoiled())
         {
-            stats.fastPath ~= "; not recorded: " ~ spoiledBy;
+            stats.fastPath ~= "; not recorded: " ~ spoiledWhy();
             return;
         }
         bool[string] unvouched; // the tasks no record serves (`vouchedRead`)
@@ -2066,7 +2765,7 @@ struct ActionDriver
                     const dir = "$RUN/out/" ~ RunLayout.idPath((*planned[owner]).id) ~ "/";
                     if (dir in hitOutputs)
                         continue;
-                    if (auto r = store.publishedRecord(served[owner].result))
+                    if (auto r = viaPool(() => store.publishedRecord(served[owner].result)))
                     {
                         bool[string] names;
                         foreach (ref o; r.outputs)
@@ -2099,7 +2798,7 @@ struct ActionDriver
                     ~ (rest.length ? "/" ~ rest : "");
                 Stat st;
                 bool missing;
-                if (!store.entryStat(at, st, missing) && !missing)
+                if (!viaPool(() => store.entryStat(at, st, missing)) && !missing)
                     spoil("a lookup asks for " ~ q.path ~ ", which cannot be read");
                 else if (missing == q.found)
                     spoil("a lookup found " ~ q.path ~ " otherwise than its result holds it");
@@ -2107,9 +2806,9 @@ struct ActionDriver
                     fact(missing ? Fact(FactKind.storeGone, FactRoot.store, at)
                         : Fact.identified(FactKind.store, FactRoot.store, at, st));
             }
-            if (spoiledBy.length)
+            if (spoiled())
             {
-                stats.fastPath ~= "; not recorded: " ~ spoiledBy;
+                stats.fastPath ~= "; not recorded: " ~ spoiledWhy();
                 return;
             }
         }
@@ -2138,9 +2837,9 @@ struct ActionDriver
                 fact(f);
             }
         });
-        if (spoiledBy.length)
+        if (spoiled())
         {
-            stats.fastPath ~= "; not recorded: " ~ spoiledBy;
+            stats.fastPath ~= "; not recorded: " ~ spoiledWhy();
             return;
         }
         // BGP7: the record's hits served this run, done, with the facts they
@@ -2209,9 +2908,9 @@ struct ActionDriver
         if (all.length)
             foreach (i; carriedGlobal)
                 fact(carriedFacts[i]);
-        if (spoiledBy.length)
+        if (spoiled())
         {
-            stats.fastPath ~= "; not recorded: " ~ spoiledBy;
+            stats.fastPath ~= "; not recorded: " ~ spoiledWhy();
             return;
         }
         {
@@ -2388,7 +3087,7 @@ struct ActionDriver
             stats.fastPath ~= "; not recorded: a path holds a tab or a line break";
             return;
         }
-        store.keepFastRecord(layout.fastPath, r.text);
+        viaPool(() => store.keepFastRecord(layout.fastPath, r.text));
         stats.fastPath ~= "; recorded";
     }
 
@@ -2403,6 +3102,13 @@ struct ActionDriver
         import sparkles.build_primitives.task.model : CancelReason, Cancelled, FailureReason, Failed, OutputStream,
             Succeeded;
 
+        // A task's store results are its own from its first operation to its
+        // end: its fiber's slot starts and ends fresh, so a fiber context the
+        // scheduler reuses carries nothing from the task before (codex review
+        // 23).
+        *resultsOf() = StoreSlot.init;
+        scope (exit)
+            *resultsOf() = StoreSlot.init;
         if (failure.length)
             return TaskOutcome(Failed(FailureReason.contract));
         const id = ownId.get(ctx.node.id.text, ctx.node.id);
@@ -2422,6 +3128,7 @@ struct ActionDriver
         if (isKeyed && served.length && !recording && id.text !in served)
             startRecording();
         bool rehashHit; // BGS6: this lookup rehashes its hit, whatever the sample
+        const(ubyte)[] fastDiagnostics; // BGA7: a whole-run hit's, read whole
         // A sampled hit looked up after the record stopped serving keeps its
         // sample's verdict: one that did not match is rehashed by its lookup.
         if (fastBroken && sampler !is null && sampler.has(id.text) && !sampler.matches(id.text))
@@ -2437,16 +3144,22 @@ struct ActionDriver
                     breakFast(id.text ~ ", whose sampled result does not match its record");
                     rehashHit = true;
                 }
-                else if (id.text in linkedEarly || linkResult(id, h.result))
+                else if (!(.servedLinkFails !is null && (() @trusted => .servedLinkFails(id.text))())
+                    && servedDiagnostics(*h, a, fastDiagnostics)
+                    && (id.text in linkedEarly || linkResult(id, h.result)))
                 {
                     ctx.reused();
+                    // BGA7: replayed as an ordinary hit replays them (codex
+                    // review 27, finding 4).
+                    replayDiagnostics(ctx, id, fastDiagnostics);
                     stats.count(kind, true);
                     stats.resultKeys[id.text] = h.result;
                     servedDone[id.text] = true;
+                    used(h.result, id.text); // store ST26: reached and served
                     return TaskOutcome(Succeeded());
                 }
                 else
-                    breakFast(id.text ~ ", which could not be linked");
+                    breakFast(id.text ~ ", which could not be linked or whose diagnostics could not be read whole");
             }
         // A link made early for an action now looked up goes first: the lookup
         // decides where its output directory leads.
@@ -2470,7 +3183,7 @@ struct ActionDriver
                     {
                         librariesNoted[p] = true;
                         if (auto pa = p in planned)
-                            if (auto r = store.publishedRecord(h.result))
+                            if (auto r = viaPool(() => store.publishedRecord(h.result)))
                                 noteLibraries((**pa).id, *r);
                     }
         // Directories are opened anew for each action: one replaced meanwhile
@@ -2478,15 +3191,62 @@ struct ActionDriver
         foreach (ref held; heldDirectories)
             held.path = null;
         string declared, preimage;
+        // BGS5: the digest of each producer its key read, as it read it
+        // (review 25). A producer made meanwhile may change, and a hit or a
+        // digest record is checked against these immediately before it
+        // serves (codex review 24, blocker 1).
+        string[string] keyedOn;
+        bool keyMoved;
+        // Whether its key was built while recording: one begun before noted
+        // none of its facts, so it is no hit to record (agy review 26).
+        bool keyedWhileRecording;
+        string movedProducer; // the producer whose digest moved, when one did
+        string keyFailure; // why a producer's making failed, when one did
+        bool keyCancelled; // that making was cancelled, not failed (agy review 28, finding 5)
+        // Whether the key still names its producers' bytes (`keyState`):
+        // false when one moved (`keyMoved`) or failed (`keyFailure`).
+        bool keyServes()
+        {
+            import sparkles.build_graph.coordination : KeyState;
+
+            auto h = Materializer(&this, *a, null, null);
+            string why;
+            final switch (h.keyState(id.text, keyedOn, why))
+            {
+            case KeyState.holds:
+                return true;
+            case KeyState.moved:
+                keyMoved = true;
+                foreach (p, d; keyedOn)
+                    if (h.digestOf(p, null) != d)
+                        movedProducer = p;
+                return false;
+            case KeyState.failed:
+                keyFailure = why;
+                return false;
+            case KeyState.cancelled:
+                keyFailure = why;
+                keyCancelled = true;
+                return false;
+            }
+        }
         if (stored && a !is null && reusable(**a))
         {
             // BGP7: what building the key reads is this task's.
             currentTask = id.text;
             scope (exit)
                 currentTask = null;
+            resultsOf().keyedOn = null;
+            keyedWhileRecording = (() {
+                auto g = evidenceLock.guard();
+                return recording;
+            })();
+            if (.atKeyStep !is null)
+                (() @trusted => .atKeyStep(id.text, "key"))();
             auto spanKey = PlanSpan("run: keys");
             if (declaredPreimage(**a, preimage))
                 declared = declaredKeyOf(preimage);
+            keyedOn = resultsOf().keyedOn;
         }
         if (declared.length)
             stats.declaredKeys[id.text] = declared;
@@ -2503,32 +3263,47 @@ struct ActionDriver
         bool keyedConservatively; // the hit, a failure under its BGK6 key
         bool lookupUnsettled; // the lookup met a corrupt or unreadable entry (not a mark)
         bool lookupCut; // the hit came through unread bodies (BGK10)
+        string lookupProbes; // BGP7: what of the listings the hit rests on (`FastHit.probes`)
         string wantedKey; // with a check: the one result it compares, whatever else matches first
+        Candidate[] tried; // what the lookup found at each key (ST16)
         const(ResultRecord)* lookupReporting()
         {
-            const sample = store.hashSample;
-            if (rehashHit)
-                store.hashSample = 1;
-            store.brokenSeen = false;
-            // BGP7: what the lookup reads is this task's; it parks no fiber.
+            // This fiber's results, and its forced rehash, set and restored
+            // inside each of its jobs (codex review 22).
+            auto rs = resultsOf();
+            rs.forceRehash = rehashHit;
+            rs.mine.brokenSeen = false;
+            // BGP7: what the lookup reads is this task's. Its store calls
+            // park this fiber, so other tasks' lookups run meanwhile.
             const(ResultRecord)* r;
             {
                 currentTask = id.text;
                 scope (exit)
                     currentTask = null;
+                if (.aroundLookup !is null)
+                    (() @trusted => .aroundLookup(id.text, false))();
                 auto spanLookup = PlanSpan("run: lookups");
-                r = lookup(**a, declared, keyedConservatively, lookupCut, wantedKey, checking);
+                r = lookup(**a, declared, keyedConservatively, lookupCut, lookupProbes, tried, wantedKey, checking);
+                if (.aroundLookup !is null)
+                    (() @trusted => .aroundLookup(id.text, true))();
             }
-            store.hashSample = sample;
-            lookupUnsettled = store.brokenSeen;
-            // Taken before any notice: delivering one can park this fiber
-            // while another task looks up.
-            const discarded = store.discarded;
-            store.discarded = null;
-            if (store.unsettled)
+            rs.forceRehash = false;
+            // Any candidate found corrupt, a declaration rejected included,
+            // closes the digest fallback (codex review 21, on finding 8).
+            lookupUnsettled = rs.mine.brokenSeen || tried.canFind!(c => c.outcome == LookupOutcome.corrupt);
+            const discarded = rs.mine.discarded;
+            rs.mine.discarded = null;
+            // BGS6, store ST23: a condemned entry stays at its key until a
+            // collection moves it; this action's publication, if its key is
+            // the one found corrupt, is a repair of that generation, which
+            // moves it (ST18) and so takes the key. Any key the lookup found
+            // corrupt counts, a condemnation it only saw included.
+            if (const repairs = repairsOf(tried))
+                foundCorrupt[id.text] = repairs.dup;
+            if (rs.mine.unsettled)
             {
                 spoil("the lookup of " ~ id.text ~ " met a mark, a lease it could not make or a corrupt entry");
-                store.unsettled = false;
+                rs.mine.unsettled = false;
             }
             foreach (d; discarded)
                 ctx.notice(d);
@@ -2542,20 +3317,64 @@ struct ActionDriver
             // A task the checked run has no result of has nothing to compare.
             if (checked !is null && layout.checkKeys.length && checked.resultKey != expected)
                 checked = null; // another input's result: not this check's
+            // The determinism check compares only a result this action may
+            // be served; one that fails the declaration check is corrupt,
+            // as for any lookup (codex review 20, on finding 8).
+            if (checked !is null && !matchesDeclared(**a, *checked, declared))
+            {
+                foundCorrupt[id.text] ~= Repair(checked.resultKey,
+                    checked.generation.length ? checked.generation : typeof(store).unidentifiedGeneration);
+                checked = null;
+            }
         }
         else if (declared.length && !replacing)
         {
-            if (auto hit = lookupReporting())
+            auto hit = lookupReporting();
+            // BGS5: its key names its producers' bytes only while none of
+            // them changed since it read them: a producer another consumer
+            // made meanwhile, whose bytes differ, leaves it serving nothing
+            // under that key, a hit or a digest record (codex review 24,
+            // blocker 1); it runs, and publishes nothing under the key. One
+            // whose making failed fails it, with its reason (review 25).
+            // Asked again immediately before each serves.
+            if (!keyServes())
+            {
+                if (keyFailure !is null)
+                {
+                    ctx.output(OutputStream.stderr, keyFailure);
+                    return keyCancelled ? TaskOutcome(Cancelled(CancelReason.interrupted))
+                        : TaskOutcome(Failed(FailureReason.contract));
+                }
+                ctx.notice("a producer changed since its key was built: nothing serves it under that key (BGS5)");
+                hit = null;
+            }
+            // BGS6: a success whose outputs are not the declared ones is
+            // corrupt for this action: the rerun repairs it rather than lose
+            // its install to it (codex review 19, finding 8).
+            if (hit !is null && !matchesDeclared(**a, *hit, declared))
+            {
+                foundCorrupt[id.text] ~= Repair(hit.resultKey,
+                    hit.generation.length ? hit.generation : typeof(store).unidentifiedGeneration);
+                spoil(id.text ~ ": its result's outputs are not the declared ones");
+                hit = null;
+            }
+            if (hit !is null)
                 if (adopt(id, *hit))
                 {
+                    used(hit.resultKey, id.text); // store ST26: served to the build
                     ctx.reused();
                     if (lookupCut)
                         stats.cutOff ~= id.text;
                     stats.count(kind, true);
                     stats.resultKeys[id.text] = hit.resultKey;
+                    // BGA7: its diagnostics, which the lookup read whole
+                    // from the result's `diagnostics` and checked against
+                    // its record, replayed as they were said, a success's
+                    // too (codex review 27, finding 4).
+                    replayDiagnostics(ctx, id, hit.diagnostics);
                     if (hit.status == 0)
                     {
-                        if (recording && !keyedConservatively)
+                        if (recording && keyedWhileRecording && !keyedConservatively)
                         {
                             hits ~= FastHit(id.text, declared, hit.resultKey, hit.outputsDigest, actionDigest(**a),
                                 probes: lookupProbes);
@@ -2565,20 +3384,15 @@ struct ActionDriver
                             hitOutputs["$RUN/out/" ~ RunLayout.idPath(id) ~ "/"] = outputs;
                             hitKeyOf["$RUN/out/" ~ RunLayout.idPath(id) ~ "/"] = hit.resultKey;
                         }
+                        else if (!keyedWhileRecording)
+                            spoil(id.text ~ " was keyed before recording began");
                         else
                             spoil(id.text ~ " was served a failure's key");
                         return TaskOutcome(Succeeded());
                     }
                     spoil(id.text ~ " replays a failure");
-                    // BGA9: a deterministic failure is replayed, not recompiled.
-                    string log;
-                    if (readAll(cacheRoot, inCache(relativeToRun(layout.outOf(id))) ~ "/output.log", log))
-                    {
-                        import std.string : lineSplitter;
-
-                        foreach (l; log.lineSplitter)
-                            ctx.output(OutputStream.stderr, l);
-                    }
+                    // BGA9: a deterministic failure is replayed, not
+                    // recompiled: its diagnostics, replayed above.
                     // BGK6: the line that explained it when it ran, which the
                     // driver wrote after the compiler's output was kept.
                     if (keyedConservatively)
@@ -2600,16 +3414,34 @@ struct ActionDriver
                 currentTask = id.text;
                 scope (exit)
                     currentTask = null;
-                r = rehashHit || lookupUnsettled ? null : recordedResult(**a, declared);
+                r = rehashHit || lookupUnsettled || keyMoved ? null : recordedResult(**a, declared, tried);
             }
-            if (r !is null && r.status == 0)
+            // Its lookup parked: the key is checked again before it serves,
+            // and before a miss is classified, which a producer settled
+            // meanwhile at other bytes makes `producer-changed` (codex
+            // review 26).
+            if ((r !is null || !keyMoved) && !keyServes())
             {
-                ctx.reused();
+                if (keyFailure !is null)
+                {
+                    ctx.output(OutputStream.stderr, keyFailure);
+                    return keyCancelled ? TaskOutcome(Cancelled(CancelReason.interrupted))
+                        : TaskOutcome(Failed(FailureReason.contract));
+                }
+                r = null;
+            }
+            if (r !is null && r.status == 0 && matchesDeclared(**a, *r, declared))
+            {
+                // What it serves is the run's before `reused`, which can
+                // park on a full channel (agy review 26).
                 recorded[id.text] = Recorded(declared, preimage);
                 outputsDigestOf[id.text] = r.outputsDigest;
                 noteLibraries(id, *r);
+                ctx.reused();
                 stats.count(kind, true);
                 stats.miss("record-served");
+                // BGA7: the copy of its diagnostics the digest record keeps.
+                replayDiagnostics(ctx, id, r.diagnostics);
                 ctx.output(OutputStream.stderr, "served from its digest record (BGS5)");
                 return TaskOutcome(Succeeded());
             }
@@ -2619,7 +3451,13 @@ struct ActionDriver
                 currentTask = id.text; // BGP7: what this reads is this task's
                 scope (exit)
                     currentTask = null;
-                miss = explainMiss(**a, declared, preimage);
+                // BGS8: a key a producer's new bytes overtook is classified
+                // as such; its own result may still be stored (agy review
+                // 25, finding 5).
+                if (keyMoved)
+                    miss = ["producer-changed", movedProducer ~ " was made anew with other bytes while this was looked up"];
+                else
+                    miss = explainMiss(**a, declared, preimage);
             }
             stats.miss(miss[0]);
             stats.missExplained[id.text] = miss[0] ~ ": " ~ miss[1];
@@ -2641,19 +3479,38 @@ struct ActionDriver
             return TaskOutcome(Cancelled(CancelReason.interrupted));
         bool keyStale;
         if (stored && a !is null)
-            if (const why = materializeInputs(**a, (string m) => ctx.notice(m), (string m) => ctx.output(OutputStream.stderr, m),
-                    keyStale))
+        {
+            bool makingCancelled;
+            if (const why = materializeInputs(ctx, **a, (string m) => ctx.notice(m), (string m) => ctx.output(OutputStream.stderr, m),
+                    keyStale, makingCancelled))
             {
                 ctx.output(OutputStream.stderr, why);
-                return TaskOutcome(Failed(FailureReason.contract));
+                // A producer's making cancelled with the run is no failure
+                // of this action's (agy review 28, finding 5).
+                return makingCancelled ? TaskOutcome(Cancelled(CancelReason.interrupted))
+                    : TaskOutcome(Failed(FailureReason.contract));
             }
+        }
+        keyStale |= keyMoved;
         // BGS5: a producer made from its digest record that made other bytes
         // changed this action's inputs after its key was built: it runs, and
         // publishes nothing under that key.
         if (!makeDirectories(id))
             return TaskOutcome(Failed(FailureReason.contract));
         const began = MonoTime.currTime;
-        auto outcome = process.run(ctx);
+        auto outcome = (() {
+            // An in-process handler that throws unwinds past the run's copy
+            // of its diagnostics below: written on the way out instead, from
+            // what its spool kept, best effort and said to no one, since
+            // saying may park (codex review 29, finding 13).
+            scope (failure)
+            {
+                string kept;
+                cast(void) captured(process.record(ctx.task).output, kept);
+                writeDiagnostics(id, kept, (string) {});
+            }
+            return process.run(ctx);
+        })();
         stats.wallTimes[id.text] = MonoTime.currTime - began;
         {
             // CIC23: what it needed, from an action that ran to its end or to
@@ -2701,8 +3558,31 @@ struct ActionDriver
         }
         stats.startedAt[id.text] = began;
         stats.succeeded[id.text] = outcome.match!((ref Succeeded _) => true, (ref _) => false);
+        // A verdict that turns failed after this point turns the statistic too
+        // (codex review 20, on finding 2).
+        TaskOutcome failedAfterAll()
+        {
+            stats.succeeded[id.text] = false;
+            return TaskOutcome(Failed(FailureReason.contract));
+        }
         stats.count(kind, false);
         stats.executedTasks ~= id.text;
+        // The diagnostics a hit replays (BGA7): the action's whole transcript,
+        // its spill file's included, encoded so each line keeps its stream
+        // and whether it ended. They are the driver's, so they go beside the
+        // output directory, never into it, and the store keeps them beside
+        // the result's `out/`. A line the driver lost, cut or could not read
+        // back leaves them partial: such an action publishes nothing, though
+        // its outputs serve the run as any unpublished action's do (codex
+        // review 27, finding 3).
+        string diagnostics;
+        string captureLost; // why they are not whole, when they are not
+        {
+            captureLost = captured(process.record(ctx.task).output, diagnostics);
+            // The run's copy whatever is published, of what it kept (codex
+            // review 27, finding 13).
+            writeDiagnostics(id, diagnostics, (string m) => ctx.notice(m));
+        }
         // BGA9: what an ending publishes. A success; a compile, archive or
         // link that exited on its own with any status; never an action ended
         // by a signal, a timeout or a cancellation.
@@ -2717,34 +3597,50 @@ struct ActionDriver
                 if (!o.tree && statPath(run_, relativeToRun(layout.outOf(id)) ~ "/" ~ o.path).hasError)
                 {
                     ctx.output(OutputStream.stderr, "exited zero without its declared output " ~ o.path);
-                    return TaskOutcome(Failed(FailureReason.contract));
+                    return failedAfterAll(); // its statistic follows (codex review 20)
                 }
         const buildKind = a !is null && ((*a).kind == ActionKind.compile || (*a).kind == ActionKind.archive
             || (*a).kind == ActionKind.link);
         if (!stored || status < 0 || (status > 0 && !buildKind))
             return outcome;
-        // The diagnostics a hit replays (BGA7): output the driver kept in
-        // memory, unspilled, goes to the result's `output.log`.
-        {
-            const log = relativeToRun(layout.outOf(id)) ~ "/output.log";
-            if (statPath(run_, log).hasError)
-            {
-                string text_;
-                foreach (ref l; process.record(ctx.task).output.tail)
-                    text_ ~= l.text ~ (l.unterminated ? "" : "\n");
-                auto dir = run_.walk(relativeToRun(layout.outOf(id)));
-                if (text_.length && !dir.hasError)
-                    cast(void) dir.value.writeFileAtomic("output.log", text_);
-            }
-        }
 
         ResultRecord record;
         record.task = id.text;
         record.toolchain = a is null ? layout.toolchain : toolchainOf(**a);
         record.declaredKey = declared;
         record.status = status;
-        record.outputs = outputsOf(id);
-        outputsDigestOf[id.text] = record.outputsDigest;
+        record.keepDiagnostics(cast(const(ubyte)[]) diagnostics);
+        bool outputsWhole;
+        string[] outputLinks;
+        record.outputs = outputsOf(id, outputsWhole, outputLinks);
+        record.libraryReader = libraryReaderVersion; // BGK9: whose names they are
+        if (!outputsWhole)
+        {
+            // An output that cannot be read is no output the run can use,
+            // and no record may leave it out (codex review 18, finding 8).
+            ctx.output(OutputStream.stderr, "cannot read every output of " ~ id.text);
+            return failedAfterAll(); // its statistic follows (codex review 20)
+        }
+        // BGK1: a link among its outputs is no output a key can describe,
+        // whatever its target (one outside the outputs reads anything): its
+        // consumers run unkeyed, as for a producer with no digest (agy
+        // review 28, blocker; codex review 27, blocker 2).
+        if (outputLinks.length)
+            outputsDigestOf.remove(id.text);
+        else
+            outputsDigestOf[id.text] = record.outputsDigest;
+        // BGK1: outputs no result holds serve the run where they were
+        // written, so what consumers key on is what is there when the action
+        // ends, however it ends: a link or another kind of entry added after
+        // the outputs were listed (a writer outliving the action, which ST8
+        // excludes but a seal's refusal shows), or any other change, leaves
+        // them unkeyed (codex review 30, finding 9; codex review 32, finding 4).
+        bool linkedToResult;
+        scope (exit)
+            if (!linkedToResult)
+                if (auto now = id.text in outputsDigestOf)
+                    if (*now == record.outputsDigest && !outputsStillAsListed(id, record))
+                        outputsDigestOf.remove(id.text);
         noteLibraries(id, record);
         if (checking)
         {
@@ -2774,9 +3670,15 @@ struct ActionDriver
                 if (differing.length)
                 {
                     stats.miss("nondeterministic");
+                    // ST18: its word. The checked hit was compared, never
+                    // handed to a consumer: the cold run's outputs serve
+                    // this run (BGS9). What the removal did is reported as
+                    // it happened (codex review 17, finding 17).
                     string[] held;
-                    const gone = store.remove((ref const ResultRecord r) => r.resultKey == key,
-                        (string h) => holderRuns(h), held).canFind(key);
+                    // No word while another task of the run was served it.
+                    const word = wordFor(key, id.text);
+                    const gone = viaPool(() => store.remove((ref const ResultRecord r) => r.resultKey == key,
+                        (string h) => holderRuns(h), held, (string) => word, key)).canFind(key); // that key alone (agy review 27)
                     (gone ? stats.suspects : stats.suspectsKept) ~= key;
                     // On disk before it is said: a check stopped now has told
                     // its caller what to remove.
@@ -2790,10 +3692,11 @@ struct ActionDriver
                                 ctx.notice("cannot record the differing result: " ~ e.msg);
                         })();
                     ctx.output(OutputStream.stderr, "nondeterministic: result " ~ key ~ " differs in " ~ differing
-                        ~ (gone ? "; removed" : held.length ? "; not removed: a live lease holds it"
-                            : "; not removed"));
+                        ~ (gone ? "; removed"
+                            : held.length ? "; kept: another process holds it"
+                            : "; it could not be removed"));
                     // An authoritative failure (ci task-DAG CIC13).
-                    return TaskOutcome(Failed(FailureReason.contract));
+                    return failedAfterAll(); // its statistic follows (codex review 20)
                 }
                 else
                     stats.miss("deterministic");
@@ -2807,9 +3710,33 @@ struct ActionDriver
             ctx.notice("not published: an input made from its digest record differs from it (BGS5)");
             return outcome;
         }
-        if (!publishRun(id, **a, declared, preimage, record, (string m) => ctx.notice(m),
-            (string m) => ctx.output(OutputStream.stderr, m)))
+        if (captureLost.length)
+        {
+            ctx.notice("not published: its diagnostics were not kept whole: " ~ captureLost ~ " (BGA7)");
+            return outcome;
+        }
+        // BGS3: a winner's failure adopted is the verdict, its status the
+        // action's, its lines replayed as a hit replays them (codex review
+        // 28, finding 9).
+        int effective = status;
+        string linkedDigest;
+        const published = publishRun(id, **a, declared, preimage, record, (string m) => ctx.notice(m),
+            (string m) => ctx.output(OutputStream.stderr, m), &linkedDigest,
+            (scope const(char)[] encoded) => replayDiagnostics(ctx, id, cast(const(ubyte)[]) encoded, false),
+            &effective);
+        linkedToResult = linkedDigest.length > 0;
+        if (effective != status)
+        {
+            stats.succeeded[id.text] = false;
+            return TaskOutcome(Failed(FailureReason.exitStatus, effective));
+        }
+        if (!published)
+        {
+            // Its statistic follows its final verdict (codex review 19,
+            // finding 2).
+            stats.succeeded[id.text] = false;
             return TaskOutcome(Failed(FailureReason.contract));
+        }
         return outcome;
     }
 
@@ -2841,12 +3768,23 @@ struct ActionDriver
             return TaskOutcome(Failed(FailureReason.contract));
         }
         bool conservative;
-        roStore.brokenSeen = false;
-        const hit = lookup(*a, declared, conservative);
-        const broken = roStore.brokenSeen;
-        foreach (d; roStore.discarded)
+        Candidate[] tried;
+        auto rs = resultsOf();
+        rs.ro.brokenSeen = false;
+        auto hit = lookup(*a, declared, conservative, tried);
+        // As a run judges it: outputs not the declared ones are no hit
+        // (codex review 19, finding 8).
+        if (hit !is null && !matchesDeclared(*a, *hit, declared))
+        {
+            corrupt ~= " (its result's outputs are not the declared ones, so it would run)";
+            hit = null;
+        }
+        // As a run decides it: any candidate found corrupt, a declaration
+        // rejected included, closes the digest fallback (codex review 22).
+        const broken = rs.ro.brokenSeen || tried.canFind!(c => c.outcome == LookupOutcome.corrupt);
+        foreach (d; rs.ro.discarded)
             corrupt ~= " (" ~ d ~ (roStore.readOnly ? ", would move to trash/)" : ", moved to trash/)");
-        roStore.discarded = null;
+        rs.ro.discarded = null;
         if (hit !is null)
         {
             say(text("hit: result ", hit.resultKey, hit.status ? text(", a failure with status ", hit.status,
@@ -2856,13 +3794,24 @@ struct ActionDriver
             const outRel = relativeToRun(layout.outOf(task));
             if (outRel.startsWith("out/"))
                 explainedResultKey[outRel[4 .. $]] = hit.resultKey;
+            // The generation its consumers' reads assume (codex review 20);
+            // two observations of one key that disagree leave the
+            // explanation unsettled at once (codex review 21).
+            if (auto seen = hit.resultKey in explainedGeneration)
+            {
+                if (*seen != hit.generation)
+                    stats.explained ~= text("(unsettled) result ", hit.resultKey,
+                        " was two generations while explain read it: run explain again");
+            }
+            else
+                explainedGeneration[hit.resultKey] = hit.generation;
             outputsDigestOf[id] = hit.outputsDigest;
             noteLibraries(task, *hit);
             return TaskOutcome(Succeeded());
         }
         // As a run would serve it: a success, and not for a broken entry.
-        auto r = broken ? null : recordedResult(*a, declared);
-        if (r !is null && r.status == 0)
+        auto r = broken ? null : recordedResult(*a, declared, tried);
+        if (r !is null && r.status == 0 && matchesDeclared(*a, *r, declared))
         {
             recorded[id] = Recorded(declared, preimage);
             outputsDigestOf[id] = r.outputsDigest;
@@ -2877,10 +3826,31 @@ struct ActionDriver
 
     /*
     Publishes the outputs `id` just made under its declared key, a compile's
-    through its manifest. False only when BGK8 fails the compile.
+    through its manifest. False only when BGK8 fails the compile. `linked`,
+    when given, is set to the digest of what the run links to once it is
+    published, its own or an adopted winner's, and left null when nothing
+    was (BGS5).
     */
+    // BGK1: whether `id`'s outputs, which no result holds, are still those
+    // `record` lists: whole, regular, and of the same bytes. A link or
+    // another kind of entry added after they were listed, or any change,
+    // is not (codex review 30, finding 9; codex review 31, finding 3).
+    private bool outputsStillAsListed(TaskId id, const ref ResultRecord record)
+    {
+        bool whole;
+        string[] links;
+        const now = outputsOf(id, whole, links);
+        bool same = whole && !links.length && now.length == record.outputs.length;
+        foreach (i, ref o; now)
+            same = same && o.path == record.outputs[i].path && o.size == record.outputs[i].size
+                && o.executable == record.outputs[i].executable && o.digest == record.outputs[i].digest;
+        return same;
+    }
+
     private bool publishRun(TaskId id, ref const Action a, string declared, string preimage,
-        ref ResultRecord record, scope void delegate(string) tell, scope void delegate(string) explainTo)
+        ref ResultRecord record, scope void delegate(string) tell, scope void delegate(string) explainTo,
+        string* linked = null, scope void delegate(scope const(char)[] encoded) replay = null,
+        int* effectiveStatus = null)
     {
         // BGP7: what publishing reads is this task's, which is no hit. Telling
         // may park the fiber while other tasks run, so it is no part of it.
@@ -2931,6 +3901,13 @@ struct ActionDriver
         }
         else if (!record.resultKey.length)
             record.resultKey = declared;
+        // BGS6: only outputs exactly the declared ones are published (codex
+        // review 19, finding 8); they serve the run as they are (BGS2).
+        if (!matchesDeclared(a, record, declared))
+        {
+            notice("not published: its outputs are not the ones it declares (BGS6)");
+            return true;
+        }
         const name = layout.outOf(id);
         auto parent = run_.walk(relativeToRun(parentOf(name)));
         if (parent.hasError)
@@ -2939,55 +3916,164 @@ struct ActionDriver
             return true;
         }
         bool alive(string holder) => holderRuns(holder);
-        const replacing = layout.replaceTasks.canFind(id.text);
-        const published = store.publish(parent.value, baseNameOf(name), record, linkTo(name), replacing, &alive);
-        // What the store found, taken before any notice: delivering one can
-        // park this fiber while another task publishes.
-        const found = store.note;
-        const waits = store.replaceWaits;
-        const trashed = store.trashedOld;
-        const discarded = store.discarded;
-        store.discarded = null;
+        // BGS6: a repair only of the key found corrupt, and only of the
+        // generation found there (codex review 17, finding 12); `ci cache
+        // replace` replaces whatever is published.
+        const explicit = layout.replaceTasks.canFind(id.text);
+        const(Repair)* repair;
+        if (auto all = id.text in foundCorrupt)
+            foreach (ref r; *all)
+                if (r.key == record.resultKey)
+                    repair = &r;
+        const repairing = !explicit && repair !is null;
+        const replacing = explicit || repairing;
+        // ST18: this task may hold the key's path from here: registered
+        // before the publication hands it out, installed or adopted.
+        mayServe(record.resultKey, id.text);
+        // A replacement's word: the action ran again, so its own run
+        // started no consumer of the generation it replaces; given only
+        // while no other task of the run may hold that key's path (codex
+        // reviews 18 and 19, finding 1). Without it, this owner's holds
+        // keep the generation.
+        const word_ = replacing ? wordFor(record.resultKey, id.text) : typeof(store).noWord;
+        // BGS3, BGS6: a winner is adopted only as a hit would be served,
+        // its declared outputs and its diagnostics a transcript read whole;
+        // the store refuses one that is not before it hands anything off,
+        // and this action's outputs serve the run unpublished (codex review
+        // 28, finding 5).
+        bool eligible(const ref ResultRecord winner) => matchesDeclared(a, winner, declared);
+        if (.beforePublishing !is null)
+            (() @trusted => .beforePublishing(id.text))();
+        const published = viaPool(() => store.publish(parent.value, baseNameOf(name), record, linkTo(name),
+            replacing, &alive, word_, repairing ? repair.generation : null, &eligible));
+        // What the store found, from this fiber's own results (codex review
+        // 22).
+        auto rs = resultsOf();
+        const found = rs.mine.note;
+        const waits = rs.mine.replaceWaits;
+        const trashed = rs.mine.trashedOld;
+        const installed = rs.mine.installed;
+        const lost = rs.mine.outputsLost || rs.mine.outputsUnflushed;
+        const discarded = rs.mine.discarded;
+        rs.mine.discarded = null;
+        // What the store found is said however this ends: an adopted
+        // failure's or a mismatch's early end included (agy review 28).
+        scope (exit)
+        {
+            foreach (d; discarded)
+                notice(d);
+            if (found.length)
+                notice(found);
+        }
+        // A winner adopted in its place is what the run links to, whole: a
+        // failure's outputs serve nothing, so an action that succeeded fails
+        // (codex review 24, major 4).
+        // The winner's failure, when it is the verdict, is said as the
+        // action's: its status, the run's copy of its diagnostics, and its
+        // lines replayed after the action's own when they differ, so a
+        // reporter showing a failure shows the failure's (codex review 28,
+        // finding 9).
+        void adoptFailure()
+        {
+            const theirs = (() @trusted => cast(const(char)[]) published.diagnostics)();
+            writeDiagnostics(id, theirs, &notice);
+            if (replay !is null && published.diagnostics != record.diagnostics)
+            {
+                // Saying may park, as telling may: no part of this task.
+                currentTask = null;
+                scope (exit)
+                    currentTask = id.text;
+                replay(theirs);
+            }
+            if (effectiveStatus !is null)
+                *effectiveStatus = published.status;
+            // The run is linked to it: its key is the run's for this task
+            // (agy review 29).
+            stats.resultKeys[id.text] = published.resultKey;
+        }
+        if (published !is null && !installed && published.status != 0 && record.status == 0)
+        {
+            // Its verdict is the winner's failure, and so are the run's
+            // diagnostics (BGS3; codex review 27, finding 4).
+            adoptFailure();
+            notice(text("the result it adopted is a failure's: it exited ", published.status, " (BGS6)"));
+            return false;
+        }
+        // BGS3: the effective result is the winner's, its diagnostics the
+        // run's copy, but for an action that failed adopting a success:
+        // its own failure stands, with its own diagnostics (codex review
+        // 27, finding 4).
+        if (published !is null && !installed)
+        {
+            if (record.status != 0 && published.status == 0)
+                notice(text("it exited ", record.status, " and the result it adopted is a success's: "
+                    ~ "its own failure stands (BGS3)"));
+            else if (record.status != 0)
+            {
+                // Two failures: the winner's is the verdict, its status too.
+                adoptFailure();
+                if (published.status != record.status)
+                    notice(text("it exited ", record.status, "; the result it adopted exited ", published.status,
+                        ", which stands (BGS3)"));
+            }
+            else
+                writeDiagnostics(id, (() @trusted => cast(const(char)[]) published.diagnostics)(), &notice);
+        }
         if (published !is null)
         {
             ++stats.published;
-            store.recordPreimage(id.text, preimage);
+            viaPool(() => store.recordPreimage(id.text, preimage));
             stats.resultKeys[id.text] = published.resultKey;
             if (hasManifest)
-                store.useManifest(declared, manifest, published.resultKey);
+                viaPool(() => store.useManifest(declared, manifest, published.resultKey));
+            // What the run links to, settled: its digest and the libraries
+            // its outputs name together, after the publication's parks, the
+            // winner's when one was adopted (codex and agy review 25).
             outputsDigestOf[id.text] = published.outputsDigest;
+            forgetLibraries(id);
+            noteLibraries(id, installed ? record : *published);
+            if (linked !is null)
+                *linked = published.outputsDigest;
             // BGK6: a compiler without dependency output keys every compile
             // so; the run's statistics report it, not a notice per compile.
             if (conservative)
                 stats.conservativelyKeyed ~= id.text;
             // BGS7: this record, not a concurrent winner's, replaced the old.
-            if (replacing && !waits && published is &record)
+            if (replacing && !waits && installed)
                 stats.replaced ~= id.text;
-            if (replacing && trashed && published is &record)
+            if (replacing && trashed && installed)
                 stats.trashed ~= id.text;
         }
         if (waits)
             stats.replaceWaits ~= id.text;
-        foreach (d; discarded)
-            notice(d);
-        if (found.length)
-            notice(found);
-        return true;
+        // BGS2: the run lacks the action's outputs, neither left where it
+        // wrote them nor linked (codex review 17, finding 14), or an
+        // output's flush failed, so its bytes may never reach the disk
+        // (codex review 18, finding 2): the action fails.
+        return !lost;
     }
 
     // The digest record `a`'s declared key leads to, for a process action
     // whose result was evicted (BGS5).
-    private const(ResultRecord)* recordedResult(ref const Action a, string declared)
+    // BGS5, ST16: a digest record serves a key only where the lookup found
+    // the key `absent`, the very keys it tried, in order: no manifest list
+    // is read again, and a key that was busy, corrupt or unreadable is no
+    // evicted result (codex review 17, finding 12).
+    // Each digest record's declaration is checked before it is chosen, as a
+    // result's is, so an invalid one hides no valid later one (codex review
+    // 22).
+    private const(ResultRecord)* recordedResult(ref const Action a, string declared, const Candidate[] tried)
     {
         const isProcess = a.action.match!((ref const ProcessAction _) => true, (ref const _) => false);
         if (!isProcess)
             return null;
-        if (!withManifest(a))
-            return withStore!((ref s) => s.record(declared))(this);
-        foreach (ref m; withStore!((ref s) => s.manifests(declared))(this))
-            if (holds(m))
-                if (auto r = withStore!((ref s) => s.record(resultKey(declared, m)))(this))
-                    return r;
+        foreach (ref c; tried)
+            if (c.forRecord && c.outcome == LookupOutcome.absent)
+                if (auto r = withStore!((ref s) => s.record(c.key))(this))
+                    // Only a success serves, as the caller requires: a failure's
+                    // record hides no later success's (codex review 23).
+                    if (r.status == 0 && matchesDeclared(a, *r, declared))
+                        return r;
         return null;
     }
 
@@ -2998,64 +4084,229 @@ struct ActionDriver
     differ from its record is reported nondeterministic. Returns why one
     could not be made, or null.
     */
-    private string materializeInputs(ref const Action a, scope void delegate(string) notice,
-        scope void delegate(string) explain, ref bool differed)
+    private string materializeInputs(ref TaskContext!Sched ctx, ref const Action a,
+        scope void delegate(string) notice, scope void delegate(string) explain, ref bool differed, out bool cancelled)
     {
-        import std.process : Config, execute;
+        import sparkles.build_graph.coordination : materialize;
 
-        foreach (producer; producersOf(a))
+        auto h = Materializer(&this, &a, notice, explain, &ctx);
+        return materialize(h, making, a.id.text, differed, cancelled);
+    }
+
+    // BGS5's I/O for `materialize` (sparkles.build_graph.coordination):
+    // the run's recorded producers, their commands, their outputs and their
+    // publication.
+    private static struct Materializer
+    {
+        alias Recorded = .Recorded;
+
+        ActionDriver* d;
+        const(Action)* top; // the consumer the making began for
+        void delegate(string) notice_, explain_;
+        // The consumer's context, whose executor runs each producer's
+        // remake under supervision (codex review 27, finding 5).
+        TaskContext!Sched* ctx;
+
+        string[] producersOf(string task)
         {
-            auto r = producer in recorded;
+            if (task == top.id.text)
+                return d.producersOf(*top);
+            auto pa = task in d.planned;
+            return pa is null ? null : d.producersOf(**pa);
+        }
+
+        bool takeRecorded(string producer, out Recorded rec)
+        {
+            auto r = producer in d.recorded;
             if (r is null)
-                continue;
-            const rec = *r;
-            recorded.remove(producer);
-            auto pa = producer in planned;
-            auto concrete = producer in concreteProcess;
-            if (pa is null || concrete is null)
-                return "cannot make " ~ producer ~ ": it is not planned";
-            if (const why = materializeInputs(**pa, notice, explain, differed))
-                return why;
+                return false;
+            rec = *r;
+            d.recorded.remove(producer);
+            return true;
+        }
+
+        bool planned(string producer)
+            => (producer in d.planned) !is null && (producer in d.concreteProcess) !is null;
+
+        string make(string producer, const ref Recorded rec, out string digest, out bool cancelled)
+        {
+            import sparkles.build_primitives.task.model : kindOf, OutcomeKind;
+            import sparkles.build_primitives.task.process : memoryLimitReason, ProcessRecord;
+            import sparkles.event_horizon.proc : ProcessEnd;
+
+            auto pa = producer in d.planned;
+            auto concrete = producer in d.concreteProcess;
             const id = (**pa).id;
-            if (!makeDirectories(id))
+            if (!d.makeDirectories(id))
                 return "cannot make " ~ producer ~ "'s directories";
-            string[string] env;
-            foreach (e; concrete.envDelta)
-                env[e.name] = e.value;
-            const ran = (() @trusted => execute(concrete.argv, env, Config.newEnv, size_t.max,
-                concrete.cwd))();
+            // As its own run would have run it (codex review 27, finding
+            // 5): supervised, its redacted values masked before a line is
+            // kept, each line framed, its transcript spilled beside its
+            // output directory, never in it, where the action may have
+            // written an `output.log` of its own (BGA7).
+            ProcessRecord ran;
+            // Under its own TDM20 limit, as its own run would be (agy review
+            // 28, finding 10).
+            const memoryMax = d.memoryLimitOfTask.get(producer, 0);
+            if (.beforeRemake !is null)
+                (() @trusted => .beforeRemake(producer, memoryMax, ctx.exec))();
+            // Spilled beneath the diagnostics directory pinned at the run's
+            // start, or nowhere when there is none, as an ordinary run's
+            // spill: never by name, which follows a link put at it (agy
+            // review 31, finding 2).
+            const spill = d.diagnostics_.alive ? d.layout.diagnosticsOf(id) ~ "/spill" : null;
+            const outcome = d.process.runApart(*ctx, *concrete, ran, spill, memoryMax);
+            string diagnostics;
+            const lost = captured(ran.output, diagnostics);
+            d.writeDiagnostics(id, diagnostics, notice_);
+            // It ran: counted among the run's executed actions whatever its
+            // end, as an action run on its own is (codex review 31, finding
+            // 11), one cancelled with the run included (codex review 32,
+            // finding 13).
+            d.stats.count(text((**pa).kind), false);
+            d.stats.executedTasks ~= producer;
+            // Cancelled with the run (a signal, or fail-fast): said as a
+            // cancellation, never as a failure of the producer or of its
+            // consumers (agy review 28, finding 5).
+            if (kindOf(outcome) == OutcomeKind.cancelled)
             {
-                auto dir = run_.walk(relativeToRun(layout.outOf(id)));
-                if (!dir.hasError)
-                    cast(void) dir.value.writeFileAtomic("output.log", ran.output);
+                cancelled = true;
+                return "making " ~ producer ~ " was cancelled";
             }
-            if (ran.status != 0)
-                return "cannot make " ~ producer ~ ": it exited " ~ text(ran.status);
-            stats.count(text((**pa).kind), false);
-            stats.executedTasks ~= producer;
+            // TDM20: killed at its own limit, whatever its leader's status,
+            // said with that limit and its peak (codex review 29, finding
+            // 12). Its usage stays no task's.
+            if (ran.memoryLimitKilled)
+                return "cannot make " ~ producer ~ ": " ~ memoryLimitReason(ran) ~ " (TDM20)";
+            if (kindOf(outcome) != OutcomeKind.succeeded)
+                return "cannot make " ~ producer ~ ": it " ~ (ran.end == ProcessEnd.exited && !ran.status.signaled
+                    ? "exited " ~ text(ran.status.code) : "did not exit on its own");
+            auto record = recordOf(producer, rec);
+            record.keepDiagnostics(cast(const(ubyte)[]) diagnostics);
+            if (lost.length)
+                partial[producer] = lost;
+            bool outputsWhole;
+            string[] outputLinks;
+            record.outputs = d.outputsOf(id, outputsWhole, outputLinks);
+            record.libraryReader = libraryReaderVersion; // BGK9: whose names they are
+            if (!outputsWhole)
+                return "cannot read every output of " ~ producer;
+            // Its record, which its consumers keyed on, holds no link: one
+            // among its outputs now is no output a key can describe (agy
+            // review 28, blocker).
+            if (outputLinks.length)
+                return "cannot make " ~ producer ~ ": its outputs now hold "
+                    ~ (outputLinks[0].canFind("\0\0") ? "an entry neither a file nor a directory, " : "a link, ")
+                    ~ (outputLinks[0].canFind("\0\0") ? outputLinks[0].replace("\0\0", " (") ~ ")"
+                        : outputLinks[0].replace("\0", " -> ")) ~ ", which no record names (BGK1)";
+            // Its declared outputs, as the ordinary path requires (codex
+            // review 23).
+            if (!matchesDeclared(**pa, record, rec.declared))
+                return "cannot make " ~ producer ~ ": its outputs are not the declared ones";
+            digest = record.outputsDigest;
+            // Its libraries stay private with its digest, until what the run
+            // links to is settled (codex and agy review 25).
+            made[producer] = record;
+            return null;
+        }
+
+        string digestOf(string producer, string fallback) => d.outputsDigestOf.get(producer, fallback);
+
+        // The digest the run's consumers key on, settled; with its own
+        // outputs (unpublished, or installed), the libraries they name too.
+        // An adopted winner's were noted by its publication.
+        void setDigest(string producer, string digest)
+        {
+            // No digest: its consumers run unkeyed (BGK1).
+            if (!digest.length)
+            {
+                d.outputsDigestOf.remove(producer);
+                return;
+            }
+            // Its own outputs, settled: listed again first, on every path
+            // that settles them (a publication refused, diagnostics not kept
+            // whole, inputs that differed from their digest records): changed
+            // since its making listed them, its consumers have no digest to
+            // key on (codex review 31, finding 3; codex review 32, finding 4).
+            if (auto own = producer in made)
+                if (own.outputsDigest == digest)
+                    if (auto pa = producer in d.planned)
+                        if (!d.outputsStillAsListed((**pa).id, *own))
+                        {
+                            d.outputsDigestOf.remove(producer);
+                            d.forgetLibraries((**pa).id); // agy review 33, finding 25
+                            return;
+                        }
+            d.outputsDigestOf[producer] = digest;
+            if (auto own = producer in made)
+                if (own.outputsDigest == digest)
+                    if (auto pa = producer in d.planned)
+                    {
+                        d.forgetLibraries((**pa).id);
+                        d.noteLibraries((**pa).id, *own);
+                    }
+        }
+
+        string publish(string producer, const ref Recorded rec, out string linked)
+        {
+            auto pa = producer in d.planned;
+            // The consumer reports for its producer, which it names.
+            string last; // why its publication failed, as the store or the run said it
+            void noticeFor(string m)
+            {
+                last = m;
+                notice_(producer ~ ": " ~ m);
+            }
+            void explainFor(string m)
+            {
+                last = m;
+                explain_(producer ~ ": " ~ m);
+            }
+            auto record = made[producer];
+            // BGA7: diagnostics not kept whole publish nothing; its outputs
+            // serve the run unpublished (codex review 27, finding 3).
+            if (auto why = producer in partial)
+            {
+                noticeFor("not published: its diagnostics were not kept whole: " ~ *why ~ " (BGA7)");
+                return null;
+            }
+            if (!d.publishRun((**pa).id, **pa, rec.declared, rec.preimage, record, &noticeFor, &explainFor,
+                    &linked))
+                return "cannot publish " ~ producer ~ (last.length ? ": " ~ last : "");
+            return null;
+        }
+
+        auto keyState(string consumer, const string[string] keyedOn, out string why)
+        {
+            import sparkles.build_graph.coordination : keyState;
+
+            return keyState(this, d.making, consumer, keyedOn, why);
+        }
+
+        void notice(string message)
+        {
+            notice_(message);
+        }
+
+        void beforeMaterializing(string task)
+        {
+            if (.beforeMaterializing !is null)
+                (() @trusted => .beforeMaterializing(task))();
+        }
+
+    private:
+        ResultRecord[string] made; // each producer's record, from its making to its publication
+        string[string] partial; // why a producer made has diagnostics not whole
+
+        ResultRecord recordOf(string producer, const ref Recorded rec)
+        {
+            auto pa = producer in d.planned;
             ResultRecord record;
             record.task = producer;
-            record.toolchain = toolchainOf(**pa);
+            record.toolchain = d.toolchainOf(**pa);
             record.declaredKey = rec.declared;
-            record.outputs = outputsOf(id);
-            const digest = record.outputsDigest;
-            const differs = digest != outputsDigestOf.get(producer, digest);
-            outputsDigestOf[producer] = digest;
-            noteLibraries(id, record);
-            // The consumer reports for its producer, which it names. A notice
-            // waits until the producer is published: delivering one can park
-            // this fiber, and another consumer of it may then run.
-            void noticeFor(string m) { notice(producer ~ ": " ~ m); }
-            void explainFor(string m) { explain(producer ~ ": " ~ m); }
-            if (!publishRun(id, **pa, rec.declared, rec.preimage, record, &noticeFor, &explainFor))
-                return producer ~ " read outside its declared roots";
-            if (differs)
-            {
-                differed = true;
-                notice("nondeterministic: " ~ producer ~ " differs from its digest record (BGS5)");
-            }
+            return record;
         }
-        return null;
     }
 
     // The task ids `a`'s arguments name as `$IN(<id>)`.
@@ -3434,6 +4685,17 @@ struct ActionDriver
                     w ~= "$IN(";
                     w ~= *d;
                     w ~= ")";
+                    // BGS5: the digest this key read, the one a hit is
+                    // checked against before it serves (review 25).
+                    const producer = arg[i + 4 .. close];
+                    auto read = &resultsOf().keyedOn;
+                    if (auto seen = producer in *read)
+                    {
+                        if (*seen != *d)
+                            *seen = mixedRead;
+                    }
+                    else
+                        (*read)[producer] = *d;
                 }
                 else
                     known = false;
@@ -3762,29 +5024,140 @@ struct ActionDriver
     // named in its consumers' arguments: published with the result, so a link
     // above it reads no archive, in this run or a later one, and a result only
     // its digest record holds keys its links rightly before its bytes exist.
+    // The libraries noted for `id`'s outputs, dropped: a record adopted in
+    // place of its own names its own (BGK9).
+    private void forgetLibraries(TaskId id)
+    {
+        const at = layout.outOf(id) ~ "/";
+        string[] gone;
+        foreach (path, _; dependentLibrariesOf)
+            if (path.startsWith(at))
+                gone ~= path;
+        foreach (path; gone)
+            dependentLibrariesOf.remove(path);
+    }
+
     private void noteLibraries(TaskId id, const ref ResultRecord r)
     {
+        // Names another reader read are none this one knows (codex review
+        // 32, blocker 1): a link meeting the output reads it, or has no key.
+        if (r.libraryReader != libraryReaderVersion)
+            return;
         const at = layout.outOf(id) ~ "/";
         foreach (ref o; r.outputs)
             if (o.librariesKnown)
                 dependentLibrariesOf[at ~ o.path] = o.libraries.dup;
     }
 
+    // BGS5, BGK9: waits until no producer whose output directory holds
+    // `path` is being made; true when it waited, so what the run notes or
+    // links for it may have changed.
+    private bool awaitSettled(string path)
+    {
+        bool waited;
+        for (bool again = true; again;)
+        {
+            again = false;
+            foreach (producer, ref m; making)
+                if (!m.done.isSet)
+                    if (auto pa = producer in planned)
+                        if (path.startsWith(layout.outOf((**pa).id) ~ "/"))
+                        {
+                            m.done.wait();
+                            waited = again = true;
+                            break; // the map may have changed while this waited
+                        }
+        }
+        return waited;
+    }
+
     // `complete` is false when a library resolved where its bytes cannot be
     // read, or a search directory climbs out of the worktree, which no key
     // here can describe.
+    private bool[string] archiveNamesNone; // by a searched archive's digest, or `path <p>` in the Nix store
+
+    // Whether the Nix-store library at `path` is an archive or an ELF file,
+    // whose names `searchedArchiveNamesNone` reads; a text file there is a
+    // linker script of the store's own.
+    private static bool storeLibraryMayName(string path) @safe
+    {
+        import std.file : read;
+
+        try
+        {
+            const head = (() @trusted => cast(const(ubyte)[]) read(path, 8))();
+            return head.length >= 4 && (head[0 .. 4] == cast(const(ubyte)[]) "\x7fELF"
+                || head.length >= 8 && head[0 .. 8] == cast(const(ubyte)[]) "!<arch>\n");
+        }
+        catch (Exception)
+            return true; // unread: judged as one that may
+    }
+
+    // Whether the library at `path`, of digest `hex`, names no library of
+    // its own, read whole: an archive's members, or an object's own names,
+    // since lld loads a searched file by its bytes, whatever its name (codex
+    // review 31, blocker 1). A file of no format read (a shared library's
+    // ELF names none: lld reads no shared library's) is judged by
+    // `dependentLibraries`.
+    private bool searchedArchiveNamesNone(string path, string hex) @safe
+    {
+        import std.file : read;
+        import sparkles.build_graph.deplibs : dependentLibraries;
+
+        if (auto known = hex in archiveNamesNone)
+            return *known;
+        bool none;
+        try
+        {
+            const bytes = (() @trusted => cast(const(ubyte)[]) read(path))();
+            // A text stub (`.tbd`) names no library a link reads.
+            if (bytes.length >= 9 && bytes[0 .. 9] == cast(const(ubyte)[]) "--- !tapi")
+                return true;
+            bool whole;
+            none = dependentLibraries(bytes, whole).length == 0 && whole;
+        }
+        catch (Exception)
+            none = false;
+        archiveNamesNone[hex] = none;
+        return none;
+    }
+
     private string[] librarySearch(const string[] argv, out bool complete, const string[] concrete = null)
     {
         import sparkles.build_graph.deplibs : dependentLibraries;
 
         complete = true;
         string[] dirs, names, lines, unread;
+        bool[string] dependent; // names an object's `pragma(lib)` gives, not `-l`
         // `-Bstatic` up to the next `-Bdynamic`, or `-static` throughout: the
         // linker takes archives alone for the `-l` it applies to.
         bool static_, allStatic;
         bool[string] archiveOnly;
+        // BGK9's guard: a linker flag is one of those modelled here, or one
+        // known to change no input and no search; any other leaves the link
+        // unkeyed (codex review 32, blocker 2; the owner's choice of a
+        // guard that names what it admits).
+        static bool inert(string flag) @safe pure nothrow
+        {
+            foreach (f; ["--export-dynamic", "--gc-sections", "--no-gc-sections", "--build-id", "--as-needed",
+                    "--no-as-needed", "--allow-undefined", "--no-undefined", "--eh-frame-hdr", "-O1", "-O2",
+                    "--enable-new-dtags", "--disable-new-dtags"])
+                if (flag == f)
+                    return true;
+            foreach (p; ["--wrap=", "--export=", "--threads=", "--build-id=", "-rpath="])
+                if (flag.startsWith(p) && flag.length > p.length)
+                    return true;
+            return false;
+        }
+        // A flag whose value is the next `-L` argument, which names no input.
+        static bool takesValue(string flag) @safe pure nothrow
+            => flag == "-soname" || flag == "-install_name" || flag == "-oso_prefix" || flag == "-framework"
+                || flag == "-rpath"; // for the binary's loader: neither lld nor ld64 searches it
+        bool valueNext, modeSwitched;
         foreach (arg; argv)
-            if (arg.startsWith("-L-L") && arg.length > 4)
+            if (valueNext && arg.startsWith("-L"))
+                valueNext = false;
+            else if (arg.startsWith("-L-L") && arg.length > 4)
             {
                 string named;
                 if (placeOf(arg[4 .. $], named) == Place.external && !arg[4 .. $].startsWith("/")
@@ -3803,15 +5176,43 @@ struct ActionDriver
                     archiveOnly[name] = true;
             }
             else if (arg == "-L-Bstatic" || arg == "-L-dn" || arg == "-L-non_shared")
+            {
                 static_ = true;
+                modeSwitched = true;
+            }
             // The C driver's `-static`, wherever it stands (LDC passes `-L`
             // flags to the driver): every library an archive.
             else if (arg == "-static" || arg == "-L-static")
                 allStatic = true;
             else if (arg == "-L-Bdynamic" || arg == "-L-dy" || arg == "-L-call_shared")
+            {
                 static_ = false;
+                modeSwitched = true;
+            }
+            else if (arg.startsWith("-L") && takesValue(arg[2 .. $]))
+                valueNext = true;
+            else if (arg.startsWith("-L") && !inert(arg[2 .. $]))
+                complete = false; // an operand (`-L./x.o`), a script, a mode or search flag not modelled
+        // `-static` with a mode switch: lld applies each where it stands, as
+        // this model does not (agy review 32, finding 7).
+        if (allStatic && modeSwitched || valueNext)
+            complete = false;
+        // Every file operand is an input read below: a file of no known
+        // form (a linker script named `.ld`) or a response file (`@x`) is no
+        // input this guard reads, and leaves the link unkeyed (codex review
+        // 32, blocker 2). The first argument is the compiler.
+        foreach (i, arg; concrete)
+            if (i > 0 && arg.length && (arg[0] == '@' || arg[0] != '-' && !isLinkerInputName(arg) && (() {
+                    import std.file : exists;
+
+                    try
+                        return exists(arg.startsWith("/") ? arg : layout.root ~ "/" ~ arg);
+                    catch (Exception)
+                        return true;
+                })()))
+                complete = false;
         foreach (arg; concrete)
-            if ((arg.endsWith(".o") || arg.endsWith(".a")) && arg.length && arg[0] != '-'
+            if (isLinkerInputName(arg) && arg.length && arg[0] != '-'
                     && !(layout.cache.length && arg.startsWith(layout.cache ~ "/")))
             {
                 // An object or archive the recipe names (`sourceFiles`): its
@@ -3828,9 +5229,20 @@ struct ActionDriver
                     }
                     import std.file : read;
 
+                    // Names not read whole are no known list: the key is
+                    // incomplete, and they are not kept (codex review 28).
+                    bool whole;
                     try
-                        dependentLibrariesOf[arg] = dependentLibraries(cast(const(ubyte)[]) read(
-                            arg.startsWith("/") ? arg : layout.root ~ "/" ~ arg));
+                    {
+                        auto names_ = dependentLibraries(cast(const(ubyte)[]) read(
+                            arg.startsWith("/") ? arg : layout.root ~ "/" ~ arg), whole);
+                        if (!whole)
+                        {
+                            complete = false;
+                            continue;
+                        }
+                        dependentLibrariesOf[arg] = names_;
+                    }
                     catch (Exception)
                     {
                         complete = false;
@@ -3839,14 +5251,21 @@ struct ActionDriver
                     known = arg in dependentLibrariesOf;
                 }
                 foreach (name; *known)
+                {
+                    dependent[name] = true;
+                    // Asked for by `-l` in another mode too: lld resolves
+                    // each request in its own (codex review 31, blocker 1).
+                    if (!allStatic && names.canFind(name) && ((name in archiveOnly) !is null) != static_)
+                        complete = false;
                     if (!names.canFind(name))
                     {
                         names ~= name;
                         if (static_)
                             archiveOnly[name] = true;
                     }
+                }
             }
-            else if ((arg.endsWith(".o") || arg.endsWith(".a")) && layout.cache.length
+            else if (isLinkerInputName(arg) && layout.cache.length
                     && arg.startsWith(layout.cache ~ "/"))
             {
                 // Once per input in a run: its path names one result, which no
@@ -3855,34 +5274,80 @@ struct ActionDriver
                 // is read. One that cannot be read is named in the key as
                 // unread, and read again by the next link that needs it.
                 auto known = arg in dependentLibrariesOf;
+                // Only settled bytes are read: an output of a producer being
+                // made is its private remake until its publication settles
+                // what the run links to, which may be another process's
+                // (codex review 26, blocker 1). The settled state names
+                // them, or the bytes then linked are read.
+                if (known is null && awaitSettled(arg))
+                    known = arg in dependentLibrariesOf;
                 if (known is null)
                 {
                     string bytes;
                     if (!readAll(cacheRoot, arg[layout.cache.length + 1 .. $], bytes))
                     {
-                        // A key naming what it could not read rests on no fact.
+                        // A key naming what it could not read rests on no fact,
+                        // and keys nothing: the link runs, unkeyed, and no
+                        // result is looked up or published under it (codex
+                        // review 27, blocker 1).
                         spoil("a link's key could not read " ~ arg);
+                        complete = false;
                         unread ~= "library names unread from " ~ (arg.startsWith(layout.runDirectory ~ "/")
                             ? "$RUN" ~ arg[layout.runDirectory.length .. $] : arg);
                         continue;
                     }
-                    dependentLibrariesOf[arg] = dependentLibraries(cast(const(ubyte)[]) bytes);
+                    bool whole;
+                    auto names_ = dependentLibraries(cast(const(ubyte)[]) bytes, whole);
+                    if (!whole)
+                    {
+                        // Read, but not read whole: as unread (codex review 28).
+                        spoil("a link's key could not read every library name in " ~ arg);
+                        complete = false;
+                        continue;
+                    }
+                    dependentLibrariesOf[arg] = names_;
                     known = arg in dependentLibrariesOf;
                 }
                 // The linker meets them with the objects, in the mode the
                 // arguments end in.
                 foreach (name; *known)
+                {
+                    dependent[name] = true;
+                    // Asked for by `-l` in another mode too: lld resolves
+                    // each request in its own (codex review 31, blocker 1).
+                    if (!allStatic && names.canFind(name) && ((name in archiveOnly) !is null) != static_)
+                        complete = false;
                     if (!names.canFind(name))
                     {
                         names ~= name;
                         if (static_)
                             archiveOnly[name] = true;
                     }
+                }
             }
+        // BGK9: lld searches a `pragma(lib)` name first as a library's base
+        // name (`lib<name>.so`, `.a`, along the search path), then as the
+        // file itself in each search directory, then as a path. Only the
+        // first is modelled here: a name that is no plain library name, or
+        // that the first does not resolve, leaves the key incomplete (codex
+        // review 30, blocker 1).
+        static bool plainLibraryName(string n) @safe pure nothrow @nogc
+        {
+            if (!n.length)
+                return false;
+            foreach (c; n)
+                if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+                        || c == '+'))
+                    return false;
+            return true;
+        }
         foreach (name; names)
         {
             size_t absentBefore;
             string found;
+            scope (exit)
+                if (name in dependent && (!plainLibraryName(name) || !found.length))
+                    complete = false;
             foreach (dir; dirs)
             {
                 // `-l:<file>` names the file itself.
@@ -3932,13 +5397,39 @@ struct ActionDriver
                     bytes = (target == found ? "" : " -> " ~ target) ~ " " ~ hexOf(d);
                     // A library that is a linker script (`INPUT`, `GROUP`) or a
                     // thin archive names more inputs than its bytes.
-                    if (!selfContainedLibrary(target.startsWith("/") ? target : layout.root ~ "/" ~ target))
+                    const at_ = target.startsWith("/") ? target : layout.root ~ "/" ~ target;
+                    if (!selfContainedLibrary(at_))
+                        complete = false;
+                    // A member the link extracts from an archive found on the
+                    // search path brings its own `pragma(lib)` names, which no
+                    // producer's record lists: an archive whose members name
+                    // any, or that cannot be read whole, leaves the key
+                    // incomplete (codex gpt-6.3-astra's BGK9 design review).
+                    else if (!searchedArchiveNamesNone(at_, hexOf(d)))
                         complete = false;
                 }
                 else
                 {
                     bytes = " unreadable";
                     complete = false;
+                }
+            }
+            // A library in the Nix store has bytes its path fixes, but an
+            // archive's members, or an object, may name libraries of their
+            // own, which this search resolves now, maybe outside the store
+            // (codex review 32, blocker 2). Read once per path, as for any
+            // searched archive; a linker script there is the store's own and
+            // names store paths, which this guard takes on trust.
+            {
+                const inStore = found.startsWith("/nix/store/") ? found
+                    : bytes.startsWith(" -> /nix/store/") ? bytes[4 .. $] : null;
+                if (inStore.length)
+                {
+                    const real_ = found.startsWith("/nix/store/") ? realPathOf(found) : inStore;
+                    if (!real_.length)
+                        complete = false;
+                    else if (storeLibraryMayName(real_) && !searchedArchiveNamesNone(real_, "path " ~ real_))
+                        complete = false;
                 }
             }
             lines ~= found.length ? text("library ", name, " ", found, " after ", absentBefore, " absent", bytes)
@@ -4023,12 +5514,17 @@ struct ActionDriver
                 return *known;
             }
         // What the walk reads lies beneath `dir`, which names it all.
-        ++consultQuiet;
+        auto walking = resultsOf();
+        ++walking.quiet;
         scope (exit)
-            --consultQuiet;
+            --walking.quiet;
+        const epoch = readEpoch;
         const digest = walkedTreeDigest(dir, complete);
+        if (.atKeyStep !is null)
+            (() @trusted => .atKeyStep(currentTask, "walk"))();
 
-        if (memo)
+        // A walk that a reset overtook is its own answer, and no later one's.
+        if (memo && epoch == readEpoch)
         {
             treeDigests[dir] = digest;
             if (!complete)
@@ -4102,7 +5598,7 @@ struct ActionDriver
             bool noted;
             Fact listed;
             EntryKind[string] kinds;
-            if (recording && !spoiledBy.length)
+            if (recording && !spoiled())
             {
                 auto st = d.value.stat(identityMask);
                 if (st.hasError)
@@ -4154,33 +5650,59 @@ struct ActionDriver
         return hexOf(blake3(lines.sort.release.join("\n")));
     }
 
-    private string lookupProbes; // BGP7: what of the listings the last lookup rested on (`FastHit.probes`)
 
     // The result `a`'s declared key leads to, if the store holds one: for a
     // compile, through the most recently used manifest whose files hold the
     // digests it records and whose absent candidates are still absent (BGK3).
     // `conservative` says the hit is a failure under its BGK6 key.
-    private const(ResultRecord)* lookup(ref const Action a, string declared, out bool conservative)
+    private const(ResultRecord)* lookup(ref const Action a, string declared, out bool conservative,
+        ref Candidate[] tried)
     {
         bool cut;
-        return lookup(a, declared, conservative, cut);
+        string probes;
+        return lookup(a, declared, conservative, cut, probes, tried);
     }
 
     // ditto; `cut` says the hit came through unread bodies (BGK10), and
-    // `wanted`, when given, is the one result a manifest may lead to. A lookup
-    // that only `looks`, a check's, leaves the manifests as they are (BGS9).
+    // `probes` what of the listings it rests on (BGP7, `FastHit.probes`):
+    // this lookup's own, never a field, as other tasks' lookups run while
+    // its fiber is parked (codex review 24, blocker 2). `wanted`, when given,
+    // is the one result a manifest may lead to. A lookup that only `looks`, a
+    // check's, leaves the manifests as they are (BGS9).
     private const(ResultRecord)* lookup(ref const Action a, string declared, out bool conservative, out bool cut,
-        string wanted = null, bool looks = false)
+        out string probes, ref Candidate[] tried, string wanted = null, bool looks = false)
     {
         // BGS6: a success must record each file the action declares.
         string[] required;
         foreach (ref o; a.outputs)
             if (!o.tree)
                 required ~= o.path;
-        lookupProbes = null;
+        probes = null;
+        // ST16: each key's outcome and generation, kept with its key.
+        const(ResultRecord)* look(string key, scope const string[] want, bool forRecord)
+        {
+            // ST18: a hit hands the key's path to this task: registered
+            // before the lookup (codex review 19, finding 1).
+            mayServe(key, a.id.text);
+            LookupOutcome outcome;
+            auto r = withStore!((ref s) => s.find(key, want, outcome))(this);
+            // The generation this fiber's lookup read, from its own results.
+            const gen = layout.explain ? resultsOf().ro.lookedUp : resultsOf().mine.lookedUp;
+            // BGS6: a result whose outputs or declared key are not this
+            // action's is a corrupt candidate here, before any is chosen, so
+            // it hides no later valid one, and the digest fallback is closed
+            // as for any corruption (codex review 21, on finding 8).
+            if (r !is null && !matchesDeclared(a, *r, declared))
+            {
+                outcome = LookupOutcome.corrupt;
+                r = null;
+            }
+            tried ~= Candidate(key, outcome, gen, forRecord);
+            return r;
+        }
         if (!withManifest(a))
-            return withStore!((ref s) => s.find(declared, required))(this);
-        lookupProbes = "-";
+            return look(declared, required, true);
+        probes = "-";
         const spanList = planSpanBegin("run: manifest lists read");
         auto list = withStore!((ref s) => s.manifests(declared))(this);
         planSpanEnd(spanList);
@@ -4200,7 +5722,7 @@ struct ActionDriver
             const key = resultKey(declared, m);
             if (wanted.length && key != wanted)
                 continue;
-            if (auto r = withStore!((ref s) => s.find(key, required))(this))
+            if (auto r = look(key, required, true))
             {
                 auto spanUse = PlanSpan("run: manifest use");
                 cut = now.files.length > 0;
@@ -4210,21 +5732,64 @@ struct ActionDriver
                 // list starting with it, so no manifest before it is looked at.
                 if (withStore!((ref s) => s.useManifest(declared, cut ? now : m, key, list, cut))(this)
                         && !m.absent.canFind!(p => !p.startsWith("/nix/store/")))
-                    lookupProbes = m.probes;
+                    probes = m.probes;
                 return r;
             }
         }
         // A failure published without a manifest (BGA9), under the
         // conservative key of the roots it searched.
         const conservativeKey = failureKey(a, declared);
-        if (auto r = conservativeKey.length
-                ? withStore!((ref s) => s.find(conservativeKey))(this) : null)
+        if (auto r = conservativeKey.length ? look(conservativeKey, null, false) : null)
             if (r.status != 0)
             {
                 conservative = true;
                 return r;
             }
         return null;
+    }
+
+    // BGS6: whether a success record's outputs are exactly what `a`
+    // declares: every declared file, and nothing outside its declared files
+    // and trees (codex review 18, finding 8). A failure's record holds what
+    // the failed action left, and is not judged by it.
+    // The record's declared key must be `declared`, the action's own: a
+    // whole success of another action's declaration is not this one's
+    // (codex review 20, on finding 8).
+    private static bool matchesDeclared(ref const Action a, const ref ResultRecord r, string declared)
+    {
+        import sparkles.build_primitives.task.output : decodeTranscript, SpooledLine;
+
+        if (r.declaredKey != declared)
+            return false;
+        // BGA7: every result the graph publishes keeps its diagnostics, a
+        // success's too (a blob alone keeps none, BGS13), and serves them
+        // only read whole and a transcript, so a replay says what ran (codex
+        // review 27, finding 6; agy review 27, finding 9).
+        if (!r.hasDiagnostics || r.diagnostics.length != r.diagnosticsSize
+            || !decodeTranscript((() @trusted => cast(const(char)[]) r.diagnostics)(), (ref SpooledLine _) {}))
+            return false;
+        if (r.status != 0)
+            return true;
+        foreach (ref d; a.outputs)
+            if (!d.tree && !r.outputs.canFind!(o => o.path == d.path))
+                return false;
+        foreach (ref o; r.outputs)
+            if (!a.outputs.canFind!(d => d.tree ? d.path == "" || d.path == "." || o.path.startsWith(d.path ~ "/")
+                    : o.path == d.path))
+                return false;
+        return true;
+    }
+
+    // BGS6: the repairs a lookup's candidates call for: each key found
+    // corrupt, with the generation it read (`unidentifiedGeneration` when
+    // it read none). The publication repairs the one whose key it produces.
+    private static Repair[] repairsOf(const Candidate[] tried)
+    {
+        Repair[] all;
+        foreach (ref c; tried)
+            if (c.outcome == LookupOutcome.corrupt)
+                all ~= Repair(c.key, c.generation.length ? c.generation : typeof(store).unidentifiedGeneration);
+        return all;
     }
 
     // The conservative key of a compile's failure (BGA9, BGK6): its declared
@@ -4317,13 +5882,14 @@ struct ActionDriver
         // search the same roots, share it.
         if (auto known = m.probes in blockHolds)
             return *known;
+        const epoch = readEpoch;
         const block = m.block !is null ? m.block
             : withStore!((ref s) => s.probes(m.probes))(this);
         bool stable;
         const held = block !is null && probesHold(*block, stable);
         // A block with a lookup the run's own actions may change is decided
-        // each time.
-        if (block !is null && stable)
+        // each time, and one a reset overtook answers only this lookup.
+        if (block !is null && stable && epoch == readEpoch)
             blockHolds[m.probes] = held;
         return held;
     }
@@ -4600,6 +6166,24 @@ struct ActionDriver
     }
 
     // Links `id`'s output directory to the result published under `key`.
+    // BGA7, BGS12: the diagnostics of the result a whole-run record serves
+    // as `h`, read whole and checked against its record; false when they
+    // are not, and the action is looked up instead. The result is judged
+    // as an ordinary hit is: a success, of the hit's declared key and
+    // outputs digest, holding its declared outputs, its diagnostics a
+    // transcript (`matchesDeclared`; agy review 28, finding 2; codex review
+    // 28, finding 5).
+    private bool servedDiagnostics(ref const FastHit h, const(Action*)* a, out const(ubyte)[] bytes)
+    {
+        ResultRecord r;
+        const ok = viaPool(() => store.publishedDiagnostics(h.result, r));
+        if (!ok || a is null || r.status != 0 || r.outputsDigest != h.outputsDigest
+            || !matchesDeclared(**a, r, h.declared))
+            return false;
+        bytes = r.diagnostics;
+        return true;
+    }
+
     private bool linkResult(TaskId id, string key)
     {
         const name = layout.outOf(id);
@@ -4618,6 +6202,7 @@ struct ActionDriver
     }
 
     private string[string] explainedResultKey; // idPath(producer) -> resultKey for read-only explain
+    private string[string] explainedGeneration; // resultKey -> the generation its hit read
 
     // Maps a `$RUN`-relative path (`out/<idPath>[/<subpath>]`) to the producer's
     // stored result directory beneath `cacheRoot` during read-only `explain`.
@@ -4647,10 +6232,32 @@ struct ActionDriver
 
     private bool[string] madeParents; // the run directory's link parents made this run
 
-    // The regular files beneath `id`'s output directory, its `output.log`
-    // aside, sorted by path.
+    // The regular files beneath `id`'s output directory, sorted by path: every
+    // one an output, `output.log` included, its diagnostics being elsewhere
+    // (BGA7).
     private OutputRecord[] outputsOf(TaskId id)
     {
+        bool complete;
+        return outputsOf(id, complete);
+    }
+
+    // ditto; `complete` false when a listing, a stat or a read failed: the
+    // record would leave out an output, so it is not published (codex
+    // review 18, finding 8).
+    private OutputRecord[] outputsOf(TaskId id, out bool complete)
+    {
+        string[] links;
+        return outputsOf(id, complete, links);
+    }
+
+    // ditto; `links` each link among them, as `path` NUL `target`, and
+    // each entry of another kind (a FIFO, a socket, a device), as `path`
+    // NUL NUL `kind`, sorted: no record holds one, and no key can describe
+    // what a consumer reads through it (codex review 27, blocker 2; agy
+    // review 28; codex and agy review 29).
+    private OutputRecord[] outputsOf(TaskId id, out bool complete, out string[] links)
+    {
+        complete = true;
         import std.algorithm.sorting : sort;
         import sparkles.base.hash.blake3 : blake3;
         import sparkles.base.vfs.types : EntryKind;
@@ -4660,37 +6267,63 @@ struct ActionDriver
         {
             auto listing = dir.list();
             if (listing.hasError)
+            {
+                complete = false;
                 return;
+            }
             string[] files, dirs;
             while (true)
             {
                 auto more = listing.value.next();
+                if (more.hasError)
+                    complete = false;
                 if (more.hasError || !more.value)
                     break;
                 const e = listing.value.front;
                 const n = e.name.idup;
                 auto st = dir.statAt(n);
                 if (st.hasError)
+                {
+                    complete = false;
                     continue;
+                }
                 if (st.value.kind == EntryKind.directory)
                     dirs ~= n;
-                else if (st.value.kind == EntryKind.regular)
+                else if (st.value.kind == EntryKind.symlink)
+                {
+                    char[4096] target;
+                    auto t = dir.readlinkAt(n, target[]);
+                    if (t.hasError)
+                        complete = false;
+                    else
+                        links ~= prefix ~ n ~ "\0" ~ t.value.idup;
+                }
+                else if (st.value.kind != EntryKind.regular)
+                {
+                    // A FIFO, socket or device: no record holds one, and no
+                    // key can describe what reading it gives, as for a link
+                    // (codex and agy review 29, blocker).
+                    links ~= prefix ~ n ~ "\0\0" ~ st.value.kind.text; // no link target is empty (agy review 31)
+                }
+                else
                 {
                     const path = prefix ~ n;
-                    if (path == "output.log")
-                        continue;
                     ubyte[] bytes;
                     if (readBytes(dir, n, bytes))
                     {
                         auto o = OutputRecord(path, bytes.length, st.value.executable, blake3(bytes));
                         // BGK9: an object's or archive's library names, from the
                         // bytes in hand, for the links above it.
-                        if (path.endsWith(".o") || path.endsWith(".a"))
+                        if (path.endsWith(".o") || path.endsWith(".a") || path.endsWith(".obj") || path.endsWith(".lib"))
                         {
                             import sparkles.build_graph.deplibs : dependentLibraries;
 
-                            o.libraries = dependentLibraries(bytes);
-                            o.librariesKnown = true;
+                            bool whole;
+                            o.libraries = dependentLibraries(bytes, whole);
+                            // A list read in part is no known list (codex
+                            // review 28): the record names none, and a link
+                            // reads the bytes, which leaves its key incomplete.
+                            o.librariesKnown = whole;
                             foreach (name; o.libraries)
                                 if (name.canFind('\t') || name.canFind('\n'))
                                     o.librariesKnown = false; // not kept: read again
@@ -4699,18 +6332,27 @@ struct ActionDriver
                         }
                         records ~= o;
                     }
+                    else
+                        complete = false;
                 }
             }
             foreach (d; dirs)
             {
-                auto sub = dir.walk(d);
+                auto sub = dir.openDir(d); // never through a link (agy review 28)
                 if (!sub.hasError)
                     walk(sub.value, prefix ~ d ~ "/");
+                else
+                    complete = false;
             }
         }
+        // An output directory that cannot be opened holds outputs the run
+        // cannot read, never none (codex review 24, blocker 5).
         auto out_ = run_.walk(relativeToRun(layout.outOf(id)));
         if (!out_.hasError)
             walk(out_.value, "");
+        else
+            complete = false;
+        links.sort();
         return records.sort!((x, y) => x.path < y.path).release;
     }
 
@@ -4998,11 +6640,16 @@ struct ActionDriver
         firstPresent = null;
         stringPresent = null;
         presentNow = null;
-        listings.beginCheck();
-        store.forgetProbes();
-        // A directory replaced under its own name is another one.
+        // A directory replaced under its own name is another one: forgotten
+        // before the epoch moves and before this parks, so a read that
+        // starts again resolves anew (codex review 26).
         foreach (ref held; heldDirectories)
             held.path = null;
+        ++readEpoch;
+        listings.beginCheck();
+        viaPool(() { store.forgetProbes(); return 0; }); // between jobs, as in `startRecording`
+        if (.atKeyStep !is null)
+            (() @trusted => .atKeyStep(null, "reset"))();
     }
 
     // The digest of the file a manifest path names, read once per run
@@ -5012,14 +6659,31 @@ struct ActionDriver
         import sparkles.base.hash.blake3 : blake3;
 
         consult(path); // BGP7
+        // A read a reset overtook starts again, resolved anew, until one runs
+        // within one epoch (codex and agy reviews 25 and 26).
+        while (true)
+        {
+            int answered = readDigestOnce(path, digest, fresh);
+            if (answered >= 0)
+                return answered == 1;
+        }
+    }
+
+    // One attempt at `digestOf`: 1 or 0 for its answer, -1 when a reset
+    // overtook it.
+    private int readDigestOnce(string path, out ubyte[32] digest, bool fresh)
+    {
+        import sparkles.base.hash.blake3 : blake3;
+
         if (!fresh)
             if (auto d = path in digests)
             {
                 digest = *d;
                 if (path.startsWith("$RUN/"))
                     noteRunRead(path);
-                return true;
+                return 1;
             }
+        const epoch = readEpoch;
         // BGK5: a worktree file's digest is cached by its identity, on the
         // file system whose clock the store's probe read.
         import sparkles.base.vfs.types : Stat, StatMask;
@@ -5054,12 +6718,21 @@ struct ActionDriver
                     stats.future(path); // rehashed on every read, and reported
                     spoil(path ~ " is dated in the future");
                 }
-                else if (!fresh && store.cachedDigest(path, st, digest))
+                else if (!fresh && viaPool(() => store.cachedDigest(path, st, digest)))
                 {
+                    // A reset overtook the resolution and the stat this
+                    // rests on: the read starts again, resolved anew (codex
+                    // and agy review 25).
+                    if (epoch != readEpoch)
+                        return -1;
                     digests[path] = digest;
                     noteDigest(path, resolved, true, st, sameClock, digest);
-                    return true;
+                    return 1;
                 }
+                // Likewise on a miss: the bytes are read through the
+                // resolution taken before that store job.
+                if (epoch != readEpoch)
+                    return -1;
             }
         }
         ubyte[] bytes;
@@ -5089,7 +6762,7 @@ struct ActionDriver
         {
             if (!fresh)
                 noteDigest(path, resolved, false, st, sameClock, digest);
-            return false;
+            return 0;
         }
         digest = blake3(bytes);
         // A fresh read is no fact, so it answers no later read (BGP7): one that
@@ -5099,10 +6772,16 @@ struct ActionDriver
         else
             digests[path] = digest;
         if (sameClock && st.mtimeNs <= clockNs)
-            store.cacheDigest(path, st, clockNs, digest);
+        {
+            viaPool(() => store.cacheDigest(path, st, clockNs, digest));
+            // A reset while the cache was written: an answer from before it
+            // is no fact (codex and agy review 26).
+            if (epoch != readEpoch)
+                return -1;
+        }
         if (!fresh)
             noteDigest(path, resolved, true, st, sameClock, digest);
-        return true;
+        return 1;
     }
 
     // A directory of the worktree, where its path's links lead, and a handle on it.
@@ -5217,7 +6896,7 @@ struct ActionDriver
     private StoreDirectory[string] storeDirectories; // the Nix store's, listed this run
 
     // A key or lookup read `path` in the run directory, for the running task.
-    private void noteRunRead(string path)  pure nothrow
+    private void noteRunRead(string path) nothrow
     {
         if (!recording)
             return;
@@ -5229,7 +6908,7 @@ struct ActionDriver
     private void noteDigest(string path, string resolved, bool read, const ref Stat st, bool sameClock,
         const ref ubyte[32] digest)
     {
-        if (!recording || spoiledBy.length)
+        if (!recording || spoiled())
             return;
         if (path.startsWith("$RUN/"))
         {
@@ -5317,7 +6996,7 @@ struct ActionDriver
         const found = inStore < 0 ? presentAt(path) : inStore == 1;
         if (memo)
             presentNow[path] = found;
-        if (recording && !spoiledBy.length)
+        if (recording && !spoiled())
         {
             if (mutable(path))
                 spoil("a lookup asks for " ~ path ~ ", which the run writes");
@@ -5330,7 +7009,7 @@ struct ActionDriver
                     ++end;
                 const storePath = path[0 .. end];
                 auto f = Fact(FactKind.present, FactRoot.system, storePath);
-                if (f.key !in factSeen)
+                if (!factKnown(f.key))
                 {
                     f.exists = presentAt(storePath);
                     fact(f);
@@ -5479,6 +7158,75 @@ struct ActionDriver
             if (run_.walkAll(dir[layout.runDirectory.length + 1 .. $]).hasError)
                 return false;
         return true;
+    }
+
+    // BGA7: the run's copy of the diagnostics of `id`, the encoded
+    // transcript `encoded` as plain text, as `output.log` in its
+    // diagnostics directory, for the run's reader: beside its output
+    // directory, never in it. Written for every action that ran or was
+    // served and said anything, from the result it ends with (codex review 27,
+    // findings 4 and 13), and never flushed: nothing rests on it after a crash,
+    // and a flush of each served action's made a warm run several times slower. Publication takes them from the record, so a write that fails
+    // loses the run's copy only, and says so through `tell`.
+    private void writeDiagnostics(TaskId id, scope const(char)[] encoded, scope void delegate(string) tell)
+    {
+        import sparkles.build_primitives.task.output : plainTranscript;
+
+        const plain = plainTranscript(encoded);
+        if (!encoded.length)
+        {
+            // Nothing said: no copy, nor one of what an earlier attempt said.
+            auto there = madeBeneath(diagnostics_, RunLayout.idPath(id), make: false);
+            if (!there.hasError)
+                cast(void) there.value.unlinkAt("output.log");
+            return;
+        }
+        // Made and entered a component at a time without following a link
+        // (codex review 29, finding 4): the run's directory's policy, which
+        // the diagnostics directory inherits, follows a link that stays
+        // beneath it, as one to another action's directory does (codex
+        // review 31, finding 4; agy review 31, finding 1).
+        auto dir = madeBeneath(diagnostics_, RunLayout.idPath(id));
+        // A new file each time: what stands there, a link included, is replaced,
+        // never written through.
+        bool kept()
+        {
+            cast(void) dir.value.unlinkAt("output.log");
+            auto f = dir.value.openFile!(OpenMode(Access.write, Disposition.createNew))("output.log");
+            auto left = cast(const(ubyte)[]) plain;
+            while (!f.hasError && left.length)
+            {
+                const n = f.value.write(left);
+                if (n.hasError || !n.value)
+                    return false;
+                left = left[n.value .. $];
+            }
+            return !f.hasError;
+        }
+        if (plain is null)
+            tell("cannot keep its diagnostics in the run: they are no transcript (BGA7)");
+        else if (dir.hasError || !kept())
+            tell("cannot keep its diagnostics in the run as " ~ layout.diagnosticsOf(id) ~ "/output.log (BGA7)");
+    }
+
+    // BGA7: replays the encoded transcript `encoded` as `ctx`'s output, each
+    // line on its own stream and ended as it was, and keeps the run's copy
+    // (with `runCopy`): one path for every hit, an ordinary one, a whole-run
+    // one or a failure's (codex review 27, finding 4), and for a failure
+    // adopted (codex review 28, finding 9).
+    private void replayDiagnostics(ref TaskContext!Sched ctx, TaskId id, scope const(ubyte)[] encoded,
+        bool runCopy = true)
+    {
+        import sparkles.build_primitives.task.output : decodeTranscript, SpooledLine;
+
+        const text_ = (() @trusted => cast(const(char)[]) encoded)();
+        // Decoded whole before a line is said: bytes that are no transcript
+        // say nothing, not a prefix (codex review 28, finding 5). Every
+        // caller has judged them a transcript already.
+        if (decodeTranscript(text_, (ref SpooledLine _) {}))
+            cast(void) decodeTranscript(text_, (ref SpooledLine l) { ctx.output(l.stream, l.text, l.unterminated); });
+        if (runCopy)
+            writeDiagnostics(id, text_, (string m) => ctx.notice(m));
     }
 
     /*
@@ -5768,10 +7516,42 @@ private final class Sampler
         string source;
         ResultRecord r;
         // The record as the full lookup reads it, and as the hit took it.
-        if (held.hasError || !readAll(held.value, "results/" ~ key ~ "/record", source) || !parseRecord(source, r)
+        // No more of the record than a record holds (BGA7; agy review 30,
+        // finding 7).
+        if (held.hasError || !readRecord(held.value, "results/" ~ key ~ "/record", source) || !parseRecord(source, r)
             || r.resultKey != key || r.outputsDigest != outputsDigest)
             return false;
         auto buffer = new ubyte[1 << 20];
+        // BGA7: its diagnostics too, as the full lookup reads them, hashed
+        // as they are read and read no further than their recorded size and
+        // one byte over (agy review 30, finding 7).
+        if (r.diagnosticsCopied)
+            return false;
+        if (r.hasDiagnostics)
+        {
+            auto entry = held.value.walk("results/" ~ key);
+            if (entry.hasError)
+                return false;
+            enum regular = OpenMode(Access.read, regularOnly: true);
+            auto file = entry.value.openFile!regular("diagnostics");
+            if (file.hasError)
+                return false;
+            Blake3 h;
+            ulong total;
+            while (total <= r.diagnosticsSize)
+            {
+                const left = r.diagnosticsSize - total + 1;
+                auto n = file.value.read(buffer[0 .. left < buffer.length ? cast(size_t) left : buffer.length]);
+                if (n.hasError)
+                    return false;
+                if (n.value == 0)
+                    break;
+                h.put(buffer[0 .. n.value]);
+                total += n.value;
+            }
+            if (total != r.diagnosticsSize || h.finish() != r.diagnosticsDigest)
+                return false;
+        }
         foreach (ref o; r.outputs)
         {
             // Streamed through one buffer: a test binary is tens of megabytes,
@@ -6108,9 +7888,19 @@ private struct FactChecker
                 return changed();
             if (!f.exists)
                 return null;
-            // A file the lookup parsed: its bytes as well.
-            ubyte[] bytes;
-            return readBytes(held, f.path, bytes) && blake3(bytes) == f.digest ? null : changed();
+            // A file the lookup parsed: its bytes as well, no more of them
+            // than its stat recorded and one byte over, so a file grown
+            // since the stat above, a result's diagnostics among them, is a
+            // change found without holding it (BGA7; codex review 30,
+            // finding 6).
+            {
+                import sparkles.base.vfs.types : StatMask;
+
+                ubyte[] bytes;
+                Stat read;
+                return readBytes(held, f.path, bytes, read, StatMask.basic, f.size) && bytes.length == f.size
+                    && blake3(bytes) == f.digest ? null : changed();
+            }
         case FactKind.storeGone:
             return statPath(held, f.path).hasError ? null : f.path ~ " appeared";
         case FactKind.treeGone:
@@ -6157,6 +7947,48 @@ private struct FactChecker
             return entriesDigest(kinds) == f.digest ? null : changed();
         }
     }
+}
+
+/// BGS12, BGA7 (codex review 30, finding 6): the whole-run check reads a
+/// store file it checks by content no further than the size its stat
+/// recorded and one byte over, so a file grown since, a result's
+/// diagnostics among them, is a change found without holding it.
+@("build_graph.execute.BGS12.aStoreFactIsReadNoFurtherThanRecorded")
+@system unittest
+{
+    import core.memory : GC;
+    import std.file : mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.store.seal : removeStoreTree;
+
+    const top = buildPath(tempDir, text("fact-bound-", thisProcessID));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    const store = top.buildPath("store");
+    mkdirRecurse(store.buildPath("manifests"));
+    const said = cast(const(ubyte)[]) "o said\n";
+    write(store.buildPath("manifests", "m"), said);
+    FactChecker c;
+    assert(c.open(top, store) is null);
+    Fact f = Fact(FactKind.store, FactRoot.store, "manifests/m");
+    f.exists = true;
+    f.entry = EntryKind.regular;
+    f.size = said.length;
+    f.digest = blake3(said);
+    assert(c.fails(f) is null, c.fails(f));
+    // Grown in place since: changed, and not held.
+    auto grown = new ubyte[](8 << 20);
+    grown[0 .. said.length] = said;
+    write(store.buildPath("manifests", "m"), grown);
+    GC.disable();
+    scope (exit)
+        GC.enable();
+    const long before = GC.stats.usedSize;
+    assert(c.fails(f) == "manifests/m changed");
+    assert(cast(long) GC.stats.usedSize - before < 1 << 20, "a grown store file was read whole");
 }
 
 /// How a run reports: the plain reporter's choices, and whether it runs at
@@ -6398,10 +8230,32 @@ in (stats.length == parts.length, "one stats slot per part")
     // keeps a record per task of the run), routed by the part a task is in.
     auto router = new PartRouter;
     router.partOf = new size_t[graph.nodes.length];
-    // Every driver made ends, however the run ends: a throw included.
-    scope (exit)
+    // Every driver made ends, however the run ends: a throw included, and
+    // one driver's throw skips no other's end; the first is rethrown
+    // (codex and agy review 25).
+    // Off the scheduler, each also closes what its `finish` could not
+    // (codex and agy review 26).
+    void finishAll(bool clean = false)
+    {
+        Throwable first;
         foreach (made; router.drivers)
-            made.finish();
+        {
+            try
+                made.finish(clean);
+            catch (Throwable t)
+                if (first is null)
+                    first = t;
+            try
+                made.closeLeftover();
+            catch (Throwable t)
+                if (first is null)
+                    first = t;
+        }
+        if (first !is null)
+            throw first;
+    }
+    scope (exit)
+        finishAll();
     foreach (k, ref part; parts)
     {
         auto driver = partDriver(part, nodes, handlers, reporting.resources.memoryLimitFactor,
@@ -6429,8 +8283,8 @@ in (stats.length == parts.length, "one stats slot per part")
         result = runGraph(s, clock, graph, *router, *sink, ExecutorOptions(capacity: capacity, failFast: failFast,
             memoryBudget: reporting.resources.memoryBudget, gate: reporting.resources.gate,
             threadBudget: reporting.resources.threadBudget, lookupSlots: lookupSlots));
-        foreach (driver; router.drivers)
-            driver.finish(result.exitCode == 0 && !result.cancelled);
+        // Every driver, one's throw skipping no other's (agy review 26).
+        finishAll(result.exitCode == 0 && !result.cancelled);
     }
     bool ran;
     // TDO11: the consumer's observer, which sees each event first; one that
@@ -6465,8 +8319,7 @@ in (stats.length == parts.length, "one stats slot per part")
     // Every driver ends, whether or not the work ran: its leases, its
     // threads and the links it made early. One the work ended already
     // is left as it is.
-    foreach (driver; router.drivers)
-        driver.finish();
+    finishAll();
     foreach (k, driver; router.drivers)
         stats[k] = driver.stats;
     // BGS9: its own leases ended, and before any eviction.
@@ -6516,6 +8369,13 @@ private ActionDriver* partDriver(ref RunPart part, const TaskNode[] nodes, InPro
     {
         driver.finish(); // what it opened before it failed
         return null;
+    }
+    // Until the run owns it: a throw while its handlers register ends what
+    // it opened (codex review 26).
+    scope (failure)
+    {
+        driver.finish();
+        driver.closeLeftover();
     }
     driver.processes.register("generate:test-root-module",
         (ref TaskContext!Sched ctx, const ref InProcessAction a) => driver.generateTestRoot(ctx, a));
@@ -6661,7 +8521,8 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
 {
     import std.algorithm.iteration : splitter;
     import std.array : appender;
-    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.file : exists, isSymlink, mkdirRecurse, tempDir;
+    import sparkles.store.seal : removeStoreTree;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
     import sparkles.build_graph.actions : defaultWeight;
@@ -6678,7 +8539,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const top = buildPath(tempDir, text("observer-first-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     mkdirRecurse(buildPath(top, "run"));
     ActionGraph g;
     g.actions ~= Action(ActionKind.generate, taskId("generate", "r.o", "library", "ldc", "abc").value, 0,
@@ -6731,7 +8592,8 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
 @system unittest
 {
     import std.algorithm.iteration : splitter;
-    import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir;
+    import std.file : exists, mkdirRecurse, readText, tempDir;
+    import sparkles.store.seal : removeStoreTree;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
     import std.string : strip;
@@ -6749,7 +8611,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const top = buildPath(tempDir, text("run-across-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const id = taskId("generate", "r.where", "library", "ldc", "abc").value;
     ActionGraph g;
     // It marks its worktree, and logs its start and end beside the worktrees
@@ -6815,7 +8677,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const top = buildPath(tempDir, text("watch-stats-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "a");
     mkdirRecurse(root);
     mkdirRecurse(run);
@@ -6872,7 +8734,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const top = buildPath(tempDir, text("check-lease-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
     mkdirRecurse(root);
     const id = taskId("generate", "r.random", "library", "ldc", "abc").value;
@@ -6918,7 +8780,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     write(lease, "");
     const log = runOnce("b", true);
     assert(stats.compared.get(id.text, null) == key && stats.suspectsKept == [key] && !stats.suspects.length, log);
-    assert(log.canFind("not removed: a live lease holds it"), log);
+    assert(log.canFind("kept: another process holds it"), log);
     assert(readText(suspects) == key ~ "\n", "journaled as it was found");
     remove(lease);
     // Evicted meanwhile, it leaves a digest record, which goes too.
@@ -6954,6 +8816,24 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     said = appender!string;
     cast(void) storeOperation(cache, "list", said);
     assert(said[].canFind(edited), said[]);
+
+    // `forget-key` is the store's one marked removal, and says what it did:
+    // a digest record of another format is left to it, never unlinked
+    // behind the removal's back (codex review 24, major 7).
+    said = appender!string;
+    assert(storeOperation(cache, "evict=0", said) == 0, said[]);
+    const editedRecord = buildPath(cache, "build", text("v", layoutVersion), "records", edited);
+    assert(exists(editedRecord), "eviction kept its digest record");
+    write(editedRecord, wholeRecord(recordBody(readText(editedRecord)).idup
+        .replace(text("format ", formatVersion, "\n"), "format 99\n")));
+    said = appender!string;
+    assert(storeOperation(cache, "forget-key=" ~ edited, said) != 0, "another format's record was reported removed: "
+        ~ said[]);
+    assert(exists(editedRecord), "another format's digest record was unlinked: " ~ said[]);
+    assert(!said[].canFind("removed"), said[]);
+    // A key outside the grammar is refused, not looked for.
+    said = appender!string;
+    assert(storeOperation(cache, "forget-key=../x", said) == 2, said[]);
 }
 
 /// BGS9: a check compares with the result the checked run used, though another
@@ -6984,7 +8864,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const top = buildPath(tempDir, text("check-manifest-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), drop = buildPath(top, "drop"),
         silent = buildPath(top, "silent");
     mkdirRecurse(buildPath(root, "lib"));
@@ -7081,7 +8961,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const top = buildPath(tempDir, text("check-own-lease-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), suspects = buildPath(top, "suspects");
     mkdirRecurse(root);
     const path = EnvEntry("PATH", environment.get("PATH", ""));
@@ -7136,10 +9016,13 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
 @("build_graph.execute.replace.waitsForALiveLease")
 @system unittest
 {
-    import core.sys.posix.unistd : getppid;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, Rights, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
     import std.algorithm.iteration : splitter;
     import std.array : appender;
-    import std.file : exists, mkdirRecurse, readText, remove, rmdirRecurse, tempDir, write;
+    import std.file : exists, mkdirRecurse, readText, remove, tempDir, write;
+    import sparkles.store.seal : removeStoreTree;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
     import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
@@ -7157,7 +9040,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const top = buildPath(tempDir, text("replace-lease-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
     mkdirRecurse(root);
     const id = taskId("generate", "r.where", "library", "ldc", "abc").value;
@@ -7185,12 +9068,17 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     cast(void) runOnce("first", null);
     const key = stats.resultKeys.get(id.text, null);
     assert(key.length, "the first run published");
-    // A lease another live process holds: this test's parent, by a line in
-    // its journal.
+    // A hold another live owner has: a store of its own, as another process
+    // would open it (ST3), holding the key in its journal (ST11).
     const result = buildPath(cache, "build", text("v", layoutVersion), "results", key);
     const made = readText(buildPath(result, "out", "done"));
-    const journal = buildPath(cache, "build", text("v", layoutVersion), "holders", text(getppid(), "-7"));
-    write(journal, key ~ "\n");
+    auto vfs = new BlockingVfs;
+    auto other = openRoot!(Rights.all)(vfs, buildPath(cache, "build"), ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!other.hasError);
+    Store!(typeof(other.value)) holder;
+    assert(Store!(typeof(other.value)).open(other.value, "another process", holder));
+    assert(holder.lease(key));
 
     const transcript = runOnce("second", [id.text]);
     assert(stats.replaceWaits == [id.text], text(stats.replaceWaits));
@@ -7199,8 +9087,8 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     assert(!stats.replaced.length, text(stats.replaced));
     assert(readText(buildPath(result, "out", "done")) == made, "the result stays");
 
-    // Once the lease ends, the replacement takes the published result's place.
-    remove(journal);
+    // Once the hold ends, the replacement takes the published result's place.
+    holder.close();
     cast(void) runOnce("third", [id.text]);
     assert(stats.replaced == [id.text] && stats.trashed == [id.text] && !stats.replaceWaits.length,
         text(stats.replaced, stats.trashed, stats.replaceWaits));
@@ -7216,7 +9104,8 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     import std.algorithm.iteration : splitter;
     import std.algorithm.searching : count;
     import std.array : appender;
-    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.file : exists, isSymlink, mkdirRecurse, tempDir;
+    import sparkles.store.seal : removeStoreTree;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
     import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
@@ -7233,7 +9122,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const top = buildPath(tempDir, text("conservative-failure-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
     mkdirRecurse(root);
     const id = taskId("compile", "r.where", "library", "ldc", "abc").value;
@@ -7269,6 +9158,82 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     assert(second.count(explanation) == 1, second);
 }
 
+/// BGA7: a cached failure is replayed only with its diagnostics read whole.
+/// One whose `diagnostics` file is missing is corrupt: it is not replayed,
+/// and the compile runs again, its output said anew, and publishes in its
+/// place (codex review 26, blocker 2).
+@("build_graph.execute.BGA7.failureWithoutDiagnosticsIsNotReplayed")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, remove, tempDir;
+    import sparkles.store.seal : removeStoreTree, unsealPath;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("failure-diagnostics-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            removeStoreTree(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    mkdirRecurse(root);
+    const id = taskId("compile", "r.where", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.compile, id, 0,
+        TaskAction(ProcessAction(argv: [sh, "-c", "echo 'where.d(1): Error: no' >&2; exit 1", "sh",
+            "--makedeps-digests=$OUT/digests"])),
+        [DeclaredOutput("where.o")], defaultWeight(ActionKind.compile));
+    RunStats stats;
+    string runOnce(string name)
+    {
+        const run = buildPath(cache, "runs", name);
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache);
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        assert(r.exitCode != 0, log[]);
+        return log[];
+    }
+
+    const first = runOnce("first");
+    assert(stats.executedTasks == [id.text] && first.canFind("Error: no"), first);
+    const key = stats.resultKeys.get(id.text, null);
+    assert(key.length, "the failure was not published: " ~ first);
+    const entry = buildPath(cache, "build", layoutDir, "results", key);
+    // Beside `out/`, never in it, and the run's copy beside its `out/` too.
+    assert(readText(buildPath(entry, "diagnostics")).canFind("Error: no"));
+    assert(!exists(buildPath(entry, "out", "output.log")));
+    assert(readText(buildPath(cache, "runs", "first", "diagnostics", RunLayout.idPath(id), "output.log"))
+        .canFind("Error: no"));
+    // A hit replays them.
+    const second = runOnce("second");
+    assert(!stats.executedTasks.length && second.canFind("Error: no"), second);
+    // Missing: corrupt, so not replayed; the compile runs and publishes again.
+    unsealPath(entry); // store ST8: edited by hand
+    remove(buildPath(entry, "diagnostics"));
+    const third = runOnce("third");
+    assert(stats.executedTasks == [id.text], text("a failure was replayed without its diagnostics: ",
+        stats.executedTasks, "\n", third));
+    assert(third.canFind("Error: no"), third);
+    assert(readText(buildPath(entry, "diagnostics")).canFind("Error: no"), "not published in its place");
+    const fourth = runOnce("fourth");
+    assert(!stats.executedTasks.length && fourth.canFind("Error: no"), fourth);
+}
+
 /// BGK10: a compile keys an imported module by its text with the bodies it
 /// never read masked. An edit inside one of them, which moves nothing
 /// outside it, reuses the compile's result; any other edit, a body's line
@@ -7299,7 +9264,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const top = buildPath(tempDir, text("interface-cutoff-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), side = buildPath(top, "side");
     mkdirRecurse(buildPath(root, "lib"));
     mkdirRecurse(side);
@@ -7427,11 +9392,11 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
     assert(!tmp.hasError);
     const name = text("sparkles-probes-once-", thisProcessID);
-    cast(void) tmp.value.removeTree(name);
+    cast(void) removeSealed(tmp.value, name);
     auto top = tmp.value.walkAll(name);
     assert(!top.hasError);
     scope (exit)
-        cast(void) tmp.value.removeTree(name);
+        cast(void) removeSealed(tmp.value, name);
     // Roots `a` and `b`: `x.y` resolves as `b/x/y.d`, `z` nowhere.
     assert(!top.value.walkAll("w/a/x").hasError);
     assert(!top.value.walkAll("cache/runs").hasError);
@@ -7522,11 +9487,11 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
     assert(!tmp.hasError);
     const name = text("sparkles-probes-cache-in-tree-", thisProcessID);
-    cast(void) tmp.value.removeTree(name);
+    cast(void) removeSealed(tmp.value, name);
     auto top = tmp.value.walkAll(name);
     assert(!top.hasError);
     scope (exit)
-        cast(void) tmp.value.removeTree(name);
+        cast(void) removeSealed(tmp.value, name);
     assert(!top.value.walkAll("w/.cache/runs").hasError);
     const w = tmpPath ~ "/" ~ name ~ "/w";
     auto d = new ActionDriver(RunLayout(w, w ~ "/.cache/runs/1", w ~ "/.cache", "t"), null);
@@ -7640,11 +9605,11 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
     assert(!tmp.hasError);
     const name = text("sparkles-store-lifecycle-", thisProcessID);
-    cast(void) tmp.value.removeTree(name);
+    cast(void) removeSealed(tmp.value, name);
     auto top = tmp.value.walkAll(name);
     assert(!top.hasError);
     scope (exit)
-        cast(void) tmp.value.removeTree(name);
+        cast(void) removeSealed(tmp.value, name);
     auto build = top.value.walkAll("build");
     Store!(typeof(build.value)) store;
     assert(Store!(typeof(build.value)).open(build.value, "1-1", store));
@@ -7683,14 +9648,15 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
                     return e.recency;
             assert(0, key);
         }
-        foreach (attempt; 0 .. 1000)
-        {
-            store.lease("a-key");
-            store.releaseLeases();
-            if (recencyOf("a-key") > recencyOf("b-key"))
-                break;
-            Thread.sleep(1.msecs);
-        }
+        // Store ST26: a use dates it, a lease does not; this one after both
+        // publications by the clock it is given.
+        import std.datetime.systime : Clock;
+
+        store.useWallSeconds = () => Clock.currTime.toUnixTime + 10;
+        store.useMonoNs = () => long.max / 2;
+        store.noteUse("a-key");
+        store.useWallSeconds = store.useMonoNs = null;
+        store.releaseLeases();
         assert(recencyOf("a-key") > recencyOf("b-key"));
     }
     assert(store.entries.length == 2);
@@ -7705,6 +9671,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
 
     // A flipped byte, same size: a lookup that rehashes no hit misses it, and
     // verification sees it (BGS6).
+    unsealPath(environment.get("TMPDIR", "/tmp") ~ "/" ~ name); // store ST8: edited by hand
     auto published = build.value.walk(layoutDir ~ "/results/a-key/out");
     char[100] flipped = 'a';
     flipped[50] = 'z';
@@ -7718,6 +9685,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     // With the sample at one, the lookup rehashes every hit and finds it.
     publishOne("d", 'd');
     store.releaseLeases();
+    unsealPath(environment.get("TMPDIR", "/tmp") ~ "/" ~ name); // store ST8: edited by hand
     auto dOut = build.value.walk(layoutDir ~ "/results/d-key/out");
     flipped[] = 'd';
     flipped[7] = 'x';
@@ -7770,7 +9738,7 @@ version (Posix)
     const top = buildPath(tempDir, text("fast-partial-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
     foreach (d; ["tree/src", "ext"])
         mkdirRecurse(buildPath(top, d));
@@ -7789,10 +9757,15 @@ version (Posix)
     // The digests come from a file beside the worktree, rewritten with it.
     // Each reports the same search, so they share one probe block, which
     // every miss writes again.
+    // An object is an ELF header of no sections, then its text: it names
+    // no library, read whole (BGK9).
+    import std.array : replicate;
+
+    enum elfHead = "printf '\\177ELF\\002\\001" ~ "\\000".replicate(57) ~ "\\n'; ";
     void compile(TaskId id, string output)
     {
         g.actions ~= Action(ActionKind.compile, id, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
-            "IFS= read -r x < " ~ top ~ (output == "o" ? "/tree/src/own.d" : "/ext/common.d") ~ "; printf %s \"$x\" > $OUT/"
+            "IFS= read -r x < " ~ top ~ (output == "o" ? "/tree/src/own.d" : "/ext/common.d") ~ "; { " ~ elfHead ~ "printf %s \"$x\"; } > $OUT/"
             ~ output ~ ".o; while IFS= read -r d; do printf '%s\\n' \"$d\"; done < " ~ top ~ "/" ~ output
             ~ ".digests > $MEASURE/digests; printf 'format 1\\ncandidates .di .d\\nroot " ~ root ~ "/src\\nprobe - - none\\n' > $MEASURE/probes", "sh", "-I=src", "-I=" ~ top ~ "/ext",
             "--makedeps-digests=$MEASURE/digests"])), [DeclaredOutput(output ~ ".o")],
@@ -7804,7 +9777,7 @@ version (Posix)
     // `h` runs after `m`, and takes nothing of it.
     g.edges ~= TaskEdge(m, h, EdgeCondition.onSuccess, EdgeReason.packageDependency);
     g.actions ~= Action(ActionKind.link, l, 3, TaskAction(ProcessAction(argv: [sh, "-c",
-        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/l", "sh", "$IN(" ~ o.text ~ ")/o.o"])),
+        "while IFS= read -r x; do :; done < \"$1\"; printf %s \"$x\" > $OUT/l", "sh", "$IN(" ~ o.text ~ ")/o.o"])),
         [DeclaredOutput("l")], defaultWeight(ActionKind.link));
     g.edges ~= TaskEdge(o, l, EdgeCondition.onSuccess, EdgeReason.packageDependency);
 
@@ -7820,7 +9793,9 @@ version (Posix)
         const run = buildPath(cache, "runs", text(++runs));
         mkdirRecurse(run);
         // `q` reports `o`'s output in this run's directory.
-        write(buildPath(top, "q.digests"), hexOf(blake3(readText(buildPath(root, "src/own.d")))[]) ~ "  " ~ run
+        // `o.o` is the header `elfHead` prints, then `own.d`'s text.
+        write(buildPath(top, "q.digests"), hexOf(blake3("\x7fELF\x02\x01" ~ "\0".replicate(57) ~ "\n"
+            ~ readText(buildPath(root, "src/own.d")))[]) ~ "  " ~ run
             ~ "/out/" ~ RunLayout.idPath(o) ~ "/o.o\n");
         auto layout = RunLayout(root, run, cache, "t1");
         layout.fastPath = key;
@@ -7880,11 +9855,11 @@ version (Posix)
         foreach (e; dirEntries(buildPath(cache, "build", text("v", layoutVersion), "fast"), SpanMode.shallow))
         {
             FastRecord r;
-            assert(parseFastRecord(readText(e.name), r));
+            assert(parseFastRecord(fastRecordPayload(readText(e.name)).idup, r)); // store ST35: whole files
             foreach (i, ref f; r.facts)
                 if (f.path == "src/own.d")
                     r.global ~= i;
-            write(e.name, r.text);
+            write(e.name, fastRecordFile(r.text));
         }
     }
     write(buildPath(root, "src/own.d"), "own3");
@@ -7935,7 +9910,7 @@ version (Posix)
     const top = buildPath(tempDir, text("fast-newfile-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
     mkdirRecurse(buildPath(root, "src"));
     write(buildPath(root, "src/x.d"), "x");
@@ -7992,6 +9967,665 @@ version (Posix)
     assert(ran(b) && !ran(c), "served a compile that would find another module: " ~ what);
 }
 
+/// BGP7 (codex review 24, blocker 2): what of the listings a hit rests on is
+/// its own lookup's. A compile whose manifest found `b.d` absent in a
+/// searched directory rests on that listing; another task's lookup, made
+/// while the compile's fiber is parked between its lookup and its record,
+/// does not change what the compile's record says, so `b.d` appearing makes
+/// the compile run.
+version (Posix)
+@("build_graph.execute.fastPath.probesAreTheLookupsOwn")
+@serial @system unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs;
+    import std.array : appender, split;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.event_horizon.sched : currentScheduler;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").split(":"))
+        if (dir.length && exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("fast-own-probes-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            removeStoreTree(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/x.d"), "x");
+    const digest = hexOf(blake3("x")[]);
+
+    // A compile that looked for `b` in `src` and found none, and one with no
+    // manifest at all.
+    ActionGraph g;
+    const b = taskId("compile", "r.b", "library", "ldc", "abc").value;
+    g.actions ~= Action(ActionKind.compile, b, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
+        "printf b > $OUT/x.o; printf '%s  %s\\n' " ~ digest ~ " " ~ root ~ "/src/x.d > $MEASURE/digests; "
+        ~ "printf 'format 1\\ncandidates .di .d\\nroot " ~ root ~ "/src\\nprobe - - b\\n' > $MEASURE/probes",
+        "sh", "-I=src", "--makedeps-digests=$MEASURE/digests"])), [DeclaredOutput("x.o")],
+        defaultWeight(ActionKind.compile));
+    const n = taskId("compile", "r.n", "library", "ldc", "abc").value;
+    g.actions ~= Action(ActionKind.compile, n, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
+        "printf n > $OUT/n.o", "sh"])), [DeclaredOutput("n.o")], defaultWeight(ActionKind.compile));
+    RunStats stats;
+    size_t runs;
+    void runOnce()
+    {
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache, "t1");
+        layout.fastPath = "k";
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref node; nodes)
+            node.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        assert(runActions(nodes, g, layout, log, 2, &stats).exitCode == 0, log[]);
+    }
+    bool ran(TaskId id) => stats.executedTasks.canFind(id.text);
+    string what() => text(stats.fastPath, " ", stats.executedTasks);
+
+    runOnce();
+    assert(ran(b) && ran(n), what);
+    Thread.sleep(2100.msecs);
+    // The run that records: `n`'s lookup begins once `b`'s has returned, and
+    // `b` records its hit only once `n`'s lookup is done.
+    static shared bool bLooked, nLooked;
+    atomicStore(bLooked, false);
+    atomicStore(nLooked, false);
+    aroundLookup = (string task, bool done) {
+        if (task == b.text && done)
+        {
+            atomicStore(bLooked, true);
+            while (!atomicLoad(nLooked))
+                currentScheduler().yieldNow();
+        }
+        else if (task == n.text && !done)
+            while (!atomicLoad(bLooked))
+                currentScheduler().yieldNow();
+        else if (task == n.text && done)
+            atomicStore(nLooked, true);
+    };
+    {
+        scope (exit)
+            aroundLookup = null;
+        runOnce();
+    }
+    assert(atomicLoad(nLooked) && !ran(b) && !ran(n), what);
+    runOnce();
+    assert(stats.fastPath == "served", what);
+    // The file `b`'s compile looked for.
+    write(buildPath(root, "src/b.d"), "b");
+    runOnce();
+    assert(ran(b), "served a compile whose search would now find a module: " ~ what);
+}
+
+/// BGP7 (codex review 24, blocker 3): a tree walk names what it reads by its
+/// root for its own task only. While one task's walk is parked, another task
+/// keying on a file the run has already digested still consults it, so a
+/// change to that file reaches both tasks that read it.
+version (Posix)
+@("build_graph.execute.fastPath.aWalkQuietsOnlyItsOwnTask")
+@serial @system unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs;
+    import std.array : appender, split;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.event_horizon.sched : currentScheduler;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").split(":"))
+        if (dir.length && exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("fast-walk-quiet-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            removeStoreTree(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    mkdirRecurse(buildPath(root, "src"));
+    mkdirRecurse(buildPath(root, "inc"));
+    write(buildPath(root, "src/f.txt"), "1");
+    write(buildPath(root, "inc/h.d"), "h");
+
+    // `c` and `b` read `f.txt`; `a`, a compile with no manifest, keys on
+    // every file beneath the root it searches.
+    ActionGraph g;
+    TaskId reader(string n)
+    {
+        const id = taskId("generate", "r." ~ n, "library", "ldc", "abc").value;
+        g.actions ~= Action(ActionKind.generate, id, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
+            "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/y", "sh", "src/f.txt"],
+            envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("y")], defaultWeight(ActionKind.generate));
+        return id;
+    }
+    const c = reader("c"), b = reader("b");
+    const a = taskId("compile", "r.a", "library", "ldc", "abc").value;
+    g.actions ~= Action(ActionKind.compile, a, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
+        "printf a > $OUT/a.o", "sh", "-I=inc"])), [DeclaredOutput("a.o")], defaultWeight(ActionKind.compile));
+    RunStats stats;
+    size_t runs;
+    void runOnce()
+    {
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache, "t1");
+        layout.fastPath = "k";
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref node; nodes)
+            node.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        assert(runActions(nodes, g, layout, log, 3, &stats).exitCode == 0, log[]);
+    }
+    bool ran(TaskId id) => stats.executedTasks.canFind(id.text);
+    string what() => text(stats.fastPath, " ", stats.executedTasks);
+
+    runOnce();
+    assert(ran(a) && ran(b) && ran(c), what);
+    Thread.sleep(2100.msecs);
+    // The run that records: `c` digests `f.txt` first; `b` keys on it only
+    // while `a` is parked inside its walk, which waits for `b`'s key.
+    static shared bool cKeyed, bKeyed, aWalking;
+    atomicStore(cKeyed, false);
+    atomicStore(bKeyed, false);
+    atomicStore(aWalking, false);
+    aroundLookup = (string task, bool done) {
+        if (!done && task == c.text)
+            atomicStore(cKeyed, true);
+        else if (!done && task == b.text)
+            atomicStore(bKeyed, true);
+    };
+    atKeyStep = (string task, string step) {
+        if (step == "key" && task == b.text)
+            while (!atomicLoad(cKeyed) || !atomicLoad(aWalking))
+                currentScheduler().yieldNow();
+        else if (step == "walk" && task == a.text)
+        {
+            atomicStore(aWalking, true);
+            while (!atomicLoad(bKeyed))
+                currentScheduler().yieldNow();
+        }
+    };
+    {
+        scope (exit)
+        {
+            aroundLookup = null;
+            atKeyStep = null;
+        }
+        runOnce();
+    }
+    assert(atomicLoad(bKeyed) && !ran(a) && !ran(b) && !ran(c), what);
+    runOnce();
+    assert(stats.fastPath == "served", what);
+    write(buildPath(root, "src/f.txt"), "2");
+    runOnce();
+    assert(ran(c) && ran(b), "a task reading a changed file was served: " ~ what);
+}
+
+/// BGS6 (codex review 24, major 4): an action that succeeded but whose
+/// publication adopted a failure's record, another process's under the same
+/// key, fails: the run links to that record, and a failure's outputs serve
+/// nothing; the run's diagnostics are the winner's. One that failed and
+/// adopted a success keeps its own failure and diagnostics (BGS3; codex
+/// review 27, finding 4).
+version (Posix)
+@("build_graph.execute.BGS6.anAdoptedFailureFailsTheAction")
+@serial @system unittest
+{
+    import std.array : appender, split;
+    import std.file : exists, mkdirRecurse, readText, remove, rename, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, execute, thisProcessID;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").split(":"))
+        if (dir.length && exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("adopted-failure-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            removeStoreTree(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), fail = buildPath(top, "fail");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/x.d"), "x");
+    const digest = hexOf(blake3("x")[]);
+
+    // A compile that fails while `fail` exists, its manifest the same.
+    ActionGraph g;
+    const id = taskId("compile", "r.c", "library", "ldc", "abc").value;
+    g.actions ~= Action(ActionKind.compile, id, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "if [ -e " ~ fail ~ " ]; then echo 'said: failing' >&2; else echo 'said: ok' >&2; fi; "
+        ~ "printf o > $OUT/x.o; printf '%s  %s\\n' " ~ digest ~ " " ~ root ~ "/src/x.d > $MEASURE/digests; "
+        ~ "printf 'format 1\\ncandidates .di .d\\nroot " ~ root ~ "/src\\n' > $MEASURE/probes; "
+        ~ "[ ! -e " ~ fail ~ " ]", "sh", "-I=src", "--makedeps-digests=$MEASURE/digests"])),
+        [DeclaredOutput("x.o")], defaultWeight(ActionKind.compile));
+    RunStats stats;
+    size_t runs;
+    string lastLog, lastDir;
+    int run()
+    {
+        const dir = buildPath(cache, "runs", text(++runs));
+        lastDir = dir;
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        stats = RunStats.init;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        return r.exitCode;
+    }
+
+    // The failure, published under its key, and kept aside.
+    write(fail, "");
+    assert(run() != 0, lastLog);
+    remove(fail);
+    const key = stats.resultKeys.get(id.text, null);
+    assert(key.length && exists(buildPath(v, "results", key)), "the failure was not published: " ~ lastLog);
+    const saved = buildPath(top, "saved");
+    assert(execute(["cp", "-r", buildPath(v, "results", key), saved]).status == 0);
+    removeStoreTree(cache);
+
+    // It succeeds now, but another process installs the failure first.
+    bool installed;
+    storeBeforeInstall = (string k) {
+        if (installed || k != key)
+            return;
+        installed = true;
+        mkdirRecurse(buildPath(v, "results"));
+        rename(saved, buildPath(v, "results", key)); // one rename, as an install
+    };
+    {
+        scope (exit)
+            storeBeforeInstall = null;
+        const status = run();
+        assert(installed, "the seam did not run: " ~ lastLog);
+        assert(status != 0, "an action linked to an adopted failure succeeded: " ~ lastLog);
+        // The run's diagnostics are the effective result's: the winner's
+        // (codex review 27, finding 4).
+        assert(readText(buildPath(lastDir, "diagnostics", RunLayout.idPath(id), "output.log")) == "said: failing\n",
+            lastLog);
+    }
+
+    // The other direction: it fails, and another process installs a
+    // success first. Its own failure stands, with its own diagnostics
+    // (BGS3).
+    removeStoreTree(cache);
+    assert(run() == 0, lastLog);
+    assert(execute(["cp", "-r", buildPath(v, "results", key), saved]).status == 0);
+    removeStoreTree(cache);
+    write(fail, "");
+    installed = false;
+    storeBeforeInstall = (string k) {
+        if (installed || k != key)
+            return;
+        installed = true;
+        mkdirRecurse(buildPath(v, "results"));
+        rename(saved, buildPath(v, "results", key));
+    };
+    {
+        scope (exit)
+            storeBeforeInstall = null;
+        const status = run();
+        assert(installed, "the seam did not run: " ~ lastLog);
+        assert(status != 0, "a failure took the success it adopted for its own: " ~ lastLog);
+        assert(lastLog.canFind("its own failure stands"), lastLog);
+        assert(readText(buildPath(lastDir, "diagnostics", RunLayout.idPath(id), "output.log")) == "said: failing\n",
+            lastLog);
+    }
+}
+
+/// BGS6 (codex review 24, blocker 5): an action whose output directory
+/// cannot be opened has outputs the run cannot read, never none: it fails
+/// so, and nothing is published of it. Its one output is a tree, which no
+/// earlier check of declared files would catch.
+version (Posix)
+@("build_graph.execute.BGS6.anUnreadableOutputDirectoryFailsTheAction")
+@system unittest
+{
+    import std.array : appender, split;
+    import std.conv : octal;
+    import std.file : exists, mkdirRecurse, setAttributes, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+
+    string sh, chmod;
+    foreach (dir; environment.get("PATH", "").split(":"))
+        if (dir.length && exists(buildPath(dir, "sh")) && exists(buildPath(dir, "chmod")))
+        {
+            sh = buildPath(dir, "sh");
+            chmod = buildPath(dir, "chmod");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("unreadable-out-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "1");
+    mkdirRecurse(root);
+    mkdirRecurse(run);
+    ActionGraph g;
+    const id = taskId("generate", "r.g", "library", "ldc", "abc").value;
+    g.actions ~= Action(ActionKind.generate, id, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "mkdir $OUT/t; printf x > $OUT/t/f; " ~ chmod ~ " 000 $OUT", "sh"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])),
+        [DeclaredOutput("t", true)], defaultWeight(ActionKind.generate));
+    auto layout = RunLayout(root, run, cache, "t1");
+    scope (exit)
+    {
+        // Readable again, so it can be removed.
+        const out_ = layout.outOf(id);
+        if (exists(out_))
+            setAttributes(out_, octal!755);
+        if (exists(top))
+            removeStoreTree(top);
+    }
+    auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+    foreach (ref n; nodes)
+        n.outputPolicy = OutputPolicy.tailOnFailure;
+    auto log = appender!string;
+    RunStats stats;
+    const status = runActions(nodes, g, layout, log, 1, &stats).exitCode;
+    assert(status != 0 && log[].canFind("cannot read every output"),
+        text("an action whose outputs could not be read was not failed for it: status ", status, " published ", stats.published, " executed ", stats.executedTasks, "\n", log[]));
+    assert(!stats.published, "an action whose outputs could not be read was published: " ~ log[]);
+}
+
+/// BGP7, BGS12 (agy review 26): a task keyed while the record stops serving
+/// is recorded with its facts. `a`'s served link fails, and while it parks
+/// to drop the record, `b` keys and is looked up; `b`'s hit is recorded only
+/// with what its key read, so a change to `b`'s input is seen next run.
+version (Posix)
+@("build_graph.execute.fastPath.aKeyBuiltWhileTheRecordDropsHasItsFacts")
+@serial @system unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import std.array : appender, split;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.event_horizon.io : sleep;
+    import sparkles.event_horizon.sched : currentScheduler;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").split(":"))
+        if (dir.length && exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("fast-drop-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            removeStoreTree(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/a.txt"), "a1");
+    write(buildPath(root, "src/b.txt"), "b1");
+    ActionGraph g;
+    TaskId copy(string n)
+    {
+        const id = taskId("generate", "r." ~ n, "library", "ldc", "abc").value;
+        g.actions ~= Action(ActionKind.generate, id, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
+            "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/y", "sh", "src/" ~ n ~ ".txt"],
+            envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("y")], defaultWeight(ActionKind.generate));
+        return id;
+    }
+    const a = copy("a"), b = copy("b");
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    void runOnce()
+    {
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache, "t1");
+        layout.fastPath = "plan-1";
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref node; nodes)
+            node.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        stats = RunStats.init;
+        cast(void) runActions(nodes, g, layout, log, 3, &stats);
+        lastLog = log[];
+    }
+
+    // Published, then reused until a run records (a tree changed within two
+    // seconds of a run vouches for nothing yet, BGK5); the next is served.
+    foreach (attempt; 0 .. 6)
+    {
+        runOnce();
+        if (stats.fastPath.endsWith("; recorded") || stats.fastPath == "served")
+            break;
+        if (stats.fastPath.canFind("too recent to vouch for"))
+            Thread.sleep(2100.msecs);
+    }
+    runOnce();
+    assert(stats.fastPath == "served", "the record did not serve: " ~ stats.fastPath ~ "\n" ~ lastLog);
+    // `a`'s link fails once; as it parks to drop the record, `b` keys and its
+    // lookup begins; `b` is served only once `a` has gone on to its own key.
+    static shared bool linkFailed, bLooking, aKeying, gaveUp;
+    foreach (s; [&linkFailed, &bLooking, &aKeying, &gaveUp])
+        atomicStore(*s, false);
+    static void waitFor(shared(bool)* s)
+    {
+        const until = MonoTime.currTime + 20.seconds;
+        while (!atomicLoad(*s))
+        {
+            if (MonoTime.currTime > until)
+            {
+                atomicStore(gaveUp, true);
+                return;
+            }
+            cast(void) sleep(currentScheduler(), 1.msecs);
+        }
+    }
+    servedLinkFails = (string task) {
+        if (task != a.text || atomicLoad(linkFailed))
+            return false;
+        atomicStore(linkFailed, true);
+        return true;
+    };
+    beforeFastDrop = () { waitFor(&bLooking); };
+    aroundLookup = (string task, bool done) {
+        if (task == b.text && !done)
+            atomicStore(bLooking, true);
+        else if (task == b.text && done)
+            waitFor(&aKeying);
+    };
+    atKeyStep = (string task, string step) {
+        if (step == "key" && task == a.text)
+            atomicStore(aKeying, true);
+        else if (step == "key" && task == b.text)
+            waitFor(&linkFailed);
+    };
+    {
+        scope (exit)
+        {
+            servedLinkFails = null;
+            beforeFastDrop = null;
+            aroundLookup = null;
+            atKeyStep = null;
+        }
+        runOnce();
+    }
+    assert(!atomicLoad(gaveUp) && atomicLoad(linkFailed) && atomicLoad(bLooking) && atomicLoad(aKeying),
+        text("the schedule did not happen: ", stats.fastPath, "\n", lastLog));
+    // `b`'s input changes: whatever the last run recorded must see it.
+    write(buildPath(root, "src/b.txt"), "b2");
+    runOnce();
+    assert(stats.executedTasks.canFind(b.text), text("a change to b's input was served from a record that held ",
+        "none of b's facts: ", stats.fastPath, " executed ", stats.executedTasks, "\n", lastLog));
+}
+
+/// BGP7, BGS9 (codex review 24): what a read found before the run dropped its
+/// memos answers that read alone. A check whose action changed its own input
+/// drops what the run read; a tree walk parked across that drop does not put
+/// its old digest back, so a key built after it reads the tree as it now is.
+version (Posix)
+@("build_graph.execute.check.aReadOvertakenByAResetIsNotMemoized")
+@serial @system unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.time : MonoTime, msecs, seconds;
+    import std.array : appender, split;
+    import std.file : exists, mkdirRecurse, remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.event_horizon.io : sleep;
+    import sparkles.event_horizon.sched : currentScheduler;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").split(":"))
+        if (dir.length && exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("check-reset-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            removeStoreTree(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), flag = buildPath(top, "change");
+    mkdirRecurse(buildPath(root, "inc"));
+    write(buildPath(root, "inc/h.d"), "1");
+
+    // `k` reads `inc/h.d`; when `flag` exists it rewrites it while it runs,
+    // and its output differs, so the check sees its input change. `a` and
+    // `b`, compiles with no manifest, key on all of `inc`.
+    ActionGraph g;
+    const k = taskId("generate", "r.k", "library", "ldc", "abc").value;
+    g.actions ~= Action(ActionKind.generate, k, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; if [ -e " ~ flag ~ " ]; then printf 2 > \"$1\"; x=changed; fi; "
+        ~ "printf %s \"$x\" > $OUT/y", "sh",
+        "inc/h.d"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("y")],
+        defaultWeight(ActionKind.generate));
+    TaskId compile(string n)
+    {
+        const id = taskId("compile", "r." ~ n, "library", "ldc", "abc").value;
+        g.actions ~= Action(ActionKind.compile, id, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
+            "printf " ~ n ~ " > $OUT/" ~ n ~ ".o", "sh", "-I=inc"])), [DeclaredOutput(n ~ ".o")],
+            defaultWeight(ActionKind.compile));
+        return id;
+    }
+    const a = compile("a"), b = compile("b");
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    void runOnce(bool check)
+    {
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache);
+        layout.check = check;
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref node; nodes)
+            node.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        stats = RunStats.init;
+        cast(void) runActions(nodes, g, layout, log, 3, &stats);
+        lastLog = log[];
+    }
+
+    runOnce(false);
+    assert(k.text in stats.resultKeys, lastLog);
+    // The check: `a` walks `inc` first and parks; `k` runs, changes `h.d`
+    // and drops what the run read; then `a` ends its walk, and `b` keys.
+    static shared bool aWalked, reset, aKeyed, gaveUp;
+    foreach (s; [&aWalked, &reset, &aKeyed, &gaveUp])
+        atomicStore(*s, false);
+    static void waitFor(shared(bool)* s)
+    {
+        const until = MonoTime.currTime + 20.seconds;
+        while (!atomicLoad(*s))
+        {
+            if (MonoTime.currTime > until)
+            {
+                atomicStore(gaveUp, true);
+                return;
+            }
+            // On a ring timer, not a bare yield: two fibers yielding to each
+            // other keep the loop from the completion of `k`'s process.
+            cast(void) sleep(currentScheduler(), 1.msecs);
+        }
+    }
+    aroundLookup = (string task, bool done) {
+        if (!done && task == a.text)
+            atomicStore(aKeyed, true);
+    };
+    atKeyStep = (string task, string step) {
+        if (step == "walk" && task == a.text)
+        {
+            atomicStore(aWalked, true);
+            waitFor(&reset);
+        }
+        else if (step == "key" && task == k.text)
+            waitFor(&aWalked);
+        else if (step == "key" && task == b.text)
+        {
+            waitFor(&reset);
+            waitFor(&aKeyed);
+        }
+        else if (step == "reset")
+            atomicStore(reset, true);
+    };
+    write(flag, "");
+    {
+        scope (exit)
+        {
+            aroundLookup = null;
+            atKeyStep = null;
+        }
+        runOnce(true);
+    }
+    remove(flag);
+    assert(!atomicLoad(gaveUp) && atomicLoad(reset), text("the schedule did not happen: walked ", atomicLoad(aWalked),
+        " reset ", atomicLoad(reset), " keyed ", atomicLoad(aKeyed), " compared ", stats.compared, " executed ",
+        stats.executedTasks, ": ", lastLog));
+    const checkedKey = stats.declaredKeys.get(b.text, null);
+    // `b`'s key as the tree now is.
+    runOnce(false);
+    assert(checkedKey.length && checkedKey == stats.declaredKeys.get(b.text, null),
+        "a key built after the reset read the tree as it was before: " ~ lastLog);
+}
+
 /// BGS12: a run that reused every keyed action records what its keys and
 /// lookups rested on, and the next run of the same plan is served from the
 /// record. Each class of input changed makes the next run look every action
@@ -8003,8 +10637,8 @@ version (Posix)
     import core.time : msecs;
     import std.algorithm.iteration : splitter;
     import std.array : appender;
-    import std.file : dirEntries, exists, mkdirRecurse, read, readText, remove, rename, rmdirRecurse, SpanMode,
-        tempDir, write;
+    import std.file : dirEntries, exists, mkdirRecurse, read, readText, remove, rename, SpanMode, tempDir, write;
+    import sparkles.store.seal : removeStoreTree;
     import std.path : baseName, buildPath;
     import std.process : environment, thisProcessID;
     import sparkles.base.hash.blake3 : blake3;
@@ -8023,7 +10657,7 @@ version (Posix)
     const top = buildPath(tempDir, text("fast-path-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
     foreach (d; ["src", "inc", "lib", "opt"])
         mkdirRecurse(buildPath(root, d));
@@ -8038,14 +10672,18 @@ version (Posix)
     const t = taskId("test", "r.t", "test-root", "ldc", "abc").value;
     const k = taskId("compile", "r.k", "library", "ldc", "abc").value;
     const l = taskId("link", "r.l", "test-root", "ldc", "abc").value;
+    // An object is an ELF header of no sections, then its text (BGK9).
+    import std.array : replicate;
+
+    enum elfHead = "printf '\\177ELF\\002\\001" ~ "\\000".replicate(57) ~ "\\n'; ";
     ActionGraph g;
     g.actions ~= Action(ActionKind.compile, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
-        "printf x > $OUT/x.o; printf '%s  %s\\n' " ~ aDigest ~ " " ~ root ~ "/src/a.d > $MEASURE/digests; "
+        "{ " ~ elfHead ~ "printf x; } > $OUT/x.o; printf '%s  %s\\n' " ~ aDigest ~ " " ~ root ~ "/src/a.d > $MEASURE/digests; "
         ~ "printf 'x.o: " ~ root ~ "/src/b.d\\n' > $MEASURE/absent", "sh", "-I=src", "--makedeps-digests=$MEASURE/digests"])),
         [DeclaredOutput("x.o")], defaultWeight(ActionKind.compile));
     g.actions ~= Action(ActionKind.compile, k, 1, TaskAction(ProcessAction(argv: [sh, "-c", "printf k > $OUT/k.o",
         "sh", "-I=inc", "src/a.d"])), [DeclaredOutput("k.o")], defaultWeight(ActionKind.compile));
-    g.actions ~= Action(ActionKind.link, l, 2, TaskAction(ProcessAction(argv: [sh, "-c", "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/l", "sh",
+    g.actions ~= Action(ActionKind.link, l, 2, TaskAction(ProcessAction(argv: [sh, "-c", "while IFS= read -r x; do :; done < \"$1\"; printf %s \"$x\" > $OUT/l", "sh",
         "$IN(" ~ c.text ~ ")/x.o", "-L-Llib", "-L-lfoo", "opt/extra.ld"])), [DeclaredOutput("l")], defaultWeight(ActionKind.link));
     g.edges ~= TaskEdge(c, l, EdgeCondition.onSuccess, EdgeReason.packageDependency);
 
@@ -8149,11 +10787,15 @@ version (Posix)
     const cResult = buildPath(v, "results", keys[c.text]);
     rename(cResult, cResult ~ ".away");
     fallsBack("results/" ~ keys[c.text] ~ " is gone", "results/" ~ keys[c.text] ~ ", ");
-    rmdirRecurse(cResult);
+    removeStoreTree(cResult);
     rename(cResult ~ ".away", cResult);
     servedAgain();
+    // Made writable first (store ST8), which changes the directories too:
+    // any of them names the edit.
+    unsealPath(cResult);
     write(buildPath(cResult, "out", "x.o"), "x");
-    fallsBack("results/" ~ keys[c.text] ~ "/out/x.o");
+    fallsBack("results/" ~ keys[c.text] ~ "/out/x.o", "results/" ~ keys[c.text] ~ " changed",
+        "results/" ~ keys[c.text] ~ "/out changed", "results/" ~ keys[c.text] ~ ", ");
     servedAgain();
     // BGS6: a sampled result whose bytes no longer match its record, its
     // identity as recorded (bit rot, which no stat sees): its action is looked
@@ -8164,6 +10806,7 @@ version (Posix)
         import sparkles.build_graph.fast_path : parseFastRecord;
         import sparkles.event_horizon.sys : BlockingVfs;
 
+        unsealPath(cResult); // store ST8: edited by hand
         write(buildPath(cResult, "out", "x.o"), "y");
         auto vfs = new BlockingVfs;
         auto held = openRoot!(Rights.readOnly)(vfs, v, ambientAuthority(),
@@ -8174,11 +10817,21 @@ version (Posix)
         foreach (e; dirEntries(buildPath(v, "fast"), SpanMode.shallow))
         {
             FastRecord r;
-            assert(parseFastRecord(readText(e.name), r));
+            assert(parseFastRecord(fastRecordPayload(readText(e.name)).idup, r)); // store ST35: whole files
             foreach (ref f; r.facts)
                 if (f.path == output)
                     f = Fact.identified(FactKind.store, FactRoot.store, output, now.value);
-            write(e.name, r.text);
+                else if (f.root == FactRoot.store && f.path.startsWith("results/" ~ keys[c.text]))
+                {
+                    // Its directories' metadata, which unsealing changed,
+                    // as they are now: only the bytes are rot.
+                    auto dirNow = statPath(held.value, f.path, identityMask);
+                    assert(!dirNow.hasError);
+                    f.mtime = dirNow.value.mtimeNs;
+                    f.ctime = dirNow.value.ctimeNs;
+                    f.size = dirNow.value.size;
+                }
+            write(e.name, fastRecordFile(r.text));
         }
         sample = 1;
         runOnce();
@@ -8212,7 +10865,7 @@ version (Posix)
         foreach (e; dirEntries(buildPath(v, "fast"), SpanMode.shallow))
         {
             FastRecord r;
-            assert(parseFastRecord(readText(e.name), r));
+            assert(parseFastRecord(fastRecordPayload(readText(e.name)).idup, r)); // store ST35: whole files
             foreach (ref f; r.facts)
                 if (f.path == "manifests/" ~ list)
                 {
@@ -8221,7 +10874,7 @@ version (Posix)
                     f.digest = digest;
                     f.exists = true;
                 }
-            write(e.name, r.text);
+            write(e.name, fastRecordFile(r.text));
         }
         fallsBack("manifests/" ~ list ~ " changed");
         write(listPath, original);
@@ -8262,9 +10915,9 @@ version (Posix)
         foreach (e; dirEntries(buildPath(v, "fast"), SpanMode.shallow))
         {
             FastRecord r;
-            assert(parseFastRecord(readText(e.name), r));
+            assert(parseFastRecord(fastRecordPayload(readText(e.name)).idup, r)); // store ST35: whole files
             r.hits = r.hits.filter!(h => h.task != c.text).array;
-            write(e.name, r.text);
+            write(e.name, fastRecordFile(r.text));
         }
         runOnce();
         assert(stats.fastPath.startsWith("served 1 of 3, the rest looked up: 2 actions not served"), stats.fastPath);
@@ -8299,7 +10952,8 @@ version (Posix)
 {
     import std.algorithm.iteration : splitter;
     import std.array : appender;
-    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import sparkles.store.seal : removeStoreTree;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
     import sparkles.base.hash.blake3 : blake3;
@@ -8316,7 +10970,7 @@ version (Posix)
     const top = buildPath(tempDir, text("fast-path-own-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
     mkdirRecurse(buildPath(root, "src"));
     write(buildPath(root, "src/a.d"), "module a;");
@@ -8359,7 +11013,7 @@ version (Posix)
     const name = text("sparkles-digest-cache-", thisProcessID);
     auto top = tmp.value.walkAll(name);
     scope (exit)
-        cast(void) tmp.value.removeTree(name);
+        cast(void) removeSealed(tmp.value, name);
     Store!(typeof(top.value)) store;
     assert(Store!(typeof(top.value)).open(top.value, "1-1", store));
     long now;
@@ -8410,7 +11064,7 @@ version (Posix)
     const name = text("sparkles-fetch-", thisProcessID);
     auto top = tmp.value.walkAll(name);
     scope (exit)
-        cast(void) tmp.value.removeTree(name);
+        cast(void) removeSealed(tmp.value, name);
 
     // `nix-hash --type sha256 --base32` of this tree.
     auto fixture = top.value.walkAll("nar/sub");
@@ -8472,7 +11126,7 @@ version (Posix)
     const name = text("sparkles-resolved-", thisProcessID);
     auto top = tmp.value.walkAll(name);
     scope (exit)
-        cast(void) tmp.value.removeTree(name);
+        cast(void) removeSealed(tmp.value, name);
     auto a = top.value.walkAll("a");
     auto b = top.value.walkAll("b");
     assert(!a.value.writeFileAtomic("f", "x").hasError);
@@ -8495,6 +11149,75 @@ private string usedAt(long ns) @safe
     return SysTime(unixTimeToStdTime(ns / 1_000_000_000), UTC()).toISOExtString;
 }
 
+// BGS9: what `forget-key` says of `key`, and its exit status, from the
+// removal's outcome for it (`what`, `why`) and what the removal could not do
+// beyond it (`problems`): a listing that never reached the key, or a flush
+// after its removal, is never a success (codex and agy review 25).
+private int forgetKeyReport(string key, Removal what, string why, string problems, out string said)
+    @safe pure nothrow
+{
+    final switch (what)
+    {
+    case Removal.removed:
+        if (problems.length)
+        {
+            said = "removed " ~ key ~ ", but: " ~ problems;
+            return 1;
+        }
+        said = "removed " ~ key;
+        return 0;
+    case Removal.nothingThere:
+    case Removal.notSelected:
+        if (problems.length)
+        {
+            said = "could not be removed: " ~ key ~ " (" ~ problems ~ ")";
+            return 1;
+        }
+        said = "not published: " ~ key;
+        return 0;
+    case Removal.held:
+        // A live lease, or another collection's mark: said as it is (agy
+        // review 26).
+        said = (why.length && why != "held" ? why ~ ": " : "held by a live lease: ") ~ key;
+        break;
+    case Removal.otherFormat:
+        said = "left to another format: " ~ key ~ (why.length ? " (" ~ why ~ ")" : "");
+        break;
+    case Removal.failed:
+        said = "could not be removed: " ~ key ~ (why.length ? " (" ~ why ~ ")" : "");
+        break;
+    }
+    // Its problems are said whatever the outcome (agy review 28).
+    if (problems.length)
+        said ~= "; also: " ~ problems;
+    return 1;
+}
+
+/// BGS9 (codex and agy review 25): `forget-key` succeeds only when the
+/// removal decided the key and nothing else failed.
+@("build_graph.execute.forgetKeyReport.problemsAreNoSuccess")
+@safe pure nothrow unittest
+{
+    string said;
+    assert(forgetKeyReport("k", Removal.removed, null, null, said) == 0 && said == "removed k");
+    assert(forgetKeyReport("k", Removal.nothingThere, null, null, said) == 0 && said == "not published: k");
+    // A listing of `records/` that failed: the key was never seen.
+    assert(forgetKeyReport("k", Removal.nothingThere, null, "records/ could not be listed whole", said) == 1, said);
+    // Removed, then a flush failed.
+    assert(forgetKeyReport("k", Removal.removed, null, "the removal could not flush what it changed", said) == 1,
+        said);
+    assert(forgetKeyReport("k", Removal.otherFormat, null, null, said) == 1);
+    // Another collection's mark is said as one, not as a lease (agy review
+    // 26); a lease as before.
+    assert(forgetKeyReport("k", Removal.held, "another collection marks it", null, said) == 1
+        && said == "another collection marks it: k", said);
+    assert(forgetKeyReport("k", Removal.held, "held", null, said) == 1 && said == "held by a live lease: k", said);
+    // Its problems too, whatever the outcome (agy review 28).
+    assert(forgetKeyReport("k", Removal.held, "held", "records/ could not be flushed", said) == 1
+        && said.canFind("records/ could not be flushed"), said);
+    assert(forgetKeyReport("k", Removal.failed, "why", null, said) == 1 && said == "could not be removed: k (why)");
+}
+
 /**
 BGS7's operations on the store beneath the cache directory `cache`, as
 `ci cache` exposes them, reporting to `writer`: `size`, `stats` (`size`
@@ -8502,8 +11225,10 @@ and each layout directory, its bytes and last use), `list`, `gc`, `verify`,
 `evict` (to the default bound, or `evict=<bytes>`), `prune-layouts` (the
 older layouts idle for BGS10's week, or `prune-layouts=<seconds>`, never
 one used within the hour; `prune-layouts-force=<seconds>` drops that hour,
-so 0 takes every one no live process holds), and
-`remove-key=`, `remove-task=`, `remove-package=` or `remove-toolchain=` a
+so 0 takes every one no live process holds; both are a person's request,
+which alone collects a layout without a layout lock, store ST29),
+`prune-layouts-run=<seconds>` (a run's own pruning, which collects only
+layouts with a lock, ST28), and `remove-key=`, `remove-task=`, `remove-package=` or `remove-toolchain=` a
 value. A removal waits for no lease another live process holds; it leaves
 that result and names it. Returns the command's exit status: 0, 1 when
 verification found a corrupt result or a lease held a removal back, and 2
@@ -8537,7 +11262,8 @@ int storeOperation(W)(string cache, string op, ref W writer)
     const self = leaseHolder();
     if (build.hasError || !Store!(typeof(build.value)).open(build.value, self, store))
     {
-        line("cannot open the store at " ~ cache);
+        line("cannot open the store at " ~ cache ~ ": "
+            ~ (build.hasError ? "its build directory cannot be opened" : lastOpenRefusal()));
         return 2;
     }
     store.holderAlive = &holderRuns;
@@ -8551,12 +11277,14 @@ int storeOperation(W)(string cache, string op, ref W writer)
     {
         case "size", "stats":
             ulong bytes;
-            const entries = store.entries;
+            bool whole;
+            const entries = store.entries(whole);
             foreach (ref e; entries)
                 bytes += e.bytes;
             // The exact count first (`resultBytesOf` reads it), then as every
             // size `ci` shows is written.
-            const records = store.recordBytes; // a walk: read once
+            bool recordsWhole;
+            const records = store.recordBytes(recordsWhole); // a walk: read once
             line(text(entries.length, " results, ", bytes, " bytes (", formatted!writeBytes(bytes), "); records ",
                 records, " bytes (", formatted!writeBytes(records), ")"));
             // BGS10: every layout, this one among them; `size` stays cheap.
@@ -8567,17 +11295,31 @@ int storeOperation(W)(string cache, string op, ref W writer)
                     line(text("layout ", l.name, ": ", formatted!writeBytes(l.bytes), ", last used ",
                         l.lastUsedNs ? usedAt(l.lastUsedNs) : "unknown",
                         l.version_ == layoutVersion ? ", this one's" : "", l.live ? ", in use" : ""));
-            return 0;
+            // A count of a listing read in part is no count (codex review 26).
+            // Each lower bound is said (codex and agy review 27; agy review 28).
+            if (!recordsWhole)
+                line("the records could not be listed or measured whole: their bytes are a lower bound");
+            if (!whole)
+                line("results/ could not be listed or measured whole: the count is a lower bound");
+            return recordsWhole && whole ? 0 : 1;
         case "list":
-            foreach (ref e; store.entries)
+        {
+            bool whole;
+            foreach (ref e; store.entries(whole))
                 line(text(e.key, " ", e.bytes, " ", e.recency, " ", e.task));
+            if (!whole)
+            {
+                line("results/ could not be listed or measured whole: the list is partial");
+                return 1;
+            }
             return 0;
+        }
         case "gc":
             line(text(store.collectGarbage(&alive), " entries collected"));
             return 0;
-        case "prune-layouts", "prune-layouts-force":
+        case "prune-layouts", "prune-layouts-force", "prune-layouts-run":
         {
-            import sparkles.build_graph.store : collectOlderLayouts, defaultLayoutIdleNs;
+            import sparkles.build_graph.store : collectOlderLayouts, defaultLayoutIdleNs, idleUnlockedLayouts;
 
             long idleNs = defaultLayoutIdleNs;
             if (value.length)
@@ -8593,19 +11335,35 @@ int storeOperation(W)(string cache, string op, ref W writer)
                 // An age past what a long holds in ns keeps every layout.
                 idleNs = seconds > long.max / 1_000_000_000 ? long.max : cast(long) seconds * 1_000_000_000;
             }
+            // ST29: a layout without a lock (before 8) goes only on a person's
+            // request, `ci cache prune-layouts`; a run's own pruning
+            // (`prune-layouts-run`) leaves it.
+            string[] stranded;
             const removed = collectOlderLayouts(build.value, &alive, layoutVersion, idleNs,
-                name == "prune-layouts-force");
+                name == "prune-layouts-force", store.ownerName, name != "prune-layouts-run", &stranded);
             foreach (old; removed)
                 line("removed the older layout " ~ old);
+            foreach (old; stranded)
+                line("could not put the older layout " ~ old ~ " back from its aside");
+            // What no run takes on its own, its reader is told of.
+            if (name == "prune-layouts-run")
+                foreach (old; idleUnlockedLayouts(build.value, &alive, idleNs))
+                    line("the older layout " ~ old ~ " is unused, and only `ci cache prune-layouts` removes it, "
+                        ~ "once no older revision of ci runs on this machine");
             line(text(removed.length, " older layouts removed"));
-            return 0;
+            return stranded.length ? 1 : 0;
         }
         case "verify":
             const corrupt = store.verify();
             foreach (k; corrupt)
                 line("corrupt: " ~ k);
-            line(text(corrupt.length, " corrupt"));
-            return corrupt.length ? 1 : 0;
+            // What it could not read leaves it incomplete, said and failed,
+            // never `0 corrupt` alone (codex review 27, finding 6).
+            const unverified = store.unverified.dup;
+            foreach (u; unverified)
+                line("not verified: " ~ u);
+            line(text(corrupt.length, " corrupt", unverified.length ? text(", ", unverified.length, " not verified") : ""));
+            return corrupt.length || unverified.length ? 1 : 0;
         case "evict", "reclaim":
             ulong bound = 20UL << 30;
             try
@@ -8616,31 +11374,61 @@ int storeOperation(W)(string cache, string op, ref W writer)
                 line(name ~ " takes a byte count: " ~ value);
                 return 2;
             }
-            // `reclaim` frees the evicted results' bytes before it returns.
+            // `reclaim` also deletes the evicted results from `trash/` before it
+            // returns, and reports only what it deleted (store ST22).
             const r = store.evict(bound, 1UL << 30, &alive, name == "reclaim");
             line(text(r.evicted.length, " evicted, ", r.leased.length, " held by leases, ", r.recordsDropped,
                 " records dropped; ", formatted!writeBytes(r.resultBytes), " of results, ", formatted!writeBytes(r.recordBytes),
-                " of records"));
+                " of records", name == "reclaim" ? text("; ", formatted!writeBytes(r.reclaimedBytes), " freed") : ""));
             return 0;
         case "forget-key": // BGS9: the result, and the record eviction leaves of one
         {
+            import sparkles.store.store : Removal;
+
+            // ST1: a key outside the grammar is refused, not looked for.
+            if (!isValidKey(value))
+            {
+                line("not a key the store accepts: " ~ value);
+                return 2;
+            }
+            // One marked removal, the collector's, of the result and of its
+            // digest record alike; what it decided is what is said (codex
+            // review 24, major 7).
             string[] held;
-            const removed = store.remove((ref const ResultRecord r) => r.resultKey == value, &alive, held);
-            const forgotten = !held.length && store.forgetRecord(value);
-            // One that could not be moved is still there to be reused.
-            const kept = held.length || store.publishedRecord(value) !is null || store.hasRecord(value);
-            line(text(held.length ? "held by a live lease: " : kept ? "could not be removed: "
-                : removed.length || forgotten ? "removed " : "not published: ", value));
-            return kept ? 1 : 0;
+            // That key alone, both its sides under its mark: no listing can
+            // miss it, and no other key's outcome is its problem (codex and
+            // agy review 26).
+            cast(void) store.remove((ref const ResultRecord r) => r.resultKey == value, &alive, held, null, value);
+            Removal what = Removal.nothingThere;
+            string why;
+            foreach (ref o; store.removalOutcomes)
+                if (o.key == value)
+                {
+                    what = o.what;
+                    why = o.why;
+                }
+            // What failed beyond the key's own outcome (a listing that did not
+            // reach it, a flush after its removal): never a success (codex and
+            // agy review 25).
+            import std.array : join;
+
+            const problems = store.removalProblems.join("; ");
+            string said;
+            const status = forgetKeyReport(value, what, why, problems, said);
+            line(said);
+            return status;
         }
         case "remove-key", "remove-task", "remove-package", "remove-toolchain":
+            // One key is `forget-key`'s: decided alone, under its mark, with
+            // no listing that can miss it (codex and agy review 27).
+            if (name == "remove-key")
+                goto case "forget-key";
             bool which(ref const ResultRecord r)
             {
                 import std.array : split;
 
                 const parts = r.task.split(":");
-                return name == "remove-key" ? r.resultKey == value
-                    : name == "remove-task" ? r.task == value
+                return name == "remove-task" ? r.task == value
                     : name == "remove-package" ? parts.length > 1 && parts[1] == value.replace(":", ".")
                     : r.toolchain == value;
             }
@@ -8648,12 +11436,85 @@ int storeOperation(W)(string cache, string op, ref W writer)
             const removed = store.remove(&which, &alive, held);
             foreach (k; held)
                 line("held by a live lease: " ~ k);
+            // What it could not do fails the command (codex review 17,
+            // finding 17).
+            foreach (p; store.removalProblems)
+                line("not removed: " ~ p);
             line(text(removed.length, " removed"));
-            return held.length ? 1 : 0;
+            return held.length || store.removalProblems.length ? 1 : 0;
         default:
             line("unknown cache operation " ~ op);
             return 2;
     }
+}
+
+@("execute.storeOperation.ST1.removeRejectsBadKey")
+@system unittest
+{
+    import std.array : appender;
+    import std.file : mkdirRecurse, tempDir;
+    import sparkles.store.seal : removeStoreTree;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const cache = buildPath(tempDir, text("sparkles-remove-key-", thisProcessID));
+    mkdirRecurse(cache);
+    scope (exit)
+        removeStoreTree(cache);
+    // ST1: an operation that takes a key rejects one outside the grammar
+    // with an error, rather than removing nothing and succeeding.
+    foreach (bad; ["Upper", "a.b", "a_b", "#x"])
+    {
+        auto w = appender!string;
+        assert(storeOperation(cache, "remove-key=" ~ bad, w) == 2, w[]);
+        assert(w[].canFind("not a key the store accepts"), w[]);
+    }
+    auto w = appender!string;
+    assert(storeOperation(cache, "remove-key=ok-key", w) == 0, w[]);
+    // One key alone (codex and agy review 27): another key whose record
+    // cannot be read is none of its business.
+    {
+        import std.file : write;
+        import sparkles.build_graph.store : layoutVersion;
+
+        const bad = buildPath(cache, "build", text("v", layoutVersion), "results", "bad");
+        mkdirRecurse(bad);
+        write(buildPath(bad, "record"), "not a record");
+        auto again = appender!string;
+        assert(storeOperation(cache, "remove-key=ok-key", again) == 0,
+            "another key's unreadable record failed a removal of one key: " ~ again[]);
+    }
+}
+
+@("execute.storeOperation.ST29.runPruningLeavesUnlockedLayouts")
+@system unittest
+{
+    import core.time : days;
+    import std.array : appender;
+    import std.datetime.systime : Clock;
+    import std.file : exists, mkdirRecurse, setTimes, tempDir, write;
+    import sparkles.store.seal : removeStoreTree;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const cache = buildPath(tempDir, text("sparkles-prune-st29-", thisProcessID));
+    const v6 = buildPath(cache, "build", "v6");
+    mkdirRecurse(buildPath(v6, "leases"));
+    scope (exit)
+        removeStoreTree(cache);
+    write(buildPath(v6, "last-used"), "\n");
+    const old = Clock.currTime - 30.days;
+    setTimes(buildPath(v6, "last-used"), old, old);
+    setTimes(buildPath(v6, "leases"), old, old);
+    setTimes(v6, old, old);
+    // ST29: a run's own pruning leaves a layout without a lock, however idle.
+    auto w = appender!string;
+    assert(storeOperation(cache, "prune-layouts-run=0", w) == 0, w[]);
+    assert(exists(v6), w[]);
+    // A person's request takes it.
+    w = appender!string;
+    assert(storeOperation(cache, "prune-layouts-force=0", w) == 0, w[]);
+    assert(!exists(v6), w[]);
 }
 
 /**
@@ -8721,7 +11582,8 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         import std.algorithm.iteration : splitter;
         import std.algorithm.searching : canFind;
         import std.array : appender;
-        import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, thisExePath;
+        import std.file : exists, mkdirRecurse, readText, tempDir, thisExePath;
+        import sparkles.store.seal : removeStoreTree;
         import std.path : buildPath;
         import std.process : environment, execute, thisProcessID;
         import sparkles.base.buffer : SharedBuffer;
@@ -8773,7 +11635,7 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         const top = buildPath(tempDir, text("memory-peaks-", thisProcessID));
         scope (exit)
             if (exists(top))
-                rmdirRecurse(top);
+                removeStoreTree(top);
         const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "one");
         mkdirRecurse(root);
         mkdirRecurse(run);
@@ -8825,7 +11687,8 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         import core.sys.posix.unistd : getpid;
         import std.algorithm.iteration : splitter;
         import std.array : appender;
-        import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir;
+        import std.file : exists, mkdirRecurse, readText, tempDir;
+        import sparkles.store.seal : removeStoreTree;
         import std.path : buildPath;
         import std.process : environment, thisProcessID;
         import std.string : strip;
@@ -8851,7 +11714,7 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         const top = buildPath(tempDir, text("oom-score-", thisProcessID));
         scope (exit)
             if (exists(top))
-                rmdirRecurse(top);
+                removeStoreTree(top);
         const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "one");
         mkdirRecurse(root);
         mkdirRecurse(run);
@@ -8896,7 +11759,8 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     import std.algorithm.iteration : splitter;
     import std.algorithm.sorting : sort;
     import std.array : appender;
-    import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import sparkles.store.seal : removeStoreTree;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
     import std.string : toStringz;
@@ -8914,19 +11778,38 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     const top = buildPath(tempDir, text("key-audit-", thisProcessID));
     scope (exit)
         if (exists(top))
-            rmdirRecurse(top);
+            removeStoreTree(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), ext = buildPath(top, "ext");
     foreach (d; ["lib", "lib2", "lib3", "lib4", "src", "gen", "other", "other2", "inc2", "inc3", "pkg/src"])
         mkdirRecurse(buildPath(root, d));
     mkdirRecurse(buildPath(ext, "inc"));
-    // A library the link searches for begins as an archive does: one that
-    // is not (a linker script) leaves the link unkeyed.
+    // A well-formed `ar` archive of one member: a malformed one names its
+    // libraries incompletely, which leaves a link unkeyed (BGK9).
+    // Its member an ELF object of no sections, then `data`: names none,
+    // read whole.
+    static string arMember(string name, string data)
+    {
+        import std.format : format;
+
+        if (!data.startsWith("\x7fELF"))
+        {
+            char[64] h = 0;
+            h[0 .. 4] = "\x7fELF";
+            h[4] = 2;
+            h[5] = 1;
+            data = h.idup ~ data;
+        }
+        return "!<arch>\n" ~ format("%-16s%-12s%-6s%-6s%-8s%-10s`\n", name ~ "/", "0", "0", "0", "644", data.length)
+            ~ data ~ (data.length & 1 ? "\n" : "");
+    }
+    // A library the link searches for is an archive: one that is not (a
+    // linker script) leaves the link unkeyed.
     void put(string path, string bytes)
     {
         import std.path : baseName;
 
-        const lib = path.endsWith(".a") || baseName(path).startsWith("lib") && path.endsWith(so);
-        write(buildPath(root, path), (lib ? "!<arch>\n" : "") ~ bytes);
+        const lib = path.endsWith(".a") || baseName(path).startsWith("lib") && (path.endsWith(so) || path.canFind(".so."));
+        write(buildPath(root, path), lib ? arMember("m.o", bytes) : bytes);
     }
     put("lib/libfoo.a", "foo 1");
     put("lib/script.ld", "SECTIONS 1");
@@ -8949,9 +11832,9 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         foreach (suffix; [so, ".a"])
             put("lib3/lib" ~ lib ~ suffix, lib ~ suffix ~ " 1");
     write(buildPath(ext, "ldc2.conf"), "default: {};");
-    write(buildPath(ext, "libbar.a"), "!<arch>\nbar 1");
-    write(buildPath(ext, "libsym.a.1"), "!<arch>\nsym 1");
-    write(buildPath(ext, "libsym.a.2"), "!<arch>\nsym 1"); // the same bytes: only the link changes
+    write(buildPath(ext, "libbar.a"), arMember("bar.o", "bar 1"));
+    write(buildPath(ext, "libsym.a.1"), arMember("sym.o", "sym 1"));
+    write(buildPath(ext, "libsym.a.2"), arMember("sym.o", "sym 1")); // the same bytes: only the link changes
     assert(symlink("libsym.a.1".toStringz, buildPath(ext, "libsym.a").toStringz) == 0);
     assert(symlink("../other/target.d".toStringz, buildPath(root, "inc3/link.d").toStringz) == 0);
     assert(symlink("other2".toStringz, buildPath(root, "inc4").toStringz) == 0);
@@ -8967,6 +11850,8 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     const l4 = id("link", "r.l4", "test-root"), l5 = id("link", "r.l5", "test-root");
     const l6 = id("link", "r.l6", "test-root"), l7 = id("link", "r.l7", "test-root");
     const l8 = id("link", "r.l8", "test-root"), l9 = id("link", "r.l9", "test-root");
+    const l10 = id("link", "r.l10", "test-root"), l11 = id("link", "r.l11", "test-root");
+    const l12 = id("link", "r.l12", "test-root");
     const g2 = id("generate", "r.g2");
     const c2 = id("compile", "r.c2"), c3 = id("compile", "r.c3");
     const t = id("test", "r.t", "test-root");
@@ -8982,9 +11867,10 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     // script), a response file and a `$ROOT/` operand; and `baz` under
     // `-Bstatic`, where the archive wins over the shared library beside it.
     process(ActionKind.link, l, "printf l > $OUT/o", ["-L-Llib", "-L-lfoo", buildPath(ext, "libbar.a"),
-        "-Llib/script.ld",
         "$ROOT/lib/darwin.a", buildPath(ext, "libsym.a")]);
-    process(ActionKind.link, l2, "printf l > $OUT/o", ["-L-Llib2", "-L-Bstatic", "-L-lbaz", "-L-Bdynamic", "-L-lqux"]);
+    // Its run paths, as `pkg-config --libs sdl3` gives them, name no input.
+    process(ActionKind.link, l2, "printf l > $OUT/o", ["-L-rpath", "-L/nix/store/x/lib", "-L-rpath=/nix/store/y/lib",
+        "-L--enable-new-dtags", "-L--disable-new-dtags", "-L-Llib2", "-L-Bstatic", "-L-lbaz", "-L-Bdynamic", "-L-lqux"]);
     // Forms whose inputs no key establishes: a response file (it may name
     // files and libraries), the linker's state stack, a preprocessor search
     // option LDC forwards whole. Each leaves the link without a key.
@@ -8997,6 +11883,12 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     // A library that is a linker script names inputs its bytes do not hold.
     write(buildPath(root, "lib4/libscr" ~ so), "INPUT(other.a)");
     process(ActionKind.link, l9, "printf l > $OUT/o", ["-L-Llib4", "-L-lscr"]);
+    // BGK9's guard: a linker flag it does not model (`--nmagic` changes the
+    // search mode), a file handed to the linker as `-L<file>`, and the
+    // driver's `-static` with a mode switch (codex review 32, blocker 2).
+    process(ActionKind.link, l10, "printf l > $OUT/o", ["-L--nmagic", "-L-Llib2", "-L-lqux"]);
+    process(ActionKind.link, l11, "printf l > $OUT/o", ["-Llib/script.ld"]);
+    process(ActionKind.link, l12, "printf l > $OUT/o", ["-L-Llib2", "-static", "-L-Bdynamic", "-L-lqux"]);
     // `-static` through `-L` reaches the C driver, for every library; and a bare versioned
     // shared library at the root is an operand.
     process(ActionKind.link, l3, "printf l > $OUT/o", ["-L-Llib3", "-L-lpre", "-L-static", "-L-lpost", "libver.so.1"]);
@@ -9059,7 +11951,7 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     void runsAgain(string why, const TaskId[] changed...)
     {
         string[] want;
-        foreach (x; changed ~ [k, c, c3, k5, l4, l5, l6, l7, l8, l9, t])
+        foreach (x; changed ~ [k, c, c3, k5, l4, l5, l6, l7, l8, l9, l10, l11, l12, t])
             want ~= x.text;
         const got = ran();
         assert(got == want.sort.release, why ~ ": " ~ text(got));
@@ -9067,7 +11959,7 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
 
     cast(void) ran(); // cold
     runsAgain("warm");
-    foreach (x; [k, c, c3, k5, l4, l5, l6, l7, l8, l9])
+    foreach (x; [k, c, c3, k5, l4, l5, l6, l7, l8, l9, l10, l11, l12])
         assert(x.text !in stats.declaredKeys, x.text);
     foreach (x; [k3, k4])
         assert(x.text in stats.declaredKeys, x.text);
@@ -9075,10 +11967,10 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     put("lib/libfoo.a", "foo 2");
     runsAgain("a resolved library's bytes", l);
     // A library outside the worktree, named as an argument.
-    write(buildPath(ext, "libbar.a"), "!<arch>\nbar 2");
+    write(buildPath(ext, "libbar.a"), arMember("bar.o", "bar 2"));
     runsAgain("an argument's file outside the worktree", l);
     // Linker files named through `-L`, a response file, a `$ROOT/` operand.
-    foreach (file; ["lib/script.ld", "lib/darwin.a"])
+    foreach (file; ["lib/darwin.a"])
     {
         put(file, readText(buildPath(root, file)) ~ " 2");
         runsAgain(file, l);
@@ -9131,6 +12023,43 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     handlers = "code 2";
     runsAgain("the in-process generators' code", f, rt);
     runsAgain("settled");
+    // An archive found through `-lfoo` whose member names a library of its
+    // own (`pragma(lib, "bar")`) leaves the link unkeyed: no producer's
+    // record lists that name (codex gpt-6.3-astra's BGK9 design review).
+    {
+        import sparkles.build_graph.deplibs : shtDependentLibraries;
+
+        ubyte[] o = new ubyte[64];
+        o[0 .. 4] = cast(const(ubyte)[]) "\x7fELF";
+        o[4] = 2;
+        o[5] = 1;
+        const dataAt = o.length;
+        o ~= cast(const(ubyte)[]) "bar\0";
+        while (o.length % 8)
+            o ~= 0;
+        const shoff = o.length;
+        o ~= new ubyte[128];
+        void le(T)(size_t at, T value)
+        {
+            foreach (b; 0 .. T.sizeof)
+                o[at + b] = cast(ubyte)(value >> (8 * b));
+        }
+        le!ulong(0x28, shoff);
+        le!ushort(0x3a, 64);
+        le!ushort(0x3c, 2);
+        le!uint(shoff + 64 + 4, shtDependentLibraries);
+        le!ulong(shoff + 64 + 0x18, dataAt);
+        le!ulong(shoff + 64 + 0x20, 4);
+        // A bare object found by search is loaded by its bytes, whatever its
+        // name: its own names count as an archive member's do (codex review
+        // 31, blocker 1).
+        write(buildPath(root, "lib/libfoo.a"), o);
+        runsAgain("an object found by search that names a library", l);
+        runsAgain("and again: the link is unkeyed", l);
+        write(buildPath(root, "lib/libfoo.a"), arMember("m.o", cast(string) o.idup));
+    }
+    runsAgain("an archive found by search whose member names a library", l);
+    runsAgain("and again: the link is unkeyed", l);
 }
 
 /// Odd store states fall back safely: each is a miss or is ignored, never a
@@ -9146,8 +12075,8 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     import std.algorithm.iteration : splitter;
     import std.array : appender, replace;
     import std.datetime.systime : Clock;
-    import std.file : exists, getAttributes, mkdirRecurse, readText, remove, rmdirRecurse, setAttributes, setTimes,
-        tempDir, write;
+    import std.file : exists, getAttributes, mkdirRecurse, readText, remove, setAttributes, setTimes, tempDir, write;
+    import sparkles.store.seal : removeStoreTree;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
     import core.time : hours;
@@ -9169,10 +12098,10 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     scope (exit)
         if (exists(top))
         {
-            foreach (d; [v, buildPath(v, "holders")])
+            foreach (d; [v, buildPath(v, "owners"), buildPath(v, "journals")])
                 if (exists(d))
                     setAttributes(d, octal!755);
-            rmdirRecurse(top);
+            removeStoreTree(top);
         }
     mkdirRecurse(buildPath(root, "src"));
     write(buildPath(root, "src/in.txt"), "in 1");
@@ -9232,6 +12161,7 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
             noOutputs ~= line ~ "\n";
     foreach (bad; ["garbage\n", cut, record[0 .. $ - "end\n".length], bare, noOutputs, record.replace(key, otherKey)])
     {
+        unsealPath(entry); // store ST8: edited by hand
         write(buildPath(entry, "record"), bad);
         assert(ran(), "a corrupt record: " ~ bad);
         assert(!ran(), "published again after " ~ bad);
@@ -9244,31 +12174,126 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         assert(!ran(), "published again after " ~ what);
     }
     // An output that gained an execute bit is not what was published.
+    unsealPath(entry); // store ST8: edited by hand
     setAttributes(buildPath(entry, "out", "x"), octal!755);
     assert(ran(), "an output whose execute bit changed");
     assert(!ran(), "published again after an execute bit changed");
     replaceRecord((p) => mkdirRecurse(p), "a directory for a record");
     replaceRecord((p) { assert(mkfifo(p.toStringz, octal!644) == 0); }, "a FIFO for a record");
-    rmdirRecurse(entry);
+    removeStoreTree(entry);
     write(entry, "x");
     assert(ran(), "a file for an entry");
     assert(!ran(), "published again after a file for an entry");
     // A record in another format is another build's (BGS10): a miss, left in
     // place.
-    const foreign = record.replace("format ", "format 9");
+    // Whole (ST35): edited and ended again, or it would read as damaged.
+    const foreign = wholeRecord(recordBody(record).idup.replace("format ", "format 9"));
+    unsealPath(entry); // store ST8: edited by hand
     write(buildPath(entry, "record"), foreign);
     assert(ran() && ran(), "another format");
     assert(readText(buildPath(entry, "record")) == foreign, "another format's record stays");
+    unsealPath(entry); // store ST8: edited by hand
     write(buildPath(entry, "record"), record);
     assert(!ran(), "this format again");
 
     // A broken entry beside the digest record eviction leaves (BGS5): the
     // record serves no consumer in its place; the action runs and publishes.
-    write(buildPath(v, "records", key), readText(buildPath(entry, "record")));
+    write(buildPath(v, "records", key), digestRecordAt(entry));
+    unsealPath(entry); // store ST8: edited by hand
     remove(buildPath(entry, "out", "x"));
     assert(ran(), "a broken entry with a digest record");
     assert(!lastLog.canFind("served from its digest record"), lastLog);
     assert(!ran(), "published again after a broken entry with a digest record");
+    // An emptied key, its digest record left, which another live owner's
+    // collection marks: the lookup is busy, not absent, and no digest record
+    // serves it (codex review 17, finding 12).
+    {
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : Rights;
+        import sparkles.event_horizon.sys : BlockingVfs;
+
+        auto bvfs = new BlockingVfs;
+        auto storeTop = openRoot!(Rights.all)(bvfs, buildPath(cache, "build"), ambientAuthority());
+        alias S = Store!(typeof(storeTop.value));
+        S collector;
+        assert(S.open(storeTop.value, "collector", collector));
+        scope (exit)
+            collector.close();
+        write(buildPath(v, "records", key), digestRecordAt(entry));
+        removeStoreTree(entry);
+        mkdirRecurse(buildPath(v, "leases", key));
+        const mark = buildPath(v, "leases", key, ".moving-" ~ collector.ownerName ~ "-1");
+        write(mark, "");
+        assert(ran(), "a marked key with a digest record");
+        assert(!lastLog.canFind("served from its digest record"), lastLog);
+        remove(mark);
+        remove(buildPath(v, "records", key));
+    }
+    cast(void) ran(); // the marked run published nothing; this one does
+    assert(!ran(), "published again after a marked key");
+    // A digest record of the key that records an output the action does
+    // not declare, and not the one it does: never served (codex review 18,
+    // finding 8).
+    {
+        const rec = readText(buildPath(entry, "record"));
+        assert(rec.canFind(" - x\n"), rec);
+        write(buildPath(v, "records", key), digestRecordAt(entry, wholeRecord(recordBody(rec).idup.replace(" - x\n", " - g\n"))));
+        removeStoreTree(entry);
+        assert(ran(), "a digest record of other outputs");
+        assert(!lastLog.canFind("served from its digest record"), lastLog);
+        remove(buildPath(v, "records", key));
+    }
+    cast(void) ran();
+    assert(!ran(), "published again after a digest record of other outputs");
+    // A published success holding the declared `x` and an undeclared `g`
+    // (codex review 19, finding 8): `explain` says it would run, a run
+    // executes and repairs it, rather than adopt it on losing its install.
+    {
+        import std.algorithm.iteration : filter;
+        import std.algorithm.searching : any, endsWith;
+        import std.array : array;
+        import sparkles.store.seal : unsealPath;
+
+        unsealPath(entry);
+        const rec = readText(buildPath(entry, "record"));
+        const lines = recordBody(rec).idup.splitter('\n').array;
+        const xLine = lines.filter!(l => l.endsWith(" - x")).front;
+        write(buildPath(entry, "out", "g"), readText(buildPath(entry, "out", "x")));
+        write(buildPath(entry, "record"), wholeRecord(recordBody(rec).idup.replace(xLine ~ "\n",
+            xLine[0 .. $ - 1] ~ "g\n" ~ xLine ~ "\n")));
+        {
+            const run = buildPath(cache, "runs", text(++runs));
+            mkdirRecurse(run);
+            auto layout = RunLayout(root, run, cache, "t1");
+            layout.explain = true;
+            auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+            auto log = appender!string;
+            stats = RunStats.init;
+            cast(void) runActions(nodes, g, layout, log, 1, &stats);
+            assert(!stats.explained.any!(e => e.canFind("hit:")), text(stats.explained));
+        }
+        assert(ran(), "a result with an undeclared output was served");
+        assert(!readText(buildPath(entry, "record")).canFind(" - g\n"), "the result was not repaired: " ~ lastLog);
+        assert(!exists(buildPath(entry, "out", "g")));
+    }
+    assert(!ran(), "the repaired result serves the next run");
+    // A whole success with the right outputs and another action's declared
+    // key (codex review 20, on finding 8): not served, repaired.
+    {
+        import std.algorithm.iteration : filter;
+        import std.algorithm.searching : endsWith;
+        import std.array : array;
+        import sparkles.store.seal : unsealPath;
+
+        unsealPath(entry);
+        const rec = readText(buildPath(entry, "record"));
+        const declaredLine = recordBody(rec).idup.splitter('\n').array.filter!(l => l.startsWith("declared ")).front;
+        write(buildPath(entry, "record"), wholeRecord(recordBody(rec).idup.replace(declaredLine ~ "\n",
+            "declared another-actions-key\n")));
+        assert(ran(), "a result of another declared key was served");
+        assert(readText(buildPath(entry, "record")).canFind(declaredLine ~ "\n"), "not repaired: " ~ lastLog);
+    }
+    assert(!ran(), "the repaired result serves the next run");
     // A replacement meeting a broken entry it did not look up: the lookup in
     // its publication moves it aside, and the replacement takes the key.
     remove(buildPath(entry, "record"));
@@ -9281,9 +12306,11 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     // layout. A lookup takes none of them.
     mkdirRecurse(buildPath(v, "staging", "dead-0", "out"));
     write(buildPath(v, "staging", "dead-0", "record"), "format");
-    write(buildPath(v, "holders", "999999999-1"), "# generation\n" ~ key[0 .. 10]);
+    // A dead owner (ST4): no owner file is left of it.
+    enum dead = "99999999999999999999999999999999";
+    write(buildPath(v, "journals", dead ~ "-1"), "#sparkles-journal 1 " ~ dead ~ " 1\nH " ~ key[0 .. 10]);
     mkdirRecurse(buildPath(v, "leases", key));
-    write(buildPath(v, "leases", key, ".moving-999999999-1"), "");
+    write(buildPath(v, "leases", key, ".moving-" ~ dead ~ "-1"), "");
     // Half-written older layouts: v3, and v4, which a run of the last build
     // crashed in, its staging entry and journal left behind.
     foreach (old; ["v3", "v4"])
@@ -9295,7 +12322,16 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         write(buildPath(cache, "build", old, "holders", "999999999-1"), "# generation\n");
     }
     assert(!ran(), "a crashed run's leftovers");
-    assert(!exists(buildPath(v, "leases", key, ".moving-999999999-1")), "a dead mark is cleaned up");
+    // A lookup ignores the dead owner's mark and leaves it; garbage
+    // collection removes it (store ST4, ST6).
+    assert(exists(buildPath(v, "leases", key, ".moving-" ~ dead ~ "-1")), "a lookup removed a mark");
+    {
+        import std.array : appender;
+
+        auto gcLog = appender!string;
+        assert(storeOperation(cache, "gc", gcLog) == 0, gcLog[]);
+    }
+    assert(!exists(buildPath(v, "leases", key, ".moving-" ~ dead ~ "-1")), "garbage collection left a dead mark");
 
     // A future modification time: the input is rehashed on every read, so
     // an edit that keeps its size and time is seen.
@@ -9323,10 +12359,10 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     setAttributes(buildPath(entry, "record"), octal!644);
     assert(!ran(), "readable again");
     // A store this process cannot write: the run goes on without it.
-    foreach (d; [buildPath(v, "holders"), v])
+    foreach (d; [buildPath(v, "owners"), buildPath(v, "journals"), v])
         setAttributes(d, octal!555);
     assert(ran(), "a read-only store");
-    foreach (d; [v, buildPath(v, "holders")])
+    foreach (d; [v, buildPath(v, "owners"), buildPath(v, "journals")])
         setAttributes(d, octal!755);
     assert(!ran(), "writable again");
 }
@@ -9339,8 +12375,8 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
 {
     import std.algorithm.iteration : splitter;
     import std.array : appender;
-    import std.file : DirEntry, dirEntries, exists, FileException, mkdirRecurse, readText, rmdirRecurse, SpanMode,
-        tempDir, write;
+    import std.file : DirEntry, dirEntries, exists, FileException, mkdirRecurse, readText, SpanMode, tempDir, write;
+    import sparkles.store.seal : removeStoreTree;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
     import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
@@ -9368,9 +12404,23 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     scope (exit)
         foreach (d; [root, cache])
             if (exists(d))
-                rmdirRecurse(d);
+                removeStoreTree(d);
     if (DirEntry(root).statBuf.st_dev == DirEntry(cache).statBuf.st_dev)
         return skipTest("the temporary directory is on /dev/shm's file system");
+    {
+        // Store ST32: a store opens only on an allowlisted file system; a
+        // tmpfs whose `inode64` its mount options do not name is not one.
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : Rights;
+        import sparkles.event_horizon.sys : BlockingVfs;
+        import sparkles.store.mounts : onAllowlist;
+
+        auto bvfs = new BlockingVfs;
+        auto shm = openRoot!(Rights.readOnly)(bvfs, cache, ambientAuthority());
+        string why;
+        if (shm.hasError || !onAllowlist(shm.value, why))
+            return skipTest("the store does not open on /dev/shm here (store ST32): " ~ why);
+    }
     write(buildPath(root, "src/in.txt"), "in 1");
     const a = taskId("generate", "r.a", "library", "ldc", "abc").value;
     ActionGraph g;
@@ -9402,4 +12452,3043 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     // No worktree digest was cached by the store's clock.
     const digests = buildPath(cache, "build", text("v", layoutVersion), "digests");
     assert(!exists(digests) || dirEntries(digests, SpanMode.depth).empty, "a digest was cached across file systems");
+}
+
+/// Store ST18 (codex review 18, finding 1): a replacement gives no word
+/// while another task of the run was served its key. Two tasks run the same
+/// command, so they share one result key; the first adopts it, the second
+/// is replaced: the first's hold keeps the generation, and the replacement
+/// waits.
+@("build_graph.execute.ST18.sharedKeyWithholdsTheWord")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, TaskEdge, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("shared-key-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/in.txt"), "in 1");
+    const a = taskId("generate", "r.a", "library", "ldc", "abc").value;
+    const b = taskId("generate", "r.b", "library", "ldc", "abc").value;
+    ActionGraph g;
+    foreach (id; [a, b])
+        g.actions ~= Action(ActionKind.generate, id, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+            "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x", "sh", "src/in.txt"],
+            envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    // `a` first: an edge orders the run and keys nothing (invariant 7).
+    g.edges ~= TaskEdge(a, b, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    RunStats stats;
+    size_t runs;
+    void run(string[] replacing = null)
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        layout.replaceTasks = replacing;
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        assert(r.exitCode == 0, log[]);
+    }
+    string generationOf(string key)
+    {
+        foreach (line; readText(buildPath(v, "results", key, "record")).splitter('\n'))
+            if (line.startsWith("generation "))
+                return line["generation ".length .. $];
+        return null;
+    }
+
+    run();
+    const key = stats.resultKeys[a.text];
+    assert(stats.resultKeys[b.text] == key, "the two tasks share one result key");
+    const before = generationOf(key);
+    // `a` adopts it; `b` is replaced in the same run.
+    run([b.text]);
+    assert(generationOf(key) == before, "a replacement moved the generation another task of its run was served");
+    assert(stats.replaceWaits.canFind(b.text), text(stats.replaceWaits, " ", stats.replaced));
+
+    // Cold (codex review 19, finding 1): the store emptied, `a` runs and
+    // publishes, handing its generation to its run; `b`, replaced in the
+    // same run, must not move it either.
+    removeStoreTree(cache);
+    run([b.text]);
+    const cold = generationOf(key);
+    assert(cold.length, "a published nothing");
+    assert(stats.replaceWaits.canFind(b.text),
+        "a replacement gave its word over a generation another task of its run published: "
+        ~ text(stats.replaceWaits, " ", stats.replaced));
+
+    // A publication that looked nothing up (`a` replaced too) registers its
+    // task as well: `b`'s replacement then waits for it.
+    removeStoreTree(cache);
+    run([a.text, b.text]);
+    assert(generationOf(key).length, "a published nothing");
+    assert(stats.replaceWaits.canFind(b.text),
+        "a replacement gave its word over a generation another task's replacement published: "
+        ~ text(stats.replaceWaits, " ", stats.replaced));
+
+    // A replacement that adopts a winner: another process installs the key
+    // between `a`'s move and its install, and `a` adopts that generation
+    // and hands it to its run; `b`'s replacement then waits for it.
+    {
+        import std.file : rename;
+        import std.process : execute;
+
+        const saved = buildPath(top, "saved");
+        assert(execute(["cp", "-r", buildPath(v, "results", key), saved]).status == 0);
+        const winner = generationOf(key);
+        removeStoreTree(cache);
+        bool installed;
+        storeBeforeInstall = (string k) {
+            if (installed || k != key)
+                return;
+            installed = true;
+            rename(saved, buildPath(v, "results", key)); // one rename, as an install
+        };
+        scope (exit)
+            storeBeforeInstall = null;
+        run([a.text, b.text]);
+        assert(installed, "the seam did not run");
+        assert(generationOf(key) == winner, "the winner was not adopted");
+        assert(stats.replaceWaits.canFind(b.text),
+            "a replacement gave its word over a generation another task's replacement adopted: "
+            ~ text(stats.replaceWaits, " ", stats.replaced));
+    }
+}
+
+/// BGS2 (codex review 20, on finding 2): an action that exits zero without
+/// its declared output fails, and the run's statistic says so too.
+@("build_graph.execute.BGS2.statisticFollowsTheVerdict")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("statistic-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/in.txt"), "in 1");
+    const a = taskId("generate", "r.a", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, a, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/not-declared", "sh", "src/in.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("declared")],
+        defaultWeight(ActionKind.generate));
+    RunStats stats;
+    const dir = buildPath(cache, "runs", "1");
+    mkdirRecurse(dir);
+    auto layout = RunLayout(root, dir, cache, "t1");
+    auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+    foreach (ref n; nodes)
+        n.outputPolicy = OutputPolicy.tailOnFailure;
+    auto log = appender!string;
+    const r = runActions(nodes, g, layout, log, 1, &stats);
+    assert(r.exitCode != 0, "an action without its declared output succeeded: " ~ log[]);
+    assert(stats.executedTasks.canFind(a.text), text(stats.executedTasks));
+    assert(a.text in stats.succeeded && !stats.succeeded[a.text], "its statistic says it succeeded");
+}
+
+/// BGS8 (codex review 20): an `explain` whose producer's result changed while
+/// it read is unsettled, and says so.
+@("build_graph.execute.BGS8.explainSeesAChange")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, remove, rename, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    const top = buildPath(tempDir, text("explain-change-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/in.txt"), "in 1");
+    const a = taskId("generate", "r.a", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, a, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x", "sh", "src/in.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    RunStats stats;
+    size_t runs;
+    void run(bool explain)
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        layout.explain = explain;
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        cast(void) runActions(nodes, g, layout, log, 1, &stats);
+    }
+    run(false);
+    const key = stats.resultKeys[a.text];
+    run(true);
+    assert(!stats.explained.canFind!(e => e.canFind("unsettled")), text(stats.explained));
+    beforeExplainSettles = () {
+        beforeExplainSettles = null;
+        const results = buildPath(cache, "build", text("v", layoutVersion), "results");
+        rename(buildPath(results, key), buildPath(results, key ~ "-gone"));
+    };
+    scope (exit)
+        beforeExplainSettles = null;
+    run(true);
+    assert(stats.explained.canFind!(e => e.canFind("unsettled")), "a change while explain read went unsaid: "
+        ~ text(stats.explained));
+
+    // The run's end throws partway (here, its explain seam): its read-only
+    // store still closes, the layout lock with it, and its executor stops
+    // (codex review 24, teardown).
+    {
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : LockKind, OpenMode, Access, Disposition, Rights;
+        import sparkles.event_horizon.sys : BlockingVfs;
+        import sparkles.store.layout : layoutLockName;
+
+        beforeExplainSettles = () {
+            beforeExplainSettles = null;
+            throw new Exception("the end of the run threw");
+        };
+        bool threw;
+        try
+            run(true);
+        catch (Exception)
+            threw = true;
+        assert(threw, "the seam did not throw out of the run");
+        auto bvfs = new BlockingVfs;
+        auto buildDir = openRoot!(Rights.all)(bvfs, buildPath(cache, "build"), ambientAuthority());
+        auto lockFile = buildDir.value.openFile!(OpenMode(Access.read, Disposition.existing))(
+            layoutLockName(layoutVersion));
+        assert(!lockFile.hasError);
+        assert(!lockFile.value.lock(LockKind.exclusive, false).hasError,
+            "a run whose end threw kept explain's layout lock");
+        cast(void) lockFile.value.close();
+    }
+
+    // The generation in place but marked by a live collection as explain
+    // ends: the end check is a borrow, which a mark makes `busy`, not a bare
+    // record read (codex review 21).
+    {
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : Rights;
+        import sparkles.event_horizon.sys : BlockingVfs;
+
+        run(false); // published again
+        const again = stats.resultKeys[a.text];
+        auto bvfs = new BlockingVfs;
+        auto storeTop = openRoot!(Rights.all)(bvfs, buildPath(cache, "build"), ambientAuthority());
+        alias W = Store!(typeof(storeTop.value));
+        W collector;
+        assert(W.open(storeTop.value, "collector", collector));
+        scope (exit)
+            collector.close();
+        // The live collector's mark, as its `mark` makes it.
+        const leases = buildPath(cache, "build", text("v", layoutVersion), "leases", again);
+        const markFile = buildPath(leases, W.markPrefix ~ collector.ownerName ~ "-1");
+        beforeExplainSettles = () {
+            beforeExplainSettles = null;
+            mkdirRecurse(leases);
+            write(markFile, "");
+        };
+        run(true);
+        remove(markFile);
+        assert(stats.explained.canFind!(e => e.canFind("unsettled")), "a mark as explain ended went unsaid: "
+            ~ text(stats.explained));
+    }
+}
+
+/// The owner's decision (2026-12-06): a run's store operations run on the
+/// blocking pool, never on the scheduler's thread, and their results come
+/// back to the action (a publication's, read by `publishRun`).
+@("build_graph.execute.storeOperationsLeaveTheScheduler")
+@serial @system unittest
+{
+    import core.thread.osthread : Thread;
+    import core.thread.types : ThreadID;
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    const top = buildPath(tempDir, text("pool-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/in.txt"), "in 1");
+    const a = taskId("generate", "r.a", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, a, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x", "sh", "src/in.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    static __gshared ThreadID installedOn;
+    storeBeforeInstall = (string key) { installedOn = Thread.getThis().id; };
+    scope (exit)
+        storeBeforeInstall = null;
+    RunStats stats;
+    const dir = buildPath(cache, "runs", "1");
+    mkdirRecurse(dir);
+    auto layout = RunLayout(root, dir, cache, "t1");
+    auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+    foreach (ref n; nodes)
+        n.outputPolicy = OutputPolicy.tailOnFailure;
+    auto log = appender!string;
+    const r = runActions(nodes, g, layout, log, 1, &stats);
+    assert(r.exitCode == 0, log[]);
+    assert(installedOn != ThreadID.init, "no publication ran");
+    assert(installedOn != Thread.getThis().id, "a publication ran on the scheduler's thread");
+    // Its results came back with it: the publication was counted.
+    assert(stats.published == 1, text(stats.published, " published"));
+}
+
+/// BGS6: an action that declares its whole output directory (a generator's
+/// `.` tree) is published and served again: every output lies in it.
+@("build_graph.execute.BGS6.wholeTreeIsDeclared")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    const top = buildPath(tempDir, text("whole-tree-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/in.txt"), "in");
+    const a = taskId("generate", "r.gen", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, a, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/one; printf %s \"$x\" > $OUT/two",
+        "sh", "src/in.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput(".", true)],
+        defaultWeight(ActionKind.generate));
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    void run()
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        assert(runActions(nodes, g, layout, log, 1, &stats).exitCode == 0, log[]);
+        lastLog = log[];
+    }
+    run();
+    assert(stats.published == 1, "a whole-tree generator was not published: " ~ lastLog);
+    run();
+    assert(!stats.executedTasks.canFind(a.text), "a whole-tree generator ran again: " ~ lastLog);
+}
+
+/// Codex review 22: a run's store operations are serial, on one executor
+/// thread, whatever number of fibers publish at once, so no two share the
+/// store's per-thread state or write the run's evidence together; and each
+/// action's results are its own.
+@("build_graph.execute.storeOperationsAreSerial")
+@serial @system unittest
+{
+    import core.atomic : atomicLoad, atomicOp, atomicStore;
+    import core.thread.osthread : Thread;
+    import core.thread.types : ThreadID;
+    import core.time : msecs;
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    const top = buildPath(tempDir, text("serial-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    ActionGraph g;
+    foreach (i; 0 .. 4)
+    {
+        write(buildPath(root, text("src/in", i, ".txt")), text("in ", i));
+        g.actions ~= Action(ActionKind.generate, taskId("generate", text("r.", i), "library", "ldc", "abc").value, 0,
+            TaskAction(ProcessAction(argv: [sh, "-c", "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x", "sh",
+            text("src/in", i, ".txt")], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")],
+            defaultWeight(ActionKind.generate));
+    }
+    static shared int inside, most, installs;
+    static __gshared ThreadID[] threads;
+    storeBeforeInstall = (string key) {
+        const now = atomicOp!"+="(inside, 1);
+        if (now > atomicLoad(most))
+            atomicStore(most, now);
+        threads ~= Thread.getThis().id; // under the executor, one at a time
+        Thread.sleep(30.msecs); // long enough for another publication to arrive
+        atomicOp!"+="(installs, 1);
+        atomicOp!"-="(inside, 1);
+    };
+    scope (exit)
+        storeBeforeInstall = null;
+    RunStats stats;
+    const dir = buildPath(cache, "runs", "1");
+    mkdirRecurse(dir);
+    auto layout = RunLayout(root, dir, cache, "t1");
+    auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+    foreach (ref n; nodes)
+        n.outputPolicy = OutputPolicy.tailOnFailure;
+    auto log = appender!string;
+    const r = runActions(nodes, g, layout, log, 4, &stats);
+    assert(r.exitCode == 0, log[]);
+    assert(atomicLoad(installs) == 4, text(atomicLoad(installs), " installs"));
+    assert(atomicLoad(most) == 1, text(atomicLoad(most), " publications ran at once"));
+    foreach (t; threads)
+        assert(t == threads[0], "the store ran on more than one thread");
+    assert(threads[0] != Thread.getThis().id, "a publication ran on the scheduler's thread");
+    // Each action's results were its own: all four were counted.
+    assert(stats.published == 4, text(stats.published, " published"));
+}
+
+/// BGS5 (codex review 22, blocker 2): a producer only its digest record
+/// served, needed by two consumers that run: the first makes it, and the
+/// second waits until it is published, never running against outputs moved
+/// to staging, and both read it whole.
+@("build_graph.execute.BGS5.consumersWaitForTheirProducer")
+@serial @system unittest
+{
+    import core.thread.osthread : Thread;
+    import core.time : msecs;
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    const top = buildPath(tempDir, text("consumers-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/p.txt"), "made");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x", "sh", "src/p.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    TaskId[] consumers;
+    foreach (i; 0 .. 2)
+    {
+        const c = taskId("generate", text("r.c", i), "library", "ldc", "abc").value;
+        consumers ~= c;
+        write(buildPath(root, text("src/c", i, ".txt")), "1");
+        g.actions ~= Action(ActionKind.generate, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+            "IFS= read -r x < \"$1\"; IFS= read -r y < \"$2\"; test -n \"$x\" && printf %s \"$x$y\" > $OUT/y", "sh",
+            "$IN(" ~ p.text ~ ")/x", text("src/c", i, ".txt")], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])),
+            [DeclaredOutput("y")], defaultWeight(ActionKind.generate));
+        g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    }
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    bool ok()
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 4, &stats);
+        lastLog = log[];
+        return r.exitCode == 0;
+    }
+    assert(ok(), lastLog);
+    const pKey = stats.resultKeys[p.text];
+    // The producer evicted down to its digest record, and both consumers'
+    // own inputs changed, so both run and need it made.
+    write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey)));
+    removeStoreTree(buildPath(v, "results", pKey));
+    foreach (i; 0 .. 2)
+        write(buildPath(root, text("src/c", i, ".txt")), "2");
+    import core.atomic : atomicLoad, atomicStore;
+    import sparkles.event_horizon.sched : currentScheduler;
+
+    static shared bool held, first;
+    storeBeforeInstall = (string k) {
+        if (k != pKey || atomicLoad(held))
+            return;
+        atomicStore(held, true);
+        Thread.sleep(300.msecs); // the producer's publication, between its move and its link
+    };
+    // The first consumer makes the producer; the second begins only once
+    // that publication is held, every lookup of its own done.
+    beforeMaterializing = (string consumer) {
+        if (!consumer.canFind("r.c"))
+            return; // the producer itself, made by the first
+        if (!atomicLoad(first))
+        {
+            atomicStore(first, true);
+            return;
+        }
+        // Parked on a timer, not spun: the first consumer's remake runs
+        // under supervision on this scheduler, whose loop must poll for its
+        // child to be reaped (codex review 27, finding 5).
+        while (!atomicLoad(held))
+        {
+            import sparkles.event_horizon.io : sleep;
+
+            cast(void) sleep(currentScheduler(), 1.msecs);
+        }
+    };
+    scope (exit)
+    {
+        storeBeforeInstall = null;
+        beforeMaterializing = null;
+    }
+    assert(ok(), "a consumer ran against its producer's publication: " ~ lastLog);
+    assert(atomicLoad(held), "the producer was not made again: " ~ lastLog);
+    foreach (c; consumers)
+        assert(stats.executedTasks.canFind(c.text), text(c.text, " did not run: ", stats.executedTasks));
+}
+
+/// BGS5 (codex review 23, blocker 1): a chain P → Q → A, P and Q served by
+/// their digest records. Making Q makes P again, and P's bytes differ from
+/// its record, so Q's recorded key no longer names Q's inputs: Q runs, but
+/// is not published under it.
+@("build_graph.execute.BGS5.staleKeyIsNotPublished")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    const top = buildPath(tempDir, text("stale-key-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/a.txt"), "1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const q = taskId("generate", "r.q", "library", "ldc", "abc").value;
+    const a = taskId("generate", "r.a", "library", "ldc", "abc").value;
+    ActionGraph g;
+    // P: different bytes each time it runs (its shell's process id, which no
+    // key sees), so its digest record no longer holds once it runs again.
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "printf %s $$ > $OUT/x"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, q, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"q$x\" > $OUT/y", "sh", "$IN(" ~ p.text ~ ")/x"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("y")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, a, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r y < \"$1\"; IFS= read -r z < \"$2\"; printf %s \"$y$z\" > $OUT/z", "sh",
+        "$IN(" ~ q.text ~ ")/y", "src/a.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])),
+        [DeclaredOutput("z")], defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, q, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    g.edges ~= TaskEdge(q, a, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    int run()
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        return r.exitCode;
+    }
+    assert(run() == 0, lastLog);
+    const pKey = stats.resultKeys[p.text], qKey = stats.resultKeys[q.text];
+    // P and Q evicted down to their digest records; A's own input changed.
+    foreach (k; [pKey, qKey])
+    {
+        write(buildPath(v, "records", k), digestRecordAt(buildPath(v, "results", k)));
+        removeStoreTree(buildPath(v, "results", k));
+    }
+    write(buildPath(root, "src/a.txt"), "2");
+    run();
+    assert(lastLog.canFind("differs from its digest record"), "P was not made again: " ~ lastLog);
+    assert(!exists(buildPath(v, "results", qKey)), "Q was published under a key its inputs no longer match: "
+        ~ lastLog);
+}
+
+/// BGK1 (codex review 27, blocker 2): a link among a tree's outputs is part
+/// of what consumers key on. P declares `.`, writes `a/value` and `b/value`
+/// unchanged on every run, and points `pick` at one of them by its input; C
+/// reads `$IN(P)/pick/value`. Retargeted, `pick` changes C's key, though
+/// every regular file P records is the same.
+@("build_graph.execute.BGK1.aRetargetedOutputLinkChangesConsumerKeys")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    string tool(string name)
+    {
+        foreach (dir; environment.get("PATH", "").splitter(':'))
+            if (exists(buildPath(dir, name)))
+                return buildPath(dir, name);
+        assert(0, name ~ " is on PATH");
+    }
+    const mkdir = tool("mkdir"), ln = tool("ln");
+    const top = buildPath(tempDir, text("output-link-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/pick.txt"), "a");
+    // Outside every output and input: what a link to it reads, no key does
+    // (agy review 28).
+    const outside = buildPath(top, "outside");
+    write(outside, "1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; " ~ mkdir ~ " -p $OUT/a $OUT/b; printf A > $OUT/a/value; printf B > $OUT/b/value; "
+        ~ ln ~ " -s \"$x\" $OUT/pick; " ~ ln ~ " -s " ~ outside ~ " $OUT/ext", "sh", "src/pick.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])),
+        [DeclaredOutput(".", true)], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c, 1, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r v < \"$1\"; IFS= read -r w < \"$2\"; printf %s \"$v$w\" > $OUT/got", "sh",
+        "$IN(" ~ p.text ~ ")/pick/value", "$IN(" ~ p.text ~ ")/ext"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("got")], defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    size_t runs;
+    string lastLog, lastRun;
+    void run()
+    {
+        RunStats stats;
+        lastRun = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(lastRun);
+        auto layout = RunLayout(root, lastRun, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        assert(r.exitCode == 0, lastLog);
+    }
+    run();
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c), "got")) == "A1", lastLog);
+    write(buildPath(root, "src/pick.txt"), "b");
+    run();
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c), "got")) == "B1",
+        "a consumer was served bytes through a link its key did not see retargeted: " ~ lastLog);
+    // The link outside unchanged, what it reads changed (agy review 28).
+    write(outside, "2");
+    run();
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c), "got")) == "B2",
+        "a consumer was served bytes through a link out of its producer's outputs: " ~ lastLog);
+}
+
+/// BGK1 (codex and agy review 29, blocker): an entry of another kind among
+/// a producer's outputs, a FIFO here, is no output a key can describe. P
+/// makes `marker` a FIFO once its input says so; C records whether it is
+/// one. Unchanged regular outputs, C must still see the FIFO appear.
+version (Posix)
+@("build_graph.execute.BGK1.aFifoAmongTheOutputsChangesConsumerKeys")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string tool(string name)
+    {
+        foreach (dir; environment.get("PATH", "").splitter(':'))
+            if (dir.length && exists(buildPath(dir, name)))
+                return buildPath(dir, name);
+        assert(0, name ~ " is on PATH");
+    }
+    const sh = tool("sh"), mkfifo = tool("mkfifo");
+    const top = buildPath(tempDir, text("output-fifo-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/mode.txt"), "plain");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r m < \"$1\"; printf v > $OUT/value; if [ \"$m\" = fifo ]; then " ~ mkfifo ~ " $OUT/marker; fi",
+        "sh", "src/mode.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput(".", true)],
+        defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c, 1, TaskAction(ProcessAction(argv: [sh, "-c",
+        "if [ -p \"$1/marker\" ]; then printf yes > $OUT/got; else printf no > $OUT/got; fi", "sh",
+        "$IN(" ~ p.text ~ ")"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("got")],
+        defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    size_t runs;
+    string lastLog, lastRun;
+    void run()
+    {
+        RunStats stats;
+        lastRun = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(lastRun);
+        auto layout = RunLayout(root, lastRun, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        assert(r.exitCode == 0, lastLog);
+    }
+    run();
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c), "got")) == "no", lastLog);
+    write(buildPath(root, "src/mode.txt"), "fifo");
+    run();
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c), "got")) == "yes",
+        "a consumer was served a result keyed on outputs that omit a FIFO: " ~ lastLog);
+}
+
+/// BGK1 (codex review 30, finding 9): a link added to a producer's outputs
+/// after they were listed, before the store seals them, leaves the result
+/// unpublished; its consumers must not key on the outputs as first listed.
+/// P runs again with the same bytes; a link `marker` is added just before
+/// its publication; C records whether `marker` is a link.
+version (Posix)
+@("build_graph.execute.BGK1.aLateLinkAmongTheOutputsUnkeysConsumers")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import std.string : toStringz;
+    import core.sys.posix.unistd : symlink;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (dir.length && exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("late-link-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/p.txt"), "1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r m < \"$1\"; printf v > $OUT/value", "sh", "src/p.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput(".", true)], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c, 1, TaskAction(ProcessAction(argv: [sh, "-c",
+        "if [ -L \"$1/marker\" ]; then printf yes > $OUT/got; else printf no > $OUT/got; fi", "sh",
+        "$IN(" ~ p.text ~ ")"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("got")],
+        defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    size_t runs;
+    string lastLog, lastRun;
+    void run()
+    {
+        RunStats stats;
+        lastRun = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(lastRun);
+        auto layout = RunLayout(root, lastRun, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        assert(r.exitCode == 0, lastLog);
+    }
+    run();
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c), "got")) == "no", lastLog);
+    write(buildPath(root, "src/p.txt"), "2");
+    beforePublishing = (string task) {
+        if (task != p.text)
+            return;
+        beforePublishing = null;
+        const marker = buildPath(lastRun, "out", RunLayout.idPath(p), "marker");
+        assert(symlink("value".toStringz, marker.toStringz) == 0, marker);
+    };
+    scope (exit)
+        beforePublishing = null;
+    run();
+    assert(beforePublishing is null, "P was not published: " ~ lastLog);
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c), "got")) == "yes",
+        "a consumer was served a result keyed on outputs that a late link changed: " ~ lastLog);
+}
+
+/// BGK9 (codex review 27, blocker 1): a link whose input's library names
+/// cannot be read keys nothing. P, an object, is served only by its digest
+/// record, so its bytes are not in the run when L keys: L runs, and nothing
+/// is published under a key that names the names unread.
+@("build_graph.execute.BGK9.aLinkWithUnreadLibraryNamesKeysNothing")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("unread-libs-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/p.txt"), "p");
+    const p = taskId("compile", "r.p", "library", "ldc", "abc").value;
+    const l = taskId("link", "r.l", "test-root", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x.o", "sh", "src/p.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x.o")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.link, l, 1, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/l", "sh", "$IN(" ~ p.text ~ ")/x.o"])),
+        [DeclaredOutput("l")], defaultWeight(ActionKind.link));
+    g.edges ~= TaskEdge(p, l, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    void run()
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        assert(r.exitCode == 0, lastLog);
+    }
+    run();
+    const pKey = stats.resultKeys[p.text], lKey = stats.resultKeys.get(l.text, null);
+    // P evicted down to a digest record that names no libraries for its
+    // object (as one whose names cannot be kept does), L's result gone.
+    {
+        import std.file : readText;
+        import sparkles.build_graph.store : parseRecord;
+
+        ResultRecord r;
+        assert(parseRecord(readText(buildPath(v, "results", pKey, "record")), r));
+        foreach (ref o; r.outputs)
+        {
+            o.librariesKnown = false;
+            o.libraries = null;
+        }
+        write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey), r.text));
+    }
+    removeStoreTree(buildPath(v, "results", pKey));
+    if (lKey.length)
+        removeStoreTree(buildPath(v, "results", lKey));
+    run();
+    assert(stats.executedTasks.canFind(l.text), "L did not run: " ~ lastLog);
+    assert(l.text !in stats.declaredKeys || !exists(buildPath(v, "results", stats.resultKeys.get(l.text, "none"))),
+        "L was published under a key that names library names it could not read: " ~ lastLog);
+}
+
+/// BGK9 (codex review 32, blocker 1): names another version of the
+/// reader read are none this one trusts. P's digest record keeps a known
+/// empty list from another reader; L runs, as for names unread.
+@("build_graph.execute.BGK9.aLinkTrustsNoOtherReadersNames")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("other-reader-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/p.txt"), "p");
+    const p = taskId("compile", "r.p", "library", "ldc", "abc").value;
+    const l = taskId("link", "r.l", "test-root", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x.o", "sh", "src/p.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x.o")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.link, l, 1, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/l", "sh", "$IN(" ~ p.text ~ ")/x.o"])),
+        [DeclaredOutput("l")], defaultWeight(ActionKind.link));
+    g.edges ~= TaskEdge(p, l, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    void run()
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        assert(r.exitCode == 0, lastLog);
+    }
+    run();
+    const pKey = stats.resultKeys[p.text], lKey = stats.resultKeys.get(l.text, null);
+    // P evicted down to a digest record that names no libraries for its
+    // object (as one whose names cannot be kept does), L's result gone.
+    {
+        import std.file : readText;
+        import sparkles.build_graph.store : parseRecord;
+
+        ResultRecord r;
+        assert(parseRecord(readText(buildPath(v, "results", pKey, "record")), r));
+        foreach (ref o; r.outputs)
+        {
+            o.librariesKnown = true; // an empty list, read by another reader
+            o.libraries = null;
+        }
+        r.libraryReader = libraryReaderVersion + 1;
+        write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey), r.text));
+    }
+    removeStoreTree(buildPath(v, "results", pKey));
+    if (lKey.length)
+        removeStoreTree(buildPath(v, "results", lKey));
+    run();
+    assert(stats.executedTasks.canFind(l.text), "L did not run: " ~ lastLog);
+    assert(l.text !in stats.declaredKeys || !exists(buildPath(v, "results", stats.resultKeys.get(l.text, "none"))),
+        "L was published under a key that names library names it could not read: " ~ lastLog);
+}
+
+/// BGA7 (codex review 26, blocker 2): a generator that declares `output.log`
+/// and writes other text to standard error keeps both, apart: its
+/// `output.log` is an output like any other, in its record and its outputs
+/// digest, so a consumer that reads it keys on it; its diagnostics are the
+/// result's `diagnostics`. So on a hit, and on a digest-only producer's
+/// re-execution (BGS5), which once wrote its captured output over it.
+@("build_graph.execute.BGA7.declaredOutputLogKeptApart")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("declared-output-log-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/in.txt"), "one");
+    write(buildPath(root, "src/c.txt"), "c1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    ActionGraph g;
+    // P: its `output.log` from its input, a constant stamp, and other text
+    // on standard error.
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/output.log; printf s > $OUT/stamp; echo 'other text' >&2",
+        "sh", "src/in.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("output.log"), DeclaredOutput("stamp")],
+        defaultWeight(ActionKind.generate));
+    // C: reads P's `output.log`.
+    g.actions ~= Action(ActionKind.generate, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; IFS= read -r y < \"$2\"; printf %s \"$x$y\" > $OUT/c", "sh",
+        "$IN(" ~ p.text ~ ")/output.log", "src/c.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("c")], defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    RunStats stats;
+    size_t runs;
+    string lastLog, lastRun;
+    void run()
+    {
+        stats = RunStats.init;
+        lastRun = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(lastRun);
+        auto layout = RunLayout(root, lastRun, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        assert(r.exitCode == 0, lastLog);
+    }
+    string made(TaskId id, string name) => readText(buildPath(lastRun, "out", RunLayout.idPath(id), name));
+    // Both kept, apart, in the run and in the result.
+    void bothKept(string input)
+    {
+        const key = stats.resultKeys.get(p.text, null);
+        assert(key.length, "P was not published: " ~ lastLog);
+        assert(readText(buildPath(v, "results", key, "out", "output.log")) == input, lastLog);
+        assert(readText(buildPath(v, "results", key, "diagnostics")) == "e other text\n", lastLog);
+        assert(made(p, "output.log") == input, lastLog);
+        // The run's copy, on a hit and a re-execution too.
+        assert(readText(buildPath(lastRun, "diagnostics", RunLayout.idPath(p), "output.log")) == "other text\n",
+            lastLog);
+    }
+
+    run();
+    assert(made(c, "c") == "onec1", lastLog);
+    bothKept("one");
+    // A hit on both.
+    run();
+    assert(!stats.executedTasks.length, text(stats.executedTasks, "\n", lastLog));
+    assert(made(c, "c") == "onec1", lastLog);
+    bothKept("one");
+    // Its `output.log` keys its consumer: C runs again on what P made anew.
+    write(buildPath(root, "src/in.txt"), "two");
+    run();
+    assert(stats.executedTasks.canFind(c.text), text("C hit on a stale key: ", stats.executedTasks, "\n", lastLog));
+    assert(made(c, "c") == "twoc1", lastLog);
+    bothKept("two");
+    // P evicted down to its digest record; C's own input changed, so P is
+    // made again for it, and its declared `output.log` survives that.
+    const pKey = stats.resultKeys[p.text];
+    write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey)));
+    removeStoreTree(buildPath(v, "results", pKey));
+    write(buildPath(root, "src/c.txt"), "c2");
+    run();
+    assert(stats.executedTasks.canFind(p.text) && stats.executedTasks.canFind(c.text),
+        text("P was not made again: ", stats.executedTasks, "\n", lastLog));
+    assert(!lastLog.canFind("differs from its digest record"), lastLog);
+    assert(made(c, "c") == "twoc2", lastLog);
+    stats.resultKeys[p.text] = pKey;
+    bothKept("two");
+}
+
+/// BGA7 (codex review 27, finding 4): every hit replays its diagnostics as
+/// the action said them, a success's too, each line on its own stream and
+/// ended as it was: an ordinary hit and a whole-run hit (BGS12) alike, each
+/// keeping the run's copy beside the output directory.
+@("build_graph.execute.BGA7.everyHitReplaysAsItRan")
+@serial @system unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import std.algorithm.iteration : filter, splitter;
+    import std.algorithm.sorting : sort;
+    import std.array : appender, array;
+    import std.file : exists, mkdirRecurse, readText, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.live_view : Transcript;
+    import sparkles.build_primitives.task.model : OutputPolicy, TaskEvent, TaskOutput, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("hits-replay-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(root);
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    ActionGraph g;
+    // A warning on standard error, then an unended line on standard output.
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "printf 'warn: a\\n' >&2; printf 'tail'; printf s > $OUT/x"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")],
+        defaultWeight(ActionKind.generate));
+
+    static final class Lines : Transcript
+    {
+        string[]* seen;
+        this(string[]* seen) { this.seen = seen; }
+        override void onEvent(const ref TaskEvent e)
+        {
+            e.payload.match!(
+                (const TaskOutput o) { *seen ~= text(o.stream, " ", o.unterminated ? "unended " : "", e.text); },
+                (_) {});
+        }
+        override void finish() {}
+    }
+    RunStats stats;
+    size_t runs;
+    string lastRun, lastLog;
+    string[] runOnce()
+    {
+        lastRun = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(lastRun);
+        auto layout = RunLayout(root, lastRun, cache, "t1");
+        layout.fastPath = "k";
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        string[] seen;
+        RunReporting reporting;
+        reporting.observer = (const(TaskGraph)*) => cast(Transcript) new Lines(&seen);
+        auto log = appender!string;
+        assert(runActions(nodes, g, layout, log, 1, &stats, false, null, reporting).exitCode == 0, log[]);
+        lastLog = log[];
+        // The action's lines; the driver's own (a miss explained) are not
+        // diagnostics.
+        return seen.filter!(l => !l.canFind(" miss (")).array.sort.release;
+    }
+    const said = ["stderr warn: a", "stdout unended tail"];
+    void replayed(string how)
+    {
+        const seen = runOnce();
+        assert(seen == said, text(how, ": ", seen, " ", stats.fastPath, " ", stats.executedTasks));
+        assert(readText(buildPath(lastRun, "diagnostics", RunLayout.idPath(p), "output.log")) == "warn: a\ntail",
+            how ~ ": the run's copy");
+    }
+
+    replayed("ran");
+    assert(stats.executedTasks == [p.text], text(stats.executedTasks));
+    Thread.sleep(2100.msecs);
+    replayed("an ordinary hit");
+    assert(!stats.executedTasks.length, text(stats.executedTasks, "\n", lastLog));
+    foreach (_; 0 .. 3)
+    {
+        replayed("a hit");
+        if (stats.fastPath == "served")
+            break;
+    }
+    assert(stats.fastPath == "served", stats.fastPath);
+}
+
+/// BGA7, BGS10 (codex review 28, finding 4): diagnostics kept as a format 7
+/// record kept them, the plain text, are never read as a transcript. An
+/// action prints the line `e hello` on standard output; its result, as the
+/// previous format published it at that format's key, holds `e hello` as
+/// its diagnostics, bytes that also form a transcript of `hello` on
+/// standard error. The run does not hit it: its key is another format's.
+@("build_graph.execute.BGA7.anOlderFormatsDiagnosticsAreNoTranscript")
+@serial @system unittest
+{
+    import std.algorithm.iteration : filter, splitter;
+    import std.array : appender, array, join, replace;
+    import std.file : exists, mkdirRecurse, readText, rename, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import std.string : indexOf, lineSplitter;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.live_view : Transcript;
+    import sparkles.build_primitives.task.model : OutputPolicy, TaskEvent, TaskOutput, taskId;
+    import sparkles.store.seal : removeStoreTree, unsealPath;
+    import sparkles.store.store : recordBody, wholeRecord;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("older-format-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(root);
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "printf 'e hello\\n'; printf s > $OUT/x"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")],
+        defaultWeight(ActionKind.generate));
+
+    static final class Lines : Transcript
+    {
+        string[]* seen;
+        this(string[]* seen) { this.seen = seen; }
+        override void onEvent(const ref TaskEvent e)
+        {
+            e.payload.match!(
+                (const TaskOutput o) { *seen ~= text(o.stream, " ", e.text); },
+                (_) {});
+        }
+        override void finish() {}
+    }
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    string[] run()
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        string[] seen;
+        RunReporting reporting;
+        reporting.observer = (const(TaskGraph)*) => cast(Transcript) new Lines(&seen);
+        auto log = appender!string;
+        assert(runActions(nodes, g, layout, log, 1, &stats, false, null, reporting).exitCode == 0, log[]);
+        lastLog = log[];
+        return seen.filter!(l => !l.canFind(" miss (")).array;
+    }
+
+    assert(run() == ["stdout e hello"]);
+    const key = stats.resultKeys[p.text];
+    // The key the previous format made of the same action: its preimage,
+    // as this run recorded it, naming format 7.
+    const recorded = recordBody(readText(buildPath(v, "preimages", hexOf(blake3(p.text)))));
+    assert(recorded !is null);
+    const afterHeader = recorded.indexOf("\ntask " ~ p.text ~ "\n");
+    assert(afterHeader > 0, recorded);
+    const preimage = recorded[afterHeader + ("\ntask " ~ p.text ~ "\n").length .. $ - 1];
+    const formatLine = text("format ", formatVersion, "\n");
+    assert(preimage.canFind(formatLine), preimage);
+    const older = declaredKeyOf(preimage.replace(formatLine, "format 7\n"));
+    // Its result as format 7 published it: the plain text as diagnostics.
+    const entry = buildPath(v, "results", key), olderEntry = buildPath(v, "results", older);
+    unsealPath(entry);
+    enum plain = "e hello\n";
+    write(buildPath(entry, "diagnostics"), plain);
+    const body_ = recordBody(readText(buildPath(entry, "record"))).idup.lineSplitter.array;
+    string[] lines;
+    foreach (l; body_)
+        lines ~= l.startsWith("format ") ? "format 7"
+            : l.startsWith("diagnostics ") ? text("diagnostics ", hexOf(blake3(plain)), " ", plain.length)
+            : l.replace(key, older);
+    write(buildPath(entry, "record"), wholeRecord(lines.join("\n") ~ "\n"));
+    if (older != key)
+        rename(entry, olderEntry);
+    const seen = run();
+    assert(stats.executedTasks == [p.text], text("an older format's result was served: ", seen, "\n", lastLog));
+    assert(seen == ["stdout e hello"], text(seen));
+}
+
+/// BGS5 (agy review 28, finding 5): a digest-only producer remade for its
+/// consumer, its run cancelled with the run's (here by fail-fast, as
+/// another action fails), cancels the consumer, said as a cancellation:
+/// no failure of the producer's or of its own.
+@("build_graph.execute.BGS5.aCancelledRemakeCancelsItsConsumer")
+@serial @system unittest
+{
+    import core.time : MonoTime, seconds;
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutcomeKind, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("remake-cancelled-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    const marker = buildPath(top, "slow"), started = buildPath(top, "started"), fifo = buildPath(top, "fifo");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/c.txt"), "c1");
+    write(buildPath(root, "src/f.txt"), "f1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    const f = taskId("generate", "r.f", "library", "ldc", "abc").value;
+    ActionGraph g;
+    // P: once the marker is there, as its remake is, it says it started and
+    // waits on a FIFO no one writes (shell builtins alone: a build's
+    // environment names no coreutils).
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "[ -e " ~ marker ~ " ] && { : > " ~ started ~ "; read x < " ~ fifo ~ "; }; printf p > $OUT/x"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])),
+        [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; IFS= read -r y < \"$2\"; printf %s \"$x$y\" > $OUT/c", "sh",
+        "$IN(" ~ p.text ~ ")/x", "src/c.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("c")],
+        defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    // F: once the marker is there, fails as soon as P's remake started.
+    g.actions ~= Action(ActionKind.generate, f, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "[ -e " ~ marker ~ " ] && { i=0; while [ ! -e " ~ started ~ " ] && [ $i -lt 5000000 ]; do i=$((i+1)); done; exit 1; }; IFS= read -r y < \"$1\"; printf %s \"$y\" > $OUT/f", "sh",
+        "src/f.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("f")],
+        defaultWeight(ActionKind.generate));
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    int run()
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 2, &stats, true);
+        lastLog = log[];
+        return r.exitCode;
+    }
+
+    assert(run() == 0, lastLog);
+    const pKey = stats.resultKeys[p.text];
+    // P down to its digest record; C's and F's inputs changed, so C remakes
+    // P, slowly, while F fails.
+    write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey)));
+    removeStoreTree(buildPath(v, "results", pKey));
+    write(buildPath(root, "src/c.txt"), "c2");
+    write(buildPath(root, "src/f.txt"), "f2");
+    {
+        import core.sys.posix.sys.stat : mkfifo;
+        import std.conv : octal;
+        import sparkles.base.text.cstring : toTempStringz;
+
+        auto z = fifo.toTempStringz;
+        assert(mkfifo(z.ptr, octal!"600") == 0);
+    }
+    write(marker, "");
+    const began = MonoTime.currTime;
+    assert(run() != 0, lastLog);
+    assert(MonoTime.currTime - began < 20.seconds, "the remake was not cancelled: " ~ lastLog);
+    assert(exists(started), "P was not remade: " ~ lastLog);
+    assert(stats.outcomes.get(f.text, OutcomeKind.succeeded) == OutcomeKind.failed, text(stats.outcomes));
+    assert(stats.outcomes.get(c.text, OutcomeKind.succeeded) == OutcomeKind.cancelled,
+        text("a consumer whose producer's remake was cancelled: ", stats.outcomes, "\n", lastLog));
+    // The executor records an interrupted task's failure as a cancellation
+    // (task-DAG executor), so the outcome above held before; what the
+    // consumer says of its producer is the driver's: a cancellation, not a
+    // producer that would not exit.
+    assert(lastLog.canFind("making " ~ p.text ~ " was cancelled"), lastLog);
+    assert(!lastLog.canFind("did not exit on its own"), lastLog);
+    // It ran: counted as an action run on its own and cancelled is (codex
+    // review 32, finding 13).
+    assert(stats.executedTasks.canFind(p.text), text("the cancelled remake was not counted: ", stats.executedTasks));
+}
+
+/// BGA7 (codex review 29, finding 5): a transcript longer than a result
+/// keeps is not kept whole: a spilled one is not even read back, so no
+/// reader holds it, and the action publishes nothing.
+@("build_graph.execute.BGA7.captured.boundsTheTranscript")
+@system unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.file : tempDir;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import sparkles.build_primitives.task.model : OutputStream;
+    import sparkles.store.seal : removeStoreTree;
+
+    string diagnostics;
+    // In memory: kept, but more than a result keeps.
+    auto memory = OutputSpool(1024, null);
+    foreach (line; ["first line", "second line"])
+        memory.append(OutputStream.stderr, line);
+    assert(captured(memory, diagnostics, 16).canFind("more than the 16 a result keeps"));
+    // Spilled past it: refused by its length, its file never opened.
+    const top = buildPath(tempDir, text("captured-", thisProcessID));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    const base = top.buildPath("diagnostics");
+    auto spilled = OutputSpool(8, base.buildPath("t", "spill"), base);
+    foreach (line; ["first line", "second line", "third line"])
+        spilled.append(OutputStream.stderr, line);
+    spilled.close();
+    assert(spilled.spilled && spilled.whole);
+    version (Posix)
+    {
+        import core.sys.posix.sys.stat : chmod;
+        import sparkles.base.text.cstring : toTempStringz;
+
+        auto z = base.buildPath("t").toTempStringz;
+        assert(chmod(z.ptr, 0) == 0); // nothing beneath it opens
+        scope (exit)
+            cast(void) chmod(z.ptr, 0x1c0);
+    }
+    const lost = captured(spilled, diagnostics, 16);
+    assert(lost.canFind("its transcript of 40 bytes is more than the 16 a result keeps") && !lost.canFind("spill"),
+        lost);
+    assert(diagnostics.length, "the run's copy keeps the tail");
+    string whole;
+    auto small = OutputSpool(1024, null);
+    small.append(OutputStream.stdout, "fits");
+    assert(captured(small, whole, maxDiagnosticsBytes) is null && whole == "o fits\n");
+}
+
+/// BGA7 (codex review 29, finding 5): an action whose transcript is longer
+/// than a result keeps succeeds, its outputs serve the run, and it
+/// publishes nothing, saying why.
+@("build_graph.execute.BGA7.aTranscriptPastTheBoundIsNotPublished")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const was = diagnosticsAtMost;
+    diagnosticsAtMost = 32;
+    scope (exit)
+        diagnosticsAtMost = was;
+    const top = buildPath(tempDir, text("transcript-bound-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "one");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(root);
+    mkdirRecurse(run);
+    const id = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, id, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "echo 'warning: the first of its lines'; echo 'warning: and its second'; printf p > $OUT/x"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])),
+        [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    auto layout = RunLayout(root, run, cache, "t1");
+    auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+    foreach (ref n; nodes)
+        n.outputPolicy = OutputPolicy.tailOnFailure;
+    RunStats stats;
+    auto log = appender!string;
+    const r = runActions(nodes, g, layout, log, 1, &stats);
+    assert(r.exitCode == 0, log[]);
+    assert(stats.published == 0 && (id.text in stats.resultKeys) is null, "published: " ~ log[]);
+    assert(log[].canFind("not published: its diagnostics were not kept whole: its transcript of "), log[]);
+}
+
+/// BGA7 (codex review 29, finding 13): an in-process handler that throws
+/// still leaves the run's copy of what it said, as every action that ran
+/// does.
+@("build_graph.execute.BGA7.aThrowingHandlerKeepsItsRunCopy")
+@serial @system unittest
+{
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_primitives.task.model : OutputStream, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    const top = buildPath(tempDir, text("throwing-copy-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "one");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(root);
+    mkdirRecurse(run);
+    const id = taskId("test", "r.throws").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.test, id, size_t.max, TaskAction(InProcessAction("throws", null)), null, 1);
+    InProcessHandler[string] handlers;
+    handlers["throws"] = (ref TaskContext!Sched ctx, const ref InProcessAction a) {
+        ctx.output(OutputStream.stderr, "said before it threw", false);
+        throw new Exception("the handler failed");
+    };
+    auto layout = RunLayout(root, run, cache);
+    auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+    RunStats stats;
+    auto log = appender!string;
+    const r = runActions(nodes, g, layout, log, 1, &stats, false, handlers);
+    assert(r.exitCode != 0, log[]);
+    const copy = buildPath(run, "diagnostics", RunLayout.idPath(id), "output.log");
+    assert(exists(copy), "no run copy of a throwing handler's lines: " ~ log[]);
+    assert(readText(copy) == "said before it threw\n", readText(copy));
+}
+
+/// BGA7: an action that said nothing leaves no copy in its run, so a run
+/// whose every action is served makes no file an action.
+@("build_graph.execute.BGA7.silentActionsLeaveNoRunCopy")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    const top = buildPath(tempDir, text("silent-copy-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(root);
+    const silent = taskId("generate", "r.silent").value, loud = taskId("generate", "r.loud").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, silent, 0, TaskAction(ProcessAction(argv: [sh, "-c", "printf s > $OUT/o"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])),
+        [DeclaredOutput("o")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, loud, 1, TaskAction(ProcessAction(argv: [sh, "-c",
+        "echo said; printf l > $OUT/o"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("o")], defaultWeight(ActionKind.generate));
+    foreach (name; ["made", "served"])
+    {
+        const run = buildPath(cache, "runs", name);
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        RunStats stats;
+        auto log = appender!string;
+        assert(runActions(nodes, g, layout, log, 1, &stats).exitCode == 0, log[]);
+        assert(stats.executedTasks.length == (name == "made" ? 2 : 0), text(stats.executedTasks));
+        string copy(TaskId id) => buildPath(run, "diagnostics", RunLayout.idPath(id), "output.log");
+        assert(readText(copy(loud)) == "said\n", name);
+        assert(!exists(copy(silent)), name ~ ": a silent action left a run copy");
+    }
+}
+
+/// BGA7 (codex review 29, finding 4; codex review 31, finding 4): the
+/// run's copy of an action's diagnostics is written beneath the run's
+/// diagnostics directory without following a link: an action that puts a
+/// link in place of its own diagnostics directory, to a sibling inside
+/// the diagnostics directory, as another action's is, which a walk
+/// following links that stay beneath it would reach, has its copy
+/// refused, said, and nothing written there.
+@("build_graph.execute.BGA7.theRunsCopyFollowsNoLink")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, isSymlink, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("runs-copy-link-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(root);
+    // One that says something, whose copy would be written through the link;
+    // and one that says nothing, which would remove the other's copy through it.
+    foreach (says; ["echo said; ", ""])
+    {
+        const run = buildPath(cache, "runs", says.length ? "said" : "silent");
+        const elsewhere = buildPath(run, "diagnostics", "elsewhere");
+        mkdirRecurse(elsewhere);
+        if (!says.length)
+            write(buildPath(elsewhere, "output.log"), "another's");
+        const id = taskId("generate", "r.p", "library", "ldc", "abc").value;
+        const own = buildPath(run, "diagnostics", RunLayout.idPath(id));
+        ActionGraph g;
+        g.actions ~= Action(ActionKind.generate, id, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+            "mkdir -p \"$(dirname \"$1\")\"; rm -rf \"$1\"; "
+            ~ "ln -s \"$(realpath --relative-to=\"$(dirname \"$1\")\" \"$2\")\" \"$1\"; " ~ says ~ "printf p" ~ (says.length ? "" : "q") ~ " > $OUT/x", "sh",
+            own, elsewhere])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+        auto layout = RunLayout(root, run, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        RunStats stats;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        assert(r.exitCode == 0, log[]);
+        assert(isSymlink(own), "the action put no link in place of its diagnostics directory");
+        if (says.length)
+        {
+            assert(!exists(buildPath(elsewhere, "output.log")), "the run's copy was written through a link: " ~ log[]);
+            assert(log[].canFind("cannot keep its diagnostics in the run"), log[]);
+        }
+        else
+            assert(exists(buildPath(elsewhere, "output.log")), "another's copy was removed through a link");
+    }
+}
+
+/// BGA7 (codex review 30, finding 8): the run's diagnostics directory is
+/// the one the driver opened when it started. An action renames it and
+/// puts a link to another directory at its name, then says more than the
+/// driver keeps in memory: its spill file and the run's copy both lie in
+/// the directory renamed, and nothing is written through the link.
+@("build_graph.execute.BGA7.theRunsDiagnosticsAreTheDirectoryOpened")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("runs-diagnostics-pinned-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "one");
+    const elsewhere = buildPath(top, "elsewhere"), moved = buildPath(run, "moved");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(root);
+    mkdirRecurse(run);
+    mkdirRecurse(elsewhere);
+    const id = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    ActionGraph g;
+    // Some 1.6 MB of lines: past the driver's 1 MiB in memory.
+    g.actions ~= Action(ActionKind.generate, id, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "mv \"$1/diagnostics\" \"$1/moved\"; ln -s \"$2\" \"$1/diagnostics\"; "
+        ~ "yes 0123456789012345678901234567890123456789 | head -n 40000; printf p > $OUT/x", "sh",
+        run, elsewhere])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    auto layout = RunLayout(root, run, cache, "t1");
+    auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+    foreach (ref n; nodes)
+        n.outputPolicy = OutputPolicy.tailOnFailure;
+    RunStats stats;
+    auto log = appender!string;
+    const r = runActions(nodes, g, layout, log, 1, &stats);
+    assert(r.exitCode == 0, log[]);
+    assert(exists(buildPath(moved, RunLayout.idPath(id), "spill")), "the spill file is not in the directory opened");
+    assert(exists(buildPath(moved, RunLayout.idPath(id), "output.log")), "the run's copy is not in the directory opened");
+    assert(!exists(buildPath(elsewhere, RunLayout.idPath(id))), "the spill file was made through a link: " ~ log[]);
+}
+
+/// TDM20, BGS5 (agy review 28, finding 10): a digest-only producer remade
+/// for its consumer runs under the memory limit its own run would have, not
+/// without one.
+@("build_graph.execute.BGS5.aRemakeRunsUnderItsMemoryLimit")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    enum mib = 1024UL * 1024;
+    const top = buildPath(tempDir, text("remake-limit-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/c.txt"), "c1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c", "printf p > $OUT/x"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; IFS= read -r y < \"$2\"; printf %s \"$x$y\" > $OUT/c", "sh",
+        "$IN(" ~ p.text ~ ")/x", "src/c.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("c")],
+        defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    static __gshared ulong[string] remadeUnder;
+    remadeUnder = null;
+    beforeRemake = (string producer, ulong memoryMax, Sched* exec) { remadeUnder[producer] = memoryMax; };
+    scope (exit)
+        beforeRemake = null;
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    void run()
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+        {
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+            // Predicted at 64 MiB, measured: limited at twice that, raised
+            // to the driver's floor of 512 MiB.
+            n.resources.memoryBytes = 64 * mib;
+            n.resources.memoryMeasured = true;
+        }
+        RunReporting reporting;
+        reporting.resources.memoryLimitFactor = 2;
+        reporting.resources.memoryLimitCeiling = 1024 * mib;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats, false, null, reporting);
+        lastLog = log[];
+        assert(r.exitCode == 0, lastLog);
+    }
+
+    run();
+    const pKey = stats.resultKeys[p.text];
+    write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey)));
+    removeStoreTree(buildPath(v, "results", pKey));
+    write(buildPath(root, "src/c.txt"), "c2");
+    run();
+    assert(stats.executedTasks.canFind(p.text), text("P was not remade: ", stats.executedTasks, "\n", lastLog));
+    assert(remadeUnder.get(p.text, ulong.max) == 512 * mib, text("the remake's limit: ", remadeUnder));
+}
+
+/// BGK1, BGS5 (codex review 31, finding 3): the same late link on a
+/// digest-only producer remade for one consumer. C1's input changes, so P is
+/// remade; a link `marker` is added just before its publication; C2, whose
+/// inputs did not change, must not be served its answer about `marker`.
+version (Posix)
+@("build_graph.execute.BGS5.aLateLinkOnARemakeUnkeysConsumers")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import std.string : toStringz;
+    import core.sys.posix.unistd : symlink;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (dir.length && exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("late-link-remake-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/c1.txt"), "1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c1 = taskId("generate", "r.c1", "library", "ldc", "abc").value;
+    const c2 = taskId("generate", "r.c2", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c", "printf v > $OUT/value"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput(".", true)], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c1, 1, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1/value\"; IFS= read -r y < \"$2\"; m=no; if [ -L \"$1/marker\" ]; then m=yes; fi; "
+        ~ "printf %s \"$x$y$m\" > $OUT/c", "sh",
+        "$IN(" ~ p.text ~ ")", "src/c1.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("c")],
+        defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c2, 2, TaskAction(ProcessAction(argv: [sh, "-c",
+        "if [ -L \"$1/marker\" ]; then printf yes > $OUT/got; else printf no > $OUT/got; fi", "sh",
+        "$IN(" ~ p.text ~ ")"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("got")],
+        defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c1, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    g.edges ~= TaskEdge(p, c2, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    RunStats stats;
+    size_t runs;
+    string lastLog, lastRun;
+    void run()
+    {
+        stats = RunStats.init;
+        lastRun = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(lastRun);
+        auto layout = RunLayout(root, lastRun, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        assert(r.exitCode == 0, lastLog);
+    }
+    run();
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c2), "got")) == "no", lastLog);
+    const pKey = stats.resultKeys[p.text];
+    write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey)));
+    removeStoreTree(buildPath(v, "results", pKey));
+    write(buildPath(root, "src/c1.txt"), "2");
+    string added;
+    beforePublishing = (string task) {
+        if (task != p.text || added.length)
+            return;
+        import std.file : dirEntries, SpanMode;
+
+        // Wherever the remake wrote its outputs: beside its `value`.
+        foreach (e; dirEntries(lastRun, SpanMode.depth))
+            if (e.name.endsWith("/value") && e.name.canFind(RunLayout.idPath(p)))
+            {
+                added = buildPath(e.name[0 .. $ - "/value".length], "marker");
+                assert(symlink("value".toStringz, added.toStringz) == 0, added);
+                break;
+            }
+    };
+    scope (exit)
+        beforePublishing = null;
+    run();
+    assert(stats.executedTasks.canFind(p.text), text("P was not remade: ", stats.executedTasks, "\n", lastLog));
+    assert(added.length, "no publication of the remake was seen: " ~ lastLog);
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c2), "got")) == "yes",
+        "a consumer was served a result keyed on a remake's outputs that a late link changed: " ~ lastLog);
+    // C1, which made P, read the link too: what it saw was published under no
+    // key that names P's digest, so a run without the link sees none (codex
+    // review 33, finding 6; agy review 33, finding 1).
+    beforePublishing = null;
+    run();
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c1), "c")) == "v2no",
+        "the consumer that made P published what a late link showed it under P's digest: " ~ lastLog);
+}
+
+/// BGA7, TDM14 (agy review 31, finding 2): a run that cannot open its
+/// diagnostics directory spills nothing, a producer remade for its
+/// consumer included. A link at `<run>/diagnostics` is refused at the
+/// run's start, and the remade producer, which says more than the driver
+/// keeps in memory, writes no spill file through it.
+@("build_graph.execute.BGA7.aRemakeSpillsNothingWithoutTheDirectory")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : dirEntries, exists, mkdirRecurse, SpanMode, symlink, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("remake-spill-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), elsewhere = buildPath(top, "elsewhere");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    mkdirRecurse(elsewhere);
+    write(buildPath(root, "src/c.txt"), "c1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    ActionGraph g;
+    // Some 1.6 MB of lines, by the shell alone (a remake's `PATH` is its
+    // action's): past the driver's 1 MiB in memory.
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "i=0; while [ $i -lt 40000 ]; do echo 0123456789012345678901234567890123456789; i=$((i+1)); done; "
+        ~ "printf p > $OUT/x"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])),
+        [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; IFS= read -r y < \"$2\"; printf %s \"$x$y\" > $OUT/c", "sh",
+        "$IN(" ~ p.text ~ ")/x", "src/c.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("c")],
+        defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    RunStats stats;
+    string lastLog;
+    void run(string name, bool linked)
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", name);
+        mkdirRecurse(dir);
+        if (linked)
+            symlink(elsewhere, buildPath(dir, "diagnostics"));
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        cast(void) runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+    }
+
+    run("one", false);
+    assert(p.text in stats.resultKeys, text("P was not published: ", lastLog));
+    const pKey = stats.resultKeys[p.text];
+    write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey)));
+    removeStoreTree(buildPath(v, "results", pKey));
+    write(buildPath(root, "src/c.txt"), "c2");
+    run("two", true);
+    assert(stats.executedTasks.canFind(p.text), text("P was not remade: ", stats.executedTasks, "\n", lastLog));
+    assert(dirEntries(elsewhere, SpanMode.depth).empty, "the remake spilled through the link: " ~ lastLog);
+}
+
+/// BGS5 (codex review 31, finding 11): a digest-only producer remade for
+/// its consumer ran, whatever its end: one that fails is counted among the
+/// run's executed actions, as an action run on its own and failing is.
+@("build_graph.execute.BGS5.aFailedRemakeIsCountedAsRun")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("remake-counted-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/c.txt"), "c1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    ActionGraph g;
+    // It fails once its own directory holds `fail`, which no key names:
+    // put there as its remake begins.
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "if [ -e \"$TMPDIR/fail\" ]; then exit 3; fi; printf p > $OUT/x"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; IFS= read -r y < \"$2\"; printf %s \"$x$y\" > $OUT/c", "sh",
+        "$IN(" ~ p.text ~ ")/x", "src/c.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("c")],
+        defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    RunStats stats;
+    string lastLog;
+    int run(string name)
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", name);
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        return r.exitCode;
+    }
+
+    assert(run("one") == 0, lastLog);
+    assert(p.text in stats.resultKeys, text("P was not published: ", lastLog));
+    const pKey = stats.resultKeys[p.text];
+    write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey)));
+    removeStoreTree(buildPath(v, "results", pKey));
+    write(buildPath(root, "src/c.txt"), "c2");
+    static __gshared string failAt;
+    failAt = buildPath(cache, "runs", "two", "measure", RunLayout.idPath(p), "fail");
+    beforeRemake = (string producer, ulong memoryMax, Sched* exec) { write(failAt, ""); };
+    scope (exit)
+        beforeRemake = null;
+    assert(run("two") != 0, lastLog);
+    assert(lastLog.canFind("it exited 3"), lastLog);
+    assert(stats.executedTasks.canFind(p.text), text("the failed remake was not counted: ", stats.executedTasks));
+}
+
+/// BGS5 (agy review 33, finding 11): a digest-only producer whose remake is
+/// cancelled before its process exists (on Linux, refused at the run
+/// cgroup's blocking call) is a cancelled making, said as one: never a
+/// producer that would not exit, and never its consumer's failure.
+version (linux)
+@("build_graph.execute.BGS5.aRemakeCancelledBeforeItsSpawnIsCancelled")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.event_horizon.cause : Interrupt, InterruptKind, interruptFiber;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("remake-prespawn-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/c.txt"), "c1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c", "printf p > $OUT/x"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; IFS= read -r y < \"$2\"; printf %s \"$x$y\" > $OUT/c", "sh",
+        "$IN(" ~ p.text ~ ")/x", "src/c.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("c")],
+        defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    RunStats stats;
+    string lastLog;
+    int run(string name)
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", name);
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        return r.exitCode;
+    }
+
+    assert(run("one") == 0, lastLog);
+    assert(p.text in stats.resultKeys, text("P was not published: ", lastLog));
+    const pKey = stats.resultKeys[p.text];
+    write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey)));
+    removeStoreTree(buildPath(v, "results", pKey));
+    write(buildPath(root, "src/c.txt"), "c2");
+    // The consumer is cancelled just before it remakes P: the remake's
+    // first blocking call is refused.
+    beforeRemake = (string producer, ulong memoryMax, Sched* exec) {
+        interruptFiber(exec.currentContext(), Interrupt(InterruptKind.cancelled));
+    };
+    scope (exit)
+        beforeRemake = null;
+    cast(void) run("two");
+    // What the consumer says of its producer is the driver's: a
+    // cancellation. (Its own outcome is the executor's: a cancellation the
+    // run did not ask for is a contract failure, so only a run cancelled
+    // with it, as `aCancelledRemakeCancelsItsConsumer` has, shows it
+    // cancelled.)
+    assert(lastLog.canFind("making " ~ p.text ~ " was cancelled"), lastLog);
+    assert(!lastLog.canFind("did not exit on its own"), lastLog);
+}
+
+/// TDM20, BGS5 (codex review 29, finding 12): a digest-only producer remade
+/// for its consumer and killed at its own memory limit fails the consumer
+/// with that verdict, its limit and its peak, not as a producer that exited
+/// with its leader's status. The limit needs a delegated memory controller,
+/// so the test re-runs itself alone in a delegated user scope, and skips
+/// without one.
+@("build_graph.execute.BGS5.aRemakeKilledAtItsLimitSaysSo")
+@serial @system unittest
+{
+    version (linux)
+    {
+        import std.algorithm.iteration : splitter;
+        import std.array : appender;
+        import std.file : exists, mkdirRecurse, readText, tempDir, thisExePath, write;
+        import std.path : buildPath;
+        import std.process : environment, execute, thisProcessID;
+        import sparkles.base.buffer : SharedBuffer;
+        import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+        import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+        import sparkles.event_horizon.cgroup : delegateRuns;
+        import sparkles.store.seal : removeStoreTree;
+        import sparkles.test_runner.skip : skipTest;
+
+        enum name = "build_graph.execute.BGS5.aRemakeKilledAtItsLimitSaysSo";
+        enum marker = "SPARKLES_BUILD_GRAPH_TEST_SCOPED";
+        enum ulong mib = 1UL << 20;
+        if (environment.get(marker, "") != "1")
+        {
+            string[] scopeArgs = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--no-ask-password",
+                "-p", "Delegate=yes", "-p", text("MemoryMax=", 1536 * mib), "-p", "MemorySwapMax=0"];
+            typeof(execute(scopeArgs)) probe;
+            try
+                probe = execute(scopeArgs ~ ["--", "true"]);
+            catch (Exception)
+                return skipTest("no systemd-run here");
+            if (probe.status != 0)
+                return skipTest("systemd-run --user cannot make a delegated scope here");
+            auto child = execute(scopeArgs ~ ["--", thisExePath, "--no-runner", "-i", name], [marker: "1"]);
+            assert(child.status == 0, child.output);
+            if (child.output.canFind("⊘ " ~ name))
+                return skipTest("no delegated memory controller here");
+            assert(child.output.canFind("✓ " ~ name), child.output);
+            return;
+        }
+        SharedBuffer!(char, 256) parent;
+        cast(void) delegateRuns(parent);
+        string controllers;
+        try
+            controllers = parent.length ? readText("/sys/fs/cgroup" ~ parent[].idup ~ "/cgroup.subtree_control") : null;
+        catch (Exception)
+        {
+        }
+        if (!controllers.canFind("memory") || !controllers.canFind("pids"))
+            return skipTest("no delegated memory controller here");
+
+        string sh;
+        foreach (dir; environment.get("PATH", "").splitter(':'))
+            if (exists(buildPath(dir, "sh")))
+            {
+                sh = buildPath(dir, "sh");
+                break;
+            }
+        assert(sh.length, "sh is on PATH");
+        // The action's own environment is its declared one, without PATH.
+        string dd;
+        foreach (dir; environment.get("PATH", "").splitter(':'))
+            if (!dd.length && exists(buildPath(dir, "dd")))
+                dd = buildPath(dir, "dd");
+        assert(dd.length, "dd is on PATH");
+        const top = buildPath(tempDir, text("remake-killed-", thisProcessID));
+        const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), big = buildPath(top, "big");
+        const v = buildPath(cache, "build", text("v", layoutVersion));
+        removeStoreTree(top);
+        scope (exit)
+            removeStoreTree(top);
+        mkdirRecurse(buildPath(root, "src"));
+        write(buildPath(root, "src/c.txt"), "c1");
+        // P touches a 768 MiB buffer once `big` exists, past its 512 MiB
+        // limit.
+        const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+        const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+        ActionGraph g;
+        g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+            "if [ -e " ~ big ~ " ]; then " ~ dd ~ " if=/dev/zero of=/dev/null bs=768M count=4 2>/dev/null; fi; "
+            ~ "printf p > $OUT/x"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")],
+            defaultWeight(ActionKind.generate));
+        g.actions ~= Action(ActionKind.generate, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+            "IFS= read -r x < \"$1\"; IFS= read -r y < \"$2\"; printf %s \"$x$y\" > $OUT/c", "sh",
+            "$IN(" ~ p.text ~ ")/x", "src/c.txt"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])),
+            [DeclaredOutput("c")], defaultWeight(ActionKind.generate));
+        g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+        RunStats stats;
+        size_t runs;
+        string lastLog;
+        int run()
+        {
+            stats = RunStats.init;
+            const dir = buildPath(cache, "runs", text(++runs));
+            mkdirRecurse(dir);
+            auto layout = RunLayout(root, dir, cache, "t1");
+            auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+            foreach (ref n; nodes)
+            {
+                n.outputPolicy = OutputPolicy.tailOnFailure;
+                // Predicted at 64 MiB, measured: limited at twice that,
+                // raised to the driver's floor of 512 MiB.
+                n.resources.memoryBytes = 64 * mib;
+                n.resources.memoryMeasured = true;
+            }
+            RunReporting reporting;
+            reporting.resources.memoryLimitFactor = 2;
+            reporting.resources.memoryLimitCeiling = 1024 * mib;
+            auto log = appender!string;
+            const r = runActions(nodes, g, layout, log, 1, &stats, false, null, reporting);
+            lastLog = log[];
+            return r.exitCode;
+        }
+
+        assert(run() == 0, lastLog);
+        const pKey = stats.resultKeys[p.text];
+        write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey)));
+        removeStoreTree(buildPath(v, "results", pKey));
+        write(buildPath(root, "src/c.txt"), "c2");
+        write(big, "");
+        assert(run() != 0, lastLog);
+        assert(lastLog.canFind("cannot make " ~ p.text ~ ": killed at its memory limit of 512.0MiB (peak "),
+            "the remake's kill at its limit was not said: " ~ lastLog);
+        assert(!lastLog.canFind("cannot make " ~ p.text ~ ": it "), "said as a status: " ~ lastLog);
+    }
+    else
+    {
+        import sparkles.test_runner.skip : skipTest;
+
+        return skipTest("a memory limit per process is Linux's");
+    }
+}
+
+/// BGS3 (codex review 28, finding 9): a failure adopted is the action's
+/// verdict whole: its status, the run's copy of its diagnostics, and its
+/// lines, replayed after the action's own, so a reporter showing the
+/// failure shows the failure's. An action that failed with 1 and adopts a
+/// failure with 2 fails with 2; one that succeeded and adopts it fails with
+/// 2 too, not with a contract failure.
+@("build_graph.execute.BGS3.anAdoptedFailureIsTheVerdictWhole")
+@serial @system unittest
+{
+    import std.array : appender, split;
+    import std.file : exists, mkdirRecurse, readText, remove, rename, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, execute, thisProcessID;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").split(":"))
+        if (dir.length && exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("adopted-verdict-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            removeStoreTree(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), fail = buildPath(top, "fail");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/x.d"), "x");
+    const digest = hexOf(blake3("x")[]);
+
+    // A compile that exits with the status `fail` holds, its manifest the
+    // same.
+    ActionGraph g;
+    const id = taskId("compile", "r.c", "library", "ldc", "abc").value;
+    g.actions ~= Action(ActionKind.compile, id, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "s=0; if [ -e " ~ fail ~ " ]; then read -r s < " ~ fail ~ "; fi; echo \"said: $s\" >&2; "
+        ~ "printf o > $OUT/x.o; printf '%s  %s\\n' " ~ digest ~ " " ~ root ~ "/src/x.d > $MEASURE/digests; "
+        ~ "printf 'format 1\\ncandidates .di .d\\nroot " ~ root ~ "/src\\n' > $MEASURE/probes; "
+        ~ "exit $s", "sh", "-I=src", "--makedeps-digests=$MEASURE/digests"])),
+        [DeclaredOutput("x.o")], defaultWeight(ActionKind.compile));
+    RunStats stats;
+    size_t runs;
+    string lastLog, lastDir;
+    int run()
+    {
+        const dir = buildPath(cache, "runs", text(++runs));
+        lastDir = dir;
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        stats = RunStats.init;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        return r.exitCode;
+    }
+    const saved = buildPath(top, "saved");
+    // The failure with 2, published under its key, and kept aside.
+    write(fail, "2\n");
+    assert(run() != 0, lastLog);
+    const key = stats.resultKeys.get(id.text, null);
+    assert(key.length && exists(buildPath(v, "results", key)), "the failure was not published: " ~ lastLog);
+    assert(execute(["cp", "-r", buildPath(v, "results", key), saved]).status == 0);
+    bool installed;
+    // Runs with `fail` holding `status`, another process installing the
+    // failure with 2 first.
+    void adopting(string status)
+    {
+        removeStoreTree(cache);
+        if (status.length)
+            write(fail, status ~ "\n");
+        else if (exists(fail))
+            remove(fail);
+        installed = false;
+        const once = buildPath(top, text("once-", runs));
+        assert(execute(["cp", "-r", saved, once]).status == 0);
+        storeBeforeInstall = (string k) {
+            if (installed || k != key)
+                return;
+            installed = true;
+            mkdirRecurse(buildPath(v, "results"));
+            rename(once, buildPath(v, "results", key)); // one rename, as an install
+        };
+        scope (exit)
+            storeBeforeInstall = null;
+        assert(run() != 0, lastLog);
+        assert(installed, "the seam did not run: " ~ lastLog);
+        assert(lastLog.canFind(id.text ~ ": failed: exit-status 2"), "not the adopted failure's status: " ~ lastLog);
+        assert(readText(buildPath(lastDir, "diagnostics", RunLayout.idPath(id), "output.log")) == "said: 2\n",
+            lastLog);
+        assert(lastLog.canFind("said: 2"), "the adopted failure's lines were not said: " ~ lastLog);
+    }
+
+    adopting("1"); // a failure with 1 adopts the failure with 2
+    adopting(null); // a success adopts it
+}
+
+/// BGS3, BGA7 (codex review 28, finding 5): a winner another process
+/// installed first is adopted only as a hit would be served. One whose
+/// diagnostics, size and digest matching, are no transcript is refused
+/// before anything is handed off: the action's own outputs serve the run
+/// unpublished, and it succeeds.
+@("build_graph.execute.BGS3.anIneligibleWinnerIsNotAdopted")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender, array, join;
+    import std.file : exists, isSymlink, mkdirRecurse, readText, rename, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, execute, thisProcessID;
+    import std.string : lineSplitter;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : unsealPath;
+    import sparkles.store.store : recordBody, wholeRecord;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("ineligible-winner-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(root);
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "echo first; printf s > $OUT/x"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")],
+        defaultWeight(ActionKind.generate));
+    RunStats stats;
+    size_t runs;
+    string lastLog, lastRun;
+    int run()
+    {
+        stats = RunStats.init;
+        lastRun = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(lastRun);
+        auto layout = RunLayout(root, lastRun, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        return r.exitCode;
+    }
+
+    assert(run() == 0, lastLog);
+    const key = stats.resultKeys[p.text];
+    // Its result, kept aside, its diagnostics made no transcript: a valid
+    // record of a valid line and a line that is none.
+    const saved = buildPath(top, "saved");
+    assert(execute(["cp", "-r", buildPath(v, "results", key), saved]).status == 0);
+    unsealPath(saved);
+    enum bad = "o first\nbad\n";
+    write(buildPath(saved, "diagnostics"), bad);
+    string[] lines;
+    foreach (l; recordBody(readText(buildPath(saved, "record"))).idup.lineSplitter)
+        lines ~= l.startsWith("diagnostics ") ? text("diagnostics ", hexOf(blake3(bad)), " ", bad.length) : l;
+    write(buildPath(saved, "record"), wholeRecord(lines.join("\n") ~ "\n"));
+    removeStoreTree(cache);
+    // Another process installs it just before this run's install.
+    bool installed;
+    storeBeforeInstall = (string k) {
+        if (installed || k != key)
+            return;
+        installed = true;
+        mkdirRecurse(buildPath(v, "results"));
+        rename(saved, buildPath(v, "results", key)); // one rename, as an install
+    };
+    scope (exit)
+        storeBeforeInstall = null;
+    assert(run() == 0, "an action whose winner was no hit failed: " ~ lastLog);
+    assert(installed, "the seam did not run: " ~ lastLog);
+    assert(lastLog.canFind("not adopted"), lastLog);
+    const out_ = buildPath(lastRun, "out", RunLayout.idPath(p));
+    assert(!isSymlink(out_) && readText(buildPath(out_, "x")) == "s", "the run was linked to the refused winner");
+}
+
+/// BGS12, BGA7 (codex review 28, finding 5; agy review 28, finding 2): a
+/// whole-run hit is served only as an ordinary hit is: a result whose
+/// diagnostics, size and digest matching, are no transcript, or whose record
+/// names another declared key, is looked up instead, and the lookup runs
+/// the action. The record's facts cover the served entry, its record and
+/// its diagnostics, so an edit to them stops the record serving before the
+/// hit is judged: this test holds with or without that judgement, which
+/// guards a generation that was already no hit when it was recorded.
+@("build_graph.execute.BGA7.aWholeRunHitIsJudgedAsAHit")
+@serial @system unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import std.algorithm.iteration : splitter;
+    import std.array : appender, join;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import std.string : lineSplitter;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : unsealPath;
+    import sparkles.store.store : recordBody, wholeRecord;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("whole-run-judged-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(root);
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "echo first; printf s > $OUT/x"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")],
+        defaultWeight(ActionKind.generate));
+    RunStats stats;
+    size_t runs;
+    string lastLog;
+    void run()
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        layout.fastPath = "k";
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        assert(runActions(nodes, g, layout, log, 1, &stats).exitCode == 0, log[]);
+        lastLog = log[];
+    }
+    // Runs until the whole-run record serves the action.
+    void served()
+    {
+        foreach (_; 0 .. 4)
+        {
+            run();
+            if (stats.fastPath == "served")
+                return;
+            Thread.sleep(1100.msecs);
+        }
+        assert(false, "the whole-run record never served: " ~ stats.fastPath ~ "\n" ~ lastLog);
+    }
+    // Rewrites the published record's lines through `edit`, rechecksummed.
+    void editRecord(string key, string delegate(const(char)[]) edit)
+    {
+        const entry = buildPath(v, "results", key);
+        unsealPath(entry);
+        string[] lines;
+        foreach (l; recordBody(readText(buildPath(entry, "record"))).idup.lineSplitter)
+            lines ~= edit(l);
+        write(buildPath(entry, "record"), wholeRecord(lines.join("\n") ~ "\n"));
+    }
+
+    run();
+    Thread.sleep(1100.msecs);
+    served();
+    const key = stats.resultKeys[p.text];
+    // Diagnostics that are no transcript, their size and digest recorded.
+    enum bad = "o first\nbad\n";
+    unsealPath(buildPath(v, "results", key));
+    write(buildPath(v, "results", key, "diagnostics"), bad);
+    editRecord(key, l => l.startsWith("diagnostics ") ? text("diagnostics ", hexOf(blake3(bad)), " ", bad.length)
+        : l.idup);
+    run();
+    assert(stats.executedTasks == [p.text], text("served with diagnostics that are no transcript: ",
+        stats.fastPath, "\n", lastLog));
+    // Another action's declared key, the result whole otherwise.
+    served();
+    const again = stats.resultKeys[p.text];
+    editRecord(again, l => l.startsWith("declared ") ? "declared another-actions-key" : l.idup);
+    run();
+    assert(stats.executedTasks == [p.text], text("served a result of another declared key: ", stats.fastPath,
+        "\n", lastLog));
+}
+
+/// TDM4, BGS5 (codex review 27, finding 5): a digest-only producer remade
+/// for its consumer runs as its own run would: supervised, its redacted
+/// value reaching the child and masked in every line it prints before the
+/// line is kept, so the value appears in no diagnostics: the run's, the
+/// result's or the digest record's.
+@("build_graph.execute.BGA7.remakeKeepsRedaction")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, read, readText, tempDir, write;
+    import std.format : format;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    enum secret = "s3cr3t-m4rk3d-v4lu3";
+    const top = buildPath(tempDir, text("remake-redaction-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/c.txt"), "c1");
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    ActionGraph g;
+    // P: says its token, and writes whether it had it: a constant output.
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "echo \"token: $TOKEN\" >&2; [ \"$TOKEN\" = " ~ secret ~ " ] && printf yes > $OUT/had || printf no > $OUT/had"],
+        envDelta: [EnvEntry("TOKEN", secret, redacted: true)])), [DeclaredOutput("had")],
+        defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; IFS= read -r y < \"$2\"; printf %s \"$x$y\" > $OUT/c", "sh",
+        "$IN(" ~ p.text ~ ")/had", "src/c.txt"])), [DeclaredOutput("c")], defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    RunStats stats;
+    size_t runs;
+    string lastLog, lastRun;
+    void run()
+    {
+        stats = RunStats.init;
+        lastRun = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(lastRun);
+        auto layout = RunLayout(root, lastRun, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        assert(r.exitCode == 0, lastLog);
+    }
+    void nowhere(string what, const(char)[] bytes)
+    {
+        assert(!bytes.canFind(secret) && !bytes.canFind(format("%(%02x%)", cast(const(ubyte)[]) secret)),
+            what ~ " holds the redacted value: " ~ bytes);
+    }
+    const runCopy = () => readText(buildPath(lastRun, "diagnostics", RunLayout.idPath(p), "output.log"));
+
+    run();
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c), "c")) == "yesc1", lastLog);
+    const pKey = stats.resultKeys[p.text];
+    assert(runCopy() == "token: <redacted>\n", runCopy());
+    nowhere("the result's diagnostics", readText(buildPath(v, "results", pKey, "diagnostics")));
+    // P down to its digest record; C's own input changed, so P is remade.
+    write(buildPath(v, "records", pKey), digestRecordAt(buildPath(v, "results", pKey)));
+    removeStoreTree(buildPath(v, "results", pKey));
+    write(buildPath(root, "src/c.txt"), "c2");
+    run();
+    assert(stats.executedTasks.canFind(p.text), text("P was not remade: ", stats.executedTasks, "\n", lastLog));
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c), "c")) == "yesc2", "the value did not reach the child");
+    assert(runCopy() == "token: <redacted>\n", runCopy());
+    nowhere("the run's log", lastLog);
+    nowhere("the remade result's diagnostics", readText(buildPath(v, "results", pKey, "diagnostics")));
+    nowhere("the digest record", cast(const(char)[]) read(buildPath(v, "records", pKey)));
+}
+
+/// BGA7 (codex review 27, findings 3 and 6): a result is published only with
+/// its diagnostics whole, and served only with them recorded. A producer
+/// whose line the driver cut at its cap publishes nothing, though its outputs
+/// serve its consumer in the run; a success whose record names no
+/// diagnostics is no hit.
+@("build_graph.execute.BGA7.partialOrUnrecordedDiagnosticsServeNothing")
+@serial @system unittest
+{
+    import std.algorithm.iteration : filter, splitter;
+    import std.array : appender, join;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import std.string : lineSplitter;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree, unsealPath;
+    import sparkles.store.store : recordBody, wholeRecord;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("partial-diagnostics-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(root);
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const c = taskId("generate", "r.c", "library", "ldc", "abc").value;
+    const q = taskId("generate", "r.q", "library", "ldc", "abc").value;
+    ActionGraph g;
+    // P: one line of 2 MiB, past the framer's cap of 1 MiB, cut short (by
+    // shell builtins alone: a build's environment names no coreutils).
+    g.actions ~= Action(ActionKind.generate, p, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "s=aaaaaaaaaaaaaaaa; i=0; while [ $i -lt 17 ]; do s=$s$s; i=$((i+1)); done; printf '%s\\n' \"$s\" >&2; printf p > $OUT/x"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")],
+        defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, c, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/c", "sh", "$IN(" ~ p.text ~ ")/x"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])),
+        [DeclaredOutput("c")], defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, c, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    // Q: quiet, and published whole.
+    g.actions ~= Action(ActionKind.generate, q, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "printf q > $OUT/q"], envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("q")], defaultWeight(ActionKind.generate));
+    RunStats stats;
+    size_t runs;
+    string lastLog, lastRun;
+    void run()
+    {
+        stats = RunStats.init;
+        lastRun = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(lastRun);
+        auto layout = RunLayout(root, lastRun, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        lastLog = log[];
+        assert(r.exitCode == 0, lastLog);
+    }
+
+    run();
+    assert(p.text !in stats.resultKeys, text("P was published with a line cut short: ", stats.resultKeys));
+    assert(lastLog.canFind("not published: its diagnostics were not kept whole"), lastLog);
+    assert(readText(buildPath(lastRun, "out", RunLayout.idPath(c), "c")) == "p", "C did not read P's outputs");
+    assert(c.text in stats.resultKeys, "C was not published on P's outputs: " ~ lastLog);
+    const qKey = stats.resultKeys.get(q.text, null);
+    assert(qKey.length, lastLog);
+    run();
+    assert(stats.executedTasks.canFind(p.text) && !stats.executedTasks.canFind(q.text),
+        text(stats.executedTasks, "\n", lastLog));
+
+    // Q's record without its `diagnostics` line, whole otherwise: no hit.
+    const entry = buildPath(v, "results", qKey);
+    const recordPath = buildPath(entry, "record");
+    unsealPath(entry); // store ST8: edited by hand
+    const stripped = wholeRecord(recordBody(readText(recordPath)).lineSplitter
+        .filter!(l => !l.startsWith("diagnostics ")).join("\n").idup ~ "\n");
+    assert(stripped != readText(recordPath));
+    write(recordPath, stripped);
+    run();
+    assert(stats.executedTasks.canFind(q.text), text("a success without diagnostics was served: ",
+        stats.executedTasks, "\n", lastLog));
+}
+
+/// BGS2, store ST31 (codex review 18, finding 2): an action whose output's
+/// flush fails during publication fails, though its outputs went back to
+/// its run, and nothing is published.
+@("build_graph.execute.BGS2.unflushedOutputFailsTheAction")
+@serial @system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : failFlushOf, removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("unflushed-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/in.txt"), "in 1");
+    const a = taskId("generate", "r.a", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, a, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/unflushed-output", "sh", "src/in.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("unflushed-output")],
+        defaultWeight(ActionKind.generate));
+    static __gshared bool fired; // a function seam: no frame, and any thread
+    fired = false;
+    failFlushOf = (string path) {
+        if (path != "unflushed-output")
+            return false;
+        fired = true;
+        return true;
+    };
+    scope (exit)
+        failFlushOf = null;
+    RunStats stats;
+    const dir = buildPath(cache, "runs", "1");
+    mkdirRecurse(dir);
+    auto layout = RunLayout(root, dir, cache, "t1");
+    auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+    foreach (ref n; nodes)
+        n.outputPolicy = OutputPolicy.tailOnFailure;
+    auto log = appender!string;
+    const r = runActions(nodes, g, layout, log, 1, &stats);
+    assert(r.exitCode != 0, "an action whose output's flush failed succeeded: " ~ log[]);
+    assert(!stats.published, text(stats.published, " published"));
+    // It ran, its flush failed, it is reported failed, and its outputs are
+    // back in its run, published nowhere (codex review 19, test notes).
+    assert(fired, "the flush seam never ran: " ~ log[]);
+    assert(stats.executedTasks.canFind(a.text), text(stats.executedTasks));
+    assert(a.text in stats.succeeded && !stats.succeeded[a.text], "its statistic says it succeeded");
+    assert(readText(buildPath(dir, "out", RunLayout.idPath(a), "unflushed-output")) == "in 1", "its outputs were not given back");
+    import std.file : dirEntries, SpanMode;
+
+    const results = buildPath(cache, "build", text("v", layoutVersion), "results");
+    assert(!exists(results) || dirEntries(results, SpanMode.shallow).empty, "something was published");
+}
+
+/// Store ST26 (codex review 18's note on its tests): a graph run records a
+/// use when it publishes and when it adopts a hit, and a run that only
+/// reuses the hit from its whole-run record records one more; journals and
+/// `recency.log` hold them.
+@("build_graph.execute.ST26.runsRecordTheirUses")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : dirEntries, exists, mkdirRecurse, readText, SpanMode, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.store.seal : removeStoreTree;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("uses-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    removeStoreTree(top);
+    scope (exit)
+        removeStoreTree(top);
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/in.txt"), "in 1");
+    const a = taskId("generate", "r.a", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, a, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x", "sh", "src/in.txt"],
+        envDelta: [EnvEntry("TMPDIR", "$MEASURE")])), [DeclaredOutput("x")], defaultWeight(ActionKind.generate));
+    RunStats stats;
+    size_t runs;
+    void run()
+    {
+        stats = RunStats.init;
+        const dir = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(dir);
+        auto layout = RunLayout(root, dir, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        assert(runActions(nodes, g, layout, log, 1, &stats).exitCode == 0, log[]);
+    }
+    // The use lines naming `key`, in every journal, live or ended.
+    size_t usesOf(string key)
+    {
+        size_t n;
+        foreach (sub; ["journals", "ended"])
+            if (exists(buildPath(v, sub)))
+                foreach (e; dirEntries(buildPath(v, sub), SpanMode.shallow))
+                    foreach (line; readText(e.name).splitter('\n'))
+                        if (line.startsWith("U ") && line.endsWith(" " ~ key))
+                            ++n;
+        return n;
+    }
+
+    run(); // cold: it runs and publishes
+    const key = stats.resultKeys[a.text];
+    assert(usesOf(key) == 1, text(usesOf(key), " uses after the publication"));
+    run(); // warm: a hit, adopted
+    assert(!stats.executedTasks.length);
+    assert(usesOf(key) == 2, text(usesOf(key), " uses after the hit"));
+}
+
+version (unittest)
+{
+    // BGS5: the digest record an eviction would write for the published
+    // generation at `entry`, its diagnostics copied (`record` in place of its
+    // own record's text, when given).
+    private string digestRecordAt(string entry, string record = null) @system
+    {
+        import std.file : read, readText;
+        import std.path : buildPath;
+
+        const text_ = digestRecordText(record !is null ? record : readText(buildPath(entry, "record")),
+            cast(const(ubyte)[]) read(buildPath(entry, "diagnostics")));
+        assert(text_ !is null, "the digest record of " ~ entry);
+        return text_;
+    }
 }

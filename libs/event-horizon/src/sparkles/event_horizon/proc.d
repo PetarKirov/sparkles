@@ -451,6 +451,11 @@ struct SupervisedProcessResult
     bool stdoutTruncated;  /// raw `stdout_` collection hit `maxCapturedBytes`
     bool stderrTruncated;  /// ditto for `stderr_`
     bool eofForced;        /// a still-open pipe was forced closed at a drain window
+    /// The forced EOF may have missed bytes said before it: a full relay
+    /// held a stream's reader with bytes, or a read outstanding at it
+    /// returned bytes, so the lines are not known to be all the stream
+    /// said before it (§13.6).
+    bool eofForcedIncomplete;
     bool terminationDegraded;   /// a REQUESTED hard tree kill fell below the tier's promise
     IoError terminationError;   /// the primary cause (pgid error first, else cgroup)
     bool residualPolicyDegraded; /// `wait` fell back to `bounded`

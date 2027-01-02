@@ -90,8 +90,18 @@ the choices behind each section in [decisions.md](./decisions.md).
 4. **dub agrees.** For every package and request in scope, the resolver's
    settings equal what dub resolves, except where [decisions.md](./decisions.md)
    records an intentional divergence.
-5. **Reuse never changes a verdict.** A cache hit and a cold build of the same
-   key report the same diagnostics, exit status and outputs.
+5. **Reuse never changes a verdict.** For a deterministic action whose key
+   covers everything it reads (§5), on storage that meets the store's
+   assumptions ([memory model §5](../../store/memory-model.md)), a cache hit
+   and a cold build of the same key report the same diagnostics, exit
+   status and outputs, except for a failure whose cause left no trace `ci`
+   can see (BGA9's one residue: an `ENOMEM` that killed nothing, an I/O
+   error the compiler met itself, a shortage between two disk samples).
+   Such a failure is cached, says it was replayed (BGS8), and `ci cache
+remove --key` cures it. An action that is not deterministic is outside
+   this invariant: two producers of one key that made different bytes are
+   reported, and the winner is what hits return (BGS3), as is a result
+   whose bytes changed before its publisher read them (store ST8).
 6. **The source tree is read, never written.** Generated files live in action
    outputs.
 7. **A result is keyed by its action's inputs, never by graph edges.** An edge
@@ -524,6 +534,125 @@ and before entering its key (§5):
 **BGA7: Diagnostics are outputs.** An action's standard output, standard error
 and exit status **must** be recorded with its outputs and replayed on a cache
 hit (invariant 5). That includes a hit on a failed action that BGA9 publishes.
+They are the driver's, not the action's, so they **must** be kept outside
+the action's output namespace: a result holds them in a `diagnostics` file
+beside `record` and `out/`, its size and digest in the record (an empty
+stream recorded as size 0), and a run puts them beside its output directory,
+never in it. The record names them in one line,
+`diagnostics <digest> <size>`, after its status; a run keeps them as `diagnostics/<id>/output.log`
+beneath its run directory, beside `out/` and `measure/`, the process
+driver's spill file beside them. A blob (BGS13) keeps none; every other
+result the graph publishes keeps them, a success's too, and a record of a
+graph result without the line is no result of this format. An action may
+then declare any output name, `output.log` included.
+
+- **The transcript:** a result's `diagnostics` holds each line the action
+  printed, in order, as one record: a tag, `o` for standard output and `e`
+  for standard error, upper case for a final line that did not end, a
+  space, then the text with `\` written `\\`, a line feed `\n` and a
+  carriage return `\r`, and a line feed. Nothing else is a record: a raw
+  carriage return, or a `\` before anything but `\`, `n` or `r` or at the
+  record's end, makes the bytes no transcript, so a transcript has one
+  encoding. That is the process driver's
+  spill format, so a replay says each line on the stream it came from and
+  ends it only if it ended. A run's `output.log` is the plain text: each
+  line's text, a line feed after each that ended. The transcript is format
+  8's (BGS10): format 7 kept the plain text, and some bytes read as
+  both, `e hello` a line on standard output in one and `hello` on standard
+  error in the other. So a change to the transcript's encoding is a new
+  format, which a key names (BGK1): a result of format 7 is another key's,
+  and is never replayed as a transcript.
+- **Capture:** publication takes them from the driver's spool: its memory,
+  or its spill file read back only while it holds exactly the bytes the
+  driver wrote, by length and digest, so a spill file the action shortened
+  or altered publishes nothing. A spool that lost a line (none could be
+  spilled), a write to its spill file that failed, a line cut at the
+  framer's cap, and a spill file that does not read back leave the
+  transcript partial: the action then publishes nothing, while its outputs
+  are checked, digested and serve its consumers as any unpublished action's
+  do. A result keeps at most 64 MiB of transcript (`maxDiagnosticsBytes`):
+  a longer one is partial too, and a spilled one is not read back at all,
+  so a longer output is never held whole. A record naming more is no
+  record of result format 10, and every reader reads no more of a `diagnostics`
+  file than its record names and one byte over, so a file grown in place
+  is a mismatch found without holding it; publication's seal hashes the
+  file as it reads it. A record file of format 10, a result's or a digest
+  record, holds at most 256 MiB
+  (`maxRecordBytes`), a digest record's copy of its diagnostics included:
+  every publication of a record, a blob's included, refuses one that,
+  with that copy, would be longer, and eviction writes no such digest
+  record: a generation whose record and copy would be longer moves with
+  none. So no reader refuses a record the store installed. A reader reads no more of a record file than that and one
+  byte over, so a longer one is damaged, found without holding it, but
+  for one whose version line names another format, which that format may
+  allow, read by the one grammar every reader reads a version line by
+  (`format`, any number of digits, a line feed): it is judged as any record of another format is
+  ([store ST16](../../store/memory-model.md#_4-6-lookup-outcomes)), whole
+  when its `end` line is the digest of its bytes, which the reader streams
+  and never holds. A copy is judged by
+  its length before it is decoded. The run's copy of a transcript
+  not kept whole is what the spool still holds, its tail. A forced end of
+  file, a descendant holding the action's pipe open past
+  the driver's drain window ([event-horizon §13.7](../../event-horizon/SPEC.md#_13-7-timeout-cancellation-drain-and-reap-m19)),
+  ends the capture at the window's expiry: every read of the pipe made
+  before it, a final line that did not end included, is the transcript,
+  and what the descendant writes after it is no output of the action,
+  whose run has ended. A forced end of file that cannot know bytes it
+  missed were written after it, a reader that stopped at it short of its
+  stream's end (held by a full relay with bytes, owed a read of bytes or
+  one to retry, or waiting to retry) or a read outstanding at it, or done
+  too near it to order, that returned some
+  ([§13.6](../../event-horizon/SPEC.md#_13-6-line-framing-and-stream-ordering-m19)),
+  leaves the transcript partial. A digest-only producer remade for a consumer (BGS5) runs as its own
+  run would: supervised, under its own memory limit
+  ([task-DAG TDM20](../task-dag/SPEC.md)), its redacted environment values
+  masked in every line before the line is kept, and its lines framed and
+  spooled. What it uses is measured as no action's: neither its own task's,
+  which was served, nor its consumer's. A remake killed at its limit is that
+  verdict, whatever its leader's status: its consumer fails, saying the
+  producer, its limit and its peak.
+- **Replay:** every hit replays them as the action's output: an ordinary
+  hit, a whole-run record's (BGS12), a digest record's (BGS5) and a failure
+  BGA9 publishes, the same way; what the run shows of them is the
+  reporter's policy. A run writes its `output.log` for every action that
+  ran or was served and said anything, without a flush, since nothing rests
+  on it after a crash, and whatever is published: from what it ran, from the hit,
+  or from the winner it adopted (BGS3), an in-process handler that threw
+  included. A failure to write it is said, but for such a handler, whose
+  throw is what the run reports. The copy is written when the
+  action ends and written again once a winner is adopted: a run stopped
+  between the two, or whose second write failed, keeps the action's own
+  transcript beside its link to the winner, so the copy says what the
+  action printed, and the verdict is the linked result's, but for a loser
+  that failed and adopted a success, whose own failure stands (BGS3). It
+  and the spill file are made beneath the run's `diagnostics/` as the run
+  opened it when it started, through its own run directory, without
+  following a link at it or below it, so what is put at its name later
+  takes neither elsewhere, a link put in place of an action's diagnostics
+  directory refuses the copy, said, and takes nothing elsewhere, and a run
+  that cannot open it spills nothing.
+- **Validation:** a diagnostics file missing, of another kind, cut short or
+  of another digest in a generation proven in place is corruption (BGS6);
+  one whose stat, open or read fails is `unreadable`. Every reader, a
+  lookup, a borrow, an inspection, an eviction and verification, reads
+  them through their end, an empty file too, so a hit, on a failure above
+  all, is served only when its diagnostics were read whole, and a read
+  failure is never taken for an empty stream. Every result the graph takes is
+  judged alike, before a line of it is replayed and before it serves a
+  consumer: an ordinary hit, a whole-run record's (BGS12), a digest record's
+  (BGS5) and a winner it would adopt (BGS3) each holds the action's declared
+  key, its declared outputs (a failure only its key and status, as BGS6
+  says), and diagnostics that decode whole as a transcript. A whole-run hit's
+  run link may be made before that judgment, and is removed when the result
+  is refused (BGS12).
+
+Testable: a generator that declares `output.log` and
+writes other text to standard error keeps both, on a hit and on a digest-only
+producer's re-execution (BGS5); a cached failure whose diagnostics file is
+missing is not replayed; a success's hit replays its lines on their streams,
+an unended one unended, on an ordinary and a whole-run hit; a line cut at
+the framer's cap publishes nothing; a remade producer's redacted value
+appears in no diagnostics.
 
 An action's measurements are recorded beside its diagnostics, outside every
 key and every declared output
@@ -580,20 +709,74 @@ BGS8).
 **BGA9: Which results are published.** A result **must** be published only for
 an action that ran to completion and exited on its own:
 
-- **`compile`, `archive` and `link`:** with any exit status. A failed compile
-  is keyed by the manifest its dependency output lists, as a successful one
-  is, or conservatively (BGK6) when the compiler writes none. A hit on it
-  replays the failure (BGA7), so a deterministic error is not compiled again.
+- **`compile`, `archive` and `link`:** with a zero exit status and its
+  declared outputs (BGA3), or with a failure the allowlist below admits. A
+  failed compile is keyed by the manifest its dependency output lists, as a
+  successful one is, or conservatively (BGK6) when the compiler writes none.
+  A hit on it replays the failure (BGA7), so a deterministic error is not
+  compiled again.
 - **`generate` and `test`:** with a zero exit status only. A test's result is
-  published only when BGX3 allows it to be reused.
+  published only when BGX3 allows it to be reused. A failed test is never
+  replayed from the store: it runs again.
 
-An action ended by a signal, a timeout or a cancellation, or one that exited
-zero without producing its declared outputs (BGA3), **must not** be published.
+**The failure allowlist.** A failed `compile`, `archive` or `link` **must**
+be published, and so served as a hit, only when all of these hold:
+
+1. **It exited on its own with a nonzero status.** It was not ended by a
+   signal, a cancellation or its time limit (BGA12). Nothing `ci` met itself
+   running it failed: `ci` started its process, had the descriptors it
+   needed (no `EMFILE` or `ENFILE`), and read, hashed, staged and flushed
+   its outputs without an error (`EIO`, `EDQUOT`, `EROFS` and the like,
+   BGS2). Any of those is a failure of the run, not the action's verdict.
+2. **No resource condition was seen while it ran.** The file system of its
+   output directory, and that of its temporary directory, were never below
+   `ci`'s disk reserve (CIC23) at any of the run's samples from its start to
+   right after its exit. No full-disk eviction (BGS5) ran meanwhile, since
+   one frees space before the action exits. And the `oom_kill` count in the
+   `memory.events` of the action's own cgroup (CIC23) did not go up between
+   a first read, taken before any process of the action can run, and a
+   last one, taken after its last process exited: a compiler driver whose
+   child the OOM killer chose exits with a failure of its own. The count is
+   the cgroup's whole subtree's, and counts a kill made under any limit,
+   an ancestor's included; a kernel mounted with `memory_localevents`
+   counts the cgroup's own processes only, which suffices while an action
+   makes no cgroups of its own. Where the subtree's count is not available
+   (such a kernel, and an action whose process made a cgroup beneath its
+   own), the measurement is unknown. A read that fails, a cgroup with no
+   `memory.events`, and an unknown measurement are each a condition seen:
+   the failure is not cached.
+3. **It is not a test.** (`generate` and `test` publish no failure at all,
+   above.)
+
+Every other failure **must not** be published. It is still reported as a
+failure, from the run that met it; it is only not cached. The one residue is
+a failure from a cause that leaves no trace in conditions 1 and 2 and still
+ends in a normal nonzero exit: a shortage that came and went between two
+disk samples, a quota or inodes that ran out while bytes remained, an I/O
+error the compiler met itself, an `ENOMEM` that killed nothing, or any
+shortage where `ci` takes no samples (CIC23 watches disks and gives each
+action a cgroup on Linux only). Such a failure is cached; a replayed
+failure says so (BGS8), and `ci cache remove --key <key>` cures one that
+does not reproduce.
+
+Testable: a fake file system reporting low space during a failed compile, a
+full-disk eviction during it, or a fake cgroup whose `oom_kill` count rises
+during it leaves the store without its result, and the next run builds the
+action. A failed compile with none of those is cached and replayed. A failure
+to start the process, and an `EIO` while hashing an output, publish
+nothing. A failing test is never in the store, and runs again. An action
+that fails on a shortage it frees before the next sample is cached, as the
+residue says. This is the owner's decision
+([D65](./decisions.md#d65-only-an-allowlisted-failure-is-cached-accepted)).
 See [D30](./decisions.md#d30-deterministic-build-failures-are-cached-accepted).
+Every failure is also recorded, cached or not (BGA13).
 
 _Rationale:_ a compile killed by the kernel's out-of-memory killer, or by
 fail-fast, failed for a reason its key does not cover. Replaying that failure
 would report a verdict that no cold build of the key gives (invariant 5).
+Admitting only what is known to be the action's own verdict keeps every
+cause `ci` can see, and every cause added later, out of the store by
+default.
 
 **BGA10: Deterministic archives.** An `archive` action **must** produce a
 non-thin archive whose member headers are deterministic: zero timestamps,
@@ -630,6 +813,68 @@ _Rationale:_ a test that waits forever on a connection its sandbox never
 delivers held a whole-repository run for five and a half hours, with every
 other action finished. A limit turns a hang into a failure that names the
 action.
+
+**BGA13: The failure history.** Every action that fails, and every test that
+runs, pass or fail, **must** append one record to the failure history,
+whether or not its result is published (BGA9). The record holds:
+
+- the time, in nanoseconds since the epoch;
+- the action's key (its result key, or its declared key where it has no
+  other), or `-` for an action whose key could not be built: an unkeyed
+  record, which `ci cache flaky` leaves out;
+- the outcome: `pass`, `fail`, `signal`, `timeout` or `cancel`, with the
+  exit status or the signal's number;
+- the resource flags BGA9's condition 2 measured: `disk` (below the reserve
+  at a sample), `evicted` (a full-disk eviction ran meanwhile), `oom` (the
+  cgroup's `oom_kill` count rose) and `unknown` (a measurement that failed
+  or was unavailable, so condition 2 could not be judged clean);
+- the action's id.
+
+The history lives beside the store, not in it:
+`<cache home>/sparkles/history/failures-<YYYY-MM>.log`, one file a month
+(UTC), each record one line of tab-separated fields beginning with the
+record format's version, `h1`, and ending, before its newline, in a field
+holding the BLAKE3 digest of the line's bytes before it. A record is
+appended by a single write to a file opened for appending, so the bytes of
+two successful appends never interleave. A write cut short is completed;
+one that cannot be completed is ended with a newline before the writer
+appends again. A short write in one run can still be followed by other
+runs' appends, so a line can join pieces of several records, even into one
+with the right version and number of fields (a record's head, another's
+whole line, and the first's completion after a third's head). A reader
+skips every line that does not begin with `h1`, has the wrong number of
+fields, or whose last field is not the digest of the rest. The digest
+detects accidental joins: a line that joins pieces of several records
+fails it, short of a joined line whose last field happens to be a digest of
+its own head, which pieces of other writers' legal fields could still form
+under short writes. So the guarantee is detection of accidental joins, not
+proof that every line a reader accepts was submitted whole: the history is
+advisory (it changes no outcome), and a run that wants proof keeps its
+appends whole, as every write the graph makes is unless cut short
+(reviews 18 and 19, codex finding 21).
+The directory holds a
+`CACHEDIR.TAG` (BGS7). `ci cache gc`
+removes the files of months more than 90 days past, and the oldest first
+while the history exceeds 16 MiB. The history is never a store result:
+no lookup reads it, no key covers it, and no hit, miss or publication
+depends on it. A record that cannot be written is reported and changes no
+outcome. `ci cache explain <task>` shows the action's latest records, and
+`ci cache flaky` lists each key with both a `pass` and a `fail` record: a
+test that both passed and failed with the same inputs.
+
+Testable: a failed compile that BGA9 publishes, one it does not, a failed
+test and a passing test each append one record with the flags their run
+measured; a run whose history directory is read-only has the outcome it
+would have had otherwise; a key whose test passed once and failed once is
+listed as flaky, and one that only failed is not.
+
+_Rationale:_ a failure that is not cached leaves nothing behind once its
+run ends, and a flaky test shows only across runs. The history keeps both
+for people and for `ci cache explain`, while the store stays exactly what
+BGA9 admits. Where it is kept and for how long is a proposal
+([D66](./decisions.md#d66-where-the-failure-history-is-kept-proposed)): the
+location, the file per month and the retention above are provisional until
+D66 is decided.
 
 ## 5. Keys and the input manifest
 
@@ -921,10 +1166,36 @@ what their searches did not find, as compiles do (BGK2):
   the linker does: a `-l` library at planning, and a library that
   `pragma(lib)` names when the link is keyed, once the objects naming it
   exist. The names an object or archive carries are read from its bytes when
-  it is published and kept in its result's record, so a link reads them from
-  the record, its digest record included, rather than from the file. One whose
-  names can be read from neither is covered as unread. The toolchain's own
-  library directories are covered by toolchain identity (§8).
+  it is published and kept in its result's record, with the version of the
+  reader that read them, so a link reads them from the record, its digest
+  record included, rather than from the file; names another version read are
+  none it trusts. A link
+  whose inputs' names cannot all be read whole (the bytes are absent; an
+  ELF object is outside the form read, compressed or malformed; an archive is
+  thin or malformed, its framing or a long name's table included; an object
+  is LLVM bitcode or COFF, a Mach-O object other than a 64-bit
+  little-endian one or one with a linker option other than `-l<name>`, or
+  bytes of no format read, such as a linker script named `.o`) has no key: it runs, and
+  nothing is looked up or published under it. So has a link with a
+  `pragma(lib)` name the linker would search for as more than a library's
+  base name (a file name such as `libfoo.a`, a path), or one the search does
+  not resolve, or that `-l` also asks for in another mode; and one that
+  resolves a library, an archive or an object, whose names (an archive's
+  members') are any or cannot be read whole, in the Nix store too, whose
+  path fixes its bytes but not where its names resolve: lld loads a searched
+  file by its bytes, and what it loads brings names no producer's record
+  lists. The model admits what it names rather than refusing what it knows
+  to be outside it: a link whose linker flags include any but `-L<dir>`,
+  `-l<name>`, `-l:<file>`, the mode switches, `-static`, the value flags
+  `-soname`, `-install_name`, `-oso_prefix` and `-framework`, and a short
+  list known to change no input and no search (`--export-dynamic`,
+  `--gc-sections`, `--build-id`, `--as-needed`, the run paths (`-rpath`) and
+  `--enable-new-dtags`, which neither `lld` nor `ld64` searches, `--wrap=`, `--export=`,
+  `--threads=` and the like); the driver's `-static` with a mode switch; a
+  file operand of no linker-input name or a response file (`@file`); each
+  has no key. A Nix-store linker script is taken to name store paths. The
+  toolchain's own library directories are covered by toolchain identity
+  (§8).
 
 _Rationale:_ a `.pc` file or a library created earlier on a search path changes
 what an action uses without changing anything it read.
@@ -1024,26 +1295,22 @@ masked text: its result key is the one a lookup reused (invariant 5).
 
 ## 6. The shared store
 
-The store's layout is:
+The store's layout, and the protocol by which processes share it, belong to
+the store ([memory model §3](../../store/memory-model.md#_3-layout)). The
+build graph adds these records to it:
 
-| Directory                  | Holds                                                                            |
-| -------------------------- | -------------------------------------------------------------------------------- |
-| `<store>/results/<key>/`   | a published result: outputs, diagnostics, digests (or a single-file blob, BGS13) |
-| `<store>/manifests/<key>`  | the manifest list of a declared key                                              |
-| `<store>/records/<key>`    | the digest record of an evicted result (BGS5)                                    |
-| `<store>/preimages/<task>` | the declared-key preimage a task last published (BGS8)                           |
-| `<store>/leases/<key>/`    | the marks of processes moving a result (BGS5)                                    |
-| `<store>/last-used`        | touched by every run that opens the store (BGS10)                                |
-| `<store>/holders/<holder>` | one file per process that has the store open, its lease journal (BGS4, BGS10)    |
-| `<store>/ended/`           | the lease journals of processes that ended, until eviction folds them (BGS5)     |
-| `<store>/recency.log`      | when a lease on each result was last written, as folds record it (BGS5)          |
-| `<store>/eviction-due`     | present while the store grew since an eviction began (BGS5)                      |
-| `<store>/staging/`         | entries being written                                                            |
-| `<store>/trash/`           | entries being evicted or discarded                                               |
-| `<store>/prune-token`      | replaced by each change that can make a manifest prunable                        |
-| `<store>/pruned`           | the prune token a complete scan of the lists started with                        |
-| `<store>/probes/<digest>`  | a probe block (BGK2), shared by every manifest naming it                         |
-| `<store>/fast/<run key>`   | the whole-run record of a run that reused every keyed action (BGS12)             |
+| Directory                  | Holds                                                                |
+| -------------------------- | -------------------------------------------------------------------- |
+| `<store>/results/<key>/`   | a published result: outputs, diagnostics, digests (or a blob, BGS13) |
+| `<store>/manifests/<key>`  | the manifest list of a declared key                                  |
+| `<store>/records/<key>`    | the digest record of an evicted result (BGS5)                        |
+| `<store>/preimages/<task>` | the declared-key preimage a task last published (BGS8)               |
+| `<store>/last-used`        | touched by every run that opens the store (BGS10)                    |
+| `<store>/prune-token`      | replaced by each change that can make a manifest prunable            |
+| `<store>/pruned`           | the prune token a complete scan of the lists started with            |
+| `<store>/retiring/`        | changes under way that can make a manifest prunable                  |
+| `<store>/probes/<digest>`  | a probe block (BGK2), shared by every manifest naming it             |
+| `<store>/fast/<run key>`   | the whole-run record of a run that reused every keyed action (BGS12) |
 
 **BGS1: One store per machine.** Results **must** live in one store per user and
 machine, under `$XDG_CACHE_HOME/sparkles/build` (`~/.cache/sparkles/build` when
@@ -1057,37 +1324,83 @@ key names it too (BGT5); the memory peaks; the last `ci test` run, whose name
 also names the layout its keys are in), so no revision misreads or overwrites
 another's.
 
-**BGS2: Atomic publication.** A result **must** become visible only complete.
+Every published generation is read-only (store ST8): its files are `0444`
+or `0555` and every directory beneath `results/<key>/` is `0555`. To delete
+the store by hand, make it writable first, as for the Nix store:
+`chmod -R u+w ~/.cache/sparkles/build && rm -rf ~/.cache/sparkles/build`.
+`ci cache` never needs that: the store makes a tree writable again before
+it deletes it.
 
-- **Staging:** its outputs, diagnostics and manifest are written to a private
-  entry under `staging/`, so the publishing rename never crosses a file system.
-- **Results:** a result is published by one rename to `results/<key>`.
+**BGS2: Atomic publication.** A result **must** become visible only complete,
+by the store's publication protocol
+([ST7–ST10, ST30, ST31](../../store/memory-model.md#_4-3-publication)): staged
+privately, flushed, and installed by one rename that never replaces an entry.
+The build graph adds:
+
+- **What is published:** an action's outputs, diagnostics and manifest, only
+  after the action's process has exited. An action **must** leave no
+  descendant that can still write its outputs once it exits; the graph
+  cannot check this, and an action that breaks it breaks the store's
+  immutability (ST8's precondition). An action **must** also fail when a
+  write or flush of one of its outputs fails: the store's later flush may
+  not see an error the action already saw (ST8), so an action that exits
+  with success over a lost write breaks the store's durability. An error no
+  one waited for can still be forgotten before the publisher reads the
+  file, and the result then holds what the disk held; ST8 states that
+  residue and what would close it. The graph forks only to run an action,
+  whose child runs its program at once and waits on no inherited
+  descriptor before it does, so no child consumes a publisher's error
+  through a description it inherited (ST8).
 - **Manifest lists:** a manifest list is replaced by writing a new list file and
   renaming it over the old one.
-- **Durability:** the staged record is flushed to stable storage (`fsync`)
-  as it is written; the outputs and the directories are not. A process that
-  dies leaves a published entry complete or absent, since the rename is
-  atomic. After a power loss, a published entry may hold an output that
-  is cut short or reads as zeros. A lookup treats a wrong size as
-  corruption, and a sampled rehash wrong bytes (BGS6), but a hit that is
-  not sampled can use such an output. Flushing the outputs and
-  the directories before the rename is planned in the store's own
-  specification (`docs/specs/store/`).
 - **Failure:** a failure to stage or to publish **must not** change the
-  action's outcome. The outputs serve the current run from where they were
-  written, and the failure is reported.
+  action's outcome when its outputs are back where they were written: they
+  serve the current run, and the failure is reported. When the store cannot
+  return them, or cannot link the run to the published result, the action
+  fails (ST9), and so it does when a flush of one of its output files
+  failed: those bytes may never reach the disk (ST31), so they serve
+  nothing that outlives the run. A failed flush of the record, which is
+  the store's own file, or of a directory of the outputs, fails the
+  publication only: no file's flush failed (those the sealing had not yet
+  reached are as the action left them), so the outputs, given back, serve
+  the run, and the failure is reported (a directory's also stops the owner,
+  ST31). The run's statistics record the action's final verdict.
 
 A reader never observes a partial entry.
 
 **BGS3: Concurrent producers.** Two processes **may** compute the same result key
 at once. Correctness **must not** depend on a lock: the first rename wins.
 
-- **The loser adopts the winner:** the other producer **must** move its own
-  entry to `trash/` and continue from the published entry's outputs and
-  diagnostics, and so **must** every action that consumes its result.
+- **The loser adopts the winner:** the other producer **must** continue from
+  the published entry's outputs and diagnostics, and so **must** every action
+  that consumes its result. It adopts the winner only through a full lookup,
+  made under the hold its publication already took, as part of that same
+  acquisition (it starts no new one, so a release or own-hold removal
+  waiting for that acquisition never waits on itself, ST14), re-listing
+  `leases/<key>/` for marks and condemnations,
+  and keeps its own staging entry until that lookup is a `hit` and the run's
+  link to the winner is made; only then does it move its entry to `trash/`.
+  A winner that lookup finds anything but a `hit` (`corrupt`, condemned,
+  `busy`, `unreadable` or `other`) is not adopted, nor is one the graph
+  would not take as a hit (BGA7's validation): the loser's outputs are
+  returned from its staging entry and serve the run unpublished
+  ([ST16, ST24](../../store/memory-model.md#_4-6-lookup-outcomes)).
 - **Nondeterminism:** if the loser's output digests differ from the published
   entry's, it **must** report the action as nondeterministic, naming the
   result key and each differing output.
+- **Status:** the effective result is the winner's, and so are the run's
+  diagnostics (BGA7), with one exception each way. A loser that succeeded
+  and adopts a failure fails: the run links to the failure, whose outputs
+  serve nothing. A loser that failed and adopts a success also fails: its
+  own failure stands, with its own diagnostics, and the run says that the
+  result it adopted is a success's. In neither direction does a run report
+  a success it did not observe. A loser that adopts a failure, whether it
+  succeeded or failed itself, fails with the winner's status, and the
+  winner's diagnostics, where they differ from its own, are replayed as its
+  output after its own, as a hit replays them (BGA7): a reporter that shows
+  a failure's lines shows the failure's after the action's own, and the
+  action's own alone where the failure said nothing. Its run copy is the
+  failure's.
 
 Concurrent manifest-list updates **may** lose an entry, which costs only a
 rebuild. A per-key advisory lock **may** suppress duplicate work.
@@ -1096,209 +1409,259 @@ _Rationale:_ archive and link keys digest the bytes they consume (BGK1). A loser
 that kept its own outputs would key its dependents on bytes that no store
 holds.
 
-**BGS4: Leases.** A process that can write the store **must** lease every
-result it looks up or publishes, and **must** hold the lease until its run
-ends. A process that opened the store read-only borrows instead (below).
+**BGS4: Leases.** A process **must** lease every result it looks up or
+publishes, and **must** hold the lease of every result it is served or
+publishes until its run ends; a lookup that misses after announcing its lease
+withdraws it once it
+has closed what it opened, unless the withdrawal fails, which leaves the
+lease until the run ends. A lookup served by a digest record (BGS5) is
+served copied digests, not a path, so it withdraws its lease as a miss does,
+and dates nothing (ST26)
+([ST11](../../store/memory-model.md#_4-4-holds)).
 
-- **Lease journals:** a lease is a line, the result key, in the holder's
-  journal, `holders/<holder>`: one file per open store, named by its
-  process id, its start time and the store's number in the process, and on
-  Linux its PID namespace. The process creates it as it opens the store, and
-  only if no file has the name, beginning it with a line of its own, `#`
-  and a random generation, then appends one write per lease, or one for
-  many. A line not yet ended by a line break is no lease. A remover reads a
-  journal through one handle, and parses it again whenever its generation or
-  its length changed: a journal only grows within its generation. Ending its
-  leases moves the journal to `ended/` and begins a new one; ending its run
-  moves it there too, or removes it when it leased nothing. A lease the
-  journal cannot take (a full file system takes no byte) is an empty file,
-  `leases/<key>/<holder>`, which removers read beside the marks, removed
-  when the leases end. A holder is gone when no process has its id in its namespace; a holder
-  in another namespace, such as a container sharing the cache, counts as
-  running, so its leases and marks (BGS5) wait for garbage collection in its
-  own namespace. A gone holder's journal leases nothing, and garbage
-  collection moves it to `ended/`.
+- **The protocol:** a lease is the store's hold
+  ([ST11–ST14](../../store/memory-model.md#_4-4-holds)): announced in the
+  owner's journal, then checked against marks, then used. Whether its owner
+  still runs is decided by the owner's kernel lock
+  ([ST3–ST6](../../store/memory-model.md#_4-2-owners-and-liveness)). A run
+  ends its leases only once every action it started has exited (ST14).
 - **Lookup:** an action's lookup happens when the executor admits it (TDM7),
   not when the graph is planned, so it sees what concurrent producers
   published meanwhile; a run its whole-run record serves decides every one
-  when it starts instead (BGS12). Lookup creates the lease, then checks that no other
-  process marks the key as moving its result (BGS5), then that
-  `results/<key>` exists, then reads it. A marked key, a missing entry and
-  one whose lease could not be created are misses. Publication leases its
-  key before it renames, and publishes nothing while another process marks
-  it; the run then reads its own outputs (BGS2).
-- **Read only:** outputs are read in place, and no process modifies a
-  published entry. An entry leaves `results/` only by the renames that
-  eviction, removal, replacement and corruption handling make.
-- **Keys:** a result key names a directory under `results/` and is one line
-  of a journal, so the store accepts only keys of 1 to 128 characters from
-  `[0-9A-Za-z._-]` that do not start with `.`. Every operation that takes
-  a key refuses any other: no lease is made and nothing is read or
-  published. A journal's own first line starts with `#`, which no key can,
-  so a remover never mistakes a lease for it.
-- **Borrowed reads:** a store opened read-only (`ci cache explain`) cannot
-  write a journal, so it holds nothing: its leases fail rather than
-  pretend. Its lookups borrow instead. A borrowed lookup checks that no
-  process marks the key, opens `results/<key>` once and reads the record
-  and outputs through that one handle, then checks again that no process
-  marks the key and that `results/<key>` is still the directory it read
-  (same device and inode). If either check fails, the lookup misses, and
-  nothing it read is reported as corrupt. A borrowed answer is good only
-  for that one read: the entry may move as soon as it returns, so it hands
-  no path inside `results/` to anyone. Verification on a read-only store
-  borrows the same way.
+  when it starts instead (BGS12). A lookup whose outcome is anything but `hit`
+  ([ST16](../../store/memory-model.md#_4-6-lookup-outcomes)) is a miss.
+  Publication leases its key before it renames, and publishes nothing when
+  its check finds a mark (a replacement's publication, whose lease was
+  announced before its scan, is the one exception, BGS7, ST18); a collector
+  that marks the key after that check
+  sees the publisher's lease and leaves the result (ST11, ST17). The run
+  then reads its own outputs (BGS2).
+- **After the run:** a path into the store is good only while the run's
+  leases last. A consumer that uses an output after the run has released
+  them, as `ci build` placing an artifact and `ci run` running one do,
+  **must** copy it out, or start it, while the run still holds it: `ci
+build` places the artifact, and `ci run` runs a private copy, before the
+  run ends its leases. A path `ci build --temp-build` reports names such a
+  copy, never the run directory's link into the store.
+- **Read only:** outputs are read in place, through the run's links, and no
+  process modifies a published entry
+  ([ST8](../../store/memory-model.md#_4-3-publication)). A store opened
+  read-only, as `ci cache explain` opens it, leases nothing and reads only by
+  borrowing ([ST15](../../store/memory-model.md#_4-5-borrowed-reads)).
 
 **BGS5: Eviction.** The store **must** enforce two configured size bounds, each
 by evicting its least recently used entries first:
 
-- **Results:** output bytes, 20 GiB by default.
+- **Results:** output bytes and diagnostics bytes (BGA7), 20 GiB by default:
+  a failure with no outputs is charged its diagnostics, and a reclaim counts
+  the diagnostics it deletes. A digest record's copy of them is charged to
+  the records' bound.
 - **Records:** manifest lists, probe blocks, digest records and key
   preimages, 1 GiB by default. Large results therefore never evict the small records that later
   lookups need.
 
-A result's recency is the last time a lease on it was written: the latest
-modification time of a journal, live or ended, that lists it (BGS4), or the
-time `<store>/recency.log` holds for it. Eviction and garbage collection
-fold the ended journals into that log, each published result keeping the
-later of its logged time and its latest journal's, and remove the journals
-only once the log holding them is written; two folds at once may lose one's
-times, which only reorders eviction. A result no lease names is dated by
-its publication.
-The store does not read access times
-([D38](./decisions.md#d38-plain-lru-touched-at-lease-creation-accepted)).
-A process that ends leaves its journal in `ended/`, and one that would
-leave more than 64 there folds them first. Eviction follows these rules:
+A result's recency is its last use, not its last lease
+([ST26](../../store/memory-model.md#_4-9-recency)): a lookup whose result the
+run is served, an action a whole-run record serves once it is reached and
+served (BGS12), or a publication. Recency is an estimate: two folds at once may
+lose one's times, which only reorders eviction. The store does not read access times
+([D38](./decisions.md#d38-plain-lru-touched-at-lease-creation-accepted)). A
+process that would leave more than 64 ended journals folds them first.
+Eviction follows these rules:
 
 - **Off the publish path:** eviction runs when a bound is exceeded, in a task
   of its own, and evicts down to 90 % of the bound. Publication never waits
-  for it. `<store>/eviction-due` is made before a publication, and after a
-  probe block, a preimage or a manifest list is written, and by an eviction
-  that a live lease held over a bound. An eviction claims it as it begins,
-  renaming it `eviction-due.<holder>`, and removes the claim once it ends;
-  it removes an ended holder's claim too. `ci` evicts after a run that
-  published nothing only while the mark or a claim is there, so neither a
-  publisher nor an evictor that crashed leaves the store over its bound.
+  for it. `<store>/eviction-due` is made before and after a publication or a
+  write of a probe block, a preimage or a manifest list, and after a
+  condemnation
+  ([ST10](../../store/memory-model.md#_4-3-publication)), and by an eviction
+  that a live lease held over a bound, that left a held condemned result, or
+  that skipped a key for another evictor's mark.
+  An eviction claims it as it begins, renaming it `eviction-due.<owner>`,
+  and removes the claim once it ends; a dead owner's claim it renames back
+  to `eviction-due`. `ci` evicts after a run that published nothing only
+  while the mark or a claim is there. The bound is kept eventually, not at
+  every instant: one crash schedule loses the mark until the store next
+  grows (ST10).
 - **On a full disk:** a consumer that finds the store's file system under its
   reserve **may** evict the results down to a lower bound, as far as needed to
-  restore it (`ci`'s CIC23); the same order and the same leases apply. Such an
-  eviction reclaims: each result it moved to `trash/` is removed, so its
-  bytes are free when it returns, and another evictor's entries in `trash/`
-  are left to it. `ci cache gc` reclaims the same way.
-- **Leased overshoot:** a result with a live lease is never evicted, so the
-  store **may** exceed its bound while leases hold it. That includes the
-  evicting process's own leases: it may have handed the result's path to a
-  compiler or a linker that still runs. Only removal and replacement pass
-  over their own process's leases (BGS7). The overshoot is reported, and
+  restore it (`ci`'s CIC23); the same order and the same leases apply, and a
+  result whose digest record cannot be written **may** go without one
+  ([ST21](../../store/memory-model.md#_4-7-collection)). Such an eviction
+  reclaims: each result it moved to `trash/` is removed, and it reports only
+  the bytes it removed (ST22); another evictor's entries in `trash/` are left
+  to it. `ci cache gc` reclaims the same way.
+- **Leased overshoot:** a result with a live lease, its evictor's own
+  included, is never evicted
+  ([ST18](../../store/memory-model.md#_4-7-collection)), so the store **may**
+  exceed its bound while leases hold it. The overshoot is reported, and
   eviction resumes when the leases end.
 - **Digest records:** evicting a result removes its output bytes but keeps a
   record under its result key: its output digests and sizes, the library
   names its objects and archives carry (BGK9), its diagnostics and its exit
-  status. A consumer whose key needs only those digests (BGK1)
+  status. The eviction copies the diagnostics from the generation's
+  `diagnostics` file only after checking their size and digest against the
+  generation's record: a mismatch makes its inspection `invalid` (no digest
+  record), and a file it cannot read `inconclusive` (ST19), so a digest
+  record never seals damaged diagnostics under a checksum of its own. The
+  digest record is the generation's record with one more line after its
+  `diagnostics` line, `diagnostics-copy <hex>`, their bytes in lowercase
+  hexadecimal (empty for an empty stream), so it stays a record of lines
+  (ST35); a copy that is not the bytes its `diagnostics` line names makes
+  the record malformed, and one of a result with diagnostics but no copy
+  serves nothing. A consumer whose key needs only those digests (BGK1)
   reads them from the record, and a lookup that needs the bytes is a miss. An
   action whose result is only recorded is executed only when an action that
   misses needs its bytes. If that execution's output digests differ from the
-  record, the new digests replace it and the action is reported as
-  nondeterministic, as BGS3 reports; the action that needed its bytes, keyed
-  on the recorded digests, runs and publishes nothing. A digest record
-  serves a success only, and not for an action whose published entry the
-  lookup found corrupt or could not read. A store that cannot be opened (its
+  record, the action is reported as nondeterministic, as BGS3 reports, and
+  the action that needed its bytes, keyed on the recorded digests, runs and
+  publishes nothing. A consumer keyed on a producer being executed so serves
+  nothing, a hit or a digest record, until that execution has settled: it is
+  then served only when every producer its key read still has the digest
+  it read, checked at once immediately before it serves; one whose
+  producer's execution failed fails, with its reason. An execution
+  cancelled with the run (a signal, or another action's failure under
+  fail-fast) is no failure: the consumer that ran it, and each that waits on
+  it, is cancelled and says so. A consumer served
+  before any such execution began read nothing of the producer's bytes in
+  the run and keeps its result. The execution never rewrites the digest record: while
+  a generation is published the record serves nothing, and the next move of
+  the key settles it from the generation that won (ST21), so no producer's
+  private bytes reach it. A digest record serves a success only, and only
+  when one lookup of that key shows an instant at which the key had no
+  generation and had that record (the record pinned, the key absent, the record unchanged)
+  ([ST16](../../store/memory-model.md#_4-6-lookup-outcomes)), and only when
+  the generation the record names as its source is not one this process
+  refused ([ST23](../../store/memory-model.md#_4-8-corruption)): another
+  process can evict a generation the finder could not condemn; a caller
+  that turns to another manifest's key looks that key up anew. A condemned or
+  invalid result leaves without one, and its eviction first removes any
+  older digest record of its key (ST19, ST21). A store that cannot be opened (its
   directory a file, or refused) is no store: the run goes on without one.
 - **Manifests:** a manifest whose result is neither present nor recorded is a
   miss, and is dropped from its list. A list left empty is removed. A list
   records each manifest's result key beside it, so dropping one and recording
   a used one compare keys and never rehash a manifest. A manifest can become
   droppable only when a result leaves without a digest record, or a digest
-  record goes. Each of those first replaces `<store>/prune-token`. A prune
+  record goes. Each of those announces itself in `<store>/retiring/` while
+  it runs and replaces `<store>/prune-token` when it ends (ST21). A prune
   reads the token, scans every list, and writes the token into
-  `<store>/pruned` only when it read and wrote each list; it is skipped while
-  `pruned` holds the current token, because it could drop nothing. A change
-  during a scan, a crash in one, or a failed read leaves `pruned` behind,
-  and the next prune runs. Eviction writes a result's digest record before it
+  `<store>/pruned` only when it read and wrote each list, `retiring/` then
+  lists nothing, and the token is still the one it read; it is skipped
+  when, in ST21's order, `retiring/` lists nothing, then `pruned` is read,
+  and then the token, read last, equals it,
+  because it could drop nothing but a manifest a list writer put back after
+  the last prune, or one a crash kept, which costs a miss, never a wrong hit
+  (ST21). A prune flushes the lists it wrote and `manifests/` before it
+  writes `pruned`. A change during a scan, one cut short by a
+  crash or its owner's death, a crash in a scan, or a failed read leaves
+  `pruned` behind, and the next prune runs. Eviction writes a result's digest record before it
   moves the result to `trash/`. A list already led by the manifest a hit used
-  is not rewritten; the hit leases its result, and that lease's recency
-  dates the list.
+  is not rewritten; the hit's use dates the list
+  ([ST27](../../store/memory-model.md#_4-9-recency)).
 - **Records' order:** over the records' bound, eviction drops, until it is
   at 90 % of it: the manifests no result serves; the probe blocks no list
   names; the least recently written preimages, which only explain misses;
   the least recently written digest records, then the manifests those left
   without a result; and last whole manifest lists, least recently used
-  first (the later of a list's write and its leading manifest's lease), and
-  the blocks those named. A compile whose list went misses once, and records
-  its manifest again. A probe block goes only when no list names it and it
-  was not written in the last hour: a list that names a block writes it
-  again first, so a block in use is never old, and a sweep whose scan of the
-  lists could not read one removes nothing. A lookup through a manifest
-  whose block is gone misses, and the compile writes the block again.
+  first (ST27), and the blocks those named. A compile whose list went misses
+  once, and records its manifest again. A probe block goes only when no list
+  names it and it was not written in the last hour: a list that names a block
+  writes it again first, and a sweep whose scan of the lists could not read
+  one removes nothing. A sweep **may** still remove a block rewritten between
+  its check and its removal; a lookup through a manifest whose block is gone
+  misses, and the compile writes the block again.
 
-An eviction of a result:
+An eviction of a result follows the store's collection protocol
+([ST17–ST22](../../store/memory-model.md#_4-7-collection)): it marks the key,
+reads every live owner's leases, inspects the result again and writes its
+digest record from that inspection (ST19), renames
+the result into `trash/` under a unique name, and removes the mark. Condemned
+results go first ([ST25](../../store/memory-model.md#_4-8-corruption)). The
+store's handshake proof
+([§5](../../store/memory-model.md#_5-the-handshake)) shows that no result a
+live lease holds is moved, and that a lookup either is seen or misses.
 
-1. marks the key as moving its result: `leases/<key>/.moving-<holder>`,
-   named by the process as its lease is;
-2. skips a result that any live lease holds, this process's own included
-   (only removal and replacement pass over their own, BGS7), or that another
-   live process marks, and one whose lease directory, journal or holders
-   cannot be read;
-3. writes its digest record;
-4. renames the result into `trash/` under a unique name;
-5. removes the mark.
-
-The mark is made before the journals are read, and a lookup reads it after
-it appended its lease (BGS4), so of the two at least one sees the other:
-either the eviction sees the lease and skips the result, or the lookup sees
-the mark and misses. A journal is read whole each time, and parsed again
-when its generation or length changed (BGS4); a line still being written
-is no lease: the lookup writing it then meets the mark. A journal that is
-not a regular file, or cannot be read, counts as held; only one gone has
-ended. No process reads an entry that moves, and none is moved
-back. Of two processes that mark one key at once, at least one skips it,
-and a mark made after a replacement moved the result meets its lease. A
-mark is removed only by its own process, or by name once its holder has
-ended, so reclaiming a dead mark never removes a live one. A crash leaves a
-mark that holds its key's lookups to misses until a lookup that can tell
-its holder ended, garbage collection, or the next mark on the key reclaims
-it.
-
-Garbage collection removes `trash/`, stale `staging/` entries and the marks
-of processes that have ended, moves their journals to `ended/` and folds
-them, and removes older layouts as BGS10 allows.
+Garbage collection removes `trash/`, stale `staging/` entries and the files
+of owners that have ended
+([ST6](../../store/memory-model.md#_4-2-owners-and-liveness)), folds ended
+journals, and removes older layouts as BGS10 allows.
 
 _Rationale:_ archive and link keys digest their inputs' outputs. Without the
 record, evicting an archive whose link result survives would force the archive
 to be rebuilt only to recompute a digest, and the link would then hit.
 
 **BGS6: Corruption.** An entry whose recorded digests do not match its files
-**must** be treated as a miss. It moves even while another process leases it: its
-bytes are already wrong for every reader. It is renamed into `trash/` before it is
-deleted, so a concurrent publisher never meets a half-deleted directory, and
-a diagnostic is reported. The rename is made under the key's mark (BGS5),
-and only of the entry examined, by its identity on its device: an entry
-published in its place meanwhile stays. Verification leases each result it
-rehashes, as a lookup does (BGS4); on a read-only store it borrows each, and
-reports one corrupt only if the key still names the entry it read. Corruption is detected at three points:
+**must** be treated as a miss, and a diagnostic is reported. The store
+condemns it in place: new lookups miss it, a run that already holds it keeps
+its paths, and it moves to `trash/` once nobody holds it
+([ST23–ST25](../../store/memory-model.md#_4-8-corruption)). Verification
+leases each result it rehashes, as a lookup does (BGS4). Corruption is
+detected at three points:
 
 - **Every lookup** checks that each of the entry's declared outputs exists,
-  with its recorded type, size and execute bit, that a success records
-  every file its action declares, and that the entry is a directory whose
+  with its recorded type, size and execute bit, that a success's record
+  passes the declaration checks below, and that the entry is a directory whose
   record is a regular file that parses as its key's: its `task`, `declared`,
-  `result` and `status` lines, through its last line, `end`. Every file the
+  `result` and `status` lines, through its last line, `end <digest>` (ST35). Every file the
   store reads it opens as a regular file only, so a FIFO never blocks a
-  lookup. A digest record (BGS5) serves a success only, and not for an action
-  whose published entry the lookup found corrupt or could not read. Publication renames an entry in whole, its record written first,
-  and every key names the record format (BGK1), so an entry or record of
-  another kind, a record missing, malformed, cut short or another key's, and
-  an output gone or of another size are corruption. A record in another
-  format is another build's to judge (BGS10), and what exists but cannot be
-  read, for a permission or an I/O error, says nothing wrong of the entry:
-  each is only a miss, the entry stays, and the action's outputs serve the
-  run unpublished. A corrupt entry's publication in place takes its key once
-  it moved. One repair of a key runs at a time (`leases/<key>/.repair`,
-  written whole and made new; one a process that ended left is taken over),
-  and a publication never renames over an entry, an empty directory
-  included (a no-replace rename, VFB8; where the file system has none, only
-  while the key has no entry): so the entry a repair examined is the one at
-  the key until it moves it, and a move found to have taken another goes
-  back. Verification takes an output it cannot read for no corruption, as
-  a lookup does.
+  lookup. A digest record (BGS5) serves a success only, and only when the
+  lookup found no entry (`absent`) and the record passes the
+  **declaration checks**, which a published success's record must pass too
+  (a published failure, BGA9, is checked for its key, its status and its
+  diagnostics (BGA7), and its outputs serve nothing): its key is the action's and its status a
+  success; every output it records
+  is a declared file or lies inside a declared tree; every declared file
+  is recorded, as a regular file; and every declared tree is recorded, as
+  a directory entry, even when empty (a record therefore lists each
+  declared tree itself and every directory inside it, empty ones included,
+  besides the files in it; a directory entry has a kind and no digest, and
+  every check below, a lookup's, an eviction's, the whole-run sampler's
+  (BGS12) and verification's, opens it as a directory). A directory changes
+  what a consumer sees, so it counts wherever outputs are compared or named:
+  the **outputs digest** is the BLAKE3 digest of the concatenation, over the
+  recorded entries sorted by the raw bytes of their relative paths, of each
+  entry's encoding: one kind byte (`d`, 0x64, for a directory; `f`, 0x66, for
+  a regular file); the path's length in bytes as an unsigned 64-bit
+  little-endian integer, then the path's raw bytes; and, for a regular file
+  only, one execute byte (0x00 or 0x01), its size as an unsigned 64-bit
+  little-endian integer and its 32-byte BLAKE3 content digest. Every field
+  has a fixed width or a fixed-width length before it, so the encoding is
+  injective: a path may hold any byte but `/` and NUL, a line break
+  included, and cannot imitate a boundary. A test vector: a declared tree
+  `t` holding only the empty directory `t/a` encodes as `64 01 00 00 00 00
+00 00 00 74 64 03 00 00 00 00 00 00 00 74 2f 61`. A consumer's key (BGK1), a losing
+  producer's comparison and adoption (BGS3), a digest record (BGS5), the
+  whole-run record (BGS12) and the determinism check name or compare
+  outputs by it, so two productions that differ only by an empty directory
+  differ. These are checks against
+  the action's declarations (BGA3), and one check serves every path: a
+  success's outputs must be exactly the declared ones (every declared file,
+  nothing outside the declared files and trees) at its production, before
+  it is published; at a lookup, where a hit that fails it is a corrupt
+  candidate the action's publication repairs; at the adoption of another
+  publication's winner, which is then not adopted, the loser's outputs
+  serving the run unpublished (BGS3); at a digest record's service; and in `explain`, which reports what a
+  run would do. Sizes, execute bits and digests are not
+  checked against the action, which declares none. A lookup of a published
+  entry checks each output's type, size and execute bit against its record,
+  not its digest; an eviction's inspection (ST19) checks the same and
+  copies the published record's digests into the digest record without
+  rehashing them. Those are the digests publication took, of the bytes it
+  hashed (ST8), so a same-size change the eviction did not see leaves the
+  digest record naming the published content, not the changed bytes. Only a
+  sampled hit and verification compare digests with bytes.
+  Publication renames an entry in whole, its record written first, and every
+  key names the record format (BGK1), so an entry or record of another kind,
+  a record missing, malformed, cut short or another key's, and an output
+  gone or of another size are corruption, when the entry is proven still in
+  place ([ST16](../../store/memory-model.md#_4-6-lookup-outcomes)). A record
+  in another format is another build's to judge (BGS10), and what exists but
+  cannot be read, for a permission or an I/O error, says nothing wrong of the
+  entry: each is only a miss, the entry stays, and the action's outputs serve
+  the run unpublished. A condemned key takes a new publication once its
+  condemned entry has moved. Verification takes an output it cannot read for
+  no corruption, as a lookup does.
 - **A sample of hits,** one in 64 by default and chosen at random, also has
   every recorded digest rehashed. The fraction is configurable, and a value of
   one rehashes every hit.
@@ -1308,20 +1671,42 @@ reports one corrupt only if the key still names the entry it read. Corruption is
 
 - report its size, and list entries by key, task and age;
 - collect garbage;
-- **verify** entries, by rehashing every recorded digest (BGS6);
+- **verify** entries, by rehashing every recorded digest (BGS6), and name
+  each one it could not read: a verification that left something unread
+  fails, never reporting `0 corrupt` alone;
 - **remove** the results of one result key, one task, one package, or one
-  toolchain identity, by moving them to `trash/`;
+  toolchain identity, by moving them to `trash/`, and the digest records the
+  same selector matches, a key with no result included, reporting success
+  only once those changes are durable (ST21);
 - **replace** a result: execute its action with lookup bypassed, move the
   published entry to `trash/`, and publish the new one;
 - run the determinism check (BGS9).
 
-Removal and replacement **must** wait for every live lease on an entry held by
-another process, as eviction does (BGS5 steps 1, 2 and 5), and report the
-entries they wait for. A replacement keeps its mark until its own entry took
-the published one's place, so no lookup reads the key in between. A
-replacement that waits leaves the published result and publishes nothing;
+Removal and replacement **must** skip, and report, every entry a live lease of
+another owner holds, by the store's collection protocol
+([ST17–ST19](../../store/memory-model.md#_4-7-collection)); a
+replacement leases the key before its scan and keeps its mark until its own
+entry took
+the published one's place, so no lookup under a lease reads the key in between (a borrow can find it `absent`, and its digest record is gone, ST21). A
+replacement that skips leaves the published result and publishes nothing;
 a notice reports it, and the run's statistics name the task, so that `ci cache
-replace` fails, as it does when nothing took the published result's place. The operating process's own leases do not hold it back.
+replace` fails, as it does when nothing took the published result's place.
+The operating owner's own leases do not hold removal or replacement back
+while none of its lookups of that key is in flight, and none handed the
+result out after the caller's word was given, including a hand-off counted
+before the word whose path had not yet reached its consumer (ST18); the
+build graph removes or replaces a result only after every action of its
+own that used it has exited. To know which, it registers a task as a
+possible holder of a key's path at one point, before anything can hand the
+path to that task: before each lookup of a candidate key, before each
+publication (cold, adopting a winner, a materialized producer or a
+replacement), and before the whole-run path links a hit. A replacement or
+the determinism check gives its word for a key only while no other task of
+the run is registered for it, and reads the store's hand-off count for the
+word under the same lock as that check, so a task registered after the
+read hands off after it and changes the count the store compares. This
+registration is apart from ST26's journalled uses: a use is recorded once
+served, a registration before any hand-off.
 
 `apps/ci` exposes them as `ci cache` commands: `stats`, `list`, `gc`, `verify`,
 `remove`, `replace`, `explain` and `prune-layouts` (BGS10). The store's top directory,
@@ -1349,10 +1734,21 @@ it as one of:
    differs, or its first absent candidate that now exists.
 3. **evicted:** a manifest matches, but its result is gone and no record
    serves the lookup.
+4. **unavailable:** a manifest matches, but the
+   lookup's outcome was `busy`, `unreadable`, `corrupt` or `other`
+   ([ST16](../../store/memory-model.md#_4-6-lookup-outcomes)); the
+   explanation names that outcome.
+5. **producer-changed:** the key was computed from a producer's digest that
+   the run replaced while the action was looked up (BGS5): its lookup
+   answers for bytes the run no longer holds. The explanation names that
+   producer. No other classification is made, since the key's own result
+   may still be stored.
 
 Each miss is reported with its class and its explanation: in the run's
 statistics, by class and per task, and as a cache note among the action's
-lines (BGA8). `ci cache explain <task>` plans the
+lines (BGA8). A hit that replays a failure is reported as such, in the
+action's cache note and by `ci cache explain`, which says that the failure
+came from the cache and that `ci cache remove --key <key>` removes it (D65). `ci cache explain <task>` plans the
 selection the last `ci test` beneath the store recorded (its packages, legs
 and coverage, so that its task ids and keys are that run's), or every
 package when none is recorded; it takes an id, a prefix of one, or a task's
@@ -1420,7 +1816,9 @@ sample on every CI run
 separate stores on one machine. Each entry, record and manifest list
 **must** record the format version of its own encoding. An entry in a format
 the reading process does not know is a miss, and is left in place for a
-process that does. A change to how a list is read, such as the
+process that does, except that an eviction over a bound may move it, without
+a digest record, ordered by its key's use and charged its size on disk
+(ST19). A change to how a list is read, such as the
 probe blocks and cached result keys of layout 2, takes a layout of its own,
 so an older revision, which would read the new lists without them, never
 reads or prunes them. A change to the protocol by which processes share an
@@ -1430,30 +1828,44 @@ shares a store with one that does.
 
 Revisions take turns on one machine: worktrees and agents on different
 revisions run at once, or one after another. Every run that opens a layout
-makes a holder file, `holders/<holder>`, its lease journal, which it moves
-to `ended/` when it ends, and touches its `last-used` stamp. A layout's last use is the latest
+writable makes a holder file (from layout 8 on, its owner file, ST3), which
+it removes when it ends, and touches its `last-used` stamp; a read-only
+opener, as `ci cache explain` is, writes nothing. A layout's last use is the latest
 modification time of its directory and of each entry in it: the stamp, its
-clock probe (BGK5), which every run writes as it opens the store, and its
-`holders/`, `leases/`, `staging/`, `results/` and other directories, which
+clock probe (BGK5), which every writable run writes as it opens the store, and its
+`holders/` (`owners/` from layout 8), `leases/`, `staging/`, `results/` and other directories, which
 every entry made or removed in them moves. So a revision that writes no
 stamp or holder file dates its layout from its opening on. A run collects,
-on its own, each older layout unused for a week (configurable), so
+on its own, each older layout from 8 on unused for a week (configurable), so
 revisions that alternate keep theirs; a run that published nothing looks
-for them at most once an hour, by `build/layouts-checked`. `ci cache
+for them at most once an hour, by `build/layouts-checked`. A layout before 8
+is never collected on its own
+([ST29](../../store/memory-model.md#_4-10-layouts)): a run names one unused
+for that long, and the command that removes it, once (`build/layouts-told`). `ci cache
 prune-layouts [--older-than <age>]` collects the older layouts unused for
-that long, 0 meaning however recent, but never one used within the last
-hour unless `--force` is given: a revision that writes no holder file is in
-use before its first lease only through what it writes. No collection removes a
+that long, those before 8 included, 0 meaning however recent, but never one
+used within the last hour unless `--force` is given: a revision that writes
+no holder file is in use before its first lease only through what it writes.
+Running it states that no revision older than layout 8 runs on the
+machine, or starts, until it ends, and the command says so before it starts. No collection removes a
 layout with a live holder file, one without holder files whose clock probe
-names a live process (the last to open it), one in which a live process
+names a live process (the last to open it; a rule for layouts before 8,
+whose holders are judged by process id), one in which a live process
 leases or marks a key, or one whose holders or leases cannot be read. What
-a collection set aside and never removed goes once its collector has ended.
-A collection renames
-the layout aside before it reads its holders and its last use again, and
-renames it back when either says it is in use, so a run that opened it in
-between keeps it; a process reading through it meanwhile meets the entry
-missing for that moment. `ci cache stats` lists every layout with its size
-and last use.
+a collection set aside and never removed is unreachable from layout 8 on,
+and any later collection may delete it (ST28); an aside of an older layout goes only by a later request (ST29).
+From layout 8 on, openers and collections meet at the layout's lock file in
+the top directory
+([ST28](../../store/memory-model.md#_4-10-layouts)): a collection takes it
+exclusively, reads the layout's holders and last use again while it holds
+it, and renames the layout aside only then, so a run that opened it is never
+left in a detached copy. For a layout before 8, the requested collection
+renames it aside before it reads its holders and its last use again, and
+renames it back when either says it is in use; an aside whose rename back
+fails stays and is reported (ST29). A process of an older revision that
+opened the layout in between can read through the aside while its compilers
+read the recreated layout: that is why only a person, who knows no older
+revision runs, asks for this collection. `ci cache stats` lists every layout with its size and last use.
 
 **BGS11: Snapshots before sharing.** A result **must** be published to a store
 or cache shared beyond its machine only if its action read a snapshot of its
@@ -1484,6 +1896,19 @@ the two differ, BGP7 holds.
   and one with `SPARKLES_CI_FAST_PATH=0` keep and read none. The record also
   names the toolchain identity with the in-process generators' code (BGT1),
   the worktree, the cache and the digest of the store's secret (BGS8), and is another run's record when any differs.
+- **What the record is trusted for:** its writer checked each result it
+  names, the declared key included, before writing it; the reader checks
+  the framing, the format (11, so no record of an earlier predicate or of
+  results of another store format is read: it changes whenever the store's
+  record format does) and every fact, and judges each
+  result it serves as a hit is judged, its declaration and its diagnostics
+  included; one it would not serve is looked up instead, and a link made
+  early for it removed. A run stopped between that link and the judgment
+  leaves it in the run's directory, which no later run reads. A record that
+  is well framed, of this format and names results its writer never checked
+  is not one any writer of this format produces; the framing detects damage,
+  not a record made to pass it, as the store trusts its own owners'
+  writes (ST2).
 - **Facts:** each worktree file a key or a manifest read, by its identity
   (device, inode, size, modification and status-change times) when both its
   times predate the store's clock by BGK5's two seconds, and otherwise by the
@@ -1496,9 +1921,11 @@ the two differ, BGP7 holds.
   file system, and otherwise by its entries' names and kinds as the listing
   gave them or the walk statted them, listed again, so an entry that became
   a directory changes it; and each store path a lookup read
-  or found missing: the result's entry, record, `out/` and outputs, the
-  manifest list, the probe block, by identity, and the three a lookup parses
-  (the record, the list, the block) by their bytes too, read again, so a
+  or found missing: the result's entry, record, `diagnostics`, `out/` and
+  outputs, the manifest list, the probe block, by identity, and the four a
+  lookup parses or replays (the record, the diagnostics, checked against the
+  record's size and digest, the list, the block) by their bytes too, read
+  again, so a
   flipped bit the stat cannot see still falls back. A path checked by
   identity is read through a root that refuses every symbolic link, so a link
   anywhere on it falls back; a worktree file read through its links is resolved again
@@ -1521,24 +1948,46 @@ the two differ, BGP7 holds.
   what a concurrent process publishes, evicts or rewrites meanwhile is the
   next run's to see, and every result it serves stays leased (BGS4).
 - **Leases and corruption:** a run the record serves leases every recorded
-  result in one append, then checks that no other process marks it, before
+  result in one append, then checks that no live mark is on it, its own owner's included (ST11), and no
+  condemnation names it (a condemned result makes the run fall back to
+  ordinary lookups, ST24), before
   it checks any fact (BGS4). Once every fact holds it draws BGS6's sample of
   hits as a lookup would, and a few threads rehash the hits drawn while the
   run goes on, reading its record as a lookup would (its outputs digest the
-  one recorded) and streaming each output as a regular file; a sampled
+  one recorded) and checking each recorded entry by its recorded kind: a
+  regular file is opened as one and streamed, and its digest compared; a
+  directory (a declared tree's own entry, empty or not, or one inside it)
+  is opened as a directory and carries no digest; a sampled
   action waits for its rehash when it is reached, rehashing it itself when
   no thread has begun it, and keeps its verdict should it be looked up.
+  A verdict is the lookup outcome of ST16 for what it read: `hit` (every
+  digest matches), `corrupt` (a digest proven different on bytes read in
+  full, or an output missing, of another size or another kind, the
+  generation proven in place) or `unreadable`. A `corrupt` verdict is
+  condemned at once,
+  under the batch's hold, whether or not its action is ever reached, and
+  the run waits for that condemnation to end (ST23) before it releases its
+  holds, a cancelled run included; `unreadable` condemns nothing.
 - **Links:** once every fact holds, each served action's output directory
   is linked to its result; a sampled one's only once its rehash matched. A
-  link made for an action that is not served by the run's end goes.
+  link made for an action that is not served by the run's end goes. A served
+  action's result counts as used once the action is reached and served
+  through its link, once, a fall back later in the run included
+  ([ST26](../../store/memory-model.md#_4-9-recency)); a record that is
+  rejected dates nothing.
 - **Falling back mid-run:** a sampled result that does not match its
   record, a link that cannot be made when its action is reached, and a keyed
   action the record does not name reached after all: that action and every
   later one are looked up as without a record, a link made for one first
   removed, and the record is dropped, so the next run looks up and records
-  anew. The lookup of a sampled result that did not match rehashes it, so
-  BGS6 moves it to `trash/`, and the action runs: no digest record serves
-  it. The actions already served rested on facts that held; a looked-up
+  anew. A reached action whose verdict is `corrupt` or `unreadable` falls
+  back too. After a `corrupt` verdict its lookup refuses that generation
+  whether or not the condemnation could be created: the process keeps the
+  generation as refused for its life (ST23), for every run and store value
+  it has on that layout, a losing publisher's adoption (BGS3) included, so the action runs and no digest
+  record serves it; after an `unreadable` one it reads that generation anew
+  as any lookup does. A generation with another id, published since, is
+  looked up as any other. The actions already served rested on facts that held; a looked-up
   action's consumers key on the recorded outputs digests, and its links on
   the library names its served producers' records hold (BGK9).
 - **Bound:** the store keeps the 64 most recently written records.
@@ -1557,24 +2006,39 @@ blobs (`putBlob` / `readBlob`) alongside action results under `results/<key>/`:
   `declaredKey` and `resultKey` both equal to `key`, and `out/blob`'s size
   and BLAKE3 digest).
 - **Caller-chosen key:** the caller chooses `key` (the store does not derive
-  it from the payload bytes). It must be a key the store accepts (BGS4):
-  `putBlob` and `readBlob` refuse any other.
+  it from the payload bytes); it **must** be a canonical key
+  ([ST1](../../store/memory-model.md#_4-1-keys-and-names)).
 - **Digest check on read:** `readBlob` **must** recompute the BLAKE3 digest
-  of `out/blob` and compare it against the digest in `record`.
-- **Leasing:** `putBlob` and `readBlob` **must** lease `key` (BGS4) and
-  honour marks (BGS5), eviction, and garbage collection as any other result.
-  A read-only store (`openReadOnly`) leases nothing: its `readBlob`
-  borrows (BGS4), and it moves nothing to `trash/`, leaving a corrupt
-  entry in place.
-- **Replace:** `putBlob` with `replacing = true` moves any existing unleased
-  entry at `key` to `trash/` first, or sets `replaceWaits` and publishes
-  nothing while another live process leases it (BGS5, BGS7). Without
-  `replacing`, a losing concurrent producer moves its staging entry to
-  `trash/` and succeeds only if a valid blob is already readable at `key`.
+  of `out/blob` and compare it against the digest in `record`, which is the
+  digest of the caller's bytes: `putBlob` flushes `out/blob` through the
+  description that wrote it before closing it, and never takes the digest
+  from a rereading (ST8), so a write the disk lost is reported to `putBlob`
+  or read back as `corrupt`, never recorded as the blob.
+- **Leasing:** on a writable store `putBlob` and `readBlob` **must** lease
+  `key` (BGS4) and honour marks (BGS5), eviction, and garbage collection as
+  any other result. On a read-only store `readBlob` borrows
+  ([ST15](../../store/memory-model.md#_4-5-borrowed-reads)) and checks the
+  digest on the bytes it borrowed.
+- **Replace:** `putBlob` with `replacing = true` replaces any existing entry
+  not leased by another live owner, in ST18's order (its lease announced
+  before its scan), moving it to `trash/` first, or sets `replaceWaits` and
+  publishes nothing while another live owner leases it or marks it (BGS5,
+  BGS7). An
+  entry it cannot inspect (`inconclusive`) is left in place and nothing is
+  published; a failure after the hand-off still reports the new blob as
+  published, with the failure apart (ST18). Without
+  `replacing`, a losing concurrent producer succeeds only if a valid blob is
+  readable at `key` (a `hit`), and then moves its staging entry to `trash/`.
+- **Which bytes won:** `putBlob` **must** tell its caller whether its own
+  bytes were installed or another producer's were adopted. A caller that
+  keeps the published value in memory keeps the bytes the store holds: its
+  own when installed, the winner's (read through the lookup that adopted
+  them) when adopted.
 - **Corruption (`corrupt`):** `readBlob` sets `corrupt = true` and returns
-  `false` only when its lookup found the entry corrupt (BGS6) or the bytes
-  it read do not match the BLAKE3 digest in `record`. A blob that is
-  absent, marked, or gone by the time it is read is a plain miss.
+  `false` exactly when its lookup's outcome is `corrupt`
+  ([ST16](../../store/memory-model.md#_4-6-lookup-outcomes)) or the blob's
+  BLAKE3 digest differs from `record`; a busy, absent or unreadable entry is
+  a plain miss.
 
 The store also reports each lookup's outcome and miss reason, and keeps a
 bounded journal of evicted keys to tell an eviction from a first build
