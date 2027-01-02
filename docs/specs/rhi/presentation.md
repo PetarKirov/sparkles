@@ -93,7 +93,17 @@ give, the acquire **must** return `timeout` at once.
 
 A lease's handles **must** be usable as a colour target, and as a copy source
 if the presenter was created to allow that, which fails with `unsupported`
-where the window system does not; no other use is promised. They **must** be
+where the window system does not; no other use is promised. A lease's texture
+starts initialized, its contents unspecified: the program records no
+`initializeTexture` for it, which
+[RHM8](./memory.md#_2-texture-heaps-and-placement) requires for every other
+texture. The presenter **must** order every earlier use of that image, an
+earlier lease's, its own and the window system's, before the lease's first
+access, with the writes among them visible to it, so the program waits for
+none of them. Commands that use one lease are ordered by the program's
+barriers as on any texture, a pass that writes it before a copy that reads it
+among them ([RHI-D137](./decisions.md#rhi-d137-a-lease-starts-initialized)).
+The handles **must** be
 used only by the submission that presents
 that lease, and by nothing recorded for a later one. Recording or submitting a handle
 of an ended lease is a programmer error the debug mode **must** report when

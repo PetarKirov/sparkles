@@ -97,8 +97,10 @@ bound to; a description whose native memory requirements exclude it
 creation. Before any command reads it, writes any part of it or attaches it to
 a render pass, whatever the load operation, the program **must** record
 `initializeTexture` for it. A texture fully overwritten by a copy or a clear
-first still needs it.
-`initializeTexture` **must** discard the whole texture: it counts as a `transferWrite`
+first still needs it. The one exception is the texture of a presenter's lease,
+which starts initialized ([RHW2](./presentation.md#requirements)).
+`initializeTexture` **must** discard the whole texture: it counts as a
+`transferWrite`
 of every subresource in the `transfer` stage, so it is ordered against
 earlier and later accesses like any write (RHS1, RHS5) and publishes
 nothing by itself: a later access needs the barrier or wait any transfer

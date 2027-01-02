@@ -119,6 +119,13 @@ the entry too — or until the heap is destroyed, which
 **must** drop every entry of it. A long streaming run that does neither may
 exhaust the debug capacity, which RHV8 reports as incomplete coverage.
 
+A lease's image lies in no heap of the library's. When an acquire grants a
+lease, the tracker **must** enter its texture as initialized and with no
+access: the accesses of an earlier lease of the same image are the presenter's
+to order ([RHW2](./presentation.md#requirements)), and no later access is
+checked against them. Accesses within the lease are kept and checked like any
+others, and its handles by the lease's serial (RHV4).
+
 _Rationale:_ A program that reuses a destroyed texture's bytes still owes its
 last accesses a barrier or a wait (RHM9). Dropping them with the texture would
 remove the only trace of that mistake
@@ -174,7 +181,8 @@ never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
 use of a slot that does not match the
 kind of its last write (RHD8); a slot or memory written by the CPU while an accepted submission
 reads it (RHD4, RHS4); a texture that a command or an exact declaration uses
-before its `initializeTexture`, at the first such use: a shader read or write,
+before its `initializeTexture`, a lease's texture excepted (RHW2), at the
+first such use: a shader read or write,
 a copy or a blit from it or to it, whole or partial, and a render pass that
 attaches it, whether it loads, clears or discards (RHM8); on a live device, an
 object destroyed, a command pool included, or a command pool reset, while one

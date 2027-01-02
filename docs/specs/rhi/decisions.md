@@ -2679,6 +2679,25 @@ blind. It was not done here: the traces are running text whose verdict is often
 the clause that says what the case is, so parting them is a rewrite of the
 fixtures, which would need readings of its own.
 
+### RHI-D137: A lease starts initialized
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHM8 or RHI-D130.
+
+RHM8 asks for an `initializeTexture` before any command attaches a texture,
+and nothing exempted a lease's. A debug mode that applied the rule reported
+every correct frame, and one that took each acquire for a fresh texture
+reported none; nor did any clause say who orders two leases of one image.
+The presenter does both. It alone knows when an image comes back and what used
+it last, and it already moves the image between the window system's state and
+the one rendering uses, which is where an initialization belongs. So the
+program clears and presents, with no command and no wait for the image's sake.
+
+The contents are unspecified, as after any initialization: a swapchain
+promises nothing of an earlier frame. Within the lease nothing is special. The
+presenter cannot know that the program copies what it drew, so that copy needs
+its barrier like any other.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
