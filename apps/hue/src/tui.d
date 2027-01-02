@@ -743,6 +743,19 @@ struct PreviewTui
     /// The pane's width in cells, as last resized.
     int paneWidth() const @safe pure nothrow @nogc => width;
 
+    /**
+    Follows a new pane height without laying the document out again: the
+    scroll space takes the new row count and `top` stays on a real row. A
+    view's layout reads the height only to fit the preview's fences
+    (`ViewerModel.buildsPreview`); every other view is the same at any
+    height, so a window dragged taller keeps the rows it built.
+    */
+    void fitRows() @safe pure nothrow @nogc
+    {
+        vm.viewRows = bodyRows();
+        clampTop();
+    }
+
     /// The text waiting to reach the system clipboard, if any (cleared by the
     /// take). The frame hands it to the host, which knows how this target
     /// carries one — OSC 52 on a terminal, the window system's own call in a
@@ -1058,9 +1071,9 @@ struct PreviewTui
         const(char)[] txt;
         if (sel.regime == Regime.text)
         {
-            const a = cast(size_t) sel.selMin, b = cast(size_t) sel.selMax;
-            if (b <= vm.source.length)
-                txt = ansiCopyStrip ? stripSgr(vm.source[a .. b]) : vm.source[a .. b];
+            // A diff's pane copies what it shows (`SEL9`).
+            const shown = vm.selectedText(cast(size_t) sel.selMin, cast(size_t) sel.selMax);
+            txt = ansiCopyStrip ? stripSgr(shown) : shown;
         }
         else
         {
@@ -1772,29 +1785,48 @@ struct PreviewTui
     /// Where the document stands in the set its host walks with `[`/`]`
     /// (`GNV2`), as `i/n files`; empty, the header shows only the line.
     string setPosition;
+    /// The open entry's one-line summary in that set (`GNV2`, `GAL8`): a
+    /// twoslash payload's node tally, else the language and line count. The
+    /// header shows it beside the name; empty, only the name.
+    string setSummary;
 
     private void paintHeader(T)(ref T g) @system
     {
         import std.conv : text;
 
-        auto b = Builder();
-        const name = b.add(Widget(kind: WidgetKind.text, text: title,
-            slot: focused ? Slot.chromeAccent : Slot.gutter,
-            textStyle: TextStyle(bold: focused)));
+        import std.range : walkLength;
+
         // The window's centre segment (`UIA13`): the theme, then the format
         // preview's chip (`FMV7`), a DSV grid's `DSK5` readout, or the mode.
         const fchip = formatPreviewChip(vm);
         const preview = showPreview && model.present;
-        const mid = b.add(Widget(kind: WidgetKind.text, text: text(
-            names[themeIdx], " · ",
+        const midText = text(names[themeIdx], " · ",
             fchip.length ? fchip
             : preview && docNote.length ? docNote
             : preview ? "preview"
-            : vm.plainSyntax ? "plain" : "raw"), slot: Slot.gutter));
-        const pos = b.add(Widget(kind: WidgetKind.text,
-            text: setPosition.length ? text(setPosition, " · ", top + 1, "/", lineCount)
-                : text(top + 1, "/", lineCount), slot: Slot.gutter));
-        paintBar(g, 0, [name], [mid], [pos], b, focused);
+            : vm.plainSyntax ? "plain" : "raw");
+        const posText = setPosition.length
+            ? text(setPosition, " · ", top + 1, "/", lineCount)
+            : text(top + 1, "/", lineCount);
+        // The summary is the first thing a narrow pane gives up: shown only
+        // where the whole bar still fits — its padding, the five gaps
+        // between six children, and every segment unclipped.
+        const fits = setSummary.length && 2 + 5 + title.walkLength
+            + setSummary.walkLength + midText.walkLength + posText.walkLength
+            <= width;
+
+        auto b = Builder();
+        uint[] leading = [b.add(Widget(kind: WidgetKind.text, text: title,
+            slot: focused ? Slot.chromeAccent : Slot.gutter,
+            textStyle: TextStyle(bold: focused)))];
+        if (fits)
+            leading ~= b.add(Widget(kind: WidgetKind.text, text: setSummary,
+                slot: Slot.gutter));
+        const mid = b.add(Widget(kind: WidgetKind.text, text: midText,
+            slot: Slot.gutter));
+        const pos = b.add(Widget(kind: WidgetKind.text, text: posText,
+            slot: Slot.gutter));
+        paintBar(g, 0, leading, [mid], [pos], b, focused);
     }
 
     /// Whether the host draws the input line ($(LREF paintInputLineAt))
@@ -3076,7 +3108,8 @@ struct PreviewTui
             // A pinned gutter strip addresses itself, not the code scrolled
             // under it (see `ViewerModel.pinnedCols`).
             const pinned = hx > 0 ? vm.pinnedCols : 0;
-            const hit = selectionHitAt(Point(cx < pinned ? cx : cx + hx, cast(int) line));
+            const hit = selectionHitAt(Point(cx < pinned ? cx : cx + hx, cast(int) line),
+                press: e.action == PointerAction.press);
             if (e.action == PointerAction.press)
             {
                 vm.clearInspectExtent();
@@ -3124,13 +3157,20 @@ struct PreviewTui
         return h;
     }
 
-    private SelectionHit selectionHitAt(Point p) @system
+    // What a press (`press`), or the drag it started, finds at document cell
+    // `p`: a drag stays in the selection domain it started in (`SEL9`, one
+    // pane of a split diff), a press starts in the one under the pointer.
+    private SelectionHit selectionHitAt(Point p, bool press) @system
     {
         SelectionHit h;
+        const x = p.x + pointerWithin.x, y = p.y + pointerWithin.y;
+        const domain = press ? vm.selectionDomainAt(x, y) : vm.selectionDomainOf(sel.anchorLo);
+        bool inDomain(long off)
+            => off >= 0 && off >= domain[0] && off <= domain[1];
         if (p.y < 0 || p.y >= cast(long) mdRows.length)
         {
             // Past the document's end, the end of its last line.
-            const near = vm.nearestAt(p.x + pointerWithin.x, p.y + pointerWithin.y);
+            const near = vm.nearestAt(x, y, domain);
             if (near >= 0)
             {
                 h.ok = true;
@@ -3138,7 +3178,7 @@ struct PreviewTui
             }
             return h;
         }
-        const off = vm.boundaryAt(p.x + pointerWithin.x, p.y + pointerWithin.y);
+        const off = vm.boundaryAt(x, y);
         foreach (ref const kr; vm.cells)
             if (kr.rect.contains(p))
             {
@@ -3157,7 +3197,7 @@ struct PreviewTui
             }
         // `SEL12`: off the text — a blank row, a margin, past a line's end —
         // a press still anchors, at the nearest line's edge.
-        const near = off >= 0 ? off : vm.nearestAt(p.x + pointerWithin.x, p.y + pointerWithin.y);
+        const near = inDomain(off) ? off : vm.nearestAt(x, y, domain);
         if (near >= 0)
         {
             h.ok = true;
@@ -3165,7 +3205,7 @@ struct PreviewTui
             return h;
         }
         const r = mdRows[cast(size_t) p.y];
-        if (r.srcStart != size_t.max)
+        if (r.srcStart != size_t.max && inDomain(cast(long) r.srcStart))
         {
             h.ok = true;
             h.lo = cast(long) r.srcStart;
@@ -4267,6 +4307,101 @@ unittest
     assert(!t.popSel.active, "a click is no selection");
 }
 
+@("tui.twoslash.popupChipsAreSelectable")
+@system
+unittest
+{
+    import sparkles.syntax : GrammarRegistry, LabelSet;
+    import sparkles.twoslash.protocol : EffectSpan, Effects, Node, SignatureLayout;
+    import sparkles.test_runner.skip : skipTest;
+    import std.process : environment;
+    import std.string : indexOf;
+
+    if (!environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length)
+        skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
+
+    // The effect chips and a tag's `@name` are the popup's text as much as
+    // its signature (`SEL11`): a drag across them selects them, and a copy
+    // reads them apart, as they are drawn.
+    const code = "int twice(int x) @safe => 2 * x;\n";
+    auto sig = SignatureLayout(effects: Effects(trust: "@safe", isPure: true,
+        spans: [EffectSpan(17, 5)]));
+    TwoslashReturn tw = {code: code, nodes: [
+        Node(type: NodeType.hover, start: 4, length: 5, line: 0, character: 4,
+            text: "int twice(int x) @safe", signature: sig,
+            tags: [["returns", "twice x"]]),
+    ]};
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    const labels = LabelSet.standard();
+    auto registry = GrammarRegistry.fromEnvironment();
+    auto cache = TsConfigCache.create(&registry, labels);
+    PreviewTui t;
+    t.labels = labels;
+    t.names = names[];
+    t.themes = themes[];
+    t.cache = &cache;
+    t.resize(70, 14);
+    t.setDocument("x.twoslash.json", code,
+        [HighlightEvent.sourceSpan(0, code.length)], PreviewModel.init,
+        startPreview: true, tw);
+
+    Grid g;
+    g.resize(70, 14);
+    string row(ushort y)
+    {
+        import std.conv : to;
+
+        dchar[] s;
+        foreach (x; 0 .. g.cols)
+            s ~= g[cast(ushort) x, y].grapheme.to!(dchar[]);
+        return s.to!string;
+    }
+    int cellOf(string r, string needle)
+    {
+        import std.utf : count;
+
+        const at = r.indexOf(needle);
+        return at < 0 ? -1 : cast(int) r[0 .. at].count;
+    }
+    Event at(PointerAction a, int x, int y)
+        => Event(PointerEvent(button: PointerButton.left, action: a, pos: Point(x, y)));
+
+    t.handle(Event(KeyEvent(key: Key.char_, ch: 'p')));
+    t.paint(g);
+    int chipY = -1, tagY = -1;
+    foreach (ushort y; 2 .. g.rows)
+    {
+        if (chipY < 0 && cellOf(row(y), "nothrow") >= 0)
+            chipY = y;
+        if (tagY < 0 && cellOf(row(y), "@returns") >= 0)
+            tagY = y;
+    }
+    assert(chipY > 0 && tagY > chipY, "the popup shows the chips and the tag");
+
+    // Across the chips, from `@safe` to the end of `nothrow`.
+    const from = cellOf(row(cast(ushort) chipY), "@safe");
+    const to = cellOf(row(cast(ushort) chipY), "nothrow") + cast(int) "nothrow".length;
+    t.handle(at(PointerAction.press, from, chipY));
+    t.handle(at(PointerAction.drag, to, chipY));
+    t.handle(at(PointerAction.release, to, chipY));
+    assert(!t.sel.active && t.popSel.active);
+    t.copySelection();
+    const chips = t.takeClipboard();
+    assert(chips.indexOf("@safe ") == 0 && chips.indexOf(" pure ") > 0
+        && chips.indexOf("nothrow") > 0, chips);
+
+    // A tag's `@name` and its value, as one line.
+    const tx = cellOf(row(cast(ushort) tagY), "@returns");
+    const te = cellOf(row(cast(ushort) tagY), "twice x") + cast(int) "twice x".length;
+    t.paint(g);
+    t.handle(at(PointerAction.press, tx, tagY));
+    t.handle(at(PointerAction.drag, te, tagY));
+    t.handle(at(PointerAction.release, te, tagY));
+    t.copySelection();
+    assert(t.takeClipboard() == "@returns twice x", t.takeClipboard());
+}
+
 version (unittest)
 {
     import sparkles.ui.canvas : GlyphLine;
@@ -5113,6 +5248,120 @@ version (unittest)
     // From below the last line, up into it.
     assert(dragged(Point(gamma.x, gamma.y + 4), Point(gamma.x + 6, gamma.y)).length,
         "a drag from below the end selects");
+}
+
+@("tui.selection.splitDiffPanesAreDomains")
+@system unittest
+{
+    import sparkles.diff : diffText;
+    import sparkles.doc_view.diff_session : buildDiffSession;
+    import sparkles.doc_view.diff_view : DiffLayout;
+    import sparkles.syntax : HighlightEvent, LabelSet;
+    import std.string : indexOf;
+
+    // `SEL9`: each pane of a split diff is a selection domain of its own. A
+    // press anywhere in a pane starts a selection in it (`SEL12`), a drag
+    // that strays into the other pane stays in its own, and a copy takes
+    // that pane's text alone.
+    enum before = "keep\nalpha one\ngone\nshared\n", after = "keep\nalpha two\nshared\n";
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    auto dd = diffText(before, after, "f.txt", "f.txt");
+    PreviewTui t;
+    t.labels = LabelSet.standard();
+    t.names = names[];
+    t.themes = themes[];
+    t.resize(120, 20);
+    t.setDocument("diff", "", [HighlightEvent.sourceSpan(0, 0)], PreviewModel.init,
+        startPreview: true, TwoslashReturn.init, "diff", dd,
+        [DiffSides("", before, after)], buildDiffSession(dd));
+    t.relayout();
+    assert(t.vm.diffToggleLayout() && t.vm.diffLayout == DiffLayout.split);
+    t.relayout();
+
+    Grid g;
+    g.resize(120, 20);
+    t.paint(g);
+    string row(int y)
+    {
+        import std.conv : to;
+
+        dchar[] s;
+        foreach (x; 0 .. g.cols)
+            s ~= g[cast(ushort) x, cast(ushort) y].grapheme.to!(dchar[]);
+        return s.to!string;
+    }
+    // The screen cell of `needle`'s first character at or right of `minX`.
+    Point at(string needle, int minX = 0)
+    {
+        import std.utf : count;
+
+        foreach (y; 0 .. g.rows)
+        {
+            const r = row(y);
+            foreach (i; 0 .. r.length)
+            {
+                const j = r[i .. $].indexOf(needle);
+                if (j < 0)
+                    break;
+                const x = cast(int) r[0 .. i + j].count;
+                if (x >= minX)
+                    return Point(x, y);
+                i += j;
+            }
+        }
+        assert(0, needle);
+    }
+    string dragged(Point from, Point to)
+    {
+        t.handle(leftAt(PointerAction.press, from.x, from.y));
+        t.handle(leftAt(PointerAction.drag, to.x, to.y));
+        t.handle(leftAt(PointerAction.release, to.x, to.y));
+        return t.sel.active ? t.vm.selectedText(t.sel.selMin, t.sel.selMax).idup : null;
+    }
+
+    const oldAlpha = at("alpha one"), newAlpha = at("alpha two");
+    const newKeep = at("keep", 60), newShared = at("shared", 60), oldShared = at("shared");
+    const gone = at("gone");
+    assert(oldAlpha.x < 60 && newAlpha.x >= 60 && oldShared.x < 60, "two panes");
+
+    const oldBg = g[cast(ushort)(oldAlpha.x + 2), cast(ushort) oldAlpha.y].style.bg;
+    const newBg = g[cast(ushort)(newAlpha.x + 2), cast(ushort) newAlpha.y].style.bg;
+    // From "alpha one" into the new pane: the old pane's line, and only it.
+    assert(dragged(oldAlpha, Point(newAlpha.x + 5, newAlpha.y)) == "alpha one",
+        dragged(oldAlpha, Point(newAlpha.x + 5, newAlpha.y)));
+    t.paint(g);
+    assert(g[cast(ushort)(oldAlpha.x + 2), cast(ushort) oldAlpha.y].style.bg != oldBg,
+        "the old pane's text is tinted");
+    assert(g[cast(ushort)(newAlpha.x + 2), cast(ushort) newAlpha.y].style.bg == newBg,
+        "the new pane's is not");
+    assert(t.runCommand(Command.copySelection));
+    assert(t.takeClipboard() == "alpha one", "a copy takes the old pane's text");
+
+    // From past the new "keep"'s end, back across into the old pane: the new
+    // pane's text down to where the pointer's row starts in it.
+    assert(dragged(Point(newKeep.x + 20, newKeep.y), Point(oldShared.x + 3, oldShared.y))
+        == "\nalpha two\n",
+        dragged(Point(newKeep.x + 20, newKeep.y), Point(oldShared.x + 3, oldShared.y)));
+
+    // Beside the old pane's "gone", where the new pane has no line: the press
+    // is the new pane's, at the end of its line above.
+    assert(dragged(Point(newAlpha.x + 30, gone.y), Point(newShared.x + 3, newShared.y))
+        == "\nsha", dragged(Point(newAlpha.x + 30, gone.y), Point(newShared.x + 3, newShared.y)));
+
+    // The pointer over either pane is over text (`INP29`).
+    t.pointerAt(Point(newAlpha.x + 30, gone.y));
+    assert(t.pointerAffordance == Affordance.text);
+    t.pointerAt(Point(oldAlpha.x + 1, oldAlpha.y));
+    assert(t.pointerAffordance == Affordance.text);
+
+    // Unified, the one column is one domain: a drag reads in its order.
+    assert(t.vm.diffToggleLayout() && t.vm.diffLayout == DiffLayout.unified);
+    t.relayout();
+    t.paint(g);
+    const one = at("alpha one"), two = at("alpha two");
+    assert(dragged(one, Point(two.x + 9, two.y)) == "alpha one\ngone\nalpha two",
+        dragged(one, Point(two.x + 9, two.y)));
 }
 
 @("tui.selection.aDragStartsAnywhereInTheView")

@@ -65,7 +65,7 @@ import sparkles.doc_view.diff_comments : LocalComment;
 import sparkles.doc_view.diff_edit : DiffEdit, writeFileAtomically;
 import sparkles.doc_view.diff_session : DiffSession;
 import sparkles.doc_view.diff_view : diffCaretKey, diffFileKey, diffRowCursorKey, diffGapKeyBase, diffHunkIndexOf, DiffLayout,
-    FileTypes, isDiffGapKey, isDiffHunkKey, viewDiffDoc;
+    DiffTextDomains, FileTypes, isDiffGapKey, isDiffHunkKey, viewDiffDoc;
 import sparkles.doc_view.document : coverageChannel, coverageChannelId, coverageTintedRanges, DiffEmphasis,
     DiffSides, Document, hueFenceRenderer;
 import sparkles.doc_view.preview_model : PreviewModel, quoteBarColors, quoteBarCycle;
@@ -303,6 +303,9 @@ struct ViewerModel
     /// owns the analyzer sessions and attaches payloads here as they land;
     /// an unattached (or refused) entry simply renders plain rows.
     FileTypes[] diffTypes;
+    /// `SEL9`: what the diff view shows, pane by pane, for a selection to
+    /// read; `null` unless a diff is shown.
+    DiffTextDomains diffText;
     size_t srcTotal;                /// source (physical) line count
     size_t[] lineStarts;
     bool showPreview;               /// decorated view vs raw source (Tab)
@@ -375,6 +378,46 @@ struct ViewerModel
     /// The boundary a press or drag anywhere in the document anchors to: as
     /// $(LREF boundaryAt) over text, else the nearest line's edge (`SEL12`).
     long nearestAt(float x, float y) const @safe => sourceNearestAt(tree, frames, paragraphs, x, y);
+
+    /// ditto, finding only what is shown from the selection domain `domain`
+    /// (`SEL9`).
+    long nearestAt(float x, float y, size_t[2] domain) const @safe
+        => sourceNearestAt(tree, frames, paragraphs, x, y, domain[0], domain[1]);
+
+    /**
+    `SEL9`: the selection domain a press at (`x`, `y`) starts in, as the
+    first and last offset it holds: the pane of a diff under the point, its
+    column when unified; elsewhere the whole document.
+    */
+    size_t[2] selectionDomainAt(float x, float y) const @safe
+        => diffText is null ? wholeDomain : diffText.extent(diffText.paneAt(frames, x, y));
+
+    /// ditto, the domain a selection anchored at `off` stays in.
+    size_t[2] selectionDomainOf(long off) const @safe pure nothrow @nogc
+    {
+        DiffTextDomains.Pane p;
+        return diffText !is null && off >= 0 && diffText.paneOf(cast(size_t) off, p)
+            ? diffText.extent(p) : wholeDomain;
+    }
+
+    private enum size_t[2] wholeDomain = [0, size_t.max];
+
+    /// The text a selection of `[lo, hi)` copies (`SEL4`, `SEL9`): the
+    /// source's bytes, or what the diff pane holding the range shows.
+    const(char)[] selectedText(size_t lo, size_t hi) const @safe pure nothrow @nogc
+    {
+        DiffTextDomains.Pane p;
+        if (diffText !is null && diffText.paneOf(lo, p))
+            return diffText.slice(lo, hi);
+        return lo <= hi && hi <= source.length ? source[lo .. hi] : null;
+    }
+
+    // A row's source starts a scroll anchor (`NAV5`) only inside the
+    // document's own bytes: a diff pane's text (`SEL9`) is laid out again
+    // in the other layout on a resize, so an anchor there would land
+    // anywhere.
+    private static bool anchorsAt(size_t src) @safe pure nothrow @nogc
+        => src < DiffTextDomains.base(DiffTextDomains.Pane.unified);
 
     /// Where the source bytes `[lo, hi)` are shown.
     CellSpan[] spansOf(size_t lo, size_t hi) const @safe => selectionSpans(tree, frames, paragraphs, lo, hi);
@@ -1173,7 +1216,7 @@ struct ViewerModel
         if (from >= rows.length)
             from = rows.length - 1;
         foreach (i; from .. rows.length)
-            if (rows[i].srcStart != size_t.max)
+            if (anchorsAt(rows[i].srcStart))
                 return ScrollAnchor(rows[i].srcStart, cast(int)(i - from));
         return ScrollAnchor.init;
     }
@@ -1212,7 +1255,7 @@ struct ViewerModel
         size_t bestBefore, bestAfter;
         foreach (idx, ref const r; rows)
         {
-            if (r.srcStart == size_t.max)
+            if (!anchorsAt(r.srcStart))
                 continue;
             if (r.srcStart <= target)
             {
@@ -1412,6 +1455,7 @@ struct ViewerModel
         // The outgoing tree dies here: from this point on `tree` aliases
         // storage the builder is about to overwrite.
         arena_.reset();
+        diffText = null;
         if (conflictOpen)
         {
             // `CFV2`: the conflicted file as its plain text and its aligned
@@ -1451,6 +1495,9 @@ struct ViewerModel
             }
             dopt.expandContext = expandContext;
             dopt.expandedGaps = expandedGaps;
+            // `SEL9`: the text the view's selection reads, pane by pane.
+            diffText = new DiffTextDomains;
+            dopt.selectable = diffText;
             // The SIDES always go in; only the re-highlighting renderer is
             // conditional. They carry the texts `DVG2` expands an unchanged
             // region from, which needs no grammar — passing null here cost

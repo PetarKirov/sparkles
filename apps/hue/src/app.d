@@ -1805,6 +1805,13 @@ version (Posix)
         GuiOptions gui = guiOptionsOf(effectiveConfig());
         version (Android)
         {
+            import android_glue : androidDataDir;
+            import android_paths : fontsDir;
+
+            // `AND3`: the bundle's extracted faces, searched before the
+            // system's (`/system/fonts`, which the native arm adds), which
+            // hold none of the default list's monospace families.
+            gui.fontDir = [fontsDir(androidDataDir())];
             gui.font = defaultGuiFont;
             gui.fontBold = defaultGuiFontFamily;
             gui.fontItalic = defaultGuiFontFamily;

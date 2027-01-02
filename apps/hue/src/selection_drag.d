@@ -197,7 +197,8 @@ source onto the text it shows, appended in paint order, so the identity
 channel (`sourceOffsetAt`, `selectionRects`) selects in the popup character
 by character, in whatever face it is drawn, and a selection copies a slice
 of the result. A widget starts a new line unless it continues a row of
-widgets. A span with no source (a bullet, a collapsed run's marker) stays
+widgets, after a space where the row leaves a gap between them (one effect
+chip and the next). A span with no source (a bullet, a collapsed run's marker) stays
 out of it, as decorations stay out of a document's selection (`SEL2`).
 */
 string ownTextDomain(ref WidgetTree tree) @safe pure nothrow
@@ -207,7 +208,7 @@ string ownTextDomain(ref WidgetTree tree) @safe pure nothrow
 
     char[] text;
     long lastParent = -1;
-    void walk(uint idx, long parent, bool inRow)
+    void walk(uint idx, long parent, bool inRow, bool gapped)
     {
         auto node = &tree.nodes[idx];
         if (node.kind == WidgetKind.rich)
@@ -217,8 +218,9 @@ string ownTextDomain(ref WidgetTree tree) @safe pure nothrow
                 sourced = sourced || s.srcStart != size_t.max;
             if (sourced)
             {
-                if (text.length && !(inRow && parent == lastParent))
-                    text ~= '\n';
+                const continues = inRow && parent == lastParent;
+                if (text.length)
+                    text ~= continues ? (gapped ? " " : "") : "\n";
                 auto spans = node.spans.dup;
                 foreach (ref s; spans)
                     if (s.srcStart != size_t.max)
@@ -233,10 +235,10 @@ string ownTextDomain(ref WidgetTree tree) @safe pure nothrow
             }
         }
         foreach (ci; node.children)
-            walk(ci, idx, node.kind == WidgetKind.row);
+            walk(ci, idx, node.kind == WidgetKind.row, node.gap > 0);
     }
     if (tree.nodes.length)
-        walk(tree.root, -1, false);
+        walk(tree.root, -1, false, false);
     return text.idup;
 }
 
@@ -274,4 +276,21 @@ string ownTextDomain(ref WidgetTree tree) @safe pure nothrow
     const rs = selectionRects(tree, frames, 4, 13);
     assert(rs.length == 2 && rs[0].y == 0 && rs[1].y == 1);
     assert(text[4 .. 13] == "twice\nDou");
+}
+
+@("selection_drag.ownTextDomain.aGapIsASpace")
+@safe unittest
+{
+    import sparkles.ui.widget : Builder, Widget, WidgetKind;
+    import sparkles.ui.wrap : TextSpan;
+
+    // Chips stand apart by the row's gap, not by a space of their own, so
+    // the text puts one between them: a copy reads `@safe ✓ pure`.
+    auto b = Builder();
+    const safe = b.add(Widget(kind: WidgetKind.rich, spans: [
+        TextSpan("@safe", srcStart: 0, srcEnd: 5)]));
+    const pure_ = b.add(Widget(kind: WidgetKind.rich, spans: [
+        TextSpan("✓ pure", srcStart: 0, srcEnd: 8)]));
+    auto tree = b.finish(b.container(WidgetKind.row, [safe, pure_], gap: 1));
+    assert(ownTextDomain(tree) == "@safe ✓ pure", ownTextDomain(tree));
 }

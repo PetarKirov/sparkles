@@ -116,6 +116,9 @@ struct DiffViewOptions
     size_t composerRow = size_t.max;
     /// ditto: the composer's keys, said under it.
     string composerHint;
+    /// `SEL9`: where the code rows' text is keyed for a selection, or `null`
+    /// for a view nothing selects in (the static sinks).
+    DiffTextDomains selectable;
 }
 
 /**
@@ -170,6 +173,101 @@ request degrades rather than being honored into uselessness (the
 comparison so the threshold is one named thing a reader can find.
 */
 enum int minSplitWidth = 80;
+
+/**
+`SEL9`: the text a diff view selects in, one domain per pane.
+
+A diff's rows come from two texts (or from a patch), so no one source holds
+what the view shows. When a host asks for it (`DiffViewOptions.selectable`),
+the view keys each code row's spans onto the text of its pane, a line apart,
+as it builds them: the unified column is one domain; a split layout's old and
+new panes are one each, and an expanded unchanged region, which is read from
+the new side (`DVG2`), is the new pane's. The gutters, the markers, the
+headers, the bands and the conversations stay unkeyed, as decorations do
+(`SEL2`).
+
+Each pane's offsets start at its own $(LREF DiffTextDomains.base), past any
+document's bytes, so a range never addresses two panes, and nothing keyed into
+the document's own source (a search match, the PR description's markdown) is
+taken for one.
+*/
+final class DiffTextDomains
+{
+    /// A selection domain of the view.
+    enum Pane : ubyte
+    {
+        unified, /// the unified column
+        old_,    /// a split layout's old pane
+        new_,    /// its new pane
+    }
+
+    private char[][3] texts;
+    // The split halves, by node, for `paneAt`.
+    private uint[] oldHalves, newHalves;
+
+    /// The offset pane `p`'s text starts at.
+    static size_t base(Pane p) @safe pure nothrow @nogc => (p + 1) * (size_t.max / 8);
+
+    /// The text pane `p` shows, its lines joined by `\n`.
+    const(char)[] text(Pane p) const @safe pure nothrow @nogc => texts[p];
+
+    /// The pane whose offsets hold `off`, or `false` where none does.
+    bool paneOf(size_t off, out Pane p) const @safe pure nothrow @nogc
+    {
+        foreach (k; [Pane.unified, Pane.old_, Pane.new_])
+            if (off >= base(k) && off <= base(k) + texts[k].length)
+            {
+                p = k;
+                return true;
+            }
+        return false;
+    }
+
+    /// The first and the last offset of pane `p`.
+    size_t[2] extent(Pane p) const @safe pure nothrow @nogc
+        => [base(p), base(p) + texts[p].length];
+
+    /// The text `[lo, hi)` addresses, or `null` unless it lies in one pane.
+    const(char)[] slice(size_t lo, size_t hi) const @safe pure nothrow @nogc
+    {
+        Pane p;
+        if (hi < lo || !paneOf(lo, p) || hi > base(p) + texts[p].length)
+            return null;
+        return texts[p][lo - base(p) .. hi - base(p)];
+    }
+
+    /**
+    The pane at (`x`, `y`) of a layout of the view: the split half there, else
+    the side of the divider `x` is on; the unified column where nothing is
+    split.
+    */
+    Pane paneAt(F)(in F[] frames, float x, float y) const
+    {
+        if (newHalves.length == 0)
+            return Pane.unified;
+        foreach (pane, halves; [oldHalves, newHalves])
+            foreach (n; halves)
+            {
+                const r = frames[n].rect;
+                if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+                    return pane ? Pane.new_ : Pane.old_;
+            }
+        return x >= frames[newHalves[0]].rect.x ? Pane.new_ : Pane.old_;
+    }
+
+    // Keys `spans` onto the next line of pane `p`.
+    private void key(TextSpan[] spans, Pane p) @safe pure nothrow
+    {
+        if (texts[p].length)
+            texts[p] ~= '\n';
+        foreach (ref s; spans)
+        {
+            s.srcStart = base(p) + texts[p].length;
+            texts[p] ~= s.text;
+            s.srcEnd = base(p) + texts[p].length;
+        }
+    }
+}
 
 /// One aligned display row of a split layout: indices into the hunk's rows,
 /// or `-1` for a filler cell opposite an unmatched line.
@@ -916,8 +1014,13 @@ private uint contextGap(ref Builder b, uint firstLine, uint count,
         if (digits > 0)
             cells = [numberCell(n, digits), numberCell(n, digits)];
         cells ~= markerCell(RowKind.context);
+        auto spans = [TextSpan(line)];
+        // `SEL9`: read from the new side, so in a split layout the new pane's.
+        if (opt.selectable !is null)
+            opt.selectable.key(spans, opt.layout == DiffLayout.split
+                ? DiffTextDomains.Pane.new_ : DiffTextDomains.Pane.unified);
         rows ~= withGutterCells(b, chans, cells,
-            b.add(Widget(kind: WidgetKind.rich, spans: [TextSpan(line)])), 0);
+            b.add(Widget(kind: WidgetKind.rich, spans: spans)), 0);
     }
     if (rows.length == 0)
         return b.add(Widget(kind: WidgetKind.text, text: ""));
@@ -1025,7 +1128,7 @@ private uint splitHalf(ref Builder b, const ref DiffDoc doc,
     {
         const filler = b.add(Widget(kind: WidgetKind.box, slot: Slot.diffFill,
             paintBackground: true, width: SizeSpec.grow(), height: SizeSpec.fixed(1)));
-        return halfWidth(b, b.container(WidgetKind.column, [filler]));
+        return paneHalf(b, opt, oldSide, b.container(WidgetKind.column, [filler]));
     }
 
     const row = hunkRows[cast(size_t) idx];
@@ -1061,13 +1164,29 @@ private uint splitHalf(ref Builder b, const ref DiffDoc doc,
                     Slot.diffEmphAdded, true);
                 break;
         }
+    // `SEL9`: the row's text is its pane's; an edited row selects in the editor.
+    if (opt.selectable !is null && edited is null)
+        opt.selectable.key(spans, oldSide ? DiffTextDomains.Pane.old_ : DiffTextDomains.Pane.new_);
     const text = withGutterCells(b, chans, cells,
         keyed(b, b.add(Widget(kind: WidgetKind.rich, spans: spans)),
             oldSide ? 0 : editedKey(opt, row)), 0);
     // `DVL9`: the half already spans its pane, so it is the container that
     // carries the row tint — same rule as the unified row.
-    return halfWidth(b, b.container(WidgetKind.column, [text],
+    return paneHalf(b, opt, oldSide, b.container(WidgetKind.column, [text],
         slot: rowTint(row.kind), paintBackground: row.kind != RowKind.context));
+}
+
+// One half of a split row, which `SEL9` finds its pane by.
+private uint paneHalf(ref Builder b, DiffViewOptions opt, bool oldSide, uint node) @safe
+{
+    if (opt.selectable !is null)
+    {
+        if (oldSide)
+            opt.selectable.oldHalves ~= node;
+        else
+            opt.selectable.newHalves ~= node;
+    }
+    return halfWidth(b, node);
 }
 
 private uint viewHunk(ref Builder b, const ref DiffDoc doc, in Hunk hunk,
@@ -1108,7 +1227,8 @@ private uint viewRow(ref Builder b, const ref DiffDoc doc, in Row row,
         ? styledLine(opt.newStyled, row.newLine)
         : styledLine(opt.oldStyled, row.oldLine);
     // `DST5`: a row the editor's caret or selection is on draws through it.
-    if (auto edited = editedSpans(opt, row))
+    auto edited = editedSpans(opt, row);
+    if (edited !is null)
         spans = edited;
     else
         final switch (row.kind)
@@ -1126,6 +1246,9 @@ private uint viewRow(ref Builder b, const ref DiffDoc doc, in Row row,
                 Slot.diffEmphAdded, true);
             break;
         }
+    // `SEL9`: the row's text is the unified column's.
+    if (opt.selectable !is null && edited is null)
+        opt.selectable.key(spans, DiffTextDomains.Pane.unified);
     const rowKey = editedKey(opt, row);
     const code = keyed(b, b.add(Widget(kind: WidgetKind.rich, spans: spans)),
         rowKey != 0 ? rowKey : cursor ? diffRowCursorKey : 0);
@@ -1349,6 +1472,50 @@ version (unittest)
                     assert(sp.paintBackground, "emphasis still paints itself");
             }
     assert(sawStyledEmph && sawStyledBase);
+}
+
+/// `SEL9`: asked for, the view keys each code row onto its pane's text: one
+/// column unified, an old and a new pane split, their offsets disjoint.
+@("diff_view.DiffTextDomains.keysEachPane")
+@safe unittest
+{
+    alias Pane = DiffTextDomains.Pane;
+    auto doc = diffText("one\ntwo\nthree\n", "one\n2\nthree\n", "x.txt", "x.txt");
+
+    DiffViewOptions opt;
+    opt.selectable = new DiffTextDomains;
+    cast(void) viewDiffDoc(doc, opt);
+    assert(opt.selectable.text(Pane.unified) == "one\ntwo\n2\nthree");
+    assert(opt.selectable.text(Pane.old_) == "" && opt.selectable.text(Pane.new_) == "");
+
+    opt.layout = DiffLayout.split;
+    opt.selectable = new DiffTextDomains;
+    auto tree = viewDiffDoc(doc, opt);
+    const d = opt.selectable;
+    assert(d.text(Pane.old_) == "one\ntwo\nthree" && d.text(Pane.new_) == "one\n2\nthree");
+    assert(d.text(Pane.unified) == "");
+    // A range reads one pane, and never reaches across into the other.
+    const two = DiffTextDomains.base(Pane.old_) + 4;
+    assert(d.slice(two, two + 3) == "two");
+    assert(d.slice(two, DiffTextDomains.base(Pane.new_) + 1) is null);
+    Pane p;
+    assert(d.paneOf(DiffTextDomains.base(Pane.new_) + 2, p) && p == Pane.new_);
+    assert(!d.paneOf(5, p), "the document's own bytes are no pane's");
+    // The headers and the gutters stay out of it (`SEL2`).
+    size_t keyed;
+    foreach (ref n; tree.nodes)
+        foreach (ref s; n.spans)
+            if (s.srcStart != size_t.max)
+            {
+                assert(d.slice(s.srcStart, s.srcEnd) == s.text);
+                ++keyed;
+            }
+    assert(keyed == 6, "the six lines' spans, nothing else");
+
+    // A static sink asks for none, and nothing is keyed.
+    foreach (ref n; viewDiffDoc(doc).nodes)
+        foreach (ref s; n.spans)
+            assert(s.srcStart == size_t.max);
 }
 
 @("diff_view.viewDiffDoc.structure")

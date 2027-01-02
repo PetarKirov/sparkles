@@ -65,7 +65,8 @@ import sparkles.doc_view.ansi_model : BackgroundMode;
 import review_store : ReviewSession;
 import sparkles.doc_view.diff_edit : DiffEdit;
 import sparkles.doc_view.diff_view : DiffLayout;
-import sparkles.doc_view.document : Document;
+import sparkles.doc_view.document : ContentKind, Document;
+import sparkles.docs.source_set : plainTally, twoslashTally;
 import dsv_browser : DsvBrowser, PaletteRow, paletteRows, rowMaskFor;
 import sparkles.doc_view.dsv_view : adaptDsv, DsvCopy, DsvModel, dsvStatusNote, DsvWindow,
     flagsOf, modelFor;
@@ -324,14 +325,19 @@ struct WorkspaceTui
             tree.width = 0; // the paint/hit helpers read this as "no pane"
         if (treeVisible)
             tree.rebuild();
-        if (relayoutNow || viewer.paneWidth == laidOutWidth)
-        {
-            viewer.relayout();
-            laidOutWidth = viewer.paneWidth;
-            relayoutPending = false;
-        }
+        // A window's resize (`relayoutNow` false, a view built whole): a new
+        // width, or a height the preview's fences re-fit to, waits for the
+        // debounce in `view`; a height alone only moves the scroll space.
+        if (relayoutNow)
+            relayoutViewer();
         else
-            relayoutPending = true;
+        {
+            viewer.fitRows();
+            const vm = &viewer.vm;
+            relayoutPending = viewer.paneWidth != laidOutWidth
+                || (vm.buildsPreview && vm.codeMaxLines < 0
+                    && viewer.docViewRows != vm.fittedRows);
+        }
         if (initialLine > 0 && !initialLocApplied)
         {
             applyInitialLocation();
@@ -1122,6 +1128,7 @@ struct WorkspaceTui
             doc.diffSides, doc.diffSession, doc.diffEmphasis,
             doc.coverage, doc.hasCoverage);
         viewer.docNote = doc.dsvNote;
+        docSummary = entrySummary(path, doc);
         viewer.vm.docPath = path; // .editorconfig discovery (format preview)
         // `CFV1`: a file git calls conflicted opens in the conflict view.
         {
@@ -1380,6 +1387,8 @@ struct WorkspaceTui
             ++n;
         }
         const want = found && n > 1 ? at + 1 : 0;
+        // The summary goes with the place: a lone file is no set to sum up.
+        viewer.setSummary = want ? docSummary : null;
         if (want == setPosAt && n == setPosOf)
             return;
         setPosAt = want;
@@ -1388,6 +1397,8 @@ struct WorkspaceTui
     }
 
     private size_t setPosAt, setPosOf;
+    // The open document's `entrySummary`, taken when it opens (or reloads).
+    private string docSummary;
 
     private string[] visibleFiles() @system
     {
@@ -1856,15 +1867,23 @@ struct WorkspaceTui
                 (in PointerEvent p) { took = !modal && barPointer(p); },
                 (in GestureEvent g) {
                     // Which gesture zooms, and by how much, is hue's: the
-                    // window's ±2 px steps.
-                    if (g.gesture == Gesture.pinch && g.scale != 1 && hostZooms)
-                        fontStepAsk += g.scale > 1 ? fontStepPx : -fontStepPx;
+                    // window's ±2 px steps, one per threshold the pinch
+                    // crosses: the native arm reports a pinch as many small
+                    // ratios, each of which must not step the font (`AND6`).
+                    if (g.gesture == Gesture.pinch && hostZooms)
+                        fontStepAsk += pinchZoom.steps(g.scale) * fontStepPx;
                     took = g.gesture == Gesture.pinch;
                 },
                 (in KeyEvent k) {
                     if (k.key != Key.back)
                         return;
-                    if (modal)
+                    // An open line (search, goto, the explorer's filter)
+                    // or a key sequence in flight is the topmost thing on
+                    // screen too: Back closes it before the explorer.
+                    const lineOpen = (treeFocused && tree.inputActive)
+                        || (!treeFocused && viewer.inputActive)
+                        || tree.lanternPending || viewer.lanternPending;
+                    if (modal || lineOpen)
                     {
                         asEscape = true;
                         escape = k;
@@ -2411,14 +2430,32 @@ struct WorkspaceTui
     changes the width almost every frame, and a view built whole (a diff,
     twoslash) re-wraps only once the width has held for
     `ResizeDebounce.settleFrames` passes, painting the slightly stale
-    lines meanwhile. A view laid out as a window costs what the pane
-    shows, so it follows the drag; a terminal's resizes are discrete.
+    lines meanwhile. A height alone lays nothing out again — only the
+    preview's fences read it, and their re-fit is debounced the same way —
+    so a vertical drag keeps the built rows and scrolls in the new height.
+    A view laid out as a window costs what the pane shows, so it follows
+    the drag; a terminal's resizes are discrete.
     */
     private ResizeDebounce resizeDebounce;
     /// ditto
-    private int laidOutWidth = -1;
+    private int laidOutWidth = -1, laidOutRows = -1;
     /// ditto
     private bool relayoutPending;
+
+    // The viewer laid out at the pane's size, which the debounce compares
+    // the next frames against.
+    private void relayoutViewer() @system
+    {
+        viewer.relayout();
+        laidOutWidth = viewer.paneWidth;
+        laidOutRows = viewer.docViewRows;
+        relayoutPending = false;
+    }
+
+    // The pane's size as one value, so the debounce counts the frames the
+    // whole size holds, not the width alone.
+    private static int sizeKey(int cols, int rows) @safe pure nothrow @nogc
+        => cols * 0x1_0000 + rows;
     private bool seeded;
     private int shotFrames, shotSettledAt = -1, shotAt = -1;
     /// ditto: a worker that never settles must not hang the capture.
@@ -2544,6 +2581,8 @@ struct WorkspaceTui
     private bool touch;
     /// ditto
     private SoftKeyboard fieldKeyboard;
+    /// ditto: the pinch's scale since its last font step.
+    private PinchSteps pinchZoom;
     /// ditto: the press in flight over the bar (`STM10`).
     private PressState barPress;
     /// ditto
@@ -2954,11 +2993,10 @@ struct WorkspaceTui
         }
         if (relayoutPending)
         {
-            if (resizeDebounce.step(viewer.paneWidth, laidOutWidth))
+            if (resizeDebounce.step(sizeKey(viewer.paneWidth, viewer.docViewRows),
+                sizeKey(laidOutWidth, laidOutRows)))
             {
-                viewer.relayout();
-                laidOutWidth = viewer.paneWidth;
-                relayoutPending = false;
+                relayoutViewer();
                 commitPaneScrolls();
             }
             else
@@ -3572,9 +3610,7 @@ WorkspaceExit runWorkspace(string target, bool isDir,
             // interface face follows it: a popup's docs read at their scale
             // of the code beside them, and zoom with it (`GLY10`).
             cfg.uiFollowsCellFont = true;
-            // Taps, drags as scrolls, long-presses and pinches on a
-            // touchscreen, through the shared recogniser (`IXB8`).
-            cfg.touchGestures = TouchGestures.all;
+            askTouch(cfg);
             static if (raylibArm)
                 cfg.traceSink = &raylibTraceLog;
         }
@@ -3740,6 +3776,80 @@ private enum liveTickDefault = 33.msecs;
 private Duration liveTick(ref WorkspaceTui w) @safe pure nothrow @nogc
     => w.cfg !is null ? w.cfg.resolved.timing.liveTickMs.msecs : liveTickDefault;
 
+/**
+What the window asks of a touchscreen (`AND6`, `AND15`): taps, drags as
+scrolls, long-presses and pinches through the shared recogniser (`IXB8`),
+and a long-press that then drags as the left button, so a finger held still
+starts the selection a drag extends while a finger that moves scrolls.
+*/
+package void askTouch(ref RunConfig cfg) @safe pure nothrow @nogc
+{
+    cfg.touchGestures = TouchGestures.all;
+    cfg.longPressDrags = true;
+}
+
+///
+@("workspace.askTouch.aLongPressSelects")
+@safe pure nothrow @nogc
+unittest
+{
+    RunConfig cfg;
+    askTouch(cfg);
+    assert(cfg.touchGestures == TouchGestures.all);
+    assert(cfg.longPressDrags, "a long-press starts a selection, a drag scrolls");
+}
+
+/**
+A pinch's font steps (`AND6`): the ratios it arrives in, multiplied, step
+once each time their product crosses the recogniser's zoom thresholds
+(`GestureConfig.pinchOut`, `GestureConfig.pinchIn`), and the remainder
+carries. A whole-step pinch (the raylib arm) steps once per event; the
+native arm's run of small ratios steps as often as one hand's travel would.
+*/
+package struct PinchSteps
+{
+    private float carried = 1;
+
+    /// The steps `scale` completes: positive zooms in, negative out.
+    int steps(float scale) @safe pure nothrow @nogc
+    {
+        import sparkles.input.gesture : GestureConfig;
+
+        enum zoomIn = GestureConfig.init.pinchOut, zoomOut = GestureConfig.init.pinchIn;
+        if (!(scale > 0))
+            return 0;
+        carried *= scale;
+        int n;
+        for (; carried >= zoomIn; carried /= zoomIn)
+            ++n;
+        for (; carried <= zoomOut; carried /= zoomOut)
+            --n;
+        return n;
+    }
+}
+
+///
+@("workspace.PinchSteps.oneStepPerThreshold")
+@safe pure nothrow @nogc
+unittest
+{
+    PinchSteps p;
+    // The native arm's small ratios: none steps alone, together they do.
+    int total;
+    foreach (_; 0 .. 10)
+        total += p.steps(1.01f);
+    assert(total == 0, "10 % is short of a step");
+    foreach (_; 0 .. 5)
+        total += p.steps(1.01f);
+    assert(total == 1, "15 % is one");
+    // A whole-step ratio is one step, out as in.
+    PinchSteps q;
+    assert(q.steps(1.2f) == 1);
+    assert(q.steps(1 / 1.2f) == -1, "and back where it began");
+    assert(q.steps(0.85f) == -1);
+    assert(q.steps(1) == 0 && q.steps(0) == 0);
+}
+
 /// The wait deadline both loop arms compute identically: the lantern
 /// panel's remainder (`LTN4`), capped by the live oracle's tick while an
 /// oracle runs, capped at 150 ms while a git-status refresh is in flight.
@@ -3864,6 +3974,50 @@ version (unittest)
         w.openDoc(buildPath(root, "alpha.d"));
         return tmp;
     }
+}
+
+/**
+The one-line summary of a document set's entry, for the document's header
+(`GNV2`) — the gallery's `GAL8`: a twoslash payload's node tally
+(`hover×2 query`), else the language and line count of the file at `path`
+(`d · 12 lines`; a DSV file counts its own bytes, not the decoded grid). A
+diff has none: its header and files carry their own counts.
+*/
+string entrySummary(string path, in WorkspaceDoc doc) @safe pure
+{
+    final switch (doc.kind)
+    {
+        case ContentKind.twoslash:
+            return twoslashTally(doc.twoslash.nodes);
+        case ContentKind.dsv:
+            return plainTally(path, doc.dsvText.length ? doc.dsvText : doc.source);
+        case ContentKind.code:
+        case ContentKind.markdown:
+            return plainTally(path, doc.source);
+        case ContentKind.diff:
+            return null;
+    }
+}
+
+///
+@("workspace.entrySummary")
+@safe pure
+unittest
+{
+    import sparkles.twoslash : Node, NodeType;
+
+    assert(entrySummary("src/app.d", WorkspaceDoc(source: "int a;\nint b;\n"))
+        == "d · 2 lines");
+    assert(entrySummary("notes.md", WorkspaceDoc(kind: ContentKind.markdown,
+        source: "# hi")) == "markdown · 1 line");
+
+    WorkspaceDoc tw = WorkspaceDoc(kind: ContentKind.twoslash, source: "x");
+    tw.twoslash.nodes = [Node(type: NodeType.hover), Node(type: NodeType.query),
+        Node(type: NodeType.hover)];
+    assert(entrySummary("a.twoslash.json", tw) == "hover×2 query");
+
+    assert(entrySummary("x.patch", WorkspaceDoc(kind: ContentKind.diff,
+        source: "--- a\n+++ b\n")) is null);
 }
 
 /**
@@ -4213,13 +4367,35 @@ unittest
     assert(h.keyboard == [true, false], "shown for the field, put away after");
 
     // A pinch steps the font.
-    w.handle(h, Event(GestureEvent(gesture: Gesture.pinch, scale: 1.4f)));
+    w.handle(h, Event(GestureEvent(gesture: Gesture.pinch, scale: 1.2f)));
     cast(void) w.view(h);
     assert(h.fontSizePx == 20 + WorkspaceTui.fontStepPx, "a pinch out zooms in");
+    // The native arm's pinch is a run of small ratios: a step per threshold
+    // their product crosses, not one per event.
+    foreach (_; 0 .. 15)
+        w.handle(h, Event(GestureEvent(gesture: Gesture.pinch, scale: 1.01f)));
+    cast(void) w.view(h);
+    assert(h.fontSizePx == 20 + 2 * WorkspaceTui.fontStepPx, "one step for 16 %");
 
-    // Back closes the explorer (held, it steps once), then leaves.
+    // An open line is on top of the explorer: Back closes it first, as
+    // Escape does — the document's search line, then the explorer's filter,
+    // which raised the soft keyboard as well.
     if (!w.treeVisible)
         w.toggleExplorerPane();
+    w.treeFocused = false;
+    w.handle(h, Event(KeyEvent(Key.char_, '/')));
+    assert(w.viewer.inputActive);
+    assert(w.handle(Event(KeyEvent(Key.back))));
+    assert(!w.viewer.inputActive && w.treeVisible, "Back closed the line, not the explorer");
+    w.treeFocused = true;
+    w.tree.filterStart();
+    cast(void) w.view(h);
+    assert(w.handle(Event(KeyEvent(Key.back))));
+    assert(!w.tree.searching && w.treeVisible, "…and the explorer's filter");
+    cast(void) w.view(h);
+    assert(h.keyboard == [true, false, true, false], "the filter's keyboard came and went");
+
+    // Back closes the explorer (held, it steps once), then leaves.
     assert(w.handle(Event(KeyEvent(Key.back))));
     assert(!w.treeVisible, "Back closed the explorer");
     assert(w.handle(Event(KeyEvent(key: Key.back, action: KeyAction.repeat))),
@@ -4245,6 +4421,70 @@ unittest
     assert(w.handle(Event(KeyEvent(Key.back))));
     assert(!w.settings.active, "Back closed the settings pane");
     assert(!w.handle(Event(KeyEvent(Key.back))), "then leaves");
+}
+
+@("workspace.touchDragScrollsAndALongPressSelects")
+@system
+unittest
+{
+    import sparkles.input.gesture : GestureRecognizer;
+    import sparkles.ui.tokens : TargetCapabilities;
+
+    // `AND6` through the workspace: what the recogniser makes of a finger
+    // on the document. A drag is a scroll and selects nothing; a tap is a
+    // click, which selects nothing either; a long-press, which the window
+    // asks to drag as the left button (`askTouch`), starts a selection the
+    // finger's drag extends.
+    WorkspaceTui w;
+    auto tmp = longDocWorkspace(w, "hue-workspace-touch-drag");
+    w.touch = true;
+    w.arrange(100, 12);
+    w.viewer.adoptTarget(TargetCapabilities.init, InputCapabilities.init);
+
+    // The recogniser's own events for a finger dragged up the pane.
+    GestureRecognizer g;
+    g.cfg.cellH = 20;
+    Event[] drag;
+    void feed(bool down, float y)
+    {
+        g.pointer(0, down, PointF(500, y));
+        g.tick(16);
+        for (auto e = g.next(); !isNoEvent(e); e = g.next())
+            drag ~= e;
+    }
+    feed(true, 200);
+    foreach (y; [180, 150, 120, 90, 60])
+        feed(true, y);
+    feed(false, 60);
+    assert(drag.length > 0);
+    foreach (e; drag)
+    {
+        // At the drag's anchor, as the host delivers them.
+        Event at = e.match!(
+            (in WheelEvent wh) => Event(WheelEvent(dx: wh.dx, dy: wh.dy, pos: Point(50, 5),
+                precise: wh.precise, fdx: wh.fdx, fdy: wh.fdy, begins: wh.begins)),
+            (in PointerEvent p) => Event(PointerEvent(action: p.action, button: p.button,
+                pos: Point(50, 5))),
+            (ref other) => Event(other));
+        w.handle(at);
+    }
+    assert(w.viewer.vm.top > 0, "the drag scrolled the document");
+    assert(!w.viewer.hasSelection, "and selected nothing");
+
+    // A tap: a press and a release where it landed.
+    foreach (a; [PointerAction.press, PointerAction.release])
+        w.handle(Event(PointerEvent(action: a, button: PointerButton.left, pos: Point(50, 5))));
+    assert(!w.viewer.hasSelection, "a tap selects nothing");
+
+    // A long-press, then the left button the host presses for it, dragged.
+    w.handle(Event(GestureEvent(gesture: Gesture.longPress, pos: Point(50, 3))));
+    w.handle(Event(PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(50, 3))));
+    w.handle(Event(PointerEvent(action: PointerAction.drag, button: PointerButton.left,
+        pos: Point(60, 6))));
+    w.handle(Event(PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: Point(60, 6))));
+    assert(w.viewer.hasSelection, "a long-press drag selects");
 }
 
 @("workspace.windowResizeDebouncesAWholeLayout")
@@ -4292,6 +4532,69 @@ unittest
     t.size = Size(60, 24);
     cast(void) w.view(t);
     assert(!w.relayoutPending, "a terminal's resize is discrete");
+}
+
+@("workspace.windowResizeBuildsAWholeViewOnceSettled")
+@system
+unittest
+{
+    import sparkles.ui_app.record : RecordingHost;
+
+    // A view built whole (a diff, twoslash) costs a build per layout: a drag
+    // must pay one, once the size holds, whichever way it moves.
+    WorkspaceTui w;
+    auto tmp = fixtureWorkspace(w, "hue-workspace-drag-builds");
+    RecordingHost h;
+    h.size = Size(80, 24);
+    w.viewer.vm.windowed = false; // as a diff or twoslash lays out
+    cast(void) w.view(h);
+    const before = w.viewer.vm.layouts;
+
+    void settle()
+    {
+        foreach (_; 0 .. ResizeDebounce.settleFrames + 1)
+            cast(void) w.view(h);
+    }
+
+    // A burst sweeping both axes paints the built rows, then builds once.
+    foreach (i; 0 .. 6)
+    {
+        h.size = Size(78 - i, 23 - i);
+        cast(void) w.view(h);
+        assert(w.viewer.vm.layouts == before, "no build while the size moves");
+        assert(w.viewer.vm.viewRows == w.viewer.docViewRows,
+            "the scroll space follows the drag");
+    }
+    settle();
+    assert(w.viewer.vm.layouts == before + 1, "one build once it held");
+    assert(!w.relayoutPending);
+
+    // A drag of the height alone builds nothing: the rows are the same.
+    foreach (rows; [20, 22, 24, 21])
+    {
+        h.size = Size(73, rows);
+        cast(void) w.view(h);
+    }
+    settle();
+    assert(w.viewer.vm.layouts == before + 1, "a height builds no layout");
+    assert(w.viewer.vm.viewRows == w.viewer.docViewRows);
+    assert(!w.relayoutPending);
+
+    // A single resize still builds, after the same pause.
+    h.size = Size(90, 21);
+    cast(void) w.view(h);
+    assert(w.relayoutPending);
+    settle();
+    assert(w.viewer.vm.layouts == before + 2, "a lone resize builds once");
+
+    // Dragged back to the size it was built at, nothing is left pending.
+    h.size = Size(70, 21);
+    cast(void) w.view(h);
+    h.size = Size(90, 21);
+    cast(void) w.view(h);
+    assert(!w.relayoutPending, "back at the built width");
+    settle();
+    assert(w.viewer.vm.layouts == before + 2);
 }
 
 @("workspace.captureSeedsAndTheSettledShot")
@@ -4791,8 +5094,31 @@ unittest
     assert(w.tree.current.canFind("beta.d"));
     w.paint(g);
     assert(row(0)[w.viewer.originX .. $].canFind("beta.d"), row(0));
-    // GNV2: the header says where the file stands among the tree's files.
+    // GNV2: the header says where the file stands among the tree's files,
+    // and sums the file up beside its name (`GAL8`).
     assert(row(0)[w.viewer.originX .. $].canFind("2/2 files"), row(0));
+    assert(!row(0).canFind("1 line"), "a narrow pane keeps the name, drops the summary");
+    w.arrange(120, 12);
+    g.resize(120, 12);
+    w.paint(g);
+    assert(row(0)[w.viewer.originX .. $].canFind("beta.d d · 1 line"), row(0));
+    {
+        // The window paints the same header, as text runs on its canvas.
+        import cell_target : CanvasTarget;
+        import sparkles.ui.canvas : OpKind, RecordingCanvas;
+
+        RecordingCanvas rec;
+        auto target = CanvasTarget!(RecordingCanvas*)(&rec, 120, 12,
+            RgbColor(200, 200, 200), RgbColor(10, 10, 10));
+        w.paint(target);
+        string top;
+        foreach (ref op; rec.ops)
+            if (op.kind == OpKind.textRun && op.rect.y == 0)
+                top ~= op.text ~ "|";
+        assert(top.canFind("d · 1 line") && top.canFind("2/2 files"), top);
+    }
+    w.arrange(80, 12);
+    g.resize(80, 12);
 
     // GNV1: the mouse's thumb buttons walk the same files, wrapping.
     assert(w.handle(Event(PointerEvent(action: PointerAction.press,
