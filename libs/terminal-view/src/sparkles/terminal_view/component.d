@@ -64,7 +64,7 @@ import sparkles.terminal_view.painter : isTerminalPainter, NoTextures;
 import sparkles.terminal_view.png_decoder : installPngDecoder;
 import sparkles.terminal_view.pointer : PaneGeometry, pointerEvent, pointerFrame, PointerTrack,
     wheelEvent;
-import sparkles.terminal_view.program_status : ProgramStatuses;
+import sparkles.terminal_view.program_status : ProgramReport, ProgramStatuses;
 import sparkles.terminal_view.protocols : ClipboardReadAnswer, ClipboardReadPolicy,
     ColorScheme, maxPendingOpens, PasteConfirm, PasteConfirmRequest, ProtocolPolicy,
     TerminalViewHooks;
@@ -755,6 +755,15 @@ struct TerminalView
         return true;
     }
 
+    /// ditto, drawn with `fonts`, as `open` takes them.
+    version (TerminalViewRaylib)
+    bool openRemote(FontSet* fonts, ushort cols, ushort rows) @system
+    {
+        this.fonts = fonts;
+        s.fontSize = fonts.size;
+        return openRemote(cols, rows, fonts.cellW(), fonts.cellH(), drawsPixels: true);
+    }
+
     private void applyPendingRemote() @system
     {
         if (pendingRemoteSnapshot.length)
@@ -1305,7 +1314,7 @@ struct TerminalView
                 {
                     auto c = h.canvas;
                     ok = opts.remote
-                        ? openRemote(cast(ushort) paneCols, cast(ushort) paneRows, c.fonts.cellW(), c.fonts.cellH(), true)
+                        ? openRemote(c.fonts, cast(ushort) paneCols, cast(ushort) paneRows)
                         : open(c.fonts, cast(ushort) paneCols, cast(ushort) paneRows);
                 }
             }
@@ -2377,6 +2386,8 @@ struct TerminalView
     {
         import sparkles.terminal_view.process_info : foregroundProcess, processName;
 
+        if (opts.remote)
+            return remoteProcess;
         char[64] name;
         const n = processName(foregroundProcess(s.pty_fd), name);
         return n ? name[0 .. n].idup : null;
@@ -2406,6 +2417,40 @@ struct TerminalView
     /// until the next pump, reset or change to the reporting policy.
     ref const(ProgramStatuses) programStatuses() const return @safe pure nothrow @nogc
         => s.protocol.statuses;
+
+    /// What runs in the foreground of a remote terminal, and where (`TRX9`): what the
+    /// notification log and the application call it.
+    string remoteProcess, remoteDirectory;
+
+    /// Takes one record of a remote terminal's program, whose server holds them (`TRX9`).
+    /// Like the others, the host asks for the result with `programStatuses`.
+    void takeRemoteStatus(scope const ProgramReport report) @safe pure nothrow @nogc
+    {
+        if (opts.remote && !s.protocol.statusDisabled)
+            s.protocol.statuses.take(report);
+    }
+
+    /// Removes the record `id` of a remote terminal.
+    void removeRemoteStatus(scope const(char)[] id) @safe pure nothrow @nogc
+    {
+        if (opts.remote)
+            s.protocol.statuses.remove(id);
+    }
+
+    /// Makes `all` the records of a remote terminal.
+    void replaceRemoteStatuses(scope const(ProgramReport)[] all) @safe pure nothrow @nogc
+    {
+        if (opts.remote && !s.protocol.statusDisabled)
+            s.protocol.statuses.replace(all);
+    }
+
+    /// Delivers what a remote terminal's program asks the user to see, as the
+    /// notifications of a local one are (`TPR8`, `TPR9`, `TPG9`).
+    void notifyRemote(in Notification n) @system
+    {
+        if (opts.remote && !n.empty)
+            deliverNotification(n);
+    }
 
     /// Disable probes and reports together, withdrawing all live records.
     /// As with a wire update, the host hears about it at `deliverEvents`.
@@ -2654,7 +2699,7 @@ struct TerminalView
             tabTitle: tab.idup,
             paneTitle: title.idup,
             process: foregroundProcessName(),
-            cwd: cwd.idup,
+            cwd: opts.remote ? remoteDirectory : cwd.idup,
             title: n.title.idup,
             body: n.body.idup,
             protocol: n.protocol,

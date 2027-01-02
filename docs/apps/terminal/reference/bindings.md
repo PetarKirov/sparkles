@@ -46,6 +46,9 @@ keeps this page equal to it.
 | `Leader t t`          | tabs and panes    | a pane          |
 | `Leader t x`          | close tab         | a pane          |
 | `Leader t 1-9`        | go to tab         | a pane          |
+| `Leader t r`          | rename tab        | a pane          |
+| `Leader t h`          | move tab left     | a pane          |
+| `Leader t l`          | move tab right    | a pane          |
 | `Leader p v`          | split right       | a pane          |
 | `Leader p s`          | split down        | a pane          |
 | `Leader p h`          | focus left        | a pane          |
@@ -58,6 +61,12 @@ keeps this page equal to it.
 | `Leader p Shift+L`    | resize right      | a pane          |
 | `Leader p z`          | zoom              | a pane          |
 | `Leader p x`          | close pane        | a pane          |
+| `Leader p r`          | rename pane       | a pane          |
+| `Leader p f`          | float or tile     | a pane          |
+| `Leader p Left`       | move left         | a pane          |
+| `Leader p Down`       | move down         | a pane          |
+| `Leader p Up`         | move up           | a pane          |
+| `Leader p Right`      | move right        | a pane          |
 | `Enter`               | run again         | the exit prompt |
 | `Escape`              | shell here        | the exit prompt |
 | `Ctrl+C`              | close pane        | the exit prompt |

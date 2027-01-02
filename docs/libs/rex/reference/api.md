@@ -48,29 +48,54 @@ task.cancel(); // from any thread; returns at once
 
 ## Control connection — `sparkles.rex.control`
 
-| Symbol                                                                                                        | Meaning                                                                                                                                                                                  |
-| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rexApiRevision`, `rexMinApiRevision`                                                                         | The offered API revision (64) and minimum accepted revision (0)                                                                                                                          |
-| `RexControlCore`                                                                                              | Pure state machine for HELLO/WELCOME, request ids, replies, events and sequence ordering                                                                                                 |
-| `RexControl.connect(client, endpoint, ...)`                                                                   | Opens `/api/control` with `rex.control.v1`, sends HELLO and accepts WELCOME                                                                                                              |
-| `RexControl.request(method, args)`                                                                            | Sends a typed request and waits for its reply. Other fibers can send theirs meanwhile                                                                                                    |
-| `RexControl.post(method, args)`                                                                               | Sends a request in order and does not wait for its reply; waits only while `rexMaxPosted` (64) are unanswered. That for `timeoutMs` ends the connection. `onRefused` learns of a refusal |
-| `RexControl.sessionList()`, `sessionView(id)`                                                                 | Shared typed `session.list` and `session.view` requests and replies                                                                                                                      |
-| `RexControl.nextEvents(until)`, `hasEnded`, `close()`                                                         | Waits for events until a time; tells whether the connection has ended; says goodbye and closes                                                                                           |
-| `RexWelcome`, `RexReply`, `RexEvent`, `RexHelloOptions`                                                       | Parsed control protocol values; variable payloads are owned `JSONValue`s                                                                                                                 |
-| `RexSessionViewChangedPayload`, `RexBlockClosedPayload`, `RexSessionDestroyedPayload`, `RexBlockEventPayload` | Typed event payloads decoded by `sparkles:wired`                                                                                                                                         |
+| Symbol                                                                                                                                    | Meaning                                                                                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rexApiRevision`, `rexMinApiRevision`                                                                                                     | The offered API revision (64) and minimum accepted revision (0)                                                                                                                          |
+| `RexControlCore`                                                                                                                          | Pure state machine for HELLO/WELCOME, request ids, replies, events and sequence ordering                                                                                                 |
+| `RexControl.connect(client, endpoint, ...)`                                                                                               | Opens `/api/control` with `rex.control.v1`, sends HELLO and accepts WELCOME                                                                                                              |
+| `RexControl.request(method, args)`                                                                                                        | Sends a typed request and waits for its reply. Other fibers can send theirs meanwhile                                                                                                    |
+| `RexControl.post(method, args)`                                                                                                           | Sends a request in order and does not wait for its reply; waits only while `rexMaxPosted` (64) are unanswered. That for `timeoutMs` ends the connection. `onRefused` learns of a refusal |
+| `RexControl.bootstrap(args)`, `attach(id)`, `sessionList()`, `sessionView(id)`                                                            | Shared typed requests. Each returns a `RexSequenced!T`: the decoded `value`, and the `seq` of the last event that it includes                                                            |
+| `RexControl.nextEvents(until)`, `hasEnded`, `close()`                                                                                     | Waits for events until a time; tells whether the connection has ended; says goodbye and closes                                                                                           |
+| `RexWelcome`, `RexReply`, `RexEvent`, `RexHelloOptions`                                                                                   | Parsed control protocol values; variable payloads are owned `JSONValue`s                                                                                                                 |
+| `RexSessionViewChangedPayload`, `RexBlockClosedPayload`, `RexSessionDestroyedPayload`, `RexSessionCreatedPayload`, `RexBlockEventPayload` | Typed event payloads decoded by `sparkles:wired`                                                                                                                                         |
+
+## Order of events and responses — `sparkles.rex.order`
+
+A response includes the events up to its `seq`, but only as far as it reports them.
+`RexEventOrder` keeps this for one connection:
+
+| Symbol                           | Meaning                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------- |
+| `listed(seq)`                    | A session list was applied                                                            |
+| `viewed(session, seq, revision)` | A view has come. Returns whether it is news; an older or equal revision is not        |
+| `needsView(session, revision)`   | Whether a change to `revision` calls for the view                                     |
+| `admit(event)`                   | Whether to apply an event now. Ask for each event in order, just before it is applied |
+| `holds`, `forget`, `sessions`    | The sessions whose views are known                                                    |
+| `reset()`                        | For a new connection, which counts from 1 again                                       |
+| `scopeOf(name)`, `RexEventScope` | Which response can include an event: a list, a view, both or none                     |
+
+```d
+RexEventOrder order; // one for each connection
+auto boot = control.bootstrap(args);
+order.listed(boot.value.seq);
+// … apply the sessions and views, with `order.viewed` for each view …
+foreach (e; control.nextEvents.value)
+    if (order.admit(e))
+        handle(e); // may request a view, which answers the events behind this one
+```
 
 ## Terminal data stream — `sparkles.rex.data`
 
-| Symbol                                                         | Meaning                                                                                                                                             |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RexDataStream.connect(client, endpoint, ticket)`              | Opens `/api/data` with `rex.data.terminal.v1` and performs the binary HELLO/WELCOME handshake                                                       |
-| `RexDataStream.resume(client, endpoint, token, offset, nonce)` | Reopens a dropped stream with RESUME and verifies the channel nonce                                                                                 |
-| `RexDataStream.readChunk()`, `disconnect()`, `close()`         | Waits for a binary chunk, which is valid until the next call; ends without a goodbye, so that the stream can be resumed; or says goodbye and closes |
-| `SnapshotBuffer.push(chunk)`                                   | Finds the `GHOSTSNP` snapshot's FINISH record across arbitrary chunk boundaries                                                                     |
-| `RexApcParser.feed(chunk, sink)`                               | Splits nonce-matched Rex APCs from live VT output and decodes typed metadata                                                                        |
-| `RexApcMetadata`, `RexResizeApc`, `RexThemeApc`                | Owned APC metadata; `parseResizeApc`, `parseThemeApc`, `parseChildExitApc` read it                                                                  |
-| `rexMaxDataChunk`, `rexSnapshotLimit`, `rexApcLimit`           | Framing limits: 64 KiB chunk, 128 MiB snapshot, 1 MiB APC                                                                                           |
+| Symbol                                                         | Meaning                                                                                                                                              |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RexDataStream.connect(client, endpoint, ticket)`              | Opens `/api/data` with `rex.data.terminal.v1` and performs the binary HELLO/WELCOME handshake                                                        |
+| `RexDataStream.resume(client, endpoint, token, offset, nonce)` | Reopens a dropped stream with RESUME and verifies the channel nonce                                                                                  |
+| `RexDataStream.readChunk()`, `disconnect()`, `close()`         | Waits for a binary chunk, which is valid until the next call; ends without a goodbye, so that the stream can be resumed; or says goodbye and closes  |
+| `SnapshotBuffer.push(chunk)`                                   | Finds the `GHOSTSNP` snapshot's FINISH record across arbitrary chunk boundaries                                                                      |
+| `RexApcParser.feed(chunk, sink)`                               | Splits nonce-matched Rex APCs from live VT output and decodes typed metadata                                                                         |
+| `RexApcMetadata`, `RexResizeApc`, `RexThemeApc`                | Owned APC metadata; `parseResizeApc`, `parseThemeApc`, `parseChildExitApc` read it; `parseRexColor` and `parseRexPaletteEntry` read a theme's colors |
+| `rexMaxDataChunk`, `rexSnapshotLimit`, `rexApcLimit`           | Framing limits: 64 KiB chunk, 128 MiB snapshot, 1 MiB APC                                                                                            |
 
 ## Session views — `sparkles.rex.view`
 
@@ -85,8 +110,9 @@ older servers' `com.superlogical.terminal` creator.
 
 ## Errors, JSON and the test server
 
-| Module                     | Symbols                                                                                                                                                                                              |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sparkles.rex.errors`      | `RexResult`, `RexError`, `RexErrorKind`, `rexFail`. The kind `cancelled` means that the task was cancelled, and is no fault to report                                                                |
-| `sparkles.rex.json`        | `decodeWire`, `decodeWireView`, `encodeWire`, `ownJson`, `wireField`, `wireString`, `wireULong` over `sparkles:wired`                                                                                |
-| `sparkles.rex.mock_server` | `MockRexServer`: loopback control/data server with handshake, bootstrap, request recording, control/data drops, resume/reject behavior, withheld replies and a control connection that stops reading |
+| Module                     | Symbols                                                                                                                                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sparkles.rex.errors`      | `RexResult`, `RexError`, `RexErrorKind`, `rexFail`. The kind `cancelled` means that the task was cancelled, and is no fault to report                                                                                           |
+| `sparkles.rex.json`        | `mayBeAbsent` (a field that the server leaves out or sends as `null`), `decodeWire`, `decodeWireView`, `encodeWire`, `ownJson`, `wireField`, `wireString`, `wireULong` over `sparkles:wired`                                    |
+| `sparkles.rex.mock_server` | `MockRexServer`: loopback control/data server with handshake, bootstrap, request recording, control/data drops, resume/reject behavior, withheld replies and a control connection that stops reading                            |
+| `sparkles.rex.live_server` | For tests only: `LiveRexServer`, a real server in a private directory, and `RexRelay`, which carries TCP and TLS to it and breaks connections on request ([how to run](../../../specs/terminal/testing.md#the-live-rex-server)) |

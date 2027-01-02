@@ -687,7 +687,7 @@ version (unittest)
                 || a.rect.x + a.rect.width <= c.rect.x || c.rect.x + c.rect.width <= a.rect.x,
                 "two targets overlap");
     auto shown = targets(l);
-    assert(shown.canFind("split right") && !shown.canFind("close pane"));
+    assert(shown.canFind("split right") && !shown.canFind("move right"));
     const height = l.bounds.height;
 
     // A drag scrolls it between rows; the sheet holds its height throughout.
@@ -704,5 +704,5 @@ version (unittest)
     auto end = layout();
     assert(end.bounds.height == height);
     shown = targets(end);
-    assert(shown.canFind("close pane") && !shown.canFind("split right"));
+    assert(shown.canFind("move right") && !shown.canFind("split right"));
 }

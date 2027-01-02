@@ -437,7 +437,7 @@ struct DroidTerminal
         host.syncRexCatalogs(rexCatalogSpecs(config.effective, rexVersionText, launch));
         if (!launch.enabled)
         {
-            if (host.rex !is null)
+            if (host.rex !is null && !launch.isOnDemand)
                 host.detachRex();
             return;
         }
@@ -608,6 +608,9 @@ struct DroidTerminal
                 TermCommand.focusUp, TermCommand.focusDown, TermCommand.resizeLeft,
                 TermCommand.resizeRight, TermCommand.resizeUp, TermCommand.resizeDown,
                 TermCommand.zoomPane,
+                TermCommand.renameTab, TermCommand.renamePane, TermCommand.moveTabLeft, TermCommand.moveTabRight,
+                TermCommand.movePaneLeft, TermCommand.movePaneRight, TermCommand.movePaneUp,
+                TermCommand.movePaneDown, TermCommand.floatPane,
                 TermCommand.closePane, TermCommand.promptRerun, TermCommand.promptShell,
                 TermCommand.promptClose, TermCommand.tabTree, TermCommand.sessions, TermCommand.openAbout,
                 TermCommand.openLogs, TermCommand.openNotifications, TermCommand.openActivity,

@@ -2700,6 +2700,21 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         host.readable_ = null;
         readable.close();
     }
+    // Other threads make a pass due through the host's signal (`HST23`). It is let go
+    // of before the loop is, and a waker may be used after that in any case.
+    auto signal = host.wakeSignal;
+    {
+        auto waker = loop.waker();
+        if (waker.hasError)
+            trace(i"native arm: other threads cannot wake the loop: $(waker.error.context) ($(waker.error.code))");
+        else
+        {
+            auto wakeLoop = waker.value;
+            signal.attach(() nothrow @nogc { wakeLoop.wake(); });
+        }
+    }
+    scope (exit)
+        signal.detach();
     // The stream sources the application reads between frames
     // (`openStream`); closed, and their buffers given back, with this frame.
     StreamIngest ingest;
@@ -3813,7 +3828,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         // The turn's ingest budget: bytes a stream source holds go to its
         // sink first, and while any remain the loop does not wait (`OPL5`).
         ingest.beginTurn();
-        if (ingest.hasPending)
+        if (ingest.hasPending || signal.isDue)
             timeout = Duration.zero;
         const parkedAt = MonoTime.currTime;
         if (tickNative(wsi, loop, timeout).hasError)
@@ -3834,9 +3849,10 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         }
         // A wake with nothing to draw is still a frame pass for an
         // application that asked to be woken (`HST16`), or for an idle
-        // timeout, for a descriptor it drains turning readable, or for bytes
-        // a stream source delivered (`OPL12`).
-        const readied = readable.fired || ingest.delivered;
+        // timeout, for a descriptor it drains turning readable, for bytes a
+        // stream source delivered (`OPL12`), or for another thread's signal
+        // (`HST23`).
+        const readied = readable.fired || ingest.delivered || signal.takeDue;
         readable.fired = false;
         ingest.delivered = false;
         if (readied

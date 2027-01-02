@@ -16,6 +16,7 @@ import std.json : JSONType, JSONValue;
 import std.string : replace;
 import std.typecons : Nullable;
 
+import sparkles.base.expected : err;
 import sparkles.base.sync : AutoResetEvent, ManualResetEvent, WaitStatus;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.scope_ : checkCancellation, Scope;
@@ -24,18 +25,21 @@ import sparkles.websocket.client : WsType;
 import sparkles.wired : WireInvalid, WireName, WireOptional, WireSkip;
 import sparkles.wired.json : JsonKind, JsonValue, parseJsonDocument;
 
-import sparkles.rex.endpoint : RexEndpoint;
+import sparkles.rex.endpoint : decodePercents, RexEndpoint, RexScheme;
 import sparkles.rex.errors : RexError, RexErrorKind, RexResult, rexFail;
-import sparkles.rex.json : decodeWire, decodeWireView, encodeWire, invalidJson,
+import sparkles.rex.json : decodeWire, decodeWireView, encodeWire, invalidJson, mayBeAbsent,
     ownJson, wireField, wireString, wireULong;
 import sparkles.rex.loop : inScope, RexClient, RexLoop;
 import sparkles.rex.socket : closeSocket, openSocket, rexControlSubprotocol, rexErrorOf, RexSocket, within;
+import sparkles.rex.ssh : reachOverSsh, RexSshDesk, RexSshLease;
 import sparkles.rex.view;
 
 /// The control API revision this client speaks.
 enum uint rexApiRevision = 64;
 /// The oldest control API revision this client accepts.
 enum uint rexMinApiRevision = 0;
+/// The creator of terminal blocks.
+enum string rexTerminalCreator = "com.superlogical.terminal";
 /// The control endpoint's path.
 enum string rexControlPath = "/api/control";
 /// The largest hello the server accepts, in bytes.
@@ -104,70 +108,126 @@ struct RexEvent
         => sessionId.length != 0;
 }
 
+/// A decoded response, and the last event that was queued before its request
+/// (`RexEventOrder`).
+struct RexSequenced(T)
+{
+    ulong seq; ///
+    T value;   ///
+}
+
+/// The payload of an `event_dropped` event: the server left out an event that was too
+/// large, and what it changed has to be fetched.
+struct RexEventDroppedPayload
+{
+    @WireName("event_type") @mayBeAbsent
+    string eventType;
+    @WireName("session_id") @mayBeAbsent
+    string sessionId;
+    @WireName("block_id") @mayBeAbsent
+    string blockId;
+    @WireName("block_event_name") @mayBeAbsent
+    string blockEventName;
+}
+
 /// The payload of a `session_view_changed` event.
 struct RexSessionViewChangedPayload
 {
-    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("session_id") @mayBeAbsent
     string sessionId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     ulong revision;
 }
 
 /// The payload of a `block_closed` event.
 struct RexBlockClosedPayload
 {
-    @WireName("block_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("block_id") @mayBeAbsent
     string blockId;
-    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("session_id") @mayBeAbsent
     string sessionId;
 }
 
 /// The payload of a `session_destroyed` event.
 struct RexSessionDestroyedPayload
 {
-    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("session_id") @mayBeAbsent
     string sessionId;
 }
 
-/// The inner event of a `block_event`.
-struct RexBlockEventInner
-{
-    @WireOptional(WireSkip.whenDefault)
-    string type;
-    @WireOptional(WireSkip.whenDefault)
-    JSONValue payload;
-}
-
-/// The payload of a `block_event` event.
+/// The payload of a `block_event` event: what a block's creator reports.
 struct RexBlockEventPayload
 {
-    @WireName("block_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("block_id") @mayBeAbsent
     string blockId;
-    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("session_id") @mayBeAbsent
     string sessionId;
-    @WireOptional(WireSkip.whenDefault)
-    RexBlockEventInner event;
+    /// The creator that made the block. It gives `name` and `payload` their meaning.
+    @WireName("creator_name") @mayBeAbsent
+    string creatorName;
+    @mayBeAbsent
+    string name; ///
+    /// The event's fields, in the shape the creator lists for it.
+    @mayBeAbsent
+    JSONValue payload;
+
+    /// Whether a terminal reports it, which decides what `name` means.
+    bool isOfTerminal() const @safe pure nothrow @nogc
+        => creatorName.length == 0 || creatorName == rexTerminalCreator;
 }
 
 /// The payload of a `title_changed` block event.
 struct RexTitleChangedPayload
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string title;
 }
 
-/// The payload of a session list event (`session_created`, `session_moved`, `session_label_changed`).
+/// The payload of a `session_created` event.
+struct RexSessionCreatedPayload
+{
+    @mayBeAbsent
+    RexSessionInfo session;
+
+    private string sessionId() const @safe pure nothrow @nogc => session.sessionId;
+}
+
+/// The payload of a `session_moved` or `session_label_changed` event.
 struct RexSessionRefPayload
 {
-    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("session_id") @mayBeAbsent
     string sessionId;
 }
 
 /// The payload of a `pwd_changed` block event.
 struct RexPwdChangedPayload
 {
-    @WireOptional(WireSkip.whenDefault)
+    /// A `file://` URL when the program set it with OSC 7, or a plain path.
+    @mayBeAbsent
     string pwd;
+
+    /// The directory's path on the server's machine; null when `pwd` names none.
+    string directory() const @safe
+    {
+        import std.algorithm.searching : findSplitBefore, startsWith;
+
+        if (!pwd.startsWith("file://"))
+            return pwd;
+        auto path = decodePercents(pwd["file://".length .. $].findSplitBefore("/")[1]);
+        return path.hasValue ? path.value : null;
+    }
+}
+
+///
+@("rex.control.pwdChanged.directory")
+@safe
+unittest
+{
+    static string of(string pwd) => RexPwdChangedPayload(pwd).directory;
+    assert(of("file://host/home/me/a%20b") == "/home/me/a b");
+    assert(of("file:///tmp") == "/tmp");
+    assert(of("/srv/100%") == "/srv/100%", "a plain path has no escapes");
+    assert(of("file://host") is null && of("file:///bad%2") is null);
 }
 
 /// What one received text message was.
@@ -182,15 +242,15 @@ struct RexIncoming
 // Wired records for the stable control envelopes.
 private struct RexClientInfoWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string kind;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string platform;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string name;
-    @WireName("version") @WireOptional(WireSkip.whenDefault)
+    @WireName("version") @mayBeAbsent
     string versionText;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string label;
 }
 
@@ -202,7 +262,7 @@ private struct RexHelloWire
     @WireName("api_min_revision")
     uint apiMinRevision;
     RexClientInfoWire client;
-    @WireName("reconnect_token") @WireOptional(WireSkip.whenDefault)
+    @WireName("reconnect_token") @mayBeAbsent
     string reconnectToken;
 }
 
@@ -214,83 +274,83 @@ private struct RexWelcomeLimitsWire
 
 private struct RexWelcomeClientWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string id;
     @WireName("reconnect_token")
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string reconnectToken;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     bool resumed;
 }
 
 private struct RexWelcomeWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string type;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string protocol;
     @WireName("api_revision")
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     uint apiRevision;
     @WireName("api_server_revision")
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     uint apiServerRevision;
     @WireName("api_min_revision")
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     uint apiMinRevision;
     RexWelcomeLimitsWire limits;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexWelcomeClientWire client;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string[] features;
 }
 
 private struct RexErrorWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string message;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string code;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     int status;
 }
 
 private struct RexResponseWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string type;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string id;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     ulong seq;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     JSONValue payload;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     Nullable!RexErrorWire error;
 }
 
 private struct RexEventHeaderWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string type;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     ulong seq;
 }
 
 private struct RexInnerEventWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string type;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     JSONValue payload;
 }
 
 private struct RexSessionEventWire
 {
     @WireName("session_id")
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string sessionId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexInnerEventWire event;
 }
 
@@ -491,6 +551,9 @@ class RexControlCore
                                 evPayload, in_.event.sessionId, err);
                             break;
                         case "session_created":
+                            decoded = decodeEventSessionId!RexSessionCreatedPayload(
+                                evPayload, in_.event.sessionId, err);
+                            break;
                         case "session_moved":
                         case "session_label_changed":
                             decoded = decodeEventSessionId!RexSessionRefPayload(
@@ -553,6 +616,7 @@ class RexControl
 
     private RexClient* client;
     private RexSocket socket;
+    private RexSshLease ssh; // held while the connection is open
     private AutoResetEvent ownActivity;
     private bool isOver, isClosed;
     private RexError end;
@@ -580,10 +644,11 @@ class RexControl
         MonoTime deadline;
     }
 
-    /// Connects, handshakes and reads the WELCOME, all within `timeoutMs`.
+    /// Connects, handshakes and reads the WELCOME, all within `timeoutMs`. What SSH
+    /// needs before that has limits of its own, because it may have to ask the user, at `desk`.
     static RexResult!RexControl connect(ref RexClient client, const ref RexEndpoint endpoint,
         string label = null, string versionText = "dev", string reconnectToken = null,
-        int timeoutMs = 8000, string platform = null) @system
+        int timeoutMs = 8000, string platform = null, RexSshDesk desk = null) @system
     {
         if (platform.length == 0)
         {
@@ -605,6 +670,12 @@ class RexControl
         ctl.activity = &ctl.ownActivity;
         ctl.endpoint = endpoint;
         ctl.timeoutMs = timeoutMs;
+        if (endpoint.scheme == RexScheme.ssh)
+        {
+            const unreachable = reachOverSsh(client, endpoint, timeoutMs, desk, ctl.ssh);
+            if (unreachable != RexError.init)
+                return rexFail!RexControl(unreachable.kind, unreachable.message);
+        }
         auto why = RexError(RexErrorKind.timeout, "the connection timed out");
         const isComplete = within(client, timeoutMs.msecs, { why = ctl.open(hello.value); });
         if (why == RexError.init && isComplete && !client.lifetime.trySpawn(&ctl.receiveAll))
@@ -612,6 +683,7 @@ class RexControl
         if (why == RexError.init && isComplete)
             return RexResult!RexControl(ctl);
         destroy(ctl.socket);
+        ctl.ssh.release();
         if (why == RexError.init || why.kind == RexErrorKind.cancelled)
             why = RexError(RexErrorKind.timeout, "the connection timed out");
         return rexFail!RexControl(why.kind, why.message);
@@ -838,24 +910,32 @@ class RexControl
         return rexFail!void(why.kind, why.message);
     }
 
+    /// Lists the sessions and attaches to those that `args` names.
+    RexResult!(RexSequenced!RexBootstrapResult) bootstrap(RexBootstrapRequest args) @system
+        => sequenced!parseBootstrap(request("session.bootstrap", args));
+
+    /// Attaches to a session.
+    RexResult!(RexSequenced!RexAttachResult) attach(string sessionId) @system
+        => sequenced!parseAttach(request("session.attach", RexSessionAttachRequest(sessionId)));
+
     /// Requests the server's session list.
-    RexResult!(RexSessionInfo[]) sessionList() @system
-    {
-        auto r = request("session.list", RexSessionListRequest());
-        if (r.hasError)
-            return rexFail!(RexSessionInfo[])(r.error.kind, r.error.message,
-                r.error.code, r.error.status);
-        return parseSessionList(r.value.payload);
-    }
+    RexResult!(RexSequenced!(RexSessionInfo[])) sessionList() @system
+        => sequenced!parseSessionList(request("session.list", RexSessionListRequest()));
 
     /// Requests one session's view.
-    RexResult!RexSessionView sessionView(string sessionId) @system
+    RexResult!(RexSequenced!RexSessionView) sessionView(string sessionId) @system
+        => sequenced!parseView(request("session.view", RexSessionViewRequest(sessionId)));
+
+    // A response that does not decode has no sequence either.
+    private static auto sequenced(alias parse)(RexResult!RexReply reply) @system
     {
-        auto r = request("session.view", RexSessionViewRequest(sessionId));
-        if (r.hasError)
-            return rexFail!RexSessionView(r.error.kind, r.error.message,
-                r.error.code, r.error.status);
-        return parseView(r.value.payload);
+        alias T = typeof(parse(JSONValue.init).value);
+        if (reply.hasError)
+            return err!(RexSequenced!T)(reply.error);
+        auto parsed = parse(reply.value.payload);
+        if (parsed.hasError)
+            return err!(RexSequenced!T)(parsed.error);
+        return RexResult!(RexSequenced!T)(RexSequenced!T(reply.value.seq, parsed.value));
     }
 
     /**
@@ -893,6 +973,7 @@ class RexControl
         fail(RexError(RexErrorKind.closed, "the control connection is closed"));
         readerDone.wait();
         destroy(socket);
+        ssh.release();
     }
 
     /// The server's limits and negotiated API revision.
@@ -1013,9 +1094,12 @@ private string welcomeJson()
     assert(closed.hasValue && closed.value.event.sessionId == "s3");
     auto destroyed = core.value.receive(`{"type":"event","seq":10,"payload":{"type":"session_destroyed","payload":{"session_id":"s4"}}}`);
     assert(destroyed.hasValue && destroyed.value.event.sessionId == "s4");
-    auto blockEv = core.value.receive(`{"type":"event","seq":11,"payload":{"type":"block_event","payload":{"session_id":"s5","block_id":"b3","event":{"type":"title_changed","payload":{"title":"t"}}}}}`);
+    auto blockEv = core.value.receive(`{"type":"event","seq":11,"payload":{"type":"block_event","payload":{"session_id":"s5","block_id":"b3","creator_name":"com.superlogical.terminal","name":"title_changed","payload":{"title":"t"}}}}`);
     assert(blockEv.hasValue && blockEv.value.event.sessionId == "s5");
-    auto created = core.value.receive(`{"type":"event","seq":12,"payload":{"type":"session_created","payload":{"session_id":"s6"}}}`);
+    auto reported = decodeWire!RexBlockEventPayload(blockEv.value.event.payload).value;
+    assert(reported.blockId == "b3" && reported.isOfTerminal && reported.name == "title_changed");
+    assert(decodeWire!RexTitleChangedPayload(reported.payload).value.title == "t");
+    auto created = core.value.receive(`{"type":"event","seq":12,"payload":{"type":"session_created","payload":{"session":{"session_id":"s6","label":"new"}}}}`);
     assert(created.hasValue && created.value.event.sessionId == "s6");
 
     auto direct = core.value.receive(`{"type":"event","seq":5,"payload":{"type":"block_closed","payload":{"block_id":"b1"}}}`);

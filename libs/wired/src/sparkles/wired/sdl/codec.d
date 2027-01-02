@@ -677,6 +677,9 @@ private bool decodeSingular(alias Parent, size_t i, V, alias Conv = void)(
     {
         static if (isNullAwareType!(V))
             assignField(out_, V.init);
+        else static if (policies[i].optional
+            && policies[i].onInvalid == WireInvalid.nullIsAbsent)
+            assignField(out_, declaredDefault!(Parent, i));
         else
         {
             failure = attachPath(path, typedError!(V)(

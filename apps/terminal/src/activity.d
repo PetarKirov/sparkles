@@ -89,6 +89,27 @@ private int priorityOf(ProgramState state) @safe pure nothrow @nogc
     assert(i.decorate("pin") == "Auth pin" && i.glyph == "?");
 }
 
+/// The states that interrupt the user when a task enters them.
+struct AlertStates
+{
+    bool working, blocked, error, done;
+
+    /// Those of `programStatus.notify`.
+    enum AlertStates needingAttention = AlertStates(blocked: true, error: true, done: true);
+
+    bool has(ProgramState state) const @safe pure nothrow @nogc
+    {
+        final switch (state)
+        {
+            case ProgramState.idle: return false;
+            case ProgramState.working: return working;
+            case ProgramState.blocked: return blocked;
+            case ProgramState.error: return error;
+            case ProgramState.done: return done;
+        }
+    }
+}
+
 /// Task ids are scoped to a single PTY. Titles and progress can change at
 /// any time without changing which task a key or a tap names.
 struct ActivityRow
@@ -107,8 +128,9 @@ struct ActivityModel
     private ActivityRow[] ordered;
     private bool dirty;
 
-    /// Return the highest priority alert transition in this batch, or idle.
-    ProgramState update(PaneId id, in ProgramStatuses store) @safe
+    /// Return the highest priority transition in this batch to one of `alerts`, or idle.
+    ProgramState update(PaneId id, in ProgramStatuses store,
+        AlertStates alerts = AlertStates.needingAttention) @safe
     {
         const old = panes.get(id, null);
         ActivityRow[string] current;
@@ -129,7 +151,7 @@ struct ActivityModel
             if (r.message.length)
                 title ~= " · " ~ displayLine(r.message);
             current[name] = ActivityRow(id, name, title, r.state);
-            if (r.state != ProgramState.working && priorityOf(r.state) > priorityOf(alert)
+            if (alerts.has(r.state) && priorityOf(r.state) > priorityOf(alert)
                 && old.get(name, ActivityRow.init).state != r.state)
                 alert = r.state;
         }
@@ -187,6 +209,8 @@ struct ActivityModel
     const snapshot = model.rows;
     assert(snapshot is model.rows);
     assert(model.update(1, inbox.statuses) == ProgramState.idle);
+    model.remove(1);
+    assert(model.update(1, inbox.statuses, AlertStates(working: true, done: true)) == ProgramState.done);
     model.remove(1);
     assert(!model.rows.length && snapshot.length == 3);
 }

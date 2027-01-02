@@ -16,7 +16,7 @@ import core.time : MonoTime;
 
 import sparkles.base.buffer : SharedBuffer;
 import sparkles.base.pool.text_pool : TextPool;
-import sparkles.input.events : CompositionEvent, InputTextTag, KeyEvent, TextId;
+import sparkles.input.events : CompositionEvent, InputTextTag, Key, KeyAction, KeyEvent, TextId;
 import sparkles.text_buffer.text : Text;
 import sparkles.ui.editor.command : EditCommand, EditKind;
 import sparkles.ui.editor.context : LogicalContext, isEditContext;
@@ -117,7 +117,11 @@ if (isEditContext!Context)
     {
         EditCommand command;
         if (!editorCommand(event, target, *texts, command))
-            return FieldResult.init;
+            // A typed key whose text came with another one is the field's all the same: no
+            // binding of the host is to answer it.
+            return FieldResult(handled: event.key == Key.char_ && event.ch == 0
+                && event.text.length == 0 && event.action != KeyAction.release
+                && !(event.mods.ctrl || event.mods.alt || event.mods.super_));
         return run(command, now);
     }
 
@@ -423,6 +427,9 @@ unittest
 
     auto field = EditorField.singleLine("ab");
     assert(field.key(KeyEvent(Key.char_, 'c')).changed);
+    // A key whose text another key of the same frame carried.
+    const textless = field.key(KeyEvent(Key.char_, 0));
+    assert(textless.handled && !textless.changed && field.text == "abc");
     assert(field.text == "abc");
     assert(field.key(KeyEvent(Key.char_, 'w', Mods(ctrl: true))).changed);
     assert(field.text == "");

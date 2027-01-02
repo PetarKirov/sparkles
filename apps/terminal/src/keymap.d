@@ -72,6 +72,15 @@ enum TermCommand : ubyte
     resizeDown,
     zoomPane,
     closePane,
+    renameTab,       /// asks for the name of the current tab (`TRX8`)
+    renamePane,      /// ditto, of the focused pane
+    moveTabLeft,     /// the current tab, one place along the strip
+    moveTabRight,
+    movePaneLeft,    /// beyond its neighbour there; a floating pane, a little that way
+    movePaneRight,
+    movePaneUp,
+    movePaneDown,
+    floatPane,       /// over the tiled panes, or back among them (Rex only)
 
     // The pages (`TPG`).
     openAbout,         /// the build, and the way to the source and the credits
@@ -215,6 +224,12 @@ immutable Binding[] defaultBindings = [
         "close tab"),
     bind(TermScope.pane, chord(leaderMark), chord('t'), chordRange('1', '9'),
         TermCommand.goToTab, "go to tab"),
+    bind(TermScope.pane, chord(leaderMark), chord('t'), chord('r'), TermCommand.renameTab,
+        "rename tab"),
+    bind(TermScope.pane, chord(leaderMark), chord('t'), chord('h'), TermCommand.moveTabLeft,
+        "move tab left"),
+    bind(TermScope.pane, chord(leaderMark), chord('t'), chord('l'), TermCommand.moveTabRight,
+        "move tab right"),
     group(TermScope.pane, chord(leaderMark), chord('p'), "pane"),
     bind(TermScope.pane, chord(leaderMark), chord('p'), chord('v'), TermCommand.splitRight,
         "split right"),
@@ -240,6 +255,19 @@ immutable Binding[] defaultBindings = [
         "zoom"),
     bind(TermScope.pane, chord(leaderMark), chord('p'), chord('x'), TermCommand.closePane,
         "close pane"),
+    bind(TermScope.pane, chord(leaderMark), chord('p'), chord('r'), TermCommand.renamePane,
+        "rename pane"),
+    bind(TermScope.pane, chord(leaderMark), chord('p'), chord('f'), TermCommand.floatPane,
+        "float or tile"),
+    // Arrows, since a path holds three keys and the letters are taken.
+    bind(TermScope.pane, chord(leaderMark), chord('p'), chord(Key.left), TermCommand.movePaneLeft,
+        "move left"),
+    bind(TermScope.pane, chord(leaderMark), chord('p'), chord(Key.down), TermCommand.movePaneDown,
+        "move down"),
+    bind(TermScope.pane, chord(leaderMark), chord('p'), chord(Key.up), TermCommand.movePaneUp,
+        "move up"),
+    bind(TermScope.pane, chord(leaderMark), chord('p'), chord(Key.right), TermCommand.movePaneRight,
+        "move right"),
 
     // ── the exit prompt (`TSS2`): the program is gone, so Ctrl+C is free ──
     bind(TermScope.prompt, chord(Key.enter), TermCommand.promptRerun, "run again"),

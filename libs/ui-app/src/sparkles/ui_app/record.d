@@ -258,7 +258,8 @@ struct RecordingHost
         return false;
     }
 
-    /// ditto
+    /// ditto — the signal for other threads is there too (`HST23`): a test raises it,
+    /// and each scripted event's frame is the pass that takes it.
     size_t wakes;
     /// ditto
     void wake() pure nothrow { ++wakes; }
@@ -571,6 +572,29 @@ unittest
     assert(!ringPath, "the recorder refuses, so the sync path stays taken");
     assert(rec.daemonAsks == 2, "one ask per frame, both captured");
     assert(rec.wakes == 1);
+}
+
+@("ui_app.record.aSignalStandsUntilTheNextPass")
+@safe unittest
+{
+    import sparkles.ui_app.host : canSignal;
+    import sparkles.ui_app.wake : WakeSignal;
+
+    static assert(canSignal!RecordingHost);
+    WakeSignal kept;
+    bool[] raised;
+    cast(void) runRecorded(RunConfig.init,
+        (ref RecordingHost h) {
+            kept = h.wakeSignal;
+            raised ~= kept.isRaised;
+        },
+        (ref RecordingHost h, in Event e) {
+            h.wakeSignal.raise();
+            assert(h.wakeSignal is kept && kept.isRaised);
+        },
+        [charEvent('a')]);
+    assert(raised == [false, false], "the pass took it before the application's frame");
+    kept.raise(); // the run is over
 }
 
 @("ui_app.record.wakeAsksAreRecordedPerFrame")

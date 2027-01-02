@@ -959,6 +959,15 @@ if (is(T == struct))
                         {
                             alias V = typeof(T.tupleof[j]);
 
+                            static if (policies[j].optional
+                                && policies[j].onInvalid == WireInvalid.nullIsAbsent)
+                                if (m.value.kind == JsonKind.null_)
+                                {
+                                    result.tupleof[j] = wireDefault!(Json, T, j)();
+                                    seen[j] = true;
+                                    break fieldDispatch;
+                                }
+
                             enum child = walk.child!(nodeIndex, j);
                             enum childNode = walk.schema.nodes[child];
                             static if (childNode.kind == NodeKind.converted)
@@ -2394,6 +2403,17 @@ version (unittest)
     }
     auto ri = fromJSON!T(`{"x":"not-a-number"}`);
     assert(ri.hasValue && ri.value.x == 0);
+
+    // nullIsAbsent: null is a missing key, and nothing else is forgiven.
+    static struct N
+    {
+        @WireOptional(onInvalid: WireInvalid.nullIsAbsent) int x = 3;
+        @WireOptional(onInvalid: WireInvalid.nullIsAbsent) int[] list;
+    }
+    auto rn = fromJSON!N(`{"x":null,"list":null}`);
+    assert(rn.hasValue && rn.value.x == 3 && rn.value.list is null);
+    assert(fromJSON!N(`{"x":"not-a-number"}`).hasError);
+    assert(fromJSON!N(`{"list":[null]}`).hasError);
 
     // Without useDefault (default reject), the same input is an error.
     static struct T2 { @WireOptional() int x; }

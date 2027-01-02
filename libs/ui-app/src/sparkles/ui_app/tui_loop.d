@@ -373,6 +373,11 @@ bool runTui(alias present, alias handle, alias draw = noDraw,
         }
 
         EventChannel events;
+        import core.time : MonoTime;
+        import sparkles.base.sync : AutoResetEvent, WaitStatus;
+
+        AutoResetEvent signalled; // outlives the fiber that waits for it
+        auto signalledP = (() @trusted => &signalled)();
         // What arrived during the capability probe goes to the pump first.
         auto typedAhead = session.takeTypedAhead();
         // `cfg` is a scope parameter — closures must not capture it (a
@@ -396,8 +401,17 @@ bool runTui(alias present, alias handle, alias draw = noDraw,
                 auto scP = (() @trusted => &sc)();
                 host._spawnDaemon = (void delegate() b) { scP.spawnDaemon(b); };
                 host._wake = () { cast(void) events.tryPut(Event(NoEvent())); };
+                // Another thread's signal (`HST23`) comes through a fiber, since
+                // the channel belongs to this thread.
+                auto signal = host.wakeSignal;
+                sc.spawnDaemon(() {
+                    while (signalledP.waitUntil(MonoTime.max, true) == WaitStatus.ok)
+                        host._wake();
+                });
+                signal.attach(() nothrow @nogc { signalledP.set(); });
                 scope (exit)
                 {
+                    signal.detach();
                     host._spawnDaemon = null;
                     host._wake = null;
                 }

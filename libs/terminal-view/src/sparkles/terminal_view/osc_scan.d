@@ -328,6 +328,8 @@ struct Notification
     private char[maxNotifyIdBytes] _id = 0;
     private ushort _titleLen, _bodyLen;
     private ubyte _idLen;
+    /// Whether the system should show it without a sound.
+    bool isSilent;
 
     /// The title (empty for OSC 9, which carries a body only).
     const(char)[] title() const return pure nothrow @nogc => _title[0 .. _titleLen];

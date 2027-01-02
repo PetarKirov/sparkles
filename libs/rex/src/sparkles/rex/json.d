@@ -10,10 +10,14 @@ module sparkles.rex.json;
 import std.json : JSONValue;
 
 import sparkles.base.text.errors : ParseError;
-import sparkles.wired : fromJSON, toJSON;
+import sparkles.wired : fromJSON, toJSON, WireInvalid, WireOptional, WireSkip;
 import sparkles.wired.json : JsonKind, JsonValue, parseStageError;
 
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
+
+/// A field that the server may leave out. It writes `null` for some of those,
+/// such as the owner of a terminal that has none, and for an empty list.
+enum mayBeAbsent = WireOptional(WireSkip.whenDefault, WireInvalid.nullIsAbsent);
 
 /// Decodes JSON text into `T` with Wired.
 RexResult!T decodeWire(T)(scope const(char)[] text) @system
@@ -96,12 +100,12 @@ ulong wireULong(JsonValue v, scope const(char)[] key, ulong fallback = 0)
 @("rex.json.decodesAndEncodesWithWired")
 @system unittest
 {
-    import sparkles.wired : WireName, WireOptional, WireSkip;
+    import sparkles.wired : WireName;
 
     static struct Sample
     {
         @WireName("snake_name") string snakeName;
-        @WireOptional(WireSkip.whenDefault) int optional;
+        @mayBeAbsent int optional;
     }
 
     auto v = decodeWire!Sample(`{"snake_name":"x","unknown":{"deep":[1,2]}}`);
@@ -111,6 +115,10 @@ ulong wireULong(JsonValue v, scope const(char)[] key, ulong fallback = 0)
     auto encoded = encodeWire(v.value);
     assert(encoded.hasValue, encoded.error.toString);
     assert(encoded.value == `{"snake_name":"x"}`);
+
+    auto nothing = decodeWire!Sample(`{"snake_name":"x","optional":null}`);
+    assert(nothing.hasValue && nothing.value.optional == 0);
+    assert(decodeWire!Sample(`{"snake_name":"x","optional":"1"}`).hasError);
 
     auto bad = decodeWire!Sample(`{"snake_name":`);
     assert(bad.hasError && bad.error.kind == RexErrorKind.protocol);

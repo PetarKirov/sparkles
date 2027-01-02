@@ -6,7 +6,10 @@ passes typed updates to the frame loop. The UI never blocks on a socket.
 module rex_host;
 
 import core.atomic : atomicLoad, atomicStore;
-import core.time : MonoTime, msecs;
+import core.time : MonoTime, msecs, seconds;
+import std.algorithm.iteration : filter;
+import std.algorithm.searching : any, canFind;
+import std.array : array;
 import std.conv : to;
 import std.typecons : Nullable;
 
@@ -15,13 +18,16 @@ import sparkles.base.sync : AutoResetEvent, Mutex, WaitStatus;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.scope_ : checkCancellation, Scope;
 import sparkles.rex : RexApcKind, RexApcParser, RexApcPart, RexApcPartKind,
-    RexBlockClosedPayload, RexBootstrapRequest, RexBootstrapResult, RexClient, RexControl,
-    RexDataConnectReply, RexDataConnectRequest, RexDataStream, RexEndpoint, RexError, RexErrorKind,
-    RexEvent, RexLoop, RexSessionAttachRequest, RexSessionDestroyedPayload, RexSessionInfo,
-    RexSessionView, RexSessionViewChangedPayload, SnapshotBuffer, parseAttach,
-    parseBootstrap, RexTask, rexTerminalSubprotocol;
+    RexBlockClosedPayload, RexBlockEventPayload, RexBootstrapRequest, RexClient, RexControl, RexCopyPayload,
+    RexCopyReadArgs, RexCopyReader, RexCopyReadReply, RexCopySource, RexDataConnectReply,
+    RexDataConnectRequest, RexDataStream, RexEndpoint, RexError, RexErrorKind, RexEvent, RexSshDesk,
+    RexEventDroppedPayload, RexEventOrder, RexEventScope, RexForegroundPayload, RexLoop, RexProgramStatus,
+    RexProgramStatusReply, RexSessionDestroyedPayload,
+    RexSessionInfo, RexSessionView, RexSessionViewChangedPayload, RexSessionViewRequest,
+    SnapshotBuffer, RexTask, rexTerminalSubprotocol, copyMethod, scopeOf;
 import sparkles.rex.loop : inScope;
 import sparkles.rex.json : decodeWire;
+import sparkles.ui_app.wake : WakeSignal;
 import sparkles.wired : WireName, WireOptional, WireSkip;
 
 /// What a data connection sends the frame loop.
@@ -51,7 +57,14 @@ enum RexUpdateKind : ubyte
     theme,
     exit,
     blockClosed,
+    sessionGone, /// the attached session no longer exists; nothing is attached
+    notice,      /// a command failed; the connection goes on
+    layoutDone,  /// the layout command `serial` was answered; the view may follow
+    reports,     /// every status record of the block's programs, and the one that runs
+    copied,      /// the whole copied `text` that `serial` asked for
+    copyFailed,  /// there is none: `message` says why
 }
+
 /// One update for the frame loop.
 struct RexUpdate
 {
@@ -62,7 +75,7 @@ struct RexUpdate
     RexSessionInfo[] sessions;
     RexSessionView view;
     RexEvent event;
-    RexBootstrapResult bootstrap;
+    string sessionId; // of `sessionGone`
     RexChunkKind chunkKind;
     ubyte[] bytes;
     ushort cols, rows;
@@ -70,6 +83,10 @@ struct RexUpdate
     string foreground, background, cursor;
     string[] palette;
     long exitCode;
+    ulong serial; // of `layoutDone`, `copied` and `copyFailed`
+    RexProgramStatus[] statuses; // of `reports`
+    string process;              // ditto
+    string text; // of `copied`: private, never to be logged
 }
 
 /// What the frame loop asks the controller to do.
@@ -90,7 +107,29 @@ enum RexCmdKind : ubyte
     newSession,
     listSessions,
     attachSession,
+    resizeSplit,
+    resizeLayer,
+    moveBlock,
+    moveWindow,
+    floatBlock,
+    layerState,
+    renameBlock,
+    renameWindow,
+    readCopy,
+    readReports,
 }
+
+/// Which side of another block a moved one goes to.
+enum RexSide : ubyte
+{
+    left,
+    right,
+    above,
+    below,
+}
+
+/// The longest label that the server takes, in characters.
+enum size_t rexMaxLabel = 128;
 
 struct RexCommand
 {
@@ -102,6 +141,36 @@ struct RexCommand
     ushort cols, rows;
     int cellW, cellH;
     bool zoom;
+    // Of the layout commands.
+    string other; // the second block or window
+    string layerId, text, cwd;
+    RexSide side;
+    double ratio = 0.5;
+    double[4] bounds = [0, 0, 1, 1];
+    ulong serial;
+    // Of `readCopy`.
+    RexCopyPayload copy;
+    RexCopySource source;
+
+    // Whether `next` makes this command useless: both set the same border or layer.
+    bool isReplacedBy(in RexCommand next) const @safe pure nothrow @nogc
+        => kind == next.kind && (kind == RexCmdKind.resizeSplit
+            ? blockId == next.blockId && other == next.other && side == next.side
+            : kind == RexCmdKind.resizeLayer && layerId == next.layerId);
+}
+
+/// What a block's programs reported, while it is being read. The events that arrive
+/// meanwhile wait, because the answer may include them or not.
+private final class RexReportRead
+{
+    string blockId;
+    RexEvent[] behind;
+
+    this(string blockId, RexEvent[] behind = null) @safe pure nothrow
+    {
+        this.blockId = blockId;
+        this.behind = behind;
+    }
 }
 
 private struct RexDataRetry
@@ -110,9 +179,16 @@ private struct RexDataRetry
     int delayMs;
 }
 
+private struct RexBlockOptions
+{
+    @WireOptional(WireSkip.whenEmpty) string[] command;
+    @WireOptional(WireSkip.whenEmpty) string cwd;
+}
+
 private struct RexBlockSpec
 {
     string flavor = "com.superlogical.terminal.shell";
+    @WireOptional(WireSkip.whenDefault) RexBlockOptions options;
 }
 
 private struct RexLayoutSpec
@@ -185,6 +261,19 @@ private struct RexTerminalResizeRequest
     RexTerminalResizeArgs args;
 }
 
+private struct RexReadRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+}
+
+private struct RexCopyReadRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    RexCopyReadArgs args;
+}
+
 private struct RexBlockIdsRequest
 {
     @WireName("session_id") string sessionId;
@@ -226,6 +315,67 @@ private struct RexWindowRequest
 {
     @WireName("session_id") string sessionId;
     @WireName("window_id") string windowId;
+}
+
+private struct RexResizePaneRequest
+{
+    @WireName("session_id") string sessionId;
+    string direction;
+    @WireName("before_block_id") string beforeBlockId;
+    @WireName("after_block_id") string afterBlockId;
+    double ratio;
+}
+
+private struct RexMoveBlockRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    @WireName("anchor_block_id") string anchorBlockId;
+    string direction;
+    string side;
+}
+
+private struct RexMoveWindowRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("window_id") string windowId;
+    @WireName("before_window_id") @WireOptional(WireSkip.whenDefault) string beforeWindowId;
+}
+
+private struct RexFloatBlockRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    double[4] bounds;
+}
+
+private struct RexResizeLayerRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("layer_id") string layerId;
+    double[4] bounds;
+}
+
+private struct RexLayerStateRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("layer_id") string layerId;
+    string state;
+    @WireOptional(WireSkip.whenDefault) bool focus;
+}
+
+private struct RexBlockLabelRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    string label;
+}
+
+private struct RexWindowLabelRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("window_id") string windowId;
+    string label;
 }
 
 private struct RexNewSessionRequest
@@ -547,6 +697,8 @@ class RexController
     int retryDelayMs = 3000;
     bool takeControl = true;
 
+    /// Who is asked what an SSH connection needs to know; set it before `start`.
+    RexSshDesk desk;
     private RexTask task;
     private shared int stopFlag;
     private AutoResetEvent work;       // commands, resizes, events, data connections
@@ -556,6 +708,7 @@ class RexController
     private RexCommand[] commands;
     private Mutex updateLock;
     private RexUpdate[] updates;
+    private WakeSignal updateSignal; // raised after each
     private Mutex bridgeLock;
     private RexPaneBridge[string] bridges;
     // From here on, what belongs to the loop's thread.
@@ -567,9 +720,18 @@ class RexController
     private RexPaneStream[string] dataStreams;
     private string sessionId;
     private string reconnectToken;
+    private bool isHopeless; // to try again by itself
     private RexSessionView view;
-    private ulong viewRevision;
+    private bool[string] viewBlocks; // the ids in `view`
+    private RexEventOrder order;
+    private MonoTime viewRetry = MonoTime.max; // when a view that did not come is asked for again
     private string clientId;
+    private RexReportRead[string] reportReads; // by block
+    private RexReportRead[] reportQueue;
+    private bool[string] reportsKnown;         // the blocks whose reports were asked for
+    private AutoResetEvent reportReady;
+    private RexCommand copyAsked; // the newest copy, which alone matters; none if its serial is 0
+    private AutoResetEvent copyReady;
 
     this(RexEndpoint endpoint, string hostId, string label = null,
         string versionText = "dev", string preferredSession = null,
@@ -674,6 +836,10 @@ class RexController
     void split(string blockId, bool horizontal)
         => queue(RexCommand(horizontal ? RexCmdKind.splitRight : RexCmdKind.splitDown, blockId));
 
+    /// Queues a split below `blockId` that runs a shell command line in the server's `cwd`.
+    void splitRunning(string blockId, string command, string cwd)
+        => queue(RexCommand(RexCmdKind.splitDown, blockId, text: command, cwd: cwd));
+
     /// Queues closing a block or window.
     void closeBlock(string blockId)
         => queue(RexCommand(RexCmdKind.closeBlock, blockId));
@@ -682,6 +848,73 @@ class RexController
     /// Queues focusing a window (tab).
     void focusWindow(string windowId)
         => queue(RexCommand(RexCmdKind.focusWindow, windowId: windowId));
+
+    /**
+    Queues a change of the layout (`TRX8`). The server decides: its next view shows the
+    change, and a refusal is a `notice` with the view as it is. Each returns the number
+    that its `layoutDone` update will carry.
+
+    Of several changes of one border or one layer that wait, only the last is sent.
+    */
+    ulong resizeSplit(string beforeBlock, string afterBlock, bool isVertical, double ratio)
+        => layout(RexCommand(RexCmdKind.resizeSplit, beforeBlock, other: afterBlock,
+            side: isVertical ? RexSide.below : RexSide.right, ratio: ratio));
+    /// ditto
+    ulong resizeLayer(string layerId, in double[4] bounds)
+        => layout(RexCommand(RexCmdKind.resizeLayer, layerId: layerId, bounds: bounds));
+    /// ditto: puts `blockId` beside `anchor`, also from a floating layer.
+    ulong moveBlock(string blockId, string anchor, RexSide side)
+        => layout(RexCommand(RexCmdKind.moveBlock, blockId, other: anchor, side: side));
+    /// ditto: puts a window before another one, or last.
+    ulong moveWindow(string windowId, string before)
+        => layout(RexCommand(RexCmdKind.moveWindow, windowId: windowId, other: before));
+    /// ditto
+    ulong floatBlock(string blockId, in double[4] bounds)
+        => layout(RexCommand(RexCmdKind.floatBlock, blockId, bounds: bounds));
+    /// ditto: shows a minimized layer and focuses it.
+    ulong restoreLayer(string layerId)
+        => layout(RexCommand(RexCmdKind.layerState, layerId: layerId));
+    /// ditto: an empty label gives the server's default back.
+    ulong renameBlock(string blockId, string label)
+        => layout(RexCommand(RexCmdKind.renameBlock, blockId, text: label));
+    /// ditto
+    ulong renameWindow(string windowId, string label)
+        => layout(RexCommand(RexCmdKind.renameWindow, windowId: windowId, text: label));
+
+    // Without a connection nothing is queued, and the number is 0: by the time there is
+    // one, the layout may be another.
+    private ulong layout(RexCommand cmd)
+    {
+        if (!isOnline)
+        {
+            push(RexUpdate(RexUpdateKind.notice, null, "not connected; the layout stays as it is"));
+            return 0;
+        }
+        cmd.serial = ++lastSerial;
+        queue(cmd);
+        return cmd.serial;
+    }
+
+    private ulong lastSerial; // the frame loop's
+
+    /**
+    Queues reading the copied text that `copy` names, which has to be a stored one. It
+    comes whole, as `RexUpdateKind.copied`, or `copyFailed` says why not. A newer one, or
+    the end of the connection, ends it without either. Returns its serial, and 0 when
+    there is no connection.
+    */
+    ulong readCopy(string blockId, RexCopySource source, RexCopyPayload copy)
+    {
+        if (!isOnline)
+            return 0;
+        RexCommand cmd = {RexCmdKind.readCopy, blockId: blockId, serial: ++lastSerial, copy: copy, source: source};
+        queue(cmd);
+        return cmd.serial;
+    }
+
+    /// Queues reading again what the programs of every block report.
+    void readReports()
+        => queue(RexCommand(RexCmdKind.readReports));
 
     /// Queues creating a new session.
     void newSession()
@@ -692,6 +925,16 @@ class RexController
     /// Queues attaching to another session.
     void attachSession(string id)
         => queue(RexCommand(RexCmdKind.attachSession, sessionId: id));
+    /// Whether input is taken: what is typed without a connection is not kept.
+    bool isOnline() const nothrow @nogc => atomicLoad(online) != 0;
+
+    /// Raises `signal` after each update from now on.
+    void wakes(WakeSignal signal) @system
+    {
+        auto g = updateLock.guard();
+        updateSignal = signal;
+    }
+
     /// Drains the updates collected since the last call.
     RexUpdate[] pollUpdates()
     {
@@ -722,6 +965,8 @@ class RexController
     {
         auto g = updateLock.guard();
         updates ~= u;
+        if (updateSignal !is null)
+            updateSignal.raise();
     }
 
     // A data connection began or ended.
@@ -736,11 +981,8 @@ class RexController
     {
         {
             auto g = cmdLock.guard();
-            RexCommand[] kept;
-            foreach (cmd; commands)
-                if (cmd.kind != RexCmdKind.input)
-                    kept ~= cmd;
-            commands = kept;
+            // A change of the layout was meant for the one that was on screen.
+            commands = commands.filter!(c => c.kind != RexCmdKind.input && c.serial == 0).array;
         }
         {
             auto g = bridgeLock.guard();
@@ -766,7 +1008,13 @@ class RexController
                     scope (exit)
                         streamScope = null;
                     dataRefresh = true;
-                    if (sc.trySpawn(&sendInput))
+                    copyAsked = RexCommand.init; // one of the last connection is late
+                    bool isReady = sc.trySpawn(&sendInput) && sc.trySpawn(&readCopies);
+                    // Several, so that a session with many panes does not wait for
+                    // a distant server once for each.
+                    foreach (_; 0 .. 4)
+                        isReady = isReady && sc.trySpawn(&readBlockReports);
+                    if (isReady)
                         serve();
                     atomicStore(online, 0);
                     stopDataStreams();
@@ -778,7 +1026,7 @@ class RexController
                 if (!isCancelled)
                     push(RexUpdate(RexUpdateKind.disconnected));
             }
-            if (isCancelled || !reconnect)
+            if (isCancelled || !reconnect || isHopeless)
                 return;
             AutoResetEvent never;
             cast(void) never.waitUntil(MonoTime.currTime + retryDelayMs.msecs, true);
@@ -801,7 +1049,12 @@ class RexController
             }
             processResizes();
             processCommands();
-            auto events = control.nextEvents(nextDataRetry);
+            if (viewRetry <= MonoTime.currTime)
+            {
+                viewRetry = MonoTime.max;
+                refreshView();
+            }
+            auto events = control.nextEvents(nextDataRetry < viewRetry ? nextDataRetry : viewRetry);
             if (events.hasError)
             {
                 const kind = events.error.kind;
@@ -812,8 +1065,11 @@ class RexController
                     push(RexUpdate(RexUpdateKind.failed, null, events.error.toString));
                 return;
             }
+            // Each is checked when it is its turn: what was fetched for one event may
+            // include the next ones.
             foreach (e; events.value)
-                handleEvent(e);
+                if (order.admit(e))
+                    handleEvent(e);
         }
     }
 
@@ -826,7 +1082,8 @@ class RexController
         {
             bool isBroken;
             drainBridges((RexPaneBridge b, RexBridgeInput item) {
-                if (isBroken)
+                // What was typed into a pane of another session has nowhere to go.
+                if (isBroken || b.blockId !in viewBlocks)
                     return;
                 auto sent = item.paste
                     ? control.post("block.event", RexPasteRequest(sessionId, b.blockId,
@@ -849,9 +1106,12 @@ class RexController
 
     private RexControl connectAndBootstrap()
     {
-        auto ctl = RexControl.connect(*client, endpoint, label, versionText, reconnectToken, timeoutMs);
+        auto ctl = RexControl.connect(*client, endpoint, label, versionText, reconnectToken, timeoutMs, desk: desk);
         if (ctl.hasError)
         {
+            // The user said no, the host is not the one it should be, or this system has no
+            // SSH. Only the user can change that, and is not to be asked over and over.
+            isHopeless = ctl.error.kind == RexErrorKind.denied;
             push(RexUpdate(RexUpdateKind.failed, null, ctl.error.toString));
             return null;
         }
@@ -859,59 +1119,227 @@ class RexController
         RexBootstrapRequest args;
         args.eventScope = "all";
         args.preferredSessionId = preferredSession.length ? preferredSession : null;
-        auto reply = ctl.value.request("session.bootstrap", args);
-        if (reply.hasError)
-        {
-            push(RexUpdate(RexUpdateKind.failed, null, reply.error.toString));
-            ctl.value.close();
-            return null;
-        }
-        auto boot = parseBootstrap(reply.value.payload);
+        auto boot = ctl.value.bootstrap(args);
         if (boot.hasError)
         {
             push(RexUpdate(RexUpdateKind.failed, null, boot.error.toString));
             ctl.value.close();
             return null;
         }
-        clientId = boot.value.clientId;
+        // Nothing that was known on the last connection holds on this one.
+        const before = sessionId;
+        forgetSession();
+        order.reset();
+        order.listed(boot.value.seq);
+        const result = &boot.value.value;
+        clientId = result.clientId;
         auto u = RexUpdate(RexUpdateKind.bootstrap);
-        u.bootstrap = boot.value;
-        u.clientId = boot.value.clientId;
-        u.sessions = boot.value.sessions;
-        if (boot.value.hasSelected)
+        u.clientId = result.clientId;
+        u.sessions = boot.value.value.sessions;
+        if (result.attached.length)
+            adopt(result.attached[0].session.sessionId, boot.value.value.attached[0].view, boot.value.seq);
+        else if (result.sessions.length)
         {
-            sessionId = boot.value.selected.session.sessionId;
-            view = boot.value.selected.view;
-            viewRevision = view.revision;
-            u.view = view;
+            auto attached = ctl.value.attach(result.sessions[0].sessionId);
+            if (attached.hasValue)
+                adopt(result.sessions[0].sessionId, attached.value.value.view, attached.value.seq);
+            else
+                push(RexUpdate(RexUpdateKind.notice, null, attached.error.toString));
         }
-        else if (boot.value.attached.length)
+        u.view = view;
+        push(u);
+        if (before.length && sessionId.length == 0)
+            push(RexUpdate(RexUpdateKind.sessionGone, sessionId: before));
+        else if (before.length && before != sessionId)
+            push(RexUpdate(RexUpdateKind.notice, null, "the session no longer exists; this is another one"));
+        return ctl.value;
+    }
+
+    // Makes `newView` the attached session's. Whether it is news; the caller pushes it.
+    private bool adopt(string session, RexSessionView newView, ulong seq) @system
+    {
+        if (session.length == 0)
+            return false;
+        if (session != sessionId)
         {
-            sessionId = boot.value.attached[0].session.sessionId;
-            view = boot.value.attached[0].view;
-            viewRevision = view.revision;
-            u.view = view;
+            forgetSession();
+            sessionId = preferredSession = session;
         }
-        else if (boot.value.sessions.length)
-        {
-            sessionId = boot.value.sessions[0].sessionId;
-            auto attach = ctl.value.request("session.attach",
-                RexSessionAttachRequest(sessionId));
-            if (attach.hasValue)
+        if (!order.viewed(session, seq, newView.revision))
+            return false;
+        if (newView.sessionId.length == 0)
+            newView.sessionId = session;
+        view = newView;
+        viewBlocks = null;
+        foreach (block; view.blocks)
+            viewBlocks[block.blockId] = true;
+        wantNewReports();
+        return true;
+    }
+
+    // Asks for the reports of the blocks that came with the view.
+    private void wantNewReports() @system
+    {
+        const before = reportsKnown;
+        reportsKnown = null;
+        foreach (block; view.blocks)
+            if (block.isTerminal && block.available && block.blockId.length)
             {
-                auto attached = parseAttach(attach.value.payload);
-                if (attached.hasValue && attached.value.view.sessionId.length)
+                reportsKnown[block.blockId] = true;
+                if (block.blockId !in before)
+                    wantReports(block.blockId);
+            }
+        foreach (id; reportReads.keys)
+            if (id !in reportsKnown)
+                reportReads.remove(id);
+    }
+
+    private void wantReports(string blockId) @system
+    {
+        // One that is under way may have missed what this is for.
+        auto last = reportReads.get(blockId, null);
+        auto read = new RexReportRead(blockId, last !is null ? last.behind : null);
+        reportReads[blockId] = read;
+        reportQueue ~= read;
+        reportReady.set();
+    }
+
+    // A fiber that reads the reports of one block after another.
+    private void readBlockReports() @system
+    {
+        do
+            while (reportQueue.length)
+            {
+                auto read = reportQueue[0];
+                reportQueue = reportQueue[1 .. $];
+                if (reportQueue.length)
+                    reportReady.set(); // for the next fiber
+                if (reportReads.get(read.blockId, null) !is read)
+                    continue;
+                auto of = RexReadRequest(sessionId, read.blockId);
+                auto status = control.request("com.superlogical.terminal.program_status", of);
+                auto process = control.request("com.superlogical.terminal.process", of);
+                if (isCancelled || control.hasEnded)
+                    return;
+                if (reportReads.get(read.blockId, null) !is read)
+                    continue;
+                reportReads.remove(read.blockId);
+                RexUpdate u = {kind: RexUpdateKind.reports, blockId: read.blockId};
+                if (!process.hasError)
                 {
-                    view = attached.value.view;
-                    viewRevision = view.revision;
-                    u.view = view;
+                    auto runs = decodeWire!RexForegroundPayload(process.value.payload);
+                    if (!runs.hasError)
+                        u.process = runs.value.foreground.label;
+                }
+                auto records = status.hasError ? typeof(decodeWire!RexProgramStatusReply(status.value.payload)).init
+                    : decodeWire!RexProgramStatusReply(status.value.payload);
+                const isRead = !status.hasError && !records.hasError;
+                if (isRead)
+                {
+                    u.statuses = records.value.records;
+                    push(u);
+                }
+                else
+                    trace(i"rex: the program status of $(read.blockId) was not read");
+                foreach (e; read.behind)
+                {
+                    const isOfProcess = reportOf(e).name == "process_changed";
+                    if (isOfProcess ? process.hasError || e.seq > process.value.seq
+                        : !isRead || e.seq > status.value.seq)
+                        pushEvent(e);
                 }
             }
-        }
-        if (sessionId.length)
-            preferredSession = sessionId;
+        while (reportReady.waitUntil(MonoTime.max, true) == WaitStatus.ok);
+    }
+
+    // The report that the answer to `readBlockReports` may include, or one without a name.
+    private static RexBlockEventPayload reportOf(RexEvent e) @system
+    {
+        if (e.name != "block_event")
+            return RexBlockEventPayload.init;
+        auto p = decodeWire!RexBlockEventPayload(e.payload);
+        return p.hasValue && p.value.isOfTerminal && reportNames.canFind(p.value.name)
+            ? p.value : RexBlockEventPayload.init;
+    }
+
+    private static immutable string[] reportNames =
+        ["program_status_changed", "program_status_removed", "process_changed"];
+
+    private void pushEvent(RexEvent e) @system
+    {
+        RexUpdate u = {kind: RexUpdateKind.event, event: e};
         push(u);
-        return ctl.value;
+    }
+
+    // The fiber that reads copied texts. One at a time: the clipboard holds the newest.
+    private void readCopies() @system
+    {
+        do
+            while (copyAsked.serial != 0)
+            {
+                auto ask = copyAsked;
+                copyAsked = RexCommand.init;
+                readCopy(ask);
+            }
+        while (copyReady.waitUntil(MonoTime.max, true) == WaitStatus.ok);
+    }
+
+    private void readCopy(RexCommand ask) @system
+    {
+        // The server does not keep it longer.
+        const deadline = MonoTime.currTime + 60.seconds;
+        const session = sessionId;
+        auto reader = RexCopyReader(ask.copy);
+        void give(RexUpdateKind kind, string why, string text = null)
+        {
+            RexUpdate u = {kind: kind, blockId: ask.blockId, serial: ask.serial, message: why, text: text};
+            push(u);
+        }
+
+        for (;;)
+        {
+            auto reply = control.request(copyMethod(ask.source),
+                RexCopyReadRequest(session, ask.blockId, reader.next));
+            if (isCancelled || control.hasEnded || copyAsked.serial != 0
+                || sessionId != session || ask.blockId !in viewBlocks)
+                return;
+            if (reply.hasError)
+                return give(RexUpdateKind.copyFailed, reply.error.message);
+            auto part = decodeWire!RexCopyReadReply(reply.value.payload);
+            if (part.hasError)
+                return give(RexUpdateKind.copyFailed, "the server's answer is not one");
+            auto taken = reader.accept(part.value);
+            if (taken.hasError)
+                return give(RexUpdateKind.copyFailed, taken.error.message);
+            if (taken.value)
+                return give(RexUpdateKind.copied, null, reader.text);
+            if (MonoTime.currTime >= deadline)
+                return give(RexUpdateKind.copyFailed, "it took too long");
+        }
+    }
+
+    private void forgetSession() @system
+    {
+        if (sessionId.length)
+            order.forget(sessionId);
+        sessionId = null;
+        view = RexSessionView.init;
+        viewBlocks = null;
+        reportReads = null;
+        reportQueue = null;
+        reportsKnown = null;
+        viewRetry = MonoTime.max;
+    }
+
+    // The server destroyed the attached session.
+    private void loseSession() @system
+    {
+        auto u = RexUpdate(RexUpdateKind.sessionGone);
+        u.sessionId = sessionId;
+        forgetSession();
+        preferredSession = null;
+        stopDataStreams();
+        push(u);
     }
 
     private RexPaneBridge[] allBridges() @system
@@ -953,8 +1381,10 @@ class RexController
             cmds = commands;
             commands = null;
         }
-        foreach (cmd; cmds)
+        foreach (i, cmd; cmds)
         {
+            if (cmds[i + 1 .. $].any!(next => cmd.isReplacedBy(next)))
+                continue;
             final switch (cmd.kind)
             {
                 case RexCmdKind.input:
@@ -1024,6 +1454,9 @@ class RexController
                     req.sessionId = sessionId;
                     req.anchorId = cmd.blockId.length ? cmd.blockId : null;
                     req.direction = cmd.kind == RexCmdKind.splitRight ? "horizontal" : "vertical";
+                    // The user's shell finds the program; the line is an argument, not its input.
+                    if (cmd.text.length)
+                        req.layout.block.options = RexBlockOptions(["/bin/sh", "-c", cmd.text], cmd.cwd);
                     request("session.new_split", req);
                     break;
                 }
@@ -1055,20 +1488,20 @@ class RexController
                 {
                     RexNewSessionRequest req;
                     req.initialWindows = [RexWindowSpec.init];
-                    auto r = control.request("session.create", req);
-                    if (r.hasValue)
+                    auto made = control.request("session.create", req);
+                    if (made.hasError)
                     {
-                        auto reply = decodeWire!RexSessionCreateReply(r.value.payload);
-                        if (reply.hasValue && reply.value.sessionId.length)
-                        {
-                            sessionId = reply.value.sessionId;
-                            preferredSession = sessionId;
-                            request("session.attach", RexSessionAttachRequest(sessionId));
-                            viewRevision = 0;
-                            refreshView();
-                            requestSessionList();
-                        }
+                        refused("the session was not made", made.error);
+                        break;
                     }
+                    auto reply = decodeWire!RexSessionCreateReply(made.value.payload);
+                    if (reply.hasError || reply.value.sessionId.length == 0)
+                    {
+                        refused("the server did not name the new session", reply.hasError ? reply.error : RexError.init);
+                        break;
+                    }
+                    switchTo(reply.value.sessionId);
+                    requestSessionList();
                     break;
                 }
                 case RexCmdKind.listSessions:
@@ -1077,27 +1510,68 @@ class RexController
                     break;
                 }
                 case RexCmdKind.attachSession:
-                {
-                    auto r = control.request("session.attach", RexSessionAttachRequest(cmd.sessionId));
-                    if (r.hasValue)
-                    {
-                        auto attached = parseAttach(r.value.payload);
-                        if (attached.hasValue && attached.value.view.sessionId.length)
-                        {
-                            sessionId = cmd.sessionId;
-                            preferredSession = sessionId;
-                            view = attached.value.view;
-                            viewRevision = view.revision;
-                            auto u = RexUpdate(RexUpdateKind.view);
-                            u.view = view;
-                            push(u);
-                            syncDataStreams();
-                        }
-                    }
+                    switchTo(cmd.sessionId);
                     break;
-                }
+                case RexCmdKind.resizeSplit:
+                    change(cmd, "the border was not moved", "session.resize_pane",
+                        RexResizePaneRequest(sessionId, directionOf(cmd.side), cmd.blockId, cmd.other, cmd.ratio));
+                    break;
+                case RexCmdKind.resizeLayer:
+                    change(cmd, "the floating pane was not moved", "session.resize_layer",
+                        RexResizeLayerRequest(sessionId, cmd.layerId, cmd.bounds));
+                    break;
+                case RexCmdKind.moveBlock:
+                    change(cmd, "the pane was not moved", "session.move_block",
+                        RexMoveBlockRequest(sessionId, cmd.blockId, cmd.other, directionOf(cmd.side),
+                            cmd.side == RexSide.left || cmd.side == RexSide.above ? "before" : "after"));
+                    break;
+                case RexCmdKind.moveWindow:
+                    change(cmd, "the tab was not moved", "session.move_window",
+                        RexMoveWindowRequest(sessionId, cmd.windowId, cmd.other));
+                    break;
+                case RexCmdKind.floatBlock:
+                    change(cmd, "the pane does not float", "session.float_block",
+                        RexFloatBlockRequest(sessionId, cmd.blockId, cmd.bounds));
+                    break;
+                case RexCmdKind.layerState:
+                    change(cmd, "the floating pane is still minimized", "session.set_layer_state",
+                        RexLayerStateRequest(sessionId, cmd.layerId, "normal", true));
+                    break;
+                case RexCmdKind.renameBlock:
+                    change(cmd, "the pane was not renamed", "session.set_block_label",
+                        RexBlockLabelRequest(sessionId, cmd.blockId, cmd.text));
+                    break;
+                case RexCmdKind.renameWindow:
+                    change(cmd, "the tab was not renamed", "session.set_window_label",
+                        RexWindowLabelRequest(sessionId, cmd.windowId, cmd.text));
+                    break;
+                case RexCmdKind.readCopy:
+                    copyAsked = cmd;
+                    copyReady.set();
+                    break;
+                case RexCmdKind.readReports:
+                    foreach (id; reportsKnown.keys)
+                        wantReports(id);
+                    break;
             }
         }
+    }
+
+    private static string directionOf(RexSide side) @safe pure nothrow @nogc
+        => side == RexSide.left || side == RexSide.right ? "horizontal" : "vertical";
+
+    // A change of the layout. What it changed comes as an event. When the server
+    // refuses it, the view that is held shows again what the window showed early.
+    private void change(Payload)(in RexCommand cmd, string what, string method, Payload payload) @system
+    {
+        auto reply = control.request(method, payload);
+        RexUpdate done = {kind: RexUpdateKind.layoutDone, serial: cmd.serial};
+        push(done);
+        if (!reply.hasError)
+            return;
+        refused(what, reply.error);
+        if (sessionId.length)
+            pushView();
     }
 
     private void request(Payload)(string method, Payload payload)
@@ -1107,26 +1581,79 @@ class RexController
             trace(i"rex: $(method) failed: $(r.error.toString)");
     }
 
+    private void refused(string what, RexError why) @system
+    {
+        push(RexUpdate(RexUpdateKind.notice, null, why == RexError.init ? what : what ~ ": " ~ why.toString));
+    }
+
+    // Shows another session. The one that is shown stays when that fails.
+    private void switchTo(string session) @system
+    {
+        if (session == sessionId)
+            return refreshView();
+        auto attached = control.attach(session);
+        if (attached.hasError)
+            return refused("the session was not opened", attached.error);
+        // A client that stays attached would keep the blocks it owns there.
+        if (sessionId.length)
+            request("session.detach", RexSessionViewRequest(sessionId));
+        if (!adopt(session, attached.value.value.view, attached.value.seq))
+            return;
+        pushView();
+    }
+
+    private void pushView() @system
+    {
+        auto u = RexUpdate(RexUpdateKind.view);
+        u.view = view;
+        push(u);
+        syncDataStreams();
+    }
+
     private void requestSessionList()
     {
         auto list = control.sessionList();
         if (list.hasError)
             return;
+        order.listed(list.value.seq);
         auto u = RexUpdate(RexUpdateKind.sessions);
-        u.sessions = list.value;
+        u.sessions = list.value.value;
         push(u);
+        // The list stands for the event that would have told.
+        foreach (ref s; u.sessions)
+            if (s.sessionId == sessionId)
+                return;
+        if (sessionId.length)
+            loseSession();
     }
 
     private void handleEvent(RexEvent e)
     {
-        auto u = RexUpdate(RexUpdateKind.event);
-        u.event = e;
-        push(u);
+        const report = reportOf(e);
+        if (report.name.length && report.blockId in reportReads)
+        {
+            reportReads[report.blockId].behind ~= e;
+            return;
+        }
+        pushEvent(e);
         if (e.name == "session_view_changed" && e.sessionId == sessionId)
         {
             auto p = decodeWire!RexSessionViewChangedPayload(e.payload);
-            if (p.hasValue && p.value.revision > viewRevision)
+            if (p.hasValue && order.needsView(sessionId, p.value.revision))
                 refreshView();
+        }
+        else if (e.name == "event_dropped")
+        {
+            auto p = decodeWire!RexEventDroppedPayload(e.payload);
+            if (!p.hasValue)
+                return;
+            const what = scopeOf(p.value.eventType);
+            if (what == RexEventScope.list || what == RexEventScope.listAndView)
+                requestSessionList();
+            if (what != RexEventScope.list && p.value.sessionId == sessionId)
+                refreshView();
+            if (reportNames.canFind(p.value.blockEventName) && p.value.blockId in reportsKnown)
+                wantReports(p.value.blockId);
         }
         else if (e.name == "block_closed")
         {
@@ -1140,11 +1667,8 @@ class RexController
         else if (e.name == "session_destroyed")
         {
             auto p = decodeWire!RexSessionDestroyedPayload(e.payload);
-            if (p.hasValue && p.value.sessionId == sessionId)
-            {
-                sessionId = null;
-                preferredSession = null;
-            }
+            if (p.hasValue && sessionId.length && p.value.sessionId == sessionId)
+                loseSession();
         }
     }
 
@@ -1152,18 +1676,19 @@ class RexController
     {
         if (sessionId.length == 0)
             return;
-        auto vr = control.sessionView(sessionId);
-        if (vr.hasError)
+        auto now = control.sessionView(sessionId);
+        if (now.hasError)
+        {
+            // The change that it was asked for is still to be shown. A server that
+            // refuses knows the session no more and says so in an event.
+            if (now.error.kind != RexErrorKind.api && !control.hasEnded)
+                viewRetry = MonoTime.currTime + retryDelayMs.msecs;
+            warning(i"rex: the view was not read: $(now.error.toString)");
             return;
-        auto v = vr.value;
-        if (v.revision <= viewRevision)
-            return;
-        viewRevision = v.revision;
-        view = v;
-        auto u = RexUpdate(RexUpdateKind.view);
-        u.view = v;
-        push(u);
-        syncDataStreams();
+        }
+        viewRetry = MonoTime.max;
+        if (adopt(sessionId, now.value.value, now.value.seq))
+            pushView();
     }
 
     // When a block without a stream gets another one. A stream that is there says
@@ -1307,7 +1832,7 @@ class RexController
     import sparkles.input.events : Key, KeyEvent;
     import sparkles.terminal_view.component : TerminalView;
 
-    auto server = new MockRexServer(false);
+    auto server = new MockRexServer(true);
     scope (exit) server.stop();
     auto ep = RexEndpoint.parse(server.endpoint);
     assert(ep.hasValue);
@@ -1589,7 +2114,7 @@ version (unittest)
     import std.algorithm.searching : canFind, count;
     import std.algorithm.sorting : sort;
 
-    auto server = new MockRexServer(false);
+    auto server = new MockRexServer(true);
     server.withholdInputReplies = true;
     scope (exit) server.stop();
     auto ctrl = connected(server);
@@ -1620,7 +2145,7 @@ version (unittest)
     import std.array : array, replicate;
     import std.conv : text;
 
-    auto server = new MockRexServer(true), other = new MockRexServer(false);
+    auto server = new MockRexServer(true), other = new MockRexServer(true);
     scope (exit) { server.stop(); other.stop(); }
     auto ctrl = connected(server, RexUpdateKind.snapshot);
     scope (exit) ctrl.stop();
@@ -1636,7 +2161,7 @@ version (unittest)
         && cast(const(char)[]) u.bytes == "still here"), 2.seconds), "the pane's own connection went on");
     auto second = connected(other);
     scope (exit) second.stop();
-    second.sendInput("block:9", cast(const(ubyte)[]) "k");
+    second.sendInput("block:1", cast(const(ubyte)[]) "k");
     assert(comes(() => other.requestRecords.canFind!(r => r.canFind(`"text":"k"`)), 2.seconds),
         "the other server got its key");
 
@@ -1652,4 +2177,20 @@ version (unittest)
     foreach (i, r; got)
         assert(r.canFind(replicate([cast(char)('a' + i % 26)], size)), "a paste arrived whole and in order");
     assert(server.controlConnectionCount == 1);
+}
+
+// The raylib arm draws a pane only with the fonts that it was opened with.
+@("rex_host.openRemote.raylibPanesHaveTheirFonts")
+@system unittest
+{
+    import sparkles.terminal_view.component : TerminalView;
+
+    TerminalView tv;
+    static if (__traits(hasMember, TerminalView, "fonts"))
+    {
+        typeof(*tv.fonts) set;
+        assert(tv.openRemote(&set, 10, 3));
+        scope (exit) tv.close();
+        assert(tv.fonts is &set && tv.s.fontSize == set.size && tv.s.drawsPixels);
+    }
 }

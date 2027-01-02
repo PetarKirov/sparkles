@@ -524,7 +524,7 @@ alongside an `AnyFormat` default on the same symbol.
 enum Repr { name, value }
 enum WireTarget { all, key, value }
 enum WireSkip { never, whenEmpty, whenDefault }
-enum WireInvalid { reject, useDefault }
+enum WireInvalid { reject, useDefault, nullIsAbsent }
 ```
 
 ### 5.1 Accepted UDA forms
@@ -700,13 +700,14 @@ both edges of that field's (de)serialization through two independent parameters:
 
 ```d
 enum WireSkip { never, whenEmpty, whenDefault }   // encode omission
-enum WireInvalid { reject, useDefault }            // present-but-invalid decode
+enum WireInvalid { reject, useDefault, nullIsAbsent } // present-but-invalid decode
 
 @WireOptional()                                // whenEmpty, reject (the defaults)
 @WireOptional(WireSkip.whenDefault)
 @WireOptional(WireSkip.never)
 @WireOptional(onInvalid: WireInvalid.useDefault)
 @WireOptional(WireSkip.whenDefault, WireInvalid.useDefault)
+@WireOptional(WireSkip.whenDefault, WireInvalid.nullIsAbsent)
 ```
 
 The defaults (`WireSkip.whenEmpty`, `WireInvalid.reject`) reproduce plain
@@ -726,6 +727,11 @@ fails to decode as the field type:
   would produce (empty for a null-aware field, otherwise `T.init` or the field
   initializer). This also absorbs an explicit JSON `null` given for a
   non-null-aware field.
+- `WireInvalid.nullIsAbsent` — an explicit `null` leaves the field at the default
+  that a missing key would produce. Any other malformed value is a decode error,
+  as under `reject`. It fits a peer that writes `null` where it has no value.
+
+The configuration loader accepts only `reject`.
 
 **Encode — omission.** `skip` governs when the field key is omitted from the
 object entirely instead of being written:

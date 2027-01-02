@@ -142,7 +142,7 @@ previous notification (0 for none), the text is scrubbed for the bus and,
 when the server renders markup, escaped.
 */
 ubyte[] notifyBody(uint replaces, in char[] summary, in char[] body,
-    bool bodyMarkup) @safe pure nothrow
+    bool bodyMarkup, bool isSilent = false) @safe pure nothrow
 {
     import dbus_wire : scrubUtf8;
 
@@ -162,6 +162,13 @@ ubyte[] notifyBody(uint replaces, in char[] summary, in char[] body,
     w.str("urgency");
     w.signature("y");
     w.u8(1); // normal
+    if (isSilent)
+    {
+        w.beginStruct();
+        w.str("suppress-sound");
+        w.signature("b");
+        w.boolean(true);
+    }
     w.endArray(hints);
     w.i32(-1); // the server's default timeout
     return w.data;
@@ -184,6 +191,13 @@ ubyte[] notifyBody(uint replaces, in char[] summary, in char[] body,
     const(char)[] rest = "a{sv}i";
     r.skip(rest);
     assert(rest == "i" && r.i32() == -1 && r.empty && !r.failed);
+
+    auto silent = WireReader(notifyBody(5, "make", "done", bodyMarkup: true, isSilent: true));
+    rest = "susssasa{sv}i";
+    silent.skip(rest);
+    foreach (_; 0 .. 7)
+        silent.skip(rest);
+    assert(!rest.length && silent.empty && !silent.failed);
 }
 
 /**
@@ -250,13 +264,13 @@ struct DesktopBus
     }
 
     /// Posts a notification from `pane`, replacing that pane's previous one.
-    void post(ulong pane, in char[] summary, in char[] body) @safe
+    void post(ulong pane, in char[] summary, in char[] body, bool isSilent = false) @safe
     {
         Outgoing m = {
             destination: notificationsName, path: notificationsPath,
             iface: notificationsName, member: "Notify",
             signature: "susssasa{sv}i",
-            body: notifyBody(idOfPane.get(pane, 0), summary, body, bodyMarkup),
+            body: notifyBody(idOfPane.get(pane, 0), summary, body, bodyMarkup, isSilent),
         };
         if (const serial = conn.send(m))
             postOfSerial[serial] = pane;

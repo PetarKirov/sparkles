@@ -16,7 +16,7 @@ import std.path : dirName;
 import sparkles.ui.components.dock : DividerFrame, Axis, DockFrames, dockFrames,
     DockLayout, DockZone, PaneId;
 import sparkles.ui.geometry : Rect;
-import sparkles.wired.policy : WireOptional;
+import sparkles.wired.policy : WireOptional, WireSkip;
 
 /// The workspace's limits (`TSS6`).
 enum size_t maxTabs = 32;
@@ -62,6 +62,7 @@ struct PaneSpec
     string rexCreator;
     string rexFlavor;
     string rexOwner;
+    string rexLabel; // the server's, which a program's title hides until it changes
 
     /// Whether this pane mirrors a Rex block.
     bool isRemote() const @safe pure nothrow @nogc => remote;
@@ -75,6 +76,54 @@ enum Placement : ubyte
     splitDown,  /// a split below it
 }
 
+/**
+Panes that float over a tab's tiled ones (`TRX8`). Only a tab that mirrors a Rex window
+has them; the server keeps them from back to front.
+*/
+struct FloatLayer
+{
+    string layerId;
+    /// Fractions of the tab's area.
+    double x = 0, y = 0, width = 1, height = 1;
+    /// Its panes run but are not drawn.
+    bool minimized;
+    DockLayout layout;
+
+    /// The same, deep: see `Tab`.
+    this(ref return scope const FloatLayer other) @safe
+    {
+        layerId = other.layerId;
+        x = other.x;
+        y = other.y;
+        width = other.width;
+        height = other.height;
+        minimized = other.minimized;
+        layout = DockLayout(other.layout);
+    }
+
+    /// Where it is in `area`, in cells: inside it, and large enough for its frame.
+    Rect within(in Rect area) const @safe pure nothrow @nogc
+    {
+        import std.algorithm.comparison : clamp, max, min;
+
+        static int cells(double part, int whole) @safe pure nothrow @nogc
+            => part > 0 ? cast(int)(clamp(part, 0.0, 1.0) * whole + 0.5) : 0;
+
+        const w = clamp(cells(width, area.width), min(8, area.width), area.width);
+        const h = clamp(cells(height, area.height), min(3, area.height), area.height);
+        return Rect(area.x + min(cells(x, area.width), area.width - w),
+            area.y + min(cells(y, area.height), area.height - h), w, h);
+    }
+}
+
+/// One floating layer's geometry: its frame's rect and its panes inside the frame.
+struct FloatFrame
+{
+    string layerId;
+    Rect rect;
+    DockFrames inside;
+}
+
 /// One tab: a layout of panes, the focused one and the zoomed one (0: none).
 struct Tab
 {
@@ -82,6 +131,9 @@ struct Tab
     DockLayout layout;
     PaneId focused;
     PaneId zoomed;
+    /// From back to front; never saved, the server has them.
+    @WireOptional(WireSkip.whenEmpty)
+    FloatLayer[] floats;
 
     /// ditto
     this(string titlePin, DockLayout layout, PaneId focused, PaneId zoomed) @safe
@@ -99,7 +151,31 @@ struct Tab
         layout = DockLayout(other.layout);
         focused = other.focused;
         zoomed = other.zoomed;
+        foreach (ref f; other.floats)
+            floats ~= FloatLayer(f);
     }
+
+    /// Its panes: the tiled ones in layout order, then those that float.
+    PaneId[] panes() const @safe
+    {
+        auto all = layout.panes();
+        foreach (ref f; floats)
+            all ~= f.layout.panes();
+        return all;
+    }
+
+    /// The index in `floats` of the layer that holds `id`, or `size_t.max`.
+    size_t floatOf(PaneId id) const @safe pure nothrow @nogc
+    {
+        foreach (i, ref f; floats)
+            if (f.layout.nodeOf(id) != uint.max)
+                return i;
+        return size_t.max;
+    }
+
+    /// Whether `id` is one of its panes.
+    bool has(PaneId id) const @safe pure nothrow @nogc
+        => layout.nodeOf(id) != uint.max || floatOf(id) != size_t.max;
 }
 
 /// Directions for focus movement.
@@ -109,6 +185,36 @@ enum Direction : ubyte
     right,
     up,
     down,
+}
+
+/// Shares the space of two siblings of `layout`: `ratio` for the first.
+void applyRatio(ref DockLayout layout, uint beforeNode, uint afterNode, double ratio) @safe pure nothrow @nogc
+{
+    enum whole = 1_000_000;
+    if (beforeNode >= layout.nodes.length || afterNode >= layout.nodes.length)
+        return;
+    const before = ratio > 0 && ratio < 1 ? cast(int)(ratio * whole + 0.5) : whole / 2;
+    with (layout.nodes[beforeNode])
+    {
+        weight = before < 1 ? 1 : before >= whole ? whole - 1 : before;
+        extent = 0;
+    }
+    with (layout.nodes[afterNode])
+    {
+        weight = whole - layout.nodes[beforeNode].weight;
+        extent = 0;
+    }
+}
+
+/**
+The ratio with which $(LREF applyRatio) puts divider `d` at `pos`, where the two
+siblings end at `end`. Sharing rounds down, so it aims at the middle of the cell.
+*/
+double ratioAt(in DividerFrame d, int pos, int end) @safe pure nothrow @nogc
+{
+    const whole = end - d.start;
+    const ratio = whole > 0 ? (pos - d.start + 0.5) / whole : 0.5;
+    return ratio < 0.001 ? 0.001 : ratio > 0.999 ? 0.999 : ratio;
 }
 
 /// Where divider `d` sits along its axis, in cells.
@@ -159,14 +265,14 @@ struct Workspace
     size_t tabOf(PaneId id) const @safe pure nothrow @nogc
     {
         foreach (i, ref t; tabs)
-            if (t.layout.nodeOf(id) != uint.max)
+            if (t.has(id))
                 return i;
         return size_t.max;
     }
 
     /// The panes of tab `t`, in layout order.
     PaneId[] panesOf(size_t t) const @safe
-        => t < tabs.length ? tabs[t].layout.panes() : null;
+        => t < tabs.length ? tabs[t].panes() : null;
 
     /**
     The current tab's geometry within `area` (cells): every pane's rect and
@@ -195,6 +301,30 @@ struct Workspace
         DockLayout l = t.layout;
         l.dividerExtent = 0;
         dockFrames(l, area, f, t.focused);
+    }
+
+    /**
+    The floating layers of the current tab within `area`, from back to front. They lie
+    over a zoomed tiled pane too, and under a zoomed floating one, which fills the area.
+    */
+    FloatFrame[] floatFrames(in Rect area) const @safe
+    {
+        if (!tabs.length)
+            return null;
+        const t = &tabs[current];
+        if (t.zoomed && t.layout.nodeOf(t.zoomed) == uint.max)
+            return null;
+        FloatFrame[] out_;
+        foreach (ref f; t.floats)
+        {
+            if (f.minimized)
+                continue;
+            out_ ~= FloatFrame(f.layerId, f.within(area));
+            DockLayout l = f.layout;
+            l.dividerExtent = 0;
+            dockFrames(l, out_[$ - 1].rect, out_[$ - 1].inside, t.focused);
+        }
+        return out_;
     }
 
     // ── tabs ────────────────────────────────────────────────────────────
@@ -325,7 +455,7 @@ struct Workspace
             }
         auto t = &tabs[ti];
         PaneId[] keep;
-        foreach (p; t.layout.panes())
+        foreach (p; t.panes())
             if (p != id)
                 keep ~= p;
         if (!keep.length)
@@ -338,10 +468,18 @@ struct Workspace
             return true;
         }
         t.layout = t.layout.reconciled(keep);
+        FloatLayer[] floats;
+        foreach (ref f; t.floats)
+        {
+            f.layout = f.layout.reconciled(keep);
+            if (f.layout.nodes.length)
+                floats ~= f;
+        }
+        t.floats = floats;
         if (t.zoomed == id)
             t.zoomed = 0;
         if (t.focused == id)
-            t.focused = t.layout.firstPane(t.layout.root);
+            t.focused = t.layout.nodes.length ? t.layout.firstPane(t.layout.root) : keep[0];
         return true;
     }
 
@@ -370,30 +508,60 @@ struct Workspace
     */
     bool focusToward(Direction d, in Rect area) @safe
     {
-        if (!tabs.length || tabs[current].zoomed)
+        const best = neighbour(d, area);
+        if (!best)
             return false;
+        tabs[current].focused = best;
+        return true;
+    }
+
+    /// The pane that `focusToward` finds, or 0.
+    PaneId neighbour(Direction d, in Rect area) const @safe
+    {
+        if (!tabs.length || tabs[current].zoomed)
+            return 0;
         DockFrames f;
         frames(area, f);
+        const tiled = f.panes.length;
+        foreach (ref l; floatFrames(area))
+            f.panes ~= l.inside.panes;
         Rect from;
-        bool have;
-        foreach (ref p; f.panes)
+        size_t at = size_t.max;
+        foreach (i, ref p; f.panes)
             if (p.pane == focused)
             {
                 from = p.rect;
-                have = true;
+                at = i;
             }
-        if (!have)
-            return false;
+        if (at == size_t.max)
+            return 0;
 
         PaneId best;
         long bestGap = long.max;
-        foreach (ref p; f.panes)
+        foreach (i, ref p; f.panes)
         {
             if (p.pane == focused)
                 continue;
             const r = p.rect;
             long gap;
             bool across;
+            // A floating pane overlaps others, so the middles say what is where.
+            if (i >= tiled || at >= tiled)
+            {
+                const dx = (2L * r.x + r.width) - (2L * from.x + from.width);
+                const dy = (2L * r.y + r.height) - (2L * from.y + from.height);
+                const ahead = d == Direction.left ? -dx : d == Direction.right ? dx
+                    : d == Direction.up ? -dy : dy;
+                const aside = d == Direction.left || d == Direction.right ? dy : dx;
+                // At equal height the nearer one; aside counts as far as ahead.
+                gap = ahead + (aside < 0 ? -aside : aside);
+                if (ahead > 0 && gap < bestGap)
+                {
+                    bestGap = gap;
+                    best = p.pane;
+                }
+                continue;
+            }
             final switch (d)
             {
                 case Direction.left:
@@ -419,10 +587,16 @@ struct Workspace
                 best = p.pane;
             }
         }
-        if (!best)
-            return false;
-        tabs[current].focused = best;
-        return true;
+        return best;
+    }
+
+    /// Exchanges two tabs; the current one stays current.
+    void swapTabs(size_t a, size_t b) @safe
+    {
+        auto moved = Tab(tabs[a]);
+        tabs[a] = Tab(tabs[b]);
+        tabs[b] = moved;
+        current = current == a ? b : current == b ? a : current;
     }
 
     /// Toggles the focused pane filling its tab (`TSS8`).
@@ -450,6 +624,16 @@ struct Workspace
     }
 
     /**
+    Gives the split between `beforeNode` and `afterNode` of the current tab the ratio
+    `ratio`, as a Rex view states it (`TRX8`).
+    */
+    void setRatio(uint beforeNode, uint afterNode, double ratio) @safe pure nothrow @nogc
+    {
+        if (tabs.length)
+            applyRatio(tabs[current].layout, beforeNode, afterNode, ratio);
+    }
+
+    /**
     Moves divider `d` (one of `frames`'s) to `pos` along its axis, clamped by
     `dividerClamp`; false when it stays where it is (`TSS10`).
     */
@@ -469,6 +653,14 @@ struct Workspace
     False when no divider borders the pane along that axis, or it is pinned.
     */
     bool resizeToward(Direction d, in Rect area, int step = 2) @safe
+    {
+        DividerFrame border;
+        int pos;
+        return borderToward(d, area, step, border, pos) && moveDivider(border, pos);
+    }
+
+    /// The divider that `resizeToward` moves, and where to.
+    bool borderToward(Direction d, in Rect area, int step, out DividerFrame border, out int pos) const @safe
     {
         if (!tabs.length || tabs[current].zoomed)
             return false;
@@ -501,7 +693,11 @@ struct Workspace
         foreach (side; [forward, !forward])
             foreach (ref v; f.dividers)
                 if (v.axis == axis && borders(v, side))
-                    return moveDivider(v, dividerAt(v) + (forward ? step : -step));
+                {
+                    border = v;
+                    pos = dividerAt(v) + (forward ? step : -step);
+                    return true;
+                }
         return false;
     }
 
@@ -519,7 +715,8 @@ struct Workspace
         const id = ++lastId;
         panes ~= PaneSpec(id: id, titlePin: label, remote: true,
             rexHostId: hostId, rexSessionId: sessionId, rexWindowId: windowId,
-            rexBlockId: blockId, rexCreator: creator, rexFlavor: flavor, rexOwner: owner);
+            rexBlockId: blockId, rexCreator: creator, rexFlavor: flavor, rexOwner: owner,
+            rexLabel: label);
         return id;
     }
     private PaneId mint(string cwd, string command) @safe pure nothrow
@@ -760,6 +957,95 @@ version (unittest)
     w.resizeSplit(d.beforeNode, d.afterNode, 20);
     w.frames(screen, f);
     assert(f.panes[0].rect.width == 20 || f.panes[1].rect.width == 20, "the left pane is 20 wide");
+}
+
+@("workspace.applyRatio.aDividerLandsWhereItIsPut")
+@safe unittest
+{
+    PaneId a;
+    auto w = oneTab(a);
+    Refusal why;
+    cast(void) w.split(Axis.x, why);
+    DockFrames f;
+    foreach (pos; 1 .. 78)
+    {
+        w.frames(screen, f);
+        const d = f.dividers[0];
+        const put = dividerClamp(d, pos);
+        w.setRatio(d.beforeNode, d.afterNode, ratioAt(d, put, d.hi + 1));
+        w.frames(screen, f);
+        assert(dividerAt(f.dividers[0]) == put);
+    }
+    // What no view should say is an even split.
+    foreach (wrong; [0.0, 1.0, -3.0, double.nan, double.infinity])
+    {
+        w.setRatio(f.dividers[0].beforeNode, f.dividers[0].afterNode, wrong);
+        w.frames(screen, f);
+        const gap = f.panes[0].rect.width - f.panes[1].rect.width;
+        assert(gap >= -1 && gap <= 1);
+    }
+}
+
+version (unittest) private FloatLayer floating(string layerId, PaneId id, double x, double y, double w, double h) @safe
+{
+    FloatLayer l = {layerId: layerId, x: x, y: y, width: w, height: h};
+    l.layout.root = l.layout.addLeaf(id);
+    return l;
+}
+
+@("workspace.floats.framesFocusZoomAndClose")
+@safe unittest
+{
+    PaneId a;
+    auto w = oneTab(a);
+    PaneId mint(string block) => w.mintRemote(block, null, null, null, block, null, null, null);
+    const back = mint("block:back"), front = mint("block:front");
+    w.tabs[0].floats = [floating("layer:1", back, 0.5, 0.0, 0.5, 0.5), floating("layer:2", front, 0.9, 0.9, 0.5, 0.5)];
+
+    auto l = w.floatFrames(screen);
+    assert(l.length == 2 && l[0].layerId == "layer:1" && l[1].layerId == "layer:2", "back to front");
+    assert(l[0].rect == Rect(40, 0, 40, 12) && l[0].inside.panes[0].rect == l[0].rect);
+    assert(l[1].rect == Rect(40, 12, 40, 12), "one that leaves the tab is brought back in");
+    assert(w.panesOf(0) == [a, back, front] && w.tabOf(front) == 0);
+
+    assert(w.focusToward(Direction.right, screen) && w.focused == back);
+    assert(w.focusToward(Direction.down, screen) && w.focused == front);
+
+    // A minimized layer is not drawn, and a zoomed floating pane is alone.
+    w.tabs[0].floats[0].minimized = true;
+    assert(w.floatFrames(screen).length == 1);
+    w.tabs[0].zoomed = front;
+    assert(w.floatFrames(screen).length == 0);
+    DockFrames f;
+    w.frames(screen, f);
+    assert(f.panes.length == 1 && f.panes[0].pane == front && f.panes[0].rect == screen);
+    // A zoomed tiled one is under those that float.
+    w.tabs[0].zoomed = a;
+    assert(w.floatFrames(screen).length == 1);
+
+    // The copy of a tab owns its layers.
+    auto copy = Tab(w.tabs[0]);
+    copy.floats[0].layout.nodes[0].weight = 77;
+    assert(w.tabs[0].floats[0].layout.nodes[0].weight != 77);
+
+    // Closing the last pane of a layer closes the layer, and of the tiled ones, not the tab.
+    assert(w.close(back) && w.tabs[0].floats.length == 1);
+    w.tabs[0].zoomed = 0;
+    assert(w.focusPane(a) && w.close(a) && w.tabs.length == 1 && w.focused == front);
+}
+
+@("workspace.swapTabs.theCurrentOneStaysCurrent")
+@safe unittest
+{
+    PaneId a;
+    auto w = oneTab(a);
+    Refusal why;
+    const b = w.openDocument("/tmp/b", Placement.tab, a, why);
+    assert(w.current == 1);
+    w.swapTabs(1, 0);
+    assert(w.current == 0 && w.focused == b && w.panesOf(1) == [a]);
+    w.swapTabs(1, 0);
+    assert(w.current == 1 && w.focused == b);
 }
 
 @("workspace.openDocument.tabOrSplitBesideTheRequester")

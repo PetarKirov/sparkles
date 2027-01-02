@@ -441,7 +441,9 @@ otherwise.
 command modifier **must** reach the editor as `insertText` of that text,
 taken from the event's inline text ([`INP15`](./input.md)) rather than its
 single code point, so a dead key's or an input method's multi-scalar result
-arrives whole.
+arrives whole. A key event that carries no text, because another key of the
+same frame carried it, **must** insert nothing, and the field **must** still
+take it, so that no binding of its host answers a typed letter.
 
 **EDI2: Focus routes input.** While an editor has focus
 ([`STM7`](./state-machines.md)), key, paste and composition events go to

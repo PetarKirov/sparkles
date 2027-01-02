@@ -62,8 +62,10 @@ Everything else sits under the leader, discoverable rather than memorised:
 
 ```text
 <leader> t  +tab     n new · t tabs and panes · x close · 1-9 go to
+                     · r rename · h/l move left/right
 <leader> p  +pane    v split right · s split down · h/j/k/l focus
                      · H/J/K/L resize · z zoom · x close
+                     · r rename · f float or tile · arrows move
 <leader> s  settings
 <leader> a  about
 <leader> c  credits

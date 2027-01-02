@@ -13,6 +13,7 @@ import std.conv : to;
 import std.json : JSONType, JSONValue, parseJSON;
 import std.socket : InternetAddress, Socket, SocketOption, SocketOptionLevel, SocketSet,
     SocketShutdown, TcpSocket;
+import std.array : replace;
 import std.string : indexOf, strip, toLower;
 
 import sparkles.base.sync.mutex : Mutex;
@@ -41,10 +42,30 @@ private string mockString(JSONValue v, string key) @safe
     return f.type == JSONType.string ? f.str : null;
 }
 
+/// An answer that a test may change, and what the server sends around it.
+struct MockReply
+{
+    string[] before;  /// Messages sent first, such as `mockEvent`'s.
+    JSONValue payload; ///
+    ulong seq;        /// The last event before the request.
+    string errorCode; /// Refuses the request, when it is set.
+    string[] after;   /// Messages sent behind the answer.
+    bool isWithheld;  /// Sends no answer.
+}
+
+/// An event's message. One of a session comes inside a `session_event`.
+string mockEvent(ulong seq, string type, string payload = "{}", string session = null) @safe
+{
+    const inner = `{"type":"` ~ type ~ `","payload":` ~ payload ~ "}";
+    return `{"type":"event","seq":` ~ seq.to!string ~ `,"payload":` ~ (session.length
+        ? `{"type":"session_event","payload":{"session_id":"` ~ session ~ `","event":` ~ inner ~ "}}"
+        : inner) ~ "}";
+}
+
 /// A mock Rex server on an ephemeral loopback TCP port.
 final class MockRexServer
 {
-    /// `tcp://127.0.0.1:<port>` endpoint for a `RexEndpoint.parse`.
+    /// `tcp://127.0.0.1:<port>`, or the Unix socket, for a `RexEndpoint.parse`.
     string endpoint;
     /// Whether the bootstrap view contains a terminal block (`block:1`).
     bool withBlock;
@@ -60,10 +81,12 @@ final class MockRexServer
     bool stallListWithEvents;
     /// When true, keys and pastes are recorded and not answered.
     bool withholdInputReplies;
+    /// Changes the answers. It is called on the connection's thread; set it before a client connects.
+    void delegate(string method, JSONValue payload, ref MockReply) @system script;
     /// How many upcoming fresh data handshakes are rejected after ticket issuance.
     int dataHandshakeFailures;
 
-    private TcpSocket listener;
+    private Socket listener;
     private Thread acceptThread;
     private shared int stopping;
     private shared bool controlStalls;
@@ -72,19 +95,33 @@ final class MockRexServer
     private Socket[] sockets;
     private Socket controlSocket;
     private Socket[] dataSockets;
-    private string[] records;
+    private string[] records, tokens;
     private int controlCount, dataCount, resumes, rejects;
     private MonoTime[] dataConnects;
 
-    this(bool withBlock = false) @system
+    /// Listens at `socketPath` if there is one.
+    this(bool withBlock = false, string socketPath = null) @system
     {
         this.withBlock = withBlock;
-        listener = new TcpSocket;
-        listener.setOption(SocketOptionLevel.SOCKET, SocketOption.REUSEADDR, true);
-        listener.bind(new InternetAddress("127.0.0.1", InternetAddress.PORT_ANY));
+        if (socketPath.length)
+            version (Posix)
+            {
+                import std.socket : AddressFamily, SocketType, UnixAddress;
+
+                listener = new Socket(AddressFamily.UNIX, SocketType.STREAM);
+                listener.bind(new UnixAddress(socketPath));
+                endpoint = "unix://" ~ socketPath;
+            }
+            else
+                assert(false, "no Unix sockets here");
+        else
+        {
+            listener = new TcpSocket;
+            listener.setOption(SocketOptionLevel.SOCKET, SocketOption.REUSEADDR, true);
+            listener.bind(new InternetAddress("127.0.0.1", InternetAddress.PORT_ANY));
+            endpoint = "tcp://127.0.0.1:" ~ (cast(InternetAddress) listener.localAddress).port.to!string;
+        }
         listener.listen(16);
-        const port = (cast(InternetAddress) listener.localAddress).port;
-        endpoint = "tcp://127.0.0.1:" ~ port.to!string;
         acceptThread = new Thread(&acceptLoop);
         acceptThread.isDaemon = true;
         acceptThread.start();
@@ -163,6 +200,22 @@ final class MockRexServer
     {
         auto g = lock.guard();
         return records.dup;
+    }
+
+    /// The reconnect token of each HELLO, null without one. The server gives the
+    /// token `reconnect-1` with its first WELCOME, `reconnect-2` with its second.
+    string[] reconnectTokens() @system
+    {
+        auto g = lock.guard();
+        return tokens.dup;
+    }
+
+    /// Sends a message on the current control connection.
+    void sendControl(string message) @system
+    {
+        auto g = lock.guard();
+        if (controlSocket !is null)
+            sendText(controlSocket, message);
     }
 
     void clearRequests() @system
@@ -302,14 +355,16 @@ final class MockRexServer
 
     private void handleControl(Socket conn) @system
     {
+        int count;
         {
             auto g = lock.guard();
-            controlCount++;
+            count = ++controlCount;
             controlSocket = conn;
         }
-        const welcome = badControlWelcome
+        string welcome = badControlWelcome
             ? `{"type":"welcome","protocol":"wrong","api_revision":64,"api_server_revision":64,"api_min_revision":0,"limits":{"max_message_bytes":1048576},"client":{"id":"client:1","reconnect_token":"reconnect","resumed":false},"features":[]}`
             : `{"type":"welcome","protocol":"rex.control.v1","api_revision":64,"api_server_revision":64,"api_min_revision":0,"limits":{"max_message_bytes":1048576},"client":{"id":"client:1","reconnect_token":"reconnect","resumed":false},"features":[]}`;
+        welcome = welcome.replace(`"reconnect"`, `"reconnect-` ~ count.to!string ~ `"`);
         if (binaryBeforeWelcome)
             sendFrame(conn, 0x2, [cast(ubyte) 1]);
         sendText(conn, welcome);
@@ -348,6 +403,11 @@ final class MockRexServer
             root = parseJSON(text);
         catch (Exception)
             return;
+        if (mockString(root, "type") == "hello")
+        {
+            auto g = lock.guard();
+            tokens ~= mockString(root, "reconnect_token");
+        }
         if (mockString(root, "type") != "request")
             return;
         const id = mockString(root, "id");
@@ -405,7 +465,24 @@ final class MockRexServer
             reply["error"] = error;
         }
         else
-            reply["payload"] = methodReply(method, payload);
+        {
+            MockReply made = {payload: methodReply(method, payload)};
+            if (script !is null)
+                script(method, payload, made);
+            foreach (message; made.before)
+                sendText(conn, message);
+            reply["seq"] = JSONValue(made.seq);
+            if (made.errorCode.length)
+                reply["error"] = JSONValue(["code": JSONValue(made.errorCode),
+                    "message": JSONValue("the script says so"), "status": JSONValue(404)]);
+            else
+                reply["payload"] = made.payload;
+            if (!made.isWithheld)
+                sendText(conn, reply.toString());
+            foreach (message; made.after)
+                sendText(conn, message);
+            return;
+        }
         sendText(conn, reply.toString());
     }
 

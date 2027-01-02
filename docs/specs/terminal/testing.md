@@ -26,6 +26,48 @@ evidence ledger for its `TCF`, `TSP`, `TKM`, `TPR`, `TPG`, `TSE`, `TSS` and
 Skipped or unavailable checks are not passes; a row stays `partial` naming
 the missing configuration.
 
+### The live Rex server
+
+`rex.live_test` runs the client against the pinned server. It is opt-in: without
+`SPARKLES_REX_SERVER`, which names the server's program, each test is skipped, and
+CI neither builds the package nor sets the variable.
+
+```bash
+SPARKLES_REX_SERVER=$(nix build --no-link --print-out-paths .#rex-server)/bin/rex \
+    dub test :rex -- -i rex.live
+# the workspace without its window, with a live server:
+SPARKLES_REX_SERVER=… dub test :terminal -- -i rex_live
+```
+
+`.#rex-server` fetches the vendor's Linux x86-64 archive by commit and checks its
+hash. Each test starts a server of its own in a private directory, with an
+environment of its own, and removes both. The server listens on a Unix socket only.
+`RexRelay` carries TCP and TLS to that socket, accepts connections of the same user
+only, and can drop the control or the data connection, stop reading, or refuse new
+connections. Nothing reads the user's Rex configuration, sessions or credentials.
+`ci test :rex --slow` adds the test that waits for the server to forget a stream.
+
+#### The Android apps
+
+`adb reverse` carries a port of the device to the Unix socket of the server on the
+host, so the server opens no port. Use a disposable server: a runtime directory, a home
+and a state directory of its own. The steps are the same for the emulator and for a
+phone, which `ANDROID_SERIAL` picks:
+
+```bash
+adb push result/bin/x86_64/rex-tests /data/local/tmp/   # arm64-v8a on a phone
+adb shell /data/local/tmp/rex-tests --no-runner
+
+adb install -r result-1/terminal.apk                    # and terminal-raylib.apk
+adb reverse tcp:21000 localfilesystem:$XDG_RUNTIME_DIR/rex/server.sock
+```
+
+Then add the host `ws://127.0.0.1:21000` in the app's settings. Type a command; let the
+server print while nothing is typed; cut the connection with `adb kill-server`, type, run
+`adb reverse` again, and check that the session comes back without what was typed; set an
+`ssh://` address and check that it is refused once, with the alternatives named. At the
+end run `adb reverse --remove-all`.
+
 ### Protocol authorities, pinned
 
 The editions the `TPR` and `TRX` byte fixtures were transcribed from
@@ -143,5 +185,13 @@ where Ghostty falls back to a notification for a malformed ConEmu form
 | 2026-12-29 | `TRS4`–`TRS6` | `61ba70551` | From a child job, report a command to create a marker. Kill the terminal, restart, check the marker is absent, press `r` then Enter, move the marker and restart again. | Linux x86_64, Xvfb, lavapipe; Bash 5.3, `/bin/sh` (Bash in sh mode), fish 4.2.1 | One launch after review in each case. The workspace held only the key. Bash used interactive startup; sh and fish used direct execution. No marker reappeared. | Other shell startup conventions |
 | 2026-12-29 | `TPS1`–`TPS4`, `TRS1`–`TRS6` | `61ba70551` | `ci test --from terminal-view terminal` with DMD and LDC, then LDC with `--sanitize address`; `dub test :terminal -c unittest-raylib`; `SPARKLES_VULKAN_READBACK=1 dub test :ui-gallery` | Linux x86_64 | 147 terminal-view, 222 terminal on both backends, 173 gallery. Both terminal suites passed under AddressSanitizer. | PID reuse and elevated sessions |
 | 2026-12-29 | `TPS4`, `TRS4`–`TRS6` | `61ba70551` source tree, before commit | Install the rebuilt Nix APK over the existing bootstrap. Check the blocked Activity row, force-stop and restart, tap Resume, move the marker and restart again. | Android 16 x86_64 emulator, Nix-on-Droid | Directory mode 0700, file mode 0600. No record or marker at review. Guest Bash received all three literal arguments in `/tmp` after approval. The next restart reached the guest prompt without recreating the marker. | Physical device |
+| 2027-01-02 | `TRX9` | `feat/terminal/rex-followup` | `SPARKLES_REX_SERVER=… dub test :terminal`, also `-c unittest-raylib`; `dub test :rex` (LDC and DMD), `dub test :terminal-view` | Linux x86_64; a mock server whose script answers, refuses, withholds and breaks the parts of a copy, and Rex server 1.1.0-preview.2, a private instance per test | Mock: status events before, at and after the answer that includes them; no alert for what was there or comes again after a reconnection, one for what changed meanwhile; each setting applies at once; a copy of exactly 8 MiB arrives and one byte more is not asked for; another id or total, an early, missing or exceeded end and no progress give a message and no clipboard write; a newer copy, the user's own, a dropped connection and a detach end a read. Live, with two clients: a status, a notification and the foreground process reach both, the copies (5 bytes, and 1,200,000 bytes in parts) only the one in control, and none of it comes twice after a reconnection. | the clipboard of a real window; macOS, Android device |
+| 2027-01-02 | `TRX3`–`TRX10`, `TRX12` | `feat/terminal/rex-followup` | `SPARKLES_REX_SERVER=… dub test :rex -- -i rex.live`, and the `@slow` test | Linux x86_64, LDC; Rex server 1.1.0-preview.2 (`be7e4dfea`, API 64), a private instance per test | 10 live tests passed. The Unix socket, TCP and verified TLS show the same terminal; a wrong name and a wrong authority are refused before a request is sent. A catalog neither attaches nor owns. 200 typed keys and a 429 KB paste arrive in order while the relay stops reading. Two clients contend for one terminal. 30,000 lines arrive once each over four dropped data connections; a wrong offset and an expired stream start over. A reconnect keeps the client id, restarts `seq` and voids the old token. The server showed four defects that the mock hid: it writes `null` for absent values, `block_event` and `session_created` have other fields, and theme colors another spelling. | the application against the live server; macOS; Android |
+| 2027-01-02 | `TRX4` | `feat/terminal/rex-followup` | `dub test :terminal`, `dub test :rex` (LDC and DMD); before the change, the first three `rex_order` tests | Linux x86_64, a mock server whose script sends events before and after each response | Before: an old `session_destroyed` ended a live session, an old `block_closed` removed a pane of the current view, and a repeated event was applied twice. After: 13 `rex_order` tests pass for the controller and the catalog: events before, at and after a response, duplicates, a refresh within a batch, a failed request, a dropped event, switching, a refused switch, and reconnects to a restarted and an emptied server with rotated tokens. | live server with the application |
+| 2027-01-02 | `TRX10`, `HST23` | `feat/terminal/rex-followup` | `dub test :ui-app`, `dub test :terminal`; the native app, before and after, with a private Rex server and a line on standard error for each frame pass and each piece of output | Linux x86_64, LDC, unoptimized build, Xvfb with lavapipe, both versions at the same time | Idle for 10 s with one attached terminal: 200 frame passes before, 40 after, which are the workspace's own quarter-second wake for open requests and watched files. From the arrival of output on the Rex thread to its frame, 90 pieces a quarter of a second apart: median 26.5 ms, 95th percentile 48.2 ms before; 0.07 ms and 0.09 ms after. From the program's clock to the frame: median 26.9 ms before, 0.4 ms after. | raylib (a fixed rate, no change), Android device |
+| 2027-01-02 | `TRX4`, `TRX8`, `TRX9` | `feat/terminal/rex-followup` | `SPARKLES_REX_SERVER=… dub test :terminal` (276, with the 3 `rex_live` tests), `SPARKLES_REX_SERVER=… dub test :rex -- -i rex.live` | Linux x86_64, LDC; Rex server 1.1.0-preview.2, a private instance per test; `WorkspaceHost` in a loop that sleeps until its signal | Detaching shows the local shell again with the same process and screen, and gives control back. 40 keys typed across four dropped data connections arrive once each and are on the mirror once each; after the control connection drops during typing, no key arrives twice or late. Two applications that take control: before, each took it back from the other without end; now it stays with the one that took it last, and only its size counts. | a window of either backend with a live server, Android |
+| 2027-01-02 | `TRX8`, `TSS8` | `feat/terminal/rex-followup` | `SPARKLES_REX_SERVER=… dub test :terminal` (294 passed), `dub test :terminal-view` (154 passed) | Linux x86_64, LDC; a mock server whose script answers or refuses, and Rex server 1.1.0-preview.2, a private instance per test | 100 moves of a border and of a floating pane that wait for the connection become at most 6 requests, the last with the final position. A refusal shows the server's layout again; nothing waits for a new connection. Live, two clients show the same after every change: a border, names, a move, floating, sizing, minimizing and restoring, back among the tiled panes, tab order, a pane moved into another tab, a command in a new pane. 36 windows, one with 20 panes, all arrive, and the last one takes input. Then the application itself, native and raylib, in a window on Xvfb with software rendering, driven with keys and the pointer while the server's view was read: a border drag, floating, moving by keys and by the title, renaming, tiling and moving a tab arrive at the server. This showed that the raylib window drew no Rex terminal at all: a remote pane was opened without its fonts. | Android; a real screen |
+| 2027-01-02 | `TRX2`, `TRX11` | `feat/terminal/rex-followup` | `dub test :rex` (`rex.ssh.…`), `SPARKLES_REX_SERVER=… dub test :terminal` (`rex_ssh.…`, `rex_live.ssh.…`, `secret_store.…`); the keyring store once more against a real service | Linux x86_64, LDC (rex also on DMD); OpenSSH 10.3p1, a private `sshd` per test on a loopback port with keys of its own and `-F none`; the mock server behind it, and Rex server 1.1.0-preview.2; GNOME Keyring 48.0 on a private bus | First use shows the fingerprint that `ssh-keygen` prints; one login serves two control connections, the terminal and the catalog. A refusal, a wrong pin and a changed key lead to no login. A wrong passphrase is asked for again, and the right one is stored only after it worked; no command line or environment of `ssh` held it. A missing key file, a stranger's key and a fingerprint the agent lacks are refused. Halting `sshd` ends the connections and a restart brings them back with the reconnect token. Giving up takes the question back. The real keyring kept, replaced and forgot a secret. In the native and the raylib window under Xvfb, the same login with scripted keys: Enter alone accepts no key, `yes` does and saves it to the configuration, a wrong passphrase is asked for again, and no file of the app holds the right one. | macOS, security keys, passwords (this `sshd` runs without root), jump hosts, KWallet |
+| 2027-01-02 | `TRX2`, `TRX4`, `TRX6`, `TRX10`, `HST23` | `feat/terminal/rex-followup` | `nix build .#rex-android-tests .#terminal-apk .#terminal-raylib-apk`, then [the steps above](#the-android-apps) with a scripted keyboard | Android 16 emulator, x86_64, SwiftShader; Rex server 1.1.0-preview.2 on the host | 79 client tests pass; 21 skip, which need a server or `sshd` on the device. Both apps attach and run what is typed, show output that arrives while they are idle, and reconnect after the connection is cut, without the line typed meanwhile. Both refuse an `ssh://` host once, naming the alternatives. | a phone: none was connected |
 
 → [Overview](./index.md) · [Delivery plan](./PLAN.md)

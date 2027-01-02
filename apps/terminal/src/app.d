@@ -236,6 +236,7 @@ int launchDesktop(ref CommandNode!TerminalCli node)
         import about_page : processBuild;
         const versionText = processBuild.info.version_.length
             ? processBuild.info.version_ : "dev";
+        app.prepareRexSsh();
         app.host.syncRexCatalogs(rexCatalogSpecs(lc.effective, versionText, rex));
         if (rex.enabled)
             app.host.attachRex(makeRexController(rex, lc.effective, versionText));

@@ -31,6 +31,8 @@ in
     "freebsd-vm"
     # Unfree fonts whose licence forbids redistributing them (nix/packages/font-unfree-corpus.nix).
     "sparkles-font-unfree-corpus"
+    # The closed-source server of the live Rex tests (nix/packages/rex-server.nix).
+    "rex-server"
     # Built, checked and pushed by CI's `static-apps` job (nix/packages/static-apps.nix).
     "hue-static"
     "terminal-static"

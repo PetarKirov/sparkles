@@ -298,6 +298,11 @@ bool runGui(alias present, alias handle, alias draw = noDraw,
     // The terminal-grade keyboard, where the application asked for it: the
     // capability declaration IS the switch — RaylibEvents reads it back.
     host.capabilities.keyRelease = cfg.keyRelease;
+    // Frames come at a fixed rate here, so a signal has nobody to wake (`HST23`).
+    auto signal = host.wakeSignal;
+    signal.attach(null);
+    scope (exit)
+        signal.detach();
     host.capabilities.clipboardRead = true; // `readClipboard` answers at the next poll
 
     // Uploaded textures are GL objects: free them here, while the context is

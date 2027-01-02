@@ -6,14 +6,16 @@ opening data streams or taking ownership of blocks.
 module rex_catalog;
 
 import core.time : MonoTime, msecs;
+import std.algorithm.searching : canFind;
 import std.typecons : Nullable;
 
 import sparkles.base.sync : AutoResetEvent, Mutex;
 import sparkles.event_horizon.scope_ : checkCancellation;
-import sparkles.rex : RexBootstrapRequest, RexClient, RexControl, RexEndpoint, RexError, RexErrorKind,
-    RexEvent, RexLoop, RexSessionInfo, RexSessionView, RexSessionViewChangedPayload, RexTask,
-    parseBootstrap;
+import sparkles.rex : RexBootstrapRequest, RexClient, RexControl, RexEndpoint, RexError, RexErrorKind, RexSshDesk,
+    RexEvent, RexEventDroppedPayload, RexEventOrder, RexEventScope, RexLoop, RexSessionInfo,
+    RexSessionView, RexSessionViewChangedPayload, RexTask, scopeOf;
 import sparkles.rex.json : decodeWire;
+import sparkles.ui_app.wake : WakeSignal;
 
 /// What a catalog sends the frame loop.
 enum RexCatalogUpdateKind : ubyte
@@ -45,6 +47,8 @@ struct RexCatalogSpec
     int requestTimeoutMs = 8000;
     bool reconnect = true;
     int retryDelayMs = 3000;
+    /// Connect only when the user opens the host; the catalog stays empty until then.
+    bool isOnDemand;
     bool takeControl = true;
 }
 
@@ -54,12 +58,19 @@ class RexCatalog
     RexCatalogSpec spec;
     private RexTask task;
     private Mutex updateLock;
+    private WakeSignal updateSignal;
     private RexCatalogUpdate[] updates;
 
     this(RexCatalogSpec spec) @safe pure nothrow
     {
         this.spec = spec;
+        // It works in the background, so it may not ask. It joins the SSH connection of
+        // a host that the user has opened.
+        this.spec.endpoint.ssh.isQuiet = true;
     }
+
+    /// Who knows what the user has approved.
+    RexSshDesk desk;
 
     /// Starts to connect.
     void start() @system
@@ -76,6 +87,13 @@ class RexCatalog
         task = null;
     }
 
+    /// Raises `signal` after each update from now on.
+    void wakes(WakeSignal signal) @system
+    {
+        auto g = updateLock.guard();
+        updateSignal = signal;
+    }
+
     /// Drains the updates collected since the last call.
     RexCatalogUpdate[] pollUpdates() @system
     {
@@ -89,6 +107,8 @@ class RexCatalog
     {
         auto g = updateLock.guard();
         updates ~= u;
+        if (updateSignal !is null)
+            updateSignal.raise();
     }
 
     private void pushKind(RexCatalogUpdateKind kind, string message = null) @system
@@ -117,7 +137,7 @@ class RexCatalog
         for (;;)
         {
             auto made = RexControl.connect(client, spec.endpoint, spec.label, spec.versionText,
-                reconnectToken, spec.timeoutMs);
+                reconnectToken, spec.timeoutMs, desk: desk);
             if (made.hasError)
                 report(made.error.toString);
             else
@@ -149,28 +169,22 @@ class RexCatalog
         RexBootstrapRequest args;
         args.eventScope = "session";
         args.attachSessionIds = Nullable!(string[])([]);
-        auto reply = c.request("session.bootstrap", args);
-        if (reply.hasError)
-            return reply.error.toString;
-        auto boot = parseBootstrap(reply.value.payload);
+        auto boot = c.bootstrap(args);
         if (boot.hasError)
             return boot.error.toString;
 
         lastError = null;
         isListed = true;
         pushKind(RexCatalogUpdateKind.connected);
-        auto sessions = boot.value.sessions;
-        RexCatalogUpdate listed;
-        listed.kind = RexCatalogUpdateKind.sessions;
-        listed.sessions = sessions;
-        push(listed);
-
-        ulong[string] revisions;
-        foreach (s; sessions)
-            fetchView(c, s.sessionId, revisions);
+        // What is known of this connection; the next one starts again.
+        Known known;
+        known.order.listed(boot.value.seq);
+        showSessions(c, boot.value.value.sessions, known);
         for (;;)
         {
-            auto events = c.nextEvents;
+            if (known.retry <= MonoTime.currTime)
+                catchUp(c, known);
+            auto events = c.nextEvents(known.retry);
             if (events.hasError)
             {
                 const kind = events.error.kind;
@@ -178,11 +192,40 @@ class RexCatalog
                     || kind == RexErrorKind.cancelled ? null : events.error.toString;
             }
             foreach (e; events.value)
-                handleEvent(c, e, revisions);
+                if (known.order.admit(e))
+                    handleEvent(c, e, known);
         }
     }
 
-    private void handleEvent(RexControl c, RexEvent e, ref ulong[string] revisions) @system
+    private static struct Known
+    {
+        RexEventOrder order;
+        // What a failed request left unread, and when it is asked for again.
+        bool[string] unread;
+        bool isListUnread;
+        MonoTime retry = MonoTime.max;
+    }
+
+    private void catchUp(RexControl c, ref Known known) @system
+    {
+        known.retry = MonoTime.max;
+        if (known.isListUnread)
+            refreshSessions(c, known);
+        foreach (id; known.unread.keys)
+            fetchView(c, id, known);
+    }
+
+    // Whether a request that failed is to be made again. What the server refuses, such
+    // as the view of a session that has just ended, is not.
+    private bool isForLater(RexControl c, RexError why, ref Known known) @system
+    {
+        if (why.kind == RexErrorKind.api || c.hasEnded)
+            return false;
+        known.retry = MonoTime.currTime + spec.retryDelayMs.msecs;
+        return true;
+    }
+
+    private void handleEvent(RexControl c, RexEvent e, ref Known known) @system
     {
         if (e.name == "session_view_changed")
         {
@@ -191,61 +234,70 @@ class RexCatalog
                 : (p.hasValue ? p.value.sessionId : null);
             if (id.length == 0)
                 return;
-            const rev = p.hasValue ? p.value.revision : 0;
-            auto known = id in revisions;
-            if (rev > (known is null ? 0 : *known))
-                fetchView(c, id, revisions);
+            if (known.order.needsView(id, p.hasValue ? p.value.revision : ulong.max))
+                fetchView(c, id, known);
+            return;
+        }
+        if (e.name == "event_dropped")
+        {
+            auto p = decodeWire!RexEventDroppedPayload(e.payload);
+            const what = p.hasValue ? scopeOf(p.value.eventType) : RexEventScope.listAndView;
+            if (what == RexEventScope.list || what == RexEventScope.listAndView)
+                refreshSessions(c, known);
+            if (what != RexEventScope.list && p.hasValue)
+                fetchView(c, p.value.sessionId, known);
             return;
         }
         if (e.name == "session_created" || e.name == "session_destroyed"
             || e.name == "session_moved" || e.name == "session_label_changed")
-            refreshSessions(c, revisions);
+            refreshSessions(c, known);
     }
 
-    private void refreshSessions(RexControl c, ref ulong[string] revisions) @system
+    private void refreshSessions(RexControl c, ref Known known) @system
     {
         auto list = c.sessionList();
+        known.isListUnread = list.hasError && isForLater(c, list.error, known);
         if (list.hasError)
             return;
-        auto sessions = list.value;
-        string[] gone;
-        foreach (id; revisions.keys)
-        {
-            bool found;
-            foreach (s; sessions)
-                if (s.sessionId == id)
-                {
-                    found = true;
-                    break;
-                }
-            if (!found)
-                gone ~= id;
-        }
-        foreach (id; gone)
-            revisions.remove(id);
+        known.order.listed(list.value.seq);
+        showSessions(c, list.value.value, known);
+    }
+
+    private void showSessions(RexControl c, RexSessionInfo[] sessions, ref Known known) @system
+    {
+        foreach (id; known.order.sessions ~ known.unread.keys)
+            if (!sessions.canFind!(s => s.sessionId == id))
+            {
+                known.order.forget(id);
+                known.unread.remove(id);
+            }
 
         RexCatalogUpdate listed;
         listed.kind = RexCatalogUpdateKind.sessions;
         listed.sessions = sessions;
         push(listed);
         foreach (s; sessions)
-            if ((s.sessionId in revisions) is null)
-                fetchView(c, s.sessionId, revisions);
+            if (!known.order.holds(s.sessionId))
+                fetchView(c, s.sessionId, known);
     }
 
-    private void fetchView(RexControl c, string sessionId, ref ulong[string] revisions) @system
+    private void fetchView(RexControl c, string sessionId, ref Known known) @system
     {
         if (sessionId.length == 0)
             return;
-        auto vr = c.sessionView(sessionId);
-        if (vr.hasError)
+        auto now = c.sessionView(sessionId);
+        known.unread.remove(sessionId);
+        if (now.hasError)
+        {
+            if (isForLater(c, now.error, known))
+                known.unread[sessionId] = true;
             return;
-        auto v = vr.value;
+        }
+        auto v = now.value.value;
         if (v.sessionId.length == 0)
             v.sessionId = sessionId;
-        if (v.sessionId.length == 0 && v.windows.length == 0)
+        if (!known.order.viewed(sessionId, now.value.seq, v.revision))
             return;
-        revisions[sessionId] = v.revision;
         RexCatalogUpdate u;
         u.kind = RexCatalogUpdateKind.view;
         u.view = v;
