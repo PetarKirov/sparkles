@@ -72,7 +72,11 @@ PageServices servicesFor(ref WorkspaceHost host) @system
     s.focusPane = (ulong id) {
         if (id > uint.max || h.pool.byId(cast(uint) id) is null)
             return false;
-        cast(void) h.ws.focusPane(cast(uint) id);
+        const pane = cast(uint) id;
+        if (h.hasLocalWorkspace && h.localWorkspace.spec(pane) !is null)
+            h.detachRex();
+        if (!h.ws.focusPane(pane))
+            return false;
         h.invalidate();
         return true;
     };

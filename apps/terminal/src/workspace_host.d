@@ -261,7 +261,8 @@ struct WorkspaceHost
             if (resumes.prepare(plan, tv.opts))
             {
                 restoredCommand.remove(id);
-                ws.focusPane(id);
+                if (auto owner = workspaceOf(id))
+                    cast(void) owner.focusPane(id);
             }
             else
                 surfaces.toast("Resume unavailable; using normal restore");
@@ -5118,7 +5119,11 @@ version (unittest)
     assert(tv.s.child == pid && !tv.s.childExited);
     assert(tv.screenText().canFind("LOCAL-READY"));
 
-    h.detachRex();
+    // Activity and notifications can target a live pane behind the Rex view.
+    import pages : servicesFor;
+    auto services = servicesFor(*h);
+    assert(services.focusPane(localId));
+    assert(!h.rexAttached && !h.hasLocalWorkspace);
     assert(h.ws.focused == localId && h.pool.byId(localId) is tv);
     assert(tv.s.child == pid && !tv.s.childExited, "the shell PID survives");
     assert(tv.screenText().canFind("LOCAL-READY"), "scrollback survives");
