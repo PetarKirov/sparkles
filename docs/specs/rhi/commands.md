@@ -96,11 +96,14 @@ viewport, the scissor, the depth-stencil state and the blend constants to the
 values of [RHG14](./SPEC.md#_5-the-portable-profile). `setViewport`,
 `setScissor`, `setDepthStencil` and `setBlendConstants` **must** have no
 effect outside a render pass. A _render view_ is one mip level and one slice
-of a texture made to be attached; creating one of anything else **must**
-return null. Each colour attachment **must** be a view, never null, of a
+of a texture made to be attached, a slice of a 3D texture being one depth
+plane of that level; creating one of anything else **must** return null. Each
+colour attachment **must** be a view, never null, of a
 format with a colour aspect, and the depth-stencil attachment one of a format
 with a depth or a stencil aspect. No two colour attachments **may** be the
-same mip level and slice of one texture, through one view or two. The render
+same [subresource](#_2-synchronization), through one view or two, so neither
+two depth planes of one 3D mip level
+([RHI-D253](./decisions.md#rhi-d253-what-a-subresource-is)). The render
 area **must not** be empty and **must** lie within every attachment. An extent
 of 0 × 0 ends at the smallest width and the smallest height among the
 attachments, each taken at its mip level, and one with a single zero is empty.
@@ -365,12 +368,17 @@ keep RHC8's absent result.
 
 The rules below speak of _accesses_: a command reading or writing bytes of
 a GPU heap, a texture's subresources or a descriptor slot, in one pipeline
-stage and of one access kind. Two accesses _conflict_ when they touch an
-overlapping byte or subresource and at least one writes. Accesses to
+stage and of one access kind. A _subresource_ is one mip level of one array
+layer of a texture, a cube's face being a layer, with all its aspects, and all
+depth planes of a 3D texture's mip level are one
+([RHI-D253](./decisions.md#rhi-d253-what-a-subresource-is)). Two accesses
+_conflict_ when they touch an overlapping byte or one subresource, whatever
+texels of it each touches, and at least one writes. Accesses to
 different textures conflict when their placements overlap in a texture heap
 (RHM9). The invocations inside one dispatch or draw are
-unordered, and no barrier orders them. Two accesses by different invocations of
-one command that overlap, one of them a write, **must** both be atomics of
+unordered, and no barrier orders them. Two accesses by different invocations
+of one command to one byte or texel, one of them a write, **must** both be
+atomics of
 [RHP12](./pipelines.md#_1-shader-binaries) at device scope; any other such
 pair is a programmer error with an undefined result, which no conformance
 test executes. Attachment operations are the exception, ordered by

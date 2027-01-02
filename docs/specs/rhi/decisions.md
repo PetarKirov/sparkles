@@ -5002,7 +5002,8 @@ fails with its name.
 
 ### RHI-D250: What a pass does to its attachments
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**State:** accepted (author, under the owner's delegation of 2027-01-02), its
+subresource as RHI-D253 defines it ·
 **Revisit with** RHC3, or when R7 measures a partial pass on Metal.
 
 RHC3 said which attachments a pass takes and not what it does to them. Round 44
@@ -5063,6 +5064,29 @@ lease itself also keeps its result, success included: it is good only for
 discarding, its `submit` is the error of RHW2, and the tests of RHI-D145 and
 RHI-D151 stand. The debug mode alone sees the handle, so it alone poisons. That
 changes nothing a correct program observes (RHV1).
+
+### RHI-D253: What a subresource is
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program needs two depth planes of one level in one pass.
+
+The pages spoke of a texture's subresources and defined none. RHI-D250 let two
+slices of one mip level share a pass, and a slice of a 3D texture is a depth
+plane, so two planes passed where Vulkan has one image subresource. Its loads
+and stores may read and write back all of it, whatever part the view selects.
+The same question stood for two passes, or two copies, over different planes
+with no barrier.
+
+One definition now serves the slots, the barriers, the initialization and the
+debug mode: a mip level of an array layer, a face being a layer, with all its
+aspects, and all planes of a 3D level together. This is the library's rule and
+is stricter than Vulkan's text, which forbids overlapping memory and does not
+say that two planes overlap. A program pays one barrier between two planes; the
+other reading would let it rely on a driver that touches only the plane.
+
+The aspects are one because a pass always attaches both, and a Vulkan device may
+write one while it stores the other (`separateDepthStencilAttachmentAccess` is
+false on any device that does not say otherwise).
 
 ## Open questions
 
