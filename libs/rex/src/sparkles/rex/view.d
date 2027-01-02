@@ -10,10 +10,10 @@ module sparkles.rex.view;
 import std.json : JSONType, JSONValue;
 import std.typecons : Nullable;
 
-import sparkles.wired : WireName, WireOptional, WireSkip;
+import sparkles.wired : WireName;
 
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
-import sparkles.rex.json : decodeWire;
+import sparkles.rex.json : decodeWire, mayBeAbsent;
 
 /// A fractional rectangle `[x, y, w, h]` of a window or layer.
 struct RexRect
@@ -138,26 +138,26 @@ struct RexSessionView
 /// A session's entry in a session list.
 struct RexSessionInfo
 {
-    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("session_id") @mayBeAbsent
     string sessionId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string label;
 }
 
 /// A one-time data ticket returned by `session.bootstrap`.
 struct RexDataTicket
 {
-    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("session_id") @mayBeAbsent
     string sessionId;
-    @WireName("block_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("block_id") @mayBeAbsent
     string blockId;
-    @WireName("data_ref_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("data_ref_id") @mayBeAbsent
     string dataRefId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string subprotocol;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string ticket;
-    @WireName("expires_in_ms") @WireOptional(WireSkip.whenDefault)
+    @WireName("expires_in_ms") @mayBeAbsent
     ulong expiresInMs;
 }
 
@@ -209,11 +209,11 @@ struct RexSessionAttachRequest
 /// The typed request for `session.bootstrap`.
 struct RexBootstrapRequest
 {
-    @WireName("event_scope") @WireOptional(WireSkip.whenDefault)
+    @WireName("event_scope") @mayBeAbsent
     string eventScope;
-    @WireName("preferred_session_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("preferred_session_id") @mayBeAbsent
     string preferredSessionId;
-    @WireName("attach_session_ids") @WireOptional(WireSkip.whenDefault)
+    @WireName("attach_session_ids") @mayBeAbsent
     Nullable!(string[]) attachSessionIds;
 }
 
@@ -232,154 +232,154 @@ struct RexDataConnectRequest
 /// The typed reply of `data.connect`.
 struct RexDataConnectReply
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string ticket;
 }
 
 /// The typed reply of `session.list`.
 struct RexSessionListReply
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexSessionInfo[] sessions;
 }
 
 private struct RexAvailabilityWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string state;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string message;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string reason;
 }
 
 private struct RexLayerBlockWire
 {
-    @WireName("block_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("block_id") @mayBeAbsent
     string blockId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string label;
-    @WireName("creator_name") @WireOptional(WireSkip.whenDefault)
+    @WireName("creator_name") @mayBeAbsent
     string creatorName;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string flavor;
-    @WireName("host_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("host_id") @mayBeAbsent
     string hostId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string host;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string owner;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string[] ui;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexAvailabilityWire availability;
 }
 
 private struct RexLayerWire
 {
-    @WireName("layer_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("layer_id") @mayBeAbsent
     string layerId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string kind;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string state;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     double[] bounds;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     JSONValue layout;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexLayerBlockWire[] blocks;
 }
 
 private struct RexWindowWire
 {
-    @WireName("window_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("window_id") @mayBeAbsent
     string windowId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string label;
-    @WireName("focused_block_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("focused_block_id") @mayBeAbsent
     string focusedBlockId;
-    @WireName("zoomed_block_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("zoomed_block_id") @mayBeAbsent
     string zoomedBlockId;
-    @WireName("tiled_zoomed_block_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("tiled_zoomed_block_id") @mayBeAbsent
     string tiledZoomedBlockId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexLayerWire[] layers;
 }
 
 private struct RexSessionViewWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     ulong revision;
-    @WireName("session_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("session_id") @mayBeAbsent
     string sessionId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string label;
-    @WireName("active_window_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("active_window_id") @mayBeAbsent
     string activeWindowId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexWindowWire[] windows;
 }
 
 private struct RexAttachAllWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexSessionInfo[] sessions;
 }
 
 private struct RexAttachedSessionWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexSessionInfo session;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexSessionViewWire view;
 }
 
 private struct RexAttachWire
 {
-    @WireName("client_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("client_id") @mayBeAbsent
     string clientId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     RexSessionViewWire view;
 }
 
 private struct RexBootstrapWire
 {
-    @WireName("client_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("client_id") @mayBeAbsent
     string clientId;
-    @WireName("server_status") @WireOptional(WireSkip.whenDefault)
+    @WireName("server_status") @mayBeAbsent
     JSONValue serverStatus;
-    @WireName("attach_all") @WireOptional(WireSkip.whenDefault)
+    @WireName("attach_all") @mayBeAbsent
     RexAttachAllWire attachAll;
-    @WireName("selected_session") @WireOptional(WireSkip.whenDefault)
+    @WireName("selected_session") @mayBeAbsent
     RexAttachedSessionWire selectedSession;
-    @WireName("attached_sessions") @WireOptional(WireSkip.whenDefault)
+    @WireName("attached_sessions") @mayBeAbsent
     RexAttachedSessionWire[] attachedSessions;
-    @WireName("data_tickets") @WireOptional(WireSkip.whenDefault)
+    @WireName("data_tickets") @mayBeAbsent
     RexDataTicket[] dataTickets;
 }
 
 private struct RexLayoutNodeWire
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     double[] rect;
-    @WireName("block_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("block_id") @mayBeAbsent
     string blockId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     JSONValue split;
 }
 
 private struct RexSplitWire
 {
-    @WireName("split_id") @WireOptional(WireSkip.whenDefault)
+    @WireName("split_id") @mayBeAbsent
     string splitId;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string direction = "horizontal";
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     double ratio = 0.5;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     JSONValue before;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     JSONValue after;
 }
 
@@ -621,6 +621,13 @@ RexResult!RexBootstrapResult parseBootstrap(JSONValue v) @system
     assert(b.value.clientId == "client:1");
     assert(b.value.sessions.length == 1 && b.value.sessions[0].label == "one");
     assert(b.value.hasSelected && b.value.selected.view.revision == 3);
+
+    // The catalog's bootstrap: a real server answers null for what there is none of.
+    auto nothing = parseBootstrap(fromJSON!JSONValue(`{"client_id": "client:9",
+        "attach_all": {"sessions": null}, "selected_session": null,
+        "attached_sessions": null, "data_tickets": null}`).value);
+    assert(nothing.hasValue, nothing.error.toString);
+    assert(!nothing.value.hasSelected && nothing.value.sessions.length == 0);
     assert(b.value.attached.length == 1);
     assert(b.value.dataTickets.length == 1 && b.value.dataTickets[0].ticket == "t");
 

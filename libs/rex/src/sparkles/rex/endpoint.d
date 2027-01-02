@@ -60,7 +60,7 @@ struct RexEndpoint
 
         if (address.startsWith("unix://"))
         {
-            auto path = percentDecode(address[7 .. $]);
+            auto path = decodePercents(address[7 .. $]);
             if (path.hasError)
                 return invalid("the Unix socket path has a malformed percent escape");
             if (path.value.length == 0)
@@ -371,7 +371,8 @@ private RexResult!RexEndpoint parseSsh(string rest) @safe
         explicitPort, socketPath, user));
 }
 
-private RexResult!string percentDecode(string text) @safe
+/// Undoes percent escapes.
+package RexResult!string decodePercents(string text) @safe
 {
     SharedBuffer!(ubyte, 64) buf;
     auto decoded = decodePercentComponent(buf, text);

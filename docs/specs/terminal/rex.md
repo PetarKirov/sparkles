@@ -80,7 +80,8 @@ responses **must** be matched by id, with server errors surfaced as API errors.
 The client **must** queue events in arrival order. A response's `seq` is the
 last event queued before the request started: the caller applies the response's
 view first, then skips events with `seq <= response.seq`, and applies later
-events idempotently. A `session_view_changed` event carries only a revision, so
+events idempotently. A field whose value is `null` **must** be read as absent;
+any other malformed value **must** be an error. A `session_view_changed` event carries only a revision, so
 the client **must** fetch `session.view` when the revision is higher than the
 held view. On reconnect the client **must** send the latest reconnect token,
 reload every session view, and resume data streams where possible. Input
@@ -116,7 +117,9 @@ open `/api/data` with that subprotocol. The binary handshake **must** send HELLO
   after FINISH as live VT output, and cap the snapshot at 128 MiB. Rex APCs
   `ESC _ rex1;<nonce>;<JSON> ESC \\` **must** be parsed across chunk splits, matched
   against the connection nonce, and removed from VT output; `resize`, `theme` and
-  `child_exited` are handled and unknown types ignored. The byte count for RESUME
+  `child_exited` are handled and unknown types ignored. A theme's colors are
+  `RRGGBB` or `#RRGGBB`, its palette entries are `index=RRGGBB`, and each theme
+  replaces the one before it. The byte count for RESUME
   **must** include WELCOME's post-handshake bytes (snapshot, VT and APCs), not
   bytes read ahead. A normal close is 1000; a dropped connection resumes within
   the server's retention window; overflow or a rejected RESUME starts over with a
@@ -169,7 +172,10 @@ pane's buffer. When the oldest stays unanswered for the request timeout while
 
 Resize goes through `com.superlogical.terminal.resize`. Ownership
 **must** use `session.own_block` and `session.disown_block`; size and theme
-changes apply when the client owns the block or no client does. Server
+changes apply when the client owns the block or no client does. A `block_event`
+names the block, its creator and the event, and the client **must** read the
+names of a terminal's events only from a terminal's creator. A reported directory
+is a `file://` URL or a plain path, and the client **must** store the path. Server
 `block_event`s update pane title, directory, process, activity, notifications
 and clipboard copies; clipboard reads use `com.superlogical.terminal.clipboard_read`
 or `blob_read` with byte offsets and an 8 MiB cap. Remote control **must** be

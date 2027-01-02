@@ -16,12 +16,12 @@ import std.conv : to;
 
 import sparkles.test_runner.attributes : serial;
 import sparkles.websocket.client : WsType;
-import sparkles.wired : WireName, WireOptional, WireSkip;
+import sparkles.wired : WireName;
 import sparkles.wired.json : parseJsonDocument;
 
 import sparkles.rex.endpoint : RexEndpoint;
 import sparkles.rex.errors : RexError, RexErrorKind, RexResult, rexFail;
-import sparkles.rex.json : decodeWireView, invalidJson, wireString;
+import sparkles.rex.json : decodeWireView, invalidJson, mayBeAbsent, wireString;
 import sparkles.rex.loop : RexClient, RexLoop;
 import sparkles.rex.socket : closeSocket, openSocket, rexErrorOf, RexSocket, rexTerminalSubprotocol, within;
 
@@ -290,32 +290,100 @@ enum RexApcKind : ubyte
 /// A `resize` APC.
 struct RexResizeApc
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     ushort cols, rows;
-    @WireName("cell_width_px") @WireOptional(WireSkip.whenDefault)
+    @WireName("cell_width_px") @mayBeAbsent
     int cellWidthPx;
-    @WireName("cell_height_px") @WireOptional(WireSkip.whenDefault)
+    @WireName("cell_height_px") @mayBeAbsent
     int cellHeightPx;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string owner;
 }
 
-/// A `theme` APC.
+/// A color a server sent.
+struct RexColor
+{
+    ubyte red, green, blue;
+}
+
+/// Reads `RRGGBB` or `#RRGGBB`.
+bool parseRexColor(scope const(char)[] text, out RexColor color) @safe pure nothrow @nogc
+{
+    if (text.length == 7 && text[0] == '#')
+        text = text[1 .. $];
+    if (text.length != 6)
+        return false;
+    uint value;
+    foreach (c; text)
+    {
+        const lower = c | 0x20;
+        if (c >= '0' && c <= '9')
+            value = value << 4 | (c - '0');
+        else if (lower >= 'a' && lower <= 'f')
+            value = value << 4 | (lower - 'a' + 10);
+        else
+            return false;
+    }
+    color = RexColor(cast(ubyte)(value >> 16), cast(ubyte)(value >> 8), cast(ubyte) value);
+    return true;
+}
+
+/// Reads one entry of `RexThemeApc.palette`, which is `index=RRGGBB`.
+bool parseRexPaletteEntry(scope const(char)[] text, out ubyte index, out RexColor color)
+@safe pure nothrow @nogc
+{
+    uint at;
+    foreach (i, c; text)
+    {
+        if (c == '=')
+        {
+            index = cast(ubyte) at;
+            return i != 0 && parseRexColor(text[i + 1 .. $], color);
+        }
+        if (c < '0' || c > '9')
+            return false;
+        at = at * 10 + (c - '0');
+        if (at > ubyte.max)
+            return false;
+    }
+    return false;
+}
+
+///
+@("rex.data.themeColors")
+@safe pure nothrow @nogc
+unittest
+{
+    RexColor color;
+    ubyte index;
+    assert(parseRexColor("1a2B3c", color) && color == RexColor(0x1a, 0x2b, 0x3c));
+    assert(parseRexColor("#1a2B3c", color) && color == RexColor(0x1a, 0x2b, 0x3c));
+    assert(!parseRexColor("#fff", color) && !parseRexColor("1a2b3g", color) && !parseRexColor("", color));
+    assert(parseRexPaletteEntry("255=ff0000", index, color) && index == 255 && color == RexColor(255));
+    assert(!parseRexPaletteEntry("256=ff0000", index, color), "the palette has 256 colors");
+    assert(!parseRexPaletteEntry("=ff0000", index, color) && !parseRexPaletteEntry("ff0000", index, color));
+}
+
+/// A `theme` APC: the terminal's default colors. It replaces the one before it,
+/// and a color it leaves out is the built-in one.
 struct RexThemeApc
 {
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string foreground;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string background;
-    @WireOptional(WireSkip.whenDefault)
+    @mayBeAbsent
     string cursor;
-    @WireOptional(WireSkip.whenDefault)
+    /// Changes to the 256-color palette. `parseRexPaletteEntry` reads one.
+    @mayBeAbsent
     string[] palette;
+    @mayBeAbsent
+    string scheme; /// `light`, `dark`, or empty to decide from `background`.
 }
 
 private struct RexChildExitWire
 {
-    @WireName("exit_code") @WireOptional(WireSkip.whenDefault)
+    @WireName("exit_code") @mayBeAbsent
     long exitCode = -1;
 }
 
@@ -634,6 +702,12 @@ private ubyte[] snapshotRecord(ushort tag, const(ubyte)[] payload)
     assert(metadata[0].kind == RexApcKind.unknown);
     assert(metadata[1].kind == RexApcKind.theme && metadata[1].theme.foreground == "#fff");
     assert(metadata[1].theme.background is null);
+
+    // A real server writes null for the owner of a terminal that nobody owns.
+    metadata = null;
+    assert(!new RexApcParser(7).feed(cast(const(ubyte)[])
+        "\x1b_rex1;7;{\"type\":\"resize\",\"cols\":80,\"rows\":24,\"owner\":null}\x1b\\", &sink).hasError);
+    assert(metadata.length == 1 && metadata[0].resize.cols == 80 && metadata[0].resize.owner is null);
 
     auto badParser = new RexApcParser(7);
     auto bad = badParser.feed(cast(const(ubyte)[]) "\x1b_rex1;7;{\"type\":\"resize\",\"cols\":\"x\"}\x1b\\", &sink);

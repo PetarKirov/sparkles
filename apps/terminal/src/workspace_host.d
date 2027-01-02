@@ -54,13 +54,12 @@ import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.style : Slot;
 import workspace : dividerAt, dividerClamp, Direction, maxPanesPerTab, maxTabs, PaneSpec,
     Placement, Refusal, restored, saved, SavedWorkspace, Tab, Workspace;
-import sparkles.rex : RexBlockClosedPayload, RexBlockEventPayload, RexEvent, RexLayer,
-    RexLayerBlock, RexLayoutNode, RexPwdChangedPayload, RexSessionDestroyedPayload,
+import sparkles.rex : parseRexColor, parseRexPaletteEntry, RexBlockClosedPayload, RexBlockEventPayload, RexColor, RexEvent,
+    RexLayer, RexLayerBlock, RexLayoutNode, RexPwdChangedPayload, RexSessionDestroyedPayload,
     RexSessionInfo, RexSessionView, RexSplit, RexTitleChangedPayload, RexWindow;
 import sparkles.rex.json : decodeWire;
 import rex_host : RexController, RexPaneBridge, RexUpdate, RexUpdateKind;
 import rex_catalog : RexCatalog, RexCatalogSpec, RexCatalogUpdate, RexCatalogUpdateKind;
-import termux_config : parseHexColor;
 
 /// What a divider offers under the pointer (`TSS10`): the shape a desktop
 /// pointer takes there.
@@ -1131,32 +1130,27 @@ struct WorkspaceHost
 
     private static ColorOverrides rexTheme(const ref RexUpdate u) @system
     {
+        static bool read(string text, out RgbColor into)
+        {
+            RexColor color;
+            if (!parseRexColor(text, color))
+                return false;
+            into = RgbColor(color.red, color.green, color.blue);
+            return true;
+        }
+
         ColorOverrides c;
-        RgbColor rgb;
-        if (u.foreground.length && parseHexColor(u.foreground, rgb))
+        c.hasForeground = read(u.foreground, c.foreground);
+        c.hasBackground = read(u.background, c.background);
+        c.hasCursor = read(u.cursor, c.cursor);
+        foreach (entry; u.palette)
         {
-            c.foreground = rgb;
-            c.hasForeground = true;
-        }
-        if (u.background.length && parseHexColor(u.background, rgb))
-        {
-            c.background = rgb;
-            c.hasBackground = true;
-        }
-        if (u.cursor.length && parseHexColor(u.cursor, rgb))
-        {
-            c.cursor = rgb;
-            c.hasCursor = true;
-        }
-        foreach (i, entry; u.palette)
-        {
-            if (i >= 16)
-                break;
-            if (parseHexColor(entry, rgb))
-            {
-                c.palette[i] = rgb;
-                c.paletteMask |= cast(ushort)(1 << i);
-            }
+            RexColor color;
+            ubyte index;
+            if (!parseRexPaletteEntry(entry, index, color) || index >= c.palette.length)
+                continue;
+            c.palette[index] = RgbColor(color.red, color.green, color.blue);
+            c.paletteMask |= cast(ushort)(1 << index);
         }
         return c;
     }
@@ -1192,8 +1186,10 @@ struct WorkspaceHost
             if (!be.hasValue)
                 return;
             blockId = be.value.blockId;
-            name = be.value.event.type;
-            payload = be.value.event.payload;
+            if (!be.value.isOfTerminal)
+                return;
+            name = be.value.name;
+            payload = be.value.payload;
         }
         else
         {
@@ -1212,8 +1208,9 @@ struct WorkspaceHost
                 else if (name == "pwd_changed")
                 {
                     auto p = decodeWire!RexPwdChangedPayload(payload);
-                    if (p.hasValue && p.value.pwd.length)
-                        spec.cwd = p.value.pwd;
+                    if (p.hasValue)
+                        if (auto directory = p.value.directory)
+                            spec.cwd = directory;
                 }
                 repaint = true;
             }
@@ -4748,6 +4745,16 @@ version (unittest)
     assert(s.shapes.length == written, "and a finger after it is not shaped");
 }
 
+@("workspace_host.rexTheme.readsServerColors")
+@system unittest
+{
+    RexUpdate u = {foreground: "c0caf5", background: "#1a1b26", palette: ["1=f7768e", "15=ffffff", "200=000000", "2"]};
+    const c = WorkspaceHost.rexTheme(u);
+    assert(c.hasForeground && c.foreground == RgbColor(0xc0, 0xca, 0xf5));
+    assert(c.hasBackground && c.background == RgbColor(0x1a, 0x1b, 0x26) && !c.hasCursor);
+    assert(c.paletteMask == (1 << 1 | 1 << 15) && c.palette[1] == RgbColor(0xf7, 0x76, 0x8e));
+}
+
 @("workspace_host.applyRexView.mapsWindowsBlocksAndKeepsIds")
 @system unittest
 {
@@ -4828,6 +4835,20 @@ version (unittest)
     assert(h.ws.current == 1 && h.ws.focused == h.rexPane["block:3"],
         "ordinary view update follows the server");
     assert(h.rexRestoreWindowId == "window:2" && h.rexRestoreFocusedBlockId == "block:3");
+
+    // What the server writes for its terminals, and a block that is none.
+    import std.json : JSONValue;
+    void report(string creator, string name, string payload)
+    {
+        RexEvent e = {sessionId: "session:1", name: "block_event"};
+        e.payload = decodeWire!JSONValue(text(`{"block_id":"block:1","creator_name":"`, creator,
+            `","name":"`, name, `","payload":`, payload, "}")).value;
+        h.applyRexEvent(e);
+    }
+    report("com.superlogical.terminal", "title_changed", `{"title":"build","owner":null}`);
+    report("com.superlogical.terminal", "pwd_changed", `{"pwd":"file://host/srv/a%20b","owner":null}`);
+    report("com.example.editor", "title_changed", `{"title":"not a terminal's"}`);
+    assert(h.ws.spec(id1).titlePin == "build" && h.ws.spec(id1).cwd == "/srv/a b");
 
     RexSessionView next;
     next.revision = 8;
