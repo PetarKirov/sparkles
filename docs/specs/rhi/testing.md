@@ -1030,7 +1030,9 @@ directory, produced by the code committed beside it; all were recorded between
       one's, before its last native call, or between the reading before it and
       its first, and the older one completes; marked after the second it
       leaves only the surface, and inside the surface's own release neither
-      swapchain nor surface, no other surface being made. After that last run,
+      swapchain nor surface, no other surface being made; the presenter's
+      timeline is none of the three counted here, and stays in each run. After
+      that last run,
       with the loss alone, a destruction before the drain, and in a second run
       one after it given no ready borrow where one is required, reports
       parked, and another presenter for the window is refused as a duplicate
@@ -1489,7 +1491,9 @@ directory, produced by the code committed beside it; all were recorded between
       pass before, and ending the recording then succeeds, whether or not the
       program ends the pass first; a texture with no live view that only a
       copy recorded after the lease's end names is destroyed before the pool's
-      reset, clean; where another thread has observed an
+      reset, clean; each of these recordings is also made on a worker thread,
+      which hands it over before the lease's end and takes it back after, with
+      the same results (RHI-D288); where another thread has observed an
       injected loss before
       the program's present of a recording whose lease it still holds begins,
       the present returns `deviceLost` with no API error and no native call
@@ -2627,7 +2631,8 @@ directory, produced by the code committed beside it; all were recorded between
       gives one error when it is submitted, with no native commit; left open,
       its pass closed, `end` after the lease's end makes no native call and
       returns success, `outOfMemory` where a command had exhausted the pool's
-      reservation or, after an observed loss, `deviceLost`, as in P1, and P1's
+      reservation or, after an observed loss, `deviceLost`, as in P1, its
+      worker thread included, and P1's
       three controls of the order of checks hold: the draw in a pass left
       open, the loss observed just before the present, and the texture that
       only a dropped copy names. On a live device, the pool's reset then ends
