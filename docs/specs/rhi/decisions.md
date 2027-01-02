@@ -3048,6 +3048,29 @@ presenter create its swapchains unclipped when it was created to allow copies,
 and leaves it the choice otherwise. `sparkles:vulkan-wsi` creates them clipped
 today and has to offer the other. A Metal drawable's texture has no such rule.
 
+### RHI-D154: Two readings at 9eb523bc0
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the controls named open here.
+
+Astra and a Claude model classified at `9eb523bc0` every variant that RHI-D149
+had named as unread, each before seeing the other's answers and neither blind,
+since P1 prints its verdicts beside the inputs. They agree with each other and
+with the page on all of them:
+
+| Trace                        | Two agreeing readings                                                                                                                    | Added since, unread                                                                                                             |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| P1, a lease's first use      | a copy as the first access, clean                                                                                                        | none                                                                                                                            |
+| P1, a kept recording         | the saved failure at `end`, `deviceLost` after a loss, commands after the lease's end dropped and clean, a new recording after the reset | RHI-D151's three: a draw in a pass left open, a loss observed just before the present, a texture that only a dropped copy names |
+| P1, recovery                 | the `timeout` while either proof is missing, and the recovery after a discard, which waits for the point alone                           | none                                                                                                                            |
+| P1, results on a lost device | `deviceLost` from each of the three acquires, with no native call                                                                        | none                                                                                                                            |
+
+What neither could derive was in the requirements, not in the verdicts:
+RHI-D150 and RHI-D151 answer the two that changed what a program sees. The
+inputs both asked to have stated, such as when the loss is marked and that no
+earlier frame is left in the recovery after a discard, change no verdict and
+need no new reading.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
