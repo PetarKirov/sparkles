@@ -317,8 +317,8 @@ stops its other threads' use of the device first, so that no other call on
 the device, a recording call included, is in progress; a command buffer left
 open between recording calls is no such call. A presenter's calls are calls on
 its device, and a reattachment is one on the old device and on the new. The
-library **must not**
-take a lock on the recording path.
+library **must not** take a lock on the recording path, but for the debug
+mode's below.
 
 A presenter, a retire queue and the diagnostic callback's configuration
 **must** each be used by one thread at a time. On a device with presentation
@@ -340,7 +340,17 @@ which every rule here applies. That lock gives no call a result of its own: a
 call that cannot get it at once goes on without it, or waits for it as far as
 these rules let it and then goes on, and it **must not** be held across a
 native call that can wait
-([RHI-D230](./decisions.md#rhi-d230-the-lists-lock-decides-nothing)). A wait
+([RHI-D230](./decisions.md#rhi-d230-the-lists-lock-decides-nothing)). A device
+with the debug mode selected ([RHV1](./debug.md#_1-the-tracker)) **may** have
+one lock more, over what that mode tracks, and a recording call **may** take
+it. It **must** be the last one taken: a call that holds any other may take
+it, and none **may** take another, make a native call or run program code
+while holding it. So it is never held for long, a wait for it needs no
+deadline whatever the rules below ask of the others, and it gives no call a
+result; what else this requirement asks of a lock and of a call that takes one
+applies to it
+([RHI-D273](./decisions.md#rhi-d273-the-debug-mode-s-lock-is-the-last)). A
+wait
 for one of these locks that counts against a timeout
 ([RHW2](./presentation.md#requirements)) **must** use its deadline form
 (SYM3), except when the time the timeout leaves exceeds the room left on the

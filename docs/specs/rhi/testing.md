@@ -416,7 +416,10 @@ directory, produced by the code committed beside it; all were recorded between
     `outOfMemory` exactly once; a
     loss injected while another thread waits without a timeout, which must
     return `deviceLost` (RHQ5); heaps created and destroyed while another
-    thread resolves ranges of an unrelated live heap.
+    thread resolves ranges of an unrelated live heap. With the debug mode
+    selected, its lock is never held at a native call, at a report to the
+    callback or as another lock is taken, and without it a recording call
+    takes none (RHG3, RHI-D273).
 13. **Pipeline state scenes** (planned). A strip and a list drawing the same
     quads to identical pixels; a blend-constant erase against a two-PSO
     reference; depth and stencil states switched per draw against the same

@@ -5451,6 +5451,23 @@ It counts as in any other submission: from before the native call, so that a
 thread which has seen the point finds it, and not at all if the submission is
 rejected (RHI-D142). The older texture is then still the one over the bytes.
 
+### RHI-D273: The debug mode's lock is the last
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the debug mode's lock is contended enough to change what a
+program observes.
+
+RHG3 listed the library's locks and had none for the debug mode, and forbade
+one on the recording path. What that mode tracks is the device's, and every
+thread that records, submits, observes or destroys reaches it. So it has a lock
+of its own, only where the mode is selected.
+
+It comes after every other lock, since a submission reaches the tracker with its
+queue's lock held. Nothing that can wait happens under it: no native call, no
+program code, a report to the diagnostic callback included, and no other lock.
+That is why a presenter's wait for it needs no deadline, unlike one for a lock
+that a native call may hold up. The caller is pinned for it as for the others.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
