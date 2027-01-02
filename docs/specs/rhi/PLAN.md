@@ -837,10 +837,13 @@ RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
 the parts every backend shares, and RHI-D235, RHI-D237 to RHI-D239, RHI-D241, RHI-D242,
 RHI-D244, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and RHI-D253 to
 RHI-D266 as for R2, RHI-D263 being most of all this slice's, and RHI-D252 and
-RHI-D257 as for R5. Before the backend reports mesh shading, it probes that a
-device takes RHC6's counts: `drawMesh` of (1025, 1, 1) and of (2048, 2048, 1)
-workgroups, with a mesh stage alone and with a task stage first, each with
-negligible output, and (2048, 2049, 1), past the limit, captured and never
+RHI-D257 as for R5. The backend reports mesh shading only where a device takes
+RHC6's counts. Where Apple's documents settle that it does not, no draw is
+made to find out. Elsewhere a run of its own, under validation, draws
+`drawMesh` of (1025, 1, 1), of 65,535 in each dimension in turn and of (2048,
+2048, 1) workgroups, with a mesh stage alone and with a task stage first that
+asks for one mesh workgroup, each with negligible output and a mark that the
+last workgroup leaves; (2048, 2049, 1), past the limit, is captured and never
 run. Apple's
 [tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf) give
 no limit to the grid of a task stage and one to that of a mesh stage, 1,024 on

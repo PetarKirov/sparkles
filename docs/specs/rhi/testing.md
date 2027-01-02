@@ -288,8 +288,9 @@ directory, produced by the code committed beside it; all were recorded between
    (RHG1, RHC6, RHC7, RHD7, RHI-D257, RHI-D260). _Empty commands:_ a draw of
    no vertices
    and one of no instances, an indexed draw of no indices with an empty index
-   range and one of no instances, a dispatch and a `drawMesh` with a zero in
-   each dimension in turn, an indirect draw of no records, its argument range
+   range and one of no instances, a dispatch and, on a device with mesh
+   shading, a `drawMesh` with a zero in each dimension in turn, an indirect
+   draw of no records, its argument range
    empty, and a copy between two empty ranges are each clean. Each is one
    error with one fault: a draw outside any pass, a compute PSO bound before
    it, a dispatch and a copy inside one, the dispatch's PSO bound before the
@@ -391,7 +392,9 @@ directory, produced by the code committed beside it; all were recorded between
     workgroups left unstated in turn, the others stated, gives null with
     `invalidArgument`, and a PSO of each with its size stated, unequal ones
     for the task and the mesh stage, writes one element for each invocation of
-    one workgroup, as many as stated (RHP4, RHI-D263). A raster PSO with no
+    one workgroup, as many as stated, the one task workgroup asking for one
+    mesh workgroup and the two totals counted apart (RHP4, RHI-D263). A raster
+    PSO with no
     fragment stage fails with
     `invalidArgument` (RHP5), each description otherwise without fault. One with a
     mesh stage on a device that lacks mesh shading and no fragment stage gives
@@ -429,7 +432,15 @@ directory, produced by the code committed beside it; all were recorded between
     both slots the
     caller's (RHM10); the leg with the slot allocator runs from R4, which
     brings it, and R2 checks the queue's own refusal with releases of the
-    test's. Covers RHQ10–RHQ13. Planned, but for the fake-timeline
+    test's. So does this script, with one texture, a view of it that the
+    program made and two slots that name it: a free of them together, after an
+    observed loss and before the drain, returns `false` and leaves all four
+    the program's; the same call made again after the drain, to the allocators
+    and not to a retire queue, succeeds, destroys the view before the texture
+    and returns both slots once; and in a run whose drain ends in quarantine
+    only what was queued before the loss is abandoned, the four staying the
+    program's (RHM10,
+    RHI-D266). Covers RHQ10–RHQ13. Planned, but for the fake-timeline
     scripts, which T8 runs.
 15. **Debug-mode overhead** (planned). P1's per-draw benchmark with the debug
     mode compiled in but not selected, against a build without it. Covers
@@ -2066,7 +2077,7 @@ directory, produced by the code committed beside it; all were recorded between
     argument or makes what was refused, but that the driver **may** be the one
     to refuse the size past every limit, and that native queries of limits and
     of memory requirements are allowed. Apart from these run the values that
-    only look wrong, which succeed and call the driver as any other: no
+    only look wrong, which succeed, with native calls or without: no
     general queues asked for, which opens one, a reservation of nothing, a
     copy of no slots and a level count of zero in a slot. What RHG1 makes a
     precondition, a null object that the call is made on, a destroyed handle
@@ -2113,7 +2124,8 @@ directory, produced by the code committed beside it; all were recorded between
     copy; and a failed rewrite, which leaves the slot's previous kind and view
     for the next use of that kind, a write of slices 1 to 6 of a cube array of
     twelve over a valid slot among them, and one of slices 6 and on, its count
-    zero, over a slot it then replaces, where the device has cube arrays
+    zero, over a slot it then replaces, each as a sampled and as a storage
+    view where the device has cube arrays for that use
     (RHD8, RHI-D265): in the model each mismatched use is
     reported before dispatch, and a correct rewrite of the same kind reads
     the new texture on every path (RHD8, RHV4). A dispatch whose shader

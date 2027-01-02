@@ -55,7 +55,9 @@ and samplers **must** be reached through the resource and sampler heaps
 `StorageImageArrayNonUniformIndexing`, whose features this path does not
 enable ([RHB1](./backends.md#_1-vulkan-with-descriptor-heaps)). A buffer-only
 module **must** need no capabilities beyond `Shader` and
-`PhysicalStorageBufferAddresses`.
+`PhysicalStorageBufferAddresses`, but that a mesh and a task stage's also
+declares its stage's own, `MeshShadingEXT`, which a device that reports mesh
+shading enables.
 
 **RHP9: The emulated-path interface.** On the emulated Vulkan path the root
 **must** be a 64-bit physical-storage-buffer pointer at offset 0 of a push
@@ -171,9 +173,10 @@ for eight.
 
 ## 2. Pipeline state
 
-**RHP5: Raster state.** A raster PSO **must** take one vertex stage, or a
-mesh stage where the capability record reports mesh shading (creation with
-one elsewhere **must** fail with `unsupported`),
+**RHP5: Raster state.** A raster PSO **must** take one vertex stage, or a mesh
+stage and, where the program gives one, a task stage before it, where the
+capability record reports mesh shading (creation with either elsewhere
+**must** fail with `unsupported`),
 one fragment stage (creation without one **must** fail with
 `invalidArgument`), at most eight colour target formats with a blend state and
 a write mask each, an optional depth-stencil format, rasterization state and a

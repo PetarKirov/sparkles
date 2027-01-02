@@ -395,9 +395,18 @@ holds poisons its command buffer (RHC11).
 
 _Rationale:_ Apple caps `sourceBytesPerRow` and `destinationBytesPerRow`
 ([buffer to texture](<https://developer.apple.com/documentation/metal/mtl4computecommandencoder/copy(sourcebuffer:sourceoffset:sourcebytesperrow:sourcebytesperimage:sourcesize:destinationtexture:destinationslice:destinationlevel:destinationorigin:options:)>)),
-and Vulkan allows a row pitch up to 2^31 − 1 bytes. Splitting keeps one
-limit on every path
+and Vulkan allows a row pitch up to 2^31 − 1 bytes. Splitting keeps one limit
+on every path
 ([RHI-D106](./decisions.md#rhi-d106-metal-splits-a-copy-whose-pitch-is-too-wide)).
+
+Between 3D textures, a blit's draw for destination plane `j` of the region
+attaches `depthPlane` `dstOffset.z + j`, and samples at the normalized depth
+`(srcOffset.z + (j + 0.5) * srcExtent.z / dstExtent.z) / srcMipDepth`, the
+divisor being the depth of the whole mip level and not the region's, with an
+explicit level and clamped to the edge; x and y go the same way. A texture
+copy between a 1D and a 2D texture takes one row: on the 1D side y is 0, and
+the height and both depths are 1. Vulkan allows it with `maintenance5`, which
+RHB1 and RHB16 require.
 
 ## 4. Choosing a backend and checking parity
 
