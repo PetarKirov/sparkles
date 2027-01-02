@@ -38,9 +38,10 @@ complete ([RHQ4](./submission.md#_1-queues-and-submissions)) and the
 `submit` call of each has returned: a pool is in use by every `submit` that
 names one of its command buffers until that call returns, even when another
 thread has observed the submission's point before then
-([RHG7](./SPEC.md#_4-requirements-that-span-the-topics)). A command
-buffer that is recorded but never accepted uses what it names until its
-pool is reset or destroyed.
+([RHG7](./SPEC.md#_4-requirements-that-span-the-topics)). A command buffer
+that is recorded but never accepted uses what it names until its pool is reset
+or destroyed, but for the handles of a lease that has ended
+([RHW2](./presentation.md#requirements)).
 
 **RHC2: What a command captures, and what the GPU reads later.** A command
 **must** capture its arguments when it is recorded: the root address, the
@@ -58,8 +59,10 @@ section 2 and is not frozen.
 Lifetimes follow the same split. Every object a command names when it is
 recorded — its PSO, its attachments, the heaps of its GPU ranges, the range
 holding its root — **must** stay alive from the recording until the command
-buffer's accepted submission has been observed complete, or until its pool
-is reset or destroyed if it was never accepted. An object reached
+buffer's accepted submission has been observed complete, or until its pool is
+reset or destroyed if it was never accepted; a lease's handles are excepted,
+since a lease **may** end before ([RHW2](./presentation.md#requirements)). An
+object reached
 only at execution — through a descriptor slot, or through an address read
 from root data or from memory the GPU wrote — **must** be alive from the
 acceptance of the first submission that may reach it until that submission's

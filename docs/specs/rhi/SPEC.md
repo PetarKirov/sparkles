@@ -320,8 +320,11 @@ discharged marks its device lost and quarantined
 use by every command buffer that names it in a recorded command, from
 recording until the command buffer is discarded
 ([RHC1](./commands.md#_1-recording)) or its accepted submission is observed
-complete; what a command reaches only through root data or a descriptor
-slot is in use from the acceptance of the submission that reaches it until
+complete; the handles of a lease are the exception, in use by a recording not
+yet accepted only until the lease ends
+([RHW2](./presentation.md#requirements)); what a command reaches only through
+root data or a descriptor slot is in use from the acceptance of the submission
+that reaches it until
 that submission is observed complete ([RHC2](./commands.md#_1-recording)). A
 timeline is also in use by every accepted submission that waits for or signals
 it until that submission is observed complete, a wait already satisfied

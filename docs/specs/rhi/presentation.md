@@ -97,9 +97,21 @@ where the window system does not; no other use is promised. They **must** be
 used only by the submission that presents
 that lease, and by nothing recorded for a later one. Recording or submitting a handle
 of an ended lease is a programmer error the debug mode **must** report when
-it sees that use, even when a later acquire returns the same image; a copy
-of a handle the program merely keeps is no use. A lease **may** be discarded
+it sees that use, even when a later acquire returns the same image; a copy of
+a handle the program merely keeps is no use. A lease **may** be discarded
 unpresented, as RHW9 says.
+
+A lease ends when a submission that presents it is accepted, when it is
+discarded, by the program or by
+the presenter's destruction, or when its device is lost. Its end **must** end
+the hold that every command buffer not yet accepted has on the lease's handles
+([RHG7](./SPEC.md#_4-requirements-that-span-the-topics)), and no other hold:
+an accepted submission's stays until it is observed complete, and so does the
+recording's on everything else it names. Such a command buffer **may** still
+be ended, and then only discarded with its pool; the debug mode **must**
+report one ended-lease error at a `submit` of it, by the lease's serial, even
+when a later lease has the same image
+([RHI-D130](./decisions.md#rhi-d130-the-end-of-a-lease-ends-its-recordings-holds)).
 
 _On Vulkan_, an image is _held_ from its native
 acquisition until it is presented or released to the swapchain, and a result
@@ -230,8 +242,9 @@ the frame was shown. Every exit **must** leave each acquisition with one owner
 until it is discharged, as its backend's table says, and a discard ends the
 lease: a command buffer recorded with its handles **must not** be submitted.
 Destroying a presenter **must** first discard every lease the program still
-holds, of every generation, as a discard call would, so
-that each ends and its handles are an ended lease's (RHW2)
+holds, of every generation, as a discard call would, so that each ends and its
+handles are an ended lease's (RHW2), whether or not a recording still names
+them; that recording is no reason to wait, and no error
 ([RHI-D117](./decisions.md#rhi-d117-destruction-discards-the-leases-still-held)).
 
 _On Vulkan_, each acquisition's signal cycle — the acquire's

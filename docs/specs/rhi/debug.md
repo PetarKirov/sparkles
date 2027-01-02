@@ -172,7 +172,8 @@ a copy or a blit from it or to it, whole or partial, and a render pass that
 attaches it, whether it loads, clears or discards (RHM8); on a live device, an
 object destroyed, a command pool included, or a command pool reset, while one
 of these still uses it: a recorded command buffer not yet discarded, but for
-the pool it came from, a submission accepted and not observed complete, or a
+the pool it came from and for the handles of an ended lease (RHW2), a
+submission accepted and not observed complete, or a
 `submit` that names it and has not returned, whether or not its point was
 observed; or, for a timeline, a thread waiting for it, a release a retire
 queue holds at one of its points, or a presenter that keeps it; a timeline
@@ -189,8 +190,10 @@ a signal of another queue's timeline, a value that does not increase, a
 value farther than `maxTimelineStep` from the timeline's current value or
 from a value still pending on it or still waited for, or a
 wait for a point that no accepted submission signals and that is not
-already reached (RHQ3); a handle of an ended lease recorded or submitted
-(RHW2); a presenter call from a thread other than its connection's owner thread
+already reached (RHQ3); a handle of an ended lease recorded, or submitted in a
+command buffer recorded before the lease ended, one report at that `submit`
+(RHW2); a presenter call from a thread other than its connection's owner
+thread
 (RHW6); a presenter created for a window that still has a presenter,
 attached, detached, parked or retained (RHW1); a drained device destroyed while presenter state is still parked
 with it, or a lost device destroyed, drained or not, while a presenter

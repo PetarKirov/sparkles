@@ -2519,6 +2519,20 @@ runs on a queue that never waited, and the redundant case is a clean one of its
 own; S3 had the same flaw (RHI-D104). The case with both readers on one queue
 names the barrier RHM9 asks for.
 
+### RHI-D130: The end of a lease ends its recordings' holds
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHG7 or RHI-D117.
+
+RHC2 keeps an attachment alive until the pool that recorded it is reset, and
+RHW9 lets a discard, and a presenter's destruction, give the image back at
+once. A program that recorded a pass on a lease and then closed its window
+broke the first rule by using the second, and a destruction that waited for
+the program's pool could wait for ever. The lease's end now lifts the hold of
+recordings nobody has submitted, on that lease's handles alone, and the
+recording is good only for discarding. The mistake left to make is submitting
+it, which is the ended-lease error RHW2 already had.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
