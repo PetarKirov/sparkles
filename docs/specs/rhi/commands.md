@@ -180,9 +180,9 @@ A submission with that error is not replayed
 ([RHI-D269](./decisions.md#rhi-d269-a-broken-chain-is-not-replayed)): it
 leaves no access and subsumes none, and no use in it is reported for a missing
 initialization. Each `initializeTexture` in it counts as done all the same
-once it is accepted, in the order of its commands and but for the write: the
-texture is initialized, unless it was replaced, and any other over its bytes
-is replaced ([RHM8,
+once it is accepted, in the order of its commands and but for the write: what
+it makes of its texture and of the others over its bytes is as for any other
+initialization ([RHM8,
 RHM9](./memory.md#_2-texture-heaps-and-placement),
 [RHI-D272](./decisions.md#rhi-d272-an-initialization-in-a-broken-chain-counts)).
 

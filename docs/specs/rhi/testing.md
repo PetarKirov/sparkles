@@ -2196,7 +2196,11 @@ directory, produced by the code committed beside it; all were recorded between
     and one into O does not, each beside the hazard with A. With O and then N
     initialized before B, and B initializing O again, copies from O and from N
     after it, a barrier before each, are one error each beside the chain's;
-    with B refused, only O's is (RHI-D280). With the chain
+    with B refused, only O's is (RHI-D280). With O and N both fresh, B
+    initializing O alone and the next submission on its queue initializing N
+    for the first time and, after a barrier, copying from it, the chain's
+    error is the only one; with N initialized before B too, and a barrier
+    after that, its second initialization is one more. With the chain
     whole and no copy into the third texture, the first C is one hazard, B
     with C. All are captured (RHM8, RHM9, RHV3, RHI-D272). A submission
     of a broken chain with a poisoned buffer in it returns that buffer's value
