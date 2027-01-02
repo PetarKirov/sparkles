@@ -2698,6 +2698,26 @@ promises nothing of an earlier frame. Within the lease nothing is special. The
 presenter cannot know that the program copies what it drew, so that copy needs
 its barrier like any other.
 
+### RHI-D138: No native end for an ended lease's recording
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D130.
+
+RHI-D130 lets a program end a recording whose lease ended under it, so that a
+window closed in the middle of a frame is no error. On Vulkan the lease's view
+may be gone by then, and a command buffer that is not pending becomes
+[invalid](https://docs.vulkan.org/spec/latest/chapters/cmdbuffers.html#commandbuffers-lifecycle)
+when an object it uses is destroyed, while
+[`vkEndCommandBuffer`](https://docs.vulkan.org/refpages/latest/refpages/source/vkEndCommandBuffer.html)
+requires one that is recording. The native call is left out on every backend:
+nothing could run the result, and freeing or resetting is all Vulkan allows an
+invalid command buffer. Keeping the views until the pool is reset would bring
+back the wait RHI-D130 removed.
+
+What a `submit` of such a recording returns stays undefined, as for any
+programmer error. Its tests check the one report and that nothing reached the
+driver.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
