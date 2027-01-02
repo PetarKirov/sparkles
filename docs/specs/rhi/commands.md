@@ -163,6 +163,9 @@ of them it breaks, and the debug mode **must** report it at the `submit`,
 before the native call. A `submit` refused for its arguments, or for a buffer
 that failed (RHC11), is not checked for it
 ([RHI-D255](./decisions.md#rhi-d255-a-suspended-pass-is-a-chain-in-the-submission)).
+A submission with that error is not replayed
+([RHV3](./debug.md#_1-the-tracker)), so it adds no hazard, there or later
+([RHI-D269](./decisions.md#rhi-d269-a-broken-chain-is-not-replayed)).
 
 _Rationale:_ Vulkan forbids any command between a suspending and a resuming
 segment, a copy included, so a rule that only orders the segments admits a

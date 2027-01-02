@@ -72,8 +72,9 @@ Without the root's own ranges, a CPU overwrite of a root in flight and an
 omitted shader destination after a dispatch that wrote the root go
 unreported (RHI-D59).
 
-**RHV3: Replay at submission.** At each submission, the debug mode **must**
-replay its command buffers over the accesses they make — the ranges of
+**RHV3: Replay at submission.** At each submission, but for one whose
+suspended passes break RHC5's chain, the debug mode **must** replay its
+command buffers over the accesses they make — the ranges of
 their commands, the declared shader accesses, and the host accesses
 announced (RHV9) — keyed by device, heap and placement, with a texture's
 [subresources](./commands.md#_2-synchronization) tracked apart. It **must**

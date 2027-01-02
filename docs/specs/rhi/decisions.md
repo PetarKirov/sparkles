@@ -5376,6 +5376,19 @@ for ever, which is what the rule guards against. It is allowed, and what it
 orders is read from the value asked for: nothing, if no submission signals 1 or
 less. A program that wants the work of 2 waits for 2.
 
+### RHI-D269: A broken chain is not replayed
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHC5.
+
+A suspended pass loads once and stores once. Where its chain is broken, whether
+two of its segments are one pass or two is not known, and a replay that takes
+them for two finds their stores in conflict. One checker then reports the
+chain's error, another the error and a hazard. The error says what is wrong, and
+Vulkan promises nothing of the work, so there is nothing to replay. The
+submission leaves no accesses behind either, and a hazard with a later one is
+found once the chain is whole.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

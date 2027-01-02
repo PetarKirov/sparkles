@@ -2018,11 +2018,21 @@ directory, produced by the code committed beside it; all were recorded between
     before the reservation: after a valid command, for the repeated timestamp its
     first write, has taken the last command slot of a real recording, the value
     is the same, and so is the number of API errors, and no native call is made,
-    each case in a recording of its own. In such a full recording each empty
-    command of oracle 9 is clean and the `end` succeeds, where a dispatch of
-    one workgroup gives `outOfMemory`; no native call is made for one in a
-    recording with space, and the PSO it used is destroyed clean before the
-    pool's reset (RHG1, RHG7, RHI-D259). An overflow buffer checks none of it.
+    each case in a recording of its own. _Empty commands at the reservation's
+    end:_ once valid commands, the binds and the pass's beginning among them,
+    have taken the last command slot, each empty command of oracle 9 is clean,
+    makes no native call, and leaves the recording unpoisoned and the space
+    left as it was. For a dispatch and a copy the `end` then succeeds, where a
+    dispatch of one workgroup in its place gives `outOfMemory`. A draw is
+    recorded in a pool with space for exactly the pass, the `bindPso` in it
+    and its `endRenderPass`: the `end` succeeds with the empty draw and
+    without it,
+    and with a draw of one vertex and one instance it returns `outOfMemory`.
+    In the model, a heap that an empty command alone names, as a dispatch's
+    root and as an index range, is destroyed clean before the pool's reset,
+    while the destruction there of the PSO bound for it, or of the heap where
+    the dispatch has one workgroup, is one API error (RHG1, RHG7, RHI-D259).
+    An overflow buffer checks none of it.
     A slot written before a reset whose native begin fails is free again
     afterwards.
 30. **Profile conformance** (planned). A submission's chain of suspended
@@ -2038,8 +2048,13 @@ directory, produced by the code committed beside it; all were recorded between
     with the same bits as both depth clears, and two that differ only in the
     stencil clear of a depth-only view, in the clear value of an attachment that
     loads, or in an extent of 0 × 0 against the one it stands for. So is a
-    chain with a dispatch of no workgroups between its segments; one with a
-    `setScissor` there has the error of its place alone. A submission
+    chain with a copy between two empty memory ranges between its segments.
+    One with a `setScissor` there has the error of its place alone, and one
+    with a dispatch of no workgroups the error of its missing PSO alone,
+    whatever was bound before the pass (RHC4); with a `bindPso` recorded for
+    that dispatch it has the chain's error alone. Each segment attaches
+    textures that are initialized and ordered before it, and no broken chain
+    adds a hazard (RHI-D269). A submission
     of a broken chain with a poisoned buffer in it returns that buffer's value
     and adds no error (RHC5, RHI-D255). _Arguments:_ each creation, each write
     and copy of descriptors and each call on a queue or a timeline is given,
