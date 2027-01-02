@@ -119,7 +119,19 @@ render area. They are made once in a suspended pass (RHC5), as its first
 segment begins and as its last ends, and those of an aspect the format lacks
 are ignored, with its clear value. For the rules of section 2 a load is a
 read, and every other one, a store included, a write, of the whole subresource
-in `colorOutput` or `depthStencilTests`, a draw or none (RHS2). A depth or
+in `colorOutput` or `depthStencilTests`, a draw or none (RHS2). A draw adds
+accesses to the same subresources in the same stages, by the PSO and the
+depth-stencil state it is drawn with and whatever pixels it covers. Of a
+colour attachment it is a write, unless the write mask keeps every component
+the format has, and then also a read where the target is blended, whatever the
+factors, since a blend uses the destination
+([RHG12](./SPEC.md#_5-the-portable-profile)), or where the mask keeps some of
+those components. Of the depth-stencil attachment it is a read where the depth
+test or the stencil test is on, and a write where the depth test is on and
+writes depth, or the stencil test is on with a write mask other than zero and,
+for either face, an operation other than to keep
+([RHI-D278](./decisions.md#rhi-d278-a-pass-ends-what-came-before-it-as-it-ends)).
+A depth or
 stencil test of an aspect the pass lacks
 counts as switched off, and with the depth test off no depth is written
 ([RHI-D250](./decisions.md#rhi-d250-what-a-pass-does-to-its-attachments)).
@@ -523,7 +535,8 @@ An access outside the pass is ordered against each of these by RHS1 and RHS5.
 A barrier before a pass that loads and stores a colour attachment therefore
 makes an earlier write visible to `colorRead` for the load and to `colorWrite`
 for the store, and one before a pass that clears and stores it to `colorWrite`
-alone; one after the pass makes the store's `colorWrite` visible.
+alone, or to both where a draw of the pass reads the attachment (RHC3); one
+after the pass makes the store's `colorWrite` visible.
 `depthStencilRead` and `depthStencilWrite` serve the depth-stencil attachment
 in the same way
 ([RHI-D254](./decisions.md#rhi-d254-a-pass-orders-its-own-attachment-accesses)).

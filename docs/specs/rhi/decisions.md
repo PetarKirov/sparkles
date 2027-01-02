@@ -5492,7 +5492,8 @@ point says only that the write is over. Metal has one queue and no such case.
 
 ### RHI-D275: Only a whole write subsumes
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**State:** accepted (author, under the owner's delegation of 2027-01-02); of a
+pass only its end subsumes (RHI-D278) ·
 **Revisit with** RHI-D135.
 
 RHV3 drops an access once a later write over all its bytes is ordered after it,
@@ -5501,9 +5502,10 @@ depends on which writes count as over all the bytes, and the page did not say.
 
 A texture's accesses are compared by the subresource, and one that touches a few
 texels conflicts with everything in it. It does not follow that it ends what came
-before: the texels it left alone still hold the older write. So only a write of
-the whole does, as the command gives it or the declaration does. A render pass's
-own operations count as whole because RHC3 makes them so, with any render area.
+before: the texels it left alone still hold the older write. So only a write
+of the whole does, as the command gives it or the declaration does. The
+operation that ends a render pass counts as whole because RHC3 makes it so,
+with any render area.
 
 An entry is one access with all it touches, and leaves the history whole or not
 at all. Splitting it would spare a report here and there, and cost an entry for
@@ -5539,6 +5541,28 @@ standing where a command would.
 
 Freeing or destroying what a submission uses stays an API error, since it is no
 access.
+
+### RHI-D278: A pass ends what came before it as it ends
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D254 or RHI-D275.
+
+A transfer writes a target, a barrier makes that visible to `colorWrite`, and a
+pass clears it and draws with a blend. The draw reads the attachment and the
+transfer's write is not visible to it, so they are a hazard. The clear had
+already ended the transfer's write, and nothing was reported.
+
+RHI-D135 lets a write end an older access because what is ordered after the one
+is ordered after the other. Inside a pass that fails: RHS2 orders the draw after
+the clear, and RHI-D254 chains nothing outside the pass through it. So nothing
+ends by an access of a pass before the last of the pass has been checked. The
+store, or the discard, that ends it then does, for the accesses of the pass
+itself too, since it has their stage and comes last.
+
+The page also did not say what a draw does to an attachment. RHG12 says that a
+blend uses the destination whatever the factors, and that is the one definition.
+What a write mask keeps, the draw has to leave as it was, so it depends on it in
+the same way. A test that is on reads, whatever it compares.
 
 ## Open questions
 

@@ -134,14 +134,21 @@ that write, so that whatever is ordered after the later write is ordered after
 the entry too — or until the heap is destroyed, which
 **must** drop every entry of it. One write has to do so alone, and of an entry
 over several subresources for all of them. These leave none of what they write
-as it was: an initialization; an operation that begins or ends a render pass,
-but for a load, whatever its render area ([RHC3](./commands.md#_1-recording));
+as it was: an initialization; an operation that ends a render pass, whatever
+its render area ([RHC3](./commands.md#_1-recording));
 a copy or a blit to whole mip levels; a copy to memory, unless it leaves out
 bytes between rows or slices; and a shader's write, by its
 declaration, when that is exact. A copy or a blit to a part of a mip level and
 a draw's write of an attachment subsume nothing, and an access through another
 texture over the same bytes is subsumed only by a write of every subresource
-([RHI-D275](./decisions.md#rhi-d275-only-a-whole-write-subsumes)). A long
+([RHI-D275](./decisions.md#rhi-d275-only-a-whole-write-subsumes)). An access
+**must not** subsume an entry before every access of its command has been
+checked against it, and an attachment access none before every access of its
+render pass has, all segments included: RHS2 orders them among themselves, and
+nothing outside the pass through them. So the operation that begins a pass
+subsumes nothing, and the one that ends it does
+([RHI-D278](./decisions.md#rhi-d278-a-pass-ends-what-came-before-it-as-it-ends)).
+A long
 streaming run that does neither may
 exhaust the debug capacity, which RHV8 reports as incomplete coverage.
 

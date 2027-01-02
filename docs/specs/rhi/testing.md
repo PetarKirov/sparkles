@@ -1719,7 +1719,17 @@ directory, produced by the code committed beside it; all were recorded between
     visible to `colorRead` alone in `colorOutput`, and a pass without a draw
     loads and stores it: one hazard, the transfer's write with the store; with
     `colorWrite` named too, clean; and a pass that clears and stores it is clean
-    after a barrier to `colorWrite` alone. The load, the clear and the store of
+    after a barrier to `colorWrite` alone. The same with a draw between the
+    clear and the store that blends, whatever its factors, is one hazard, the
+    transfer's write with the draw, the pass in one segment and in two; it is
+    clean with `colorRead` named too, and so, after the barrier to
+    `colorWrite` alone, is a draw that writes every component of the format
+    without a blend, where one whose mask keeps one of them is the hazard
+    again. A depth attachment whose initialization a barrier makes visible to
+    `depthStencilWrite` alone, and that a pass clears and stores, is clean
+    with no draw and with one whose tests
+    are off, and one hazard with one that tests depth and writes none (RHC3,
+    RHV3, RHI-D278). The load, the clear and the store of
     one pass are never a pair, in one segment and in two in different command
     buffers, but two draws of it that write one storage texture are. A copy from
     the texture after the pass is clean after a barrier from `colorOutput` and
