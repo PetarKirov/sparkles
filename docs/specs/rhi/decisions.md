@@ -3697,6 +3697,19 @@ until the program lets its leases go, however much memory there is. `outOfMemory
 comes before `timeout`, since it says why the call gave up, and a program that
 frees memory can do something about it.
 
+### RHI-D182: What round 28's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D176.
+
+- A native wait of `waitIdle` that fails for memory or with an unmapped result
+  leaves the loss mark as it was (RHQ6). It gave the queues nothing, and the
+  program learns from `driverError` that it has no proof. The prototype's
+  backend and R2's do so.
+- The present fence is reset after the submission's last reservation and before
+  its native call (RHW9). A reservation that fails then rejects the submission
+  on a live device, and no reset can have lost it first.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

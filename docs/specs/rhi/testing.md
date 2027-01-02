@@ -632,8 +632,10 @@ directory, produced by the code committed beside it; all were recorded between
       and with none, which changes only a success's presentation, to not
       attempted, and the cleanup that follows from it, and each again with the
       fence unsignalled from the start, after an earlier reset whose
-      submission was rejected: the reset is called every time. A memory
-      failure (`VK_ERROR_OUT_OF_DEVICE_MEMORY`): no native submission, the
+      submission was rejected: the reset is called every time, but never in a
+      present whose submission fails at a reservation, which comes first. A
+      memory failure (`VK_ERROR_OUT_OF_DEVICE_MEMORY`): no native submission,
+      the
       submission
       rejected with `outOfMemory`, the presentation not attempted, the
       lease held and no fence armed; the retry succeeds, and under a
@@ -686,7 +688,10 @@ directory, produced by the code committed beside it; all were recorded between
       accepted value, and a counter read injected above every value handed
       to the driver, at a wait, a query and `waitIdle`, each, on a device with
       no presenter, mark the device lost and return `deviceLost`, `waitIdle`
-      after one native wait; their controls are observations. A
+      after one native wait; their controls are observations. A `waitIdle` of
+      a live device whose native wait fails for memory, or with an unmapped
+      result, returns `outOfMemory` or `driverError`, and the next `submit` is
+      accepted (RHQ6, RHI-D182). A
       query races a `submit` on a healthy device, over every order of the
       `submit`'s record of the bound and its native call against the
       query's read of the counter and its load of the bound, the two loads
@@ -866,7 +871,8 @@ directory, produced by the code committed beside it; all were recorded between
       and report parked, and after the drain the release given no token
       returns `invalidArgument` and releases nothing; the one given B's token
       releases B's state alone, after which B's window takes a new presenter
-      on another device and A's still refuses one, until the release given A's
+      on another device and A's still refuses one, with `invalidArgument`
+      before any native call and one API error, until the release given A's
       token. In a second run B has no window, and the release given its token
       returns `none`, A's state staying parked (RHW1, RHW6, RHW7, RHI-D175).
       The blocked-acquire leg, with no cleanup
@@ -986,7 +992,8 @@ directory, produced by the code committed beside it; all were recorded between
       with a lease held, that finds a counter below the last accepted value,
       one above every value handed to the driver, a counter read that reports
       a loss, or whose native wait itself reports one, submits the batch and
-      waits again before it establishes the drain; in each, that batch refused
+      waits again before it establishes the drain, also when the batch itself
+      reports a loss; in each, that batch refused
       for memory gives `outOfMemory`, answered with `VK_ERROR_UNKNOWN`
       `driverError` and quarantine, and the second wait failing for memory or
       with an unmapped result `outOfMemory` or `driverError`, never
@@ -1209,7 +1216,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
-      RHI-D180, RHI-D181).
+      RHI-D180, RHI-D181, RHI-D182).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

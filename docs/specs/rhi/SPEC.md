@@ -250,12 +250,13 @@ ticks before adding the two, so that no sum wraps. That range ends at the last
 deadline the lock treats as one, tick `long.max - 1`, since `MonoTime.max`
 itself means no deadline to `sparkles.base.sync`
 ([RHI-D168](./decisions.md#rhi-d168-the-clock-ends-at-the-last-finite-deadline)).
-A timeout of zero tries the lock without waiting, whatever
-the clock reads, and is never compared. That wait **must**
+That wait **must**
 use the form without a deadline, so the longest timeout (`Duration.max`)
 waits and never returns `timeout` at once, and it counts as requesting
 what the timeout leaves, and leaves what remains of the timeout when it
-returns (RHI-D93, RHI-D99). That exception is not for the locks a Vulkan
+returns (RHI-D93, RHI-D99). A timeout of zero tries the lock without waiting,
+whatever the clock reads, and is never compared. That exception for a wait
+without a deadline is not for the locks a Vulkan
 presenter's call waits for, with a timeout or without one: each such wait
 **must** have a deadline, so that it ends for a loss. It is the slice
 ([RHW2](./presentation.md#requirements)), not the timeout, that is compared

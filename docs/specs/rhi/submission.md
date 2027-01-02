@@ -239,8 +239,9 @@ native call is the case this rules out.
 `deviceLost` once the device is lost, except a `submit` admitted before the
 loss was observed, whose outcome RHQ16 decides, a presentation whose borrow
 was not ready or whose native present was already decided
-([RHW9](./presentation.md#requirements)), and a
-presenter call RHW6 refuses off its owner thread, and **must** be `nothrow
+([RHW9](./presentation.md#requirements)), a `waitIdle`, whose result RHQ6
+decides, and a presenter call RHW6 refuses off its owner thread, and **must**
+be `nothrow
 @nogc`.
 Admission **must** close at the first observation: a call that starts after
 any call has observed the loss **must** return `deviceLost`. A wait in
@@ -250,9 +251,8 @@ presenter's within one slice ([RHW2](./presentation.md#requirements)), and an
 observation in progress returns `deviceLost` as RHQ14's last rule says. A wait
 whose native success a counter read that succeeds contradicts is itself an
 observation of the loss: it marks the device lost and returns `deviceLost`
-(RHQ4, [RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), and so is a
-`waitIdle` whose native success a counter so contradicts, whose result RHQ6
-decides.
+(RHQ4, [RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), and a
+`waitIdle` whose native success a counter so contradicts marks the loss too.
 
 **RHQ6: Loss is sticky, and the drain is proven.** After any call has
 observed the loss, every later call on that device **must** return
@@ -271,12 +271,14 @@ to the driver, or a counter read mapped to a loss (RHQ14)
 `deviceLost` and so establishes the drain as RHB17 defines it. If the driver's
 wait fails for another reason, `waitIdle` **must** return that failure
 instead, `outOfMemory` for a memory failure and `driverError` for any other,
-never `deviceLost`, which would report a drain; the drain is then not
-established, the program **may** call `waitIdle` again,
+never `deviceLost`, which would report a drain. Such a failure leaves the loss
+mark as it was, on a live device and on a lost one, an unmapped result
+included; the drain is then not established, the program **may** call
+`waitIdle` again,
 and nothing the device may still read or write **may** be freed. No timeout
 and no other return establishes the drain. Once the device is quarantined
 (RHQ15), `waitIdle` **must** return `deviceLost` without calling the driver
-and establish nothing; the call that quarantines it itself returns
+and establish nothing; a `waitIdle` that itself quarantines it returns
 `driverError`.
 
 _Rationale:_ This is the only point at which the program may assume the GPU

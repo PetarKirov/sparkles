@@ -386,8 +386,9 @@ drain established, as RHW5 and RHW7 require. It certifies nothing about the
 contents of any memory, and
 is no observation
 ([RHQ4](./submission.md#_1-queues-and-submissions)).
-The presenter **must** prepare the present fence — reset it, unarmed — before
-the submission is accepted, in every present that gets that far, with a ready
+The presenter **must** prepare the present fence — reset it, unarmed — after
+the submission's last reservation and before its native call, in every present
+that gets that far, with a ready
 borrow or without and even where the fence is already unsignalled, and a reset
 is never counted as arming the
 fence. A memory failure there **must** reject the submission with
