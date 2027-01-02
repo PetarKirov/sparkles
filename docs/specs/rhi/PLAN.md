@@ -568,11 +568,21 @@ The specification is a draft. Its gate requires:
 - [x] The forty-ninth independent round, of RHI-D270 and RHI-D271, at `c2f1d8261`
       (2027-01-02): R1, R2, R3, R4, R5 and R7 ready, with no blocking finding; no
       verdict on R6 and R8 (`rhi-review-c2f1d8261-astra-49/`).
+- [x] The fiftieth independent round, of RHI-D272 to RHI-D277, at `571fde61e`
+      (2027-01-02): R1, R2, R4, R5 and R7 ready; R3 not, for an older write that a
+      pass's clear hid, the bytes of a copy, the use of a replaced texture and the
+      pin of the debug mode's lock; no verdict on R6 and R8. RHI-D278 to RHI-D283,
+      which the author took under the owner's delegation, answer them, with the
+      reads that filled the history, which the code review of stage A found
+      (`rhi-review-571fde61e-astra-50/`, `rhi-review-15487bf85-r3a-code/`).
+- [ ] The fifty-first independent round, of RHI-D278 to RHI-D283.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1 to R5
-and R7 are cleared, at `c2f1d8261`. R6 and R8 have no verdict, so neither is
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R2, R4,
+R5 and R7 are cleared, at `571fde61e`. R3 was cleared at `c2f1d8261`, and
+waits for the verdict on RHI-D272 to RHI-D283. R6 and R8 have no verdict, so
+neither is
 cleared to start. The open items above hold only the slices that verdict does
 not clear, and the traces have their two readings.
 
@@ -709,7 +719,10 @@ RHI-D266 to RHI-D272 what it enters for an empty and an indirect command and
 for a broken chain, its initializations among it, and how it judges a barrier,
 a region, a range and a submission's points, RHI-D273 to RHI-D277 its lock, a
 barrier to the host on a queue that waited, which writes subsume an access, a
-declared pointer into no heap and a CPU access too early, and RHI-D195 that an
+declared pointer into no heap and a CPU access too early, RHI-D278 to RHI-D283
+what a pass ends and when, which bytes a copy accesses, a replaced texture,
+how long the lock pins, when a read ends a read and what every command
+accesses, and RHI-D195 that an
 overflow
 buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
@@ -729,7 +742,7 @@ thread, a window's second presenter, presenter state left at a device's
 destruction, and `releaseParkedPresenters` as a quiesced operation.
 **Status:** stage A, the tracker with the pipeline access declarations and the
 reports, is built on the branch `feat/rhi-debug` at `15487bf85` and in review,
-with RHI-D273 to RHI-D277 to follow; the programmer-error corpus and the
+with RHI-D273 to RHI-D283 to follow; the programmer-error corpus and the
 overhead benchmark come after it. Not merged.
 
 ### R4: Retiring texture and slot allocators
