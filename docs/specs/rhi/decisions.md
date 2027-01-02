@@ -4208,7 +4208,8 @@ Wayland, whose surfaces state no extent.
 ### RHI-D206: Generations go in the order they were made
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-makes RHI-D184 exact · **Revisit with** RHI-D184.
+makes RHI-D184 exact; the order within a generation is in RHI-D211 · **Revisit
+with** RHI-D184.
 
 RHI-D184 orders a cleanup by the acquisitions, and a generation whose first
 native acquire already found the surface lost has none. Which of two swapchains
@@ -4274,6 +4275,24 @@ own rule, since its window belongs to no device any more.
 
 RHW7 states the answers as a table, and the sentences that gave them one by one
 are gone.
+
+### RHI-D211: What round 33's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D204 or RHI-D206.
+
+- Within a generation the checks and waits of its release go by the order of
+  the acquisitions (RHW9), as RHI-D184 had it for every phase; RHI-D206 had
+  ordered the generations and dropped that.
+- A generation's semaphores and fences **may** be kept for reuse when its
+  swapchain goes (RHW2), as RHW5 asks.
+- The read of the extent does not name the present mode, since the surface may
+  no longer offer it. The image counts for the mode are asked for once RHW5's
+  checks hold (RHW2).
+- Swapchains released after a drain have no order among themselves (RHW7):
+  nothing between two of them can fail or be decided otherwise.
+- A loss marked while the extent is read is found after the first slice of the
+  native acquire. A reading in between would only save the drain one batch.
 
 ## Open questions
 

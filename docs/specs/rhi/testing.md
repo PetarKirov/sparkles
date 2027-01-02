@@ -855,16 +855,19 @@ directory, produced by the code committed beside it; all were recorded between
       detached, and the one rebuilt keeps its old swapchain and surface until
       the drain, or for the rest of the process. A rebuild whose images'
       reading gives `VK_ERROR_UNKNOWN` does the same with no other thread, and
-      one whose first reservation fails while another thread marks the loss
-      returns `deviceLost` too, with nothing released (RHW1, RHQ15, RHI-D192,
+      one for a new extent whose first reservation fails while another thread
+      marks the loss returns `deviceLost` too, with nothing released (RHW1,
+      RHQ15, RHI-D192,
       RHI-D207). A loss marked between two of a cleanup's
       submissions leaves the second unmade: the acquire returns `deviceLost`,
       an enqueued present and a discard keep their results, and a destruction
       parks, or retains where the other thread quarantined (RHW9, RHI-D192).
       An acquire may destroy two swapchains of a lost surface, the older one
       leased from before and the newer one never, its first native acquire
-      having found the surface lost. A loss followed at once by a quarantine,
-      marked between the two destructions, leaves the newer one and the
+      having found the surface lost; none came before the older lease ended. A
+      loss followed at once by a quarantine, marked after the older one's
+      destruction and before the reading that follows it, leaves the newer one
+      and the
       surface for the rest of the process; so it does marked inside the older
       one's, before its last native call, or between the reading before it and
       its first, and the older one completes; marked after the second it
@@ -878,8 +881,9 @@ directory, produced by the code committed beside it; all were recorded between
       borrow the destruction reports released, and under quarantine retained
       (RHW1, RHW7, RHI-D210). With the loss alone the same objects are
       released after the drain. Where two swapchains were retired by rebuilds
-      and a third is usable with an image ready, a loss between the two
-      destructions leaves the newer, and one inside the last leaves neither;
+      and a third, no lease of it held, is usable with an image ready, a loss
+      marked likewise leaves the newer, and one inside the last leaves
+      neither;
       no image is requested, and the drain submits no batch. Each time the
       acquire returns `deviceLost` (RHW2, RHW9, RHQ15, RHI-D200, RHI-D204,
       RHI-D206). A reattachment
@@ -902,7 +906,20 @@ directory, produced by the code committed beside it; all were recorded between
       though the old swapchain would answer suboptimal; where the size passed
       changes and the surface's own extent does not, it grants one of the same
       generation, with no creation asked for (RHW2, RHW3, RHI-D193, RHI-D198,
-      RHI-D205). The borrow's leg runs on Weston, with the event
+      RHI-D205). On a swapchain that fits, that read of the extent fails for
+      memory, with a lost surface and with `VK_ERROR_UNKNOWN`, in turn: the
+      acquire returns `outOfMemory`, nothing retired, surface lost, every
+      generation retired, and `deviceLost`, and requests no image. One that
+      succeeds while another thread marks a loss is followed by the native
+      acquire: an image it gives is not leased, the acquire returns
+      `deviceLost`, and the drain submits one batch (RHW1, RHW2, RHW7,
+      RHI-D211). Of a swapchain retired by a rebuild, two images were
+      acquired, of index 2 and then 0, and presented, and both fences are
+      unobserved: the first one's wait, or its status, answered with a memory
+      failure and the second's with `VK_ERROR_UNKNOWN`, the next acquire
+      returns `outOfMemory` without looking at the second, the device live;
+      with the first answered as signalled, it returns `deviceLost` (RHW9,
+      RHI-D211). The borrow's leg runs on Weston, with the event
       loop's read
       of
       the display armed and the completion of an unrelated operation ready.
@@ -1229,7 +1246,8 @@ directory, produced by the code committed beside it; all were recorded between
       creation, and the old lease can be presented, and then the old
       swapchain, asked at its own extent again with the failure still armed,
       grants another of the same generation, with no creation asked for, while
-      an out-of-date one, asked at its own extent, is rebuilt again (RHW2,
+      an out-of-date one, asked at its own extent, has its rebuild tried
+      again, which returns `outOfMemory` while the failure is armed (RHW2,
       RHW5, RHI-D199); with every
       earlier frame of the old swapchain observed complete and its present
       fence seen signalled, so that only the held lease is left, the new
@@ -1376,7 +1394,8 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
       RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
-      RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210).
+      RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
+      RHI-D211).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

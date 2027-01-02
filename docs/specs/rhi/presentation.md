@@ -208,24 +208,25 @@ result `deviceLost`.
 
 1. _Checks._ RHW6's, with its results. Then a passed size without area is
    `paused`.
-2. _Cleanup._ The first three phases of RHW9's cleanup: submissions, points
-   and returns. Its waits, with no lock held, ask for at most what is left of
-   the timeout. They ask for nothing, in step 3 neither, where on entry the
+2. _Cleanup._ The first three phases of RHW9's cleanup: submissions, points and
+   returns. Its waits, with no lock held, ask for at most what is left of the
+   timeout. They ask for nothing, in step 3 neither, where on entry the
    program's own leases alone exceed the bound below of the swapchain that can
    then still grant, if there is one, or, on a surface not lost, keep step 4 at
    `timeout`; whatever is not there at once has then run out, a lock included
    ([RHI-D209](./decisions.md#rhi-d209-a-cleanup-s-waits-are-chosen-on-entry)).
-   A wait for a point or a present fence that runs out leaves its step due,
-   and the cleanup goes on. The first step refused for memory ends the
-   cleanup, step 3 included, with `outOfMemory`, and a wait for queue zero's
-   lock that runs out ends it with `timeout`, for step 4 to return; what was
-   done stays done, and the rest is left to a later call
+   A wait for a point or a present fence that runs out leaves its step due, and
+   the cleanup goes on. The first step refused for memory ends the cleanup,
+   step 3 included, with `outOfMemory`, and a wait for queue zero's lock that
+   runs out ends it with `timeout`, for step 4 to return; what was done stays
+   done, and the rest is left to a later call
    ([RHI-D181](./decisions.md#rhi-d181-the-first-refusal-ends-an-acquire-s-cleanup)).
 3. _Releases._ RHW9's fourth phase, for every retired generation but one that
-   step 6 is still to name: the checks and waits that let it go (RHW5), and
-   its release; and that of a lost surface with no generation left. A
-   reading of the loss mark comes before each release; one that finds no loss
-   starts it, and it then completes, whatever is marked meanwhile
+   step 6 is still to name: the checks and waits that let it go (RHW5), and its
+   release, but for the semaphores and fences the presenter keeps for reuse;
+   and that of a lost surface with no generation left. A reading of the loss
+   mark comes before each release; one that finds no loss starts it, and it
+   then completes, whatever is marked meanwhile
    ([RHQ15](./submission.md#_2-device-loss),
    [RHI-D200](./decisions.md#rhi-d200-a-generation-is-released-whole)). Waits
    and refusals are step 2's.
@@ -236,29 +237,29 @@ result `deviceLost`.
    the `outOfMemory` or `timeout` that ended the cleanup; `timeout`, where
    swapchains are left and a creation has named each of them (RHW5).
 5. _Choice._ It reads the extent the surface reports, if it has a surface,
-   whatever size was passed; a failure of that query gives what RHW1's table
-   says of a rebuild
+   whatever size was passed, by a query that does not name the present mode; a
+   failure of that query gives what RHW1's table says of a rebuild
    ([RHI-D205](./decisions.md#rhi-d205-every-acquire-reads-the-surface-s-extent)).
    A rebuild is needed where the presenter has no surface or no swapchain, or
-   where its swapchain is out of date or does not have the image extent
-   (RHW3). Otherwise it goes on with step 7.
+   where its swapchain is out of date or does not have the image extent (RHW3).
+   Otherwise it goes on with step 7.
 6. _Rebuild_, an attempt (RHW1), in this order: the surface, if there is none;
-   RHW5's checks of it, which give `unsupported`; the image extent, a new
-   surface's read here, which RHW3 answers with `invalidArgument`; the first reservation (RHW9); the
-   swapchain, naming the one it replaces, if there is one, as `oldSwapchain`;
-   its images, the rest of the reservation, the semaphores and fences. A
-   failed native call gives what RHW1's table says, and a failed reservation
-   `outOfMemory`.
-7. _Bound._ If the presenter holds more images of the swapchain now chosen than the
-   bound below, the result is `timeout`. An image of a retired generation
+   RHW5's checks of it, which give `unsupported`, and only then the image
+   counts for its mode; the image extent, a new surface's read here, which RHW3
+   answers with `invalidArgument`; the first reservation (RHW9); the swapchain,
+   naming the one it replaces, if there is one, as `oldSwapchain`; its images,
+   the rest of the reservation, the semaphores and fences. A failed native call
+   gives what RHW1's table says, and a failed reservation `outOfMemory`.
+7. _Bound._ If the presenter holds more images of the swapchain now chosen than
+   the bound below, the result is `timeout`. An image of a retired generation
    counts only against its own swapchain.
 8. _Request._ The native acquire, in slices of what is left of the timeout,
    with a reading of the loss mark after each. An image gives a lease, or,
    where that reading finds a loss, is never leased and belongs to the
-   presenter's native state (RHW7). Without one the result is `timeout`; out
-   of date, which retires the generation; surface lost, which retires every
-   generation of the surface; or `outOfMemory`. Any other native result marks
-   the device lost.
+   presenter's native state (RHW7). Without one the result is `timeout`, for
+   `VK_NOT_READY` as for `VK_TIMEOUT`; out of date, which retires the
+   generation; surface lost, which retires every generation of the surface; or
+   `outOfMemory`. Any other native result marks the device lost.
 
 An image is _held_ from its native
 acquisition until it is presented or released to the swapchain, and a result
@@ -527,11 +528,12 @@ then the observations of the points and the waits for them, then the images'
 returns, then the checks and waits that let a generation go (RHW5).
 Each of the first three **must** go by the order of the acquisitions, across
 generations, and the fourth by the creation of the generations, oldest first,
-with or without an acquisition
+with or without an acquisition, and within one by the order of its
+acquisitions
 ([RHI-D206](./decisions.md#rhi-d206-generations-go-in-the-order-they-were-made)).
-An acquire has all four, in steps 2 and 3 of RHW2's acquire; a present and a discard have
-the first three, without a
-wait, after their own consuming submission; a destruction has all four, and
+An acquire has all four, in steps 2 and 3 of RHW2's acquire; a present and a
+discard have the first three, polling the points and waiting for none, after
+their own consuming submission; a destruction has all four, and
 the consuming submissions of the leases it discards take their places in the
 first
 ([RHI-D184](./decisions.md#rhi-d184-one-order-for-the-steps-of-a-cleanup)).
@@ -935,7 +937,17 @@ that were to wait for its semaphore, a lease's or a consuming one:
 
 An unmapped result of a submission that waits for the render-finished semaphore
 alone changes none of this, since the accepted frame before it covers the
-acquisition. `waitIdle` **must** then take these steps
+acquisition.
+
+A `waitIdle` that finds the device live makes its native wait
+first. Where that wait reports a loss, or a counter read after it marks the
+device lost ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), it goes
+on with step 1 below, and with step 2 if it made a submission there; if there
+was none to make, the wait it has already made stands for step 2's. The steps,
+not the counter, then decide its result
+([RHI-D174](./decisions.md#rhi-d174-the-drain-s-steps-decide-waitidle-s-result)).
+
+With the device lost, `waitIdle` **must** take these steps
 ([RHI-D173](./decisions.md#rhi-d173-an-unknown-wait-stays-unknown)):
 
 1. For each uncovered acquisition, one presenter after another in the order of
@@ -956,13 +968,7 @@ acquisition. `waitIdle` **must** then take these steps
    reported a loss before.
 
 Once the device is quarantined, a later call returns `deviceLost` and proves
-nothing (RHQ6). A `waitIdle` that finds the device live makes its native wait
-first. Where that wait reports a loss, or a counter read after it marks the
-device lost ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), it goes
-on with step 1, and with step 2 if it made a submission there; if there was
-none to make, the wait it has already made stands for step 2's. The steps, not
-the counter, then decide its result
-([RHI-D174](./decisions.md#rhi-d174-the-drain-s-steps-decide-waitidle-s-result)).
+nothing (RHQ6).
 
 These are the only submissions a lost device gets. They are the library's own,
 signal nothing, are no work of the program's, need no borrow, and use the
@@ -973,7 +979,8 @@ cannot risk that quarantines the device instead.
 
 _On Vulkan_, a reattachment reserves its cleanup memory for the images it will
 ask for before it releases anything, and grows it once they are counted
-(RHW9), and releases swapchains before the surface. It releases
+(RHW9), and releases the swapchains, in any order, before the surface. It
+releases
 before it creates because
 Vulkan allows a window at most one swapchain that is not retired (some
 window systems enforce it per surface) and the old one belongs to the lost
