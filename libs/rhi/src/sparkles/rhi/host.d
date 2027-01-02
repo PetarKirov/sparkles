@@ -99,6 +99,36 @@ void unmakeArray(T)(ref T[] array) @system
 /// Nanoseconds from `start` to now.
 ulong nanosecondsSince(MonoTime start) @safe => nativeTimeout(MonoTime.currTime - start);
 
+/// Whether this thread runs a diagnostic callback, which must not call the
+/// library (RHG2).
+debug private bool inCallback;
+
+/// Asserts that no diagnostic callback is calling the library.
+pragma(inline, true) void notInCallback() @safe
+{
+    debug assert(!inCallback, "a diagnostic callback called the library (RHG2)");
+}
+
+/// Runs `callback`, which must not come back.
+void callBack(scope void delegate() nothrow @nogc callback)
+{
+    notInCallback;
+    debug
+    {
+        inCallback = true;
+        try
+            callback();
+        catch (Error e) // ends it too; a `scope (exit)` does not run for one here
+        {
+            inCallback = false;
+            throw e;
+        }
+        inCallback = false;
+    }
+    else
+        callback();
+}
+
 /// Pins its thread's fiber until destroyed (RHG3): a wait inside blocks the
 /// thread, and no other fiber of it enters the library meanwhile.
 struct Pinned
@@ -111,6 +141,7 @@ struct Pinned
     /// Pins.
     static Pinned enter()
     {
+        notInCallback;
         pin!()();
         Pinned p;
         p.held = true;
@@ -190,10 +221,28 @@ admitted before the destruction, which RHQ16 leaves to the program.
 */
 Inside!Names countIn(Names)(Names names, scope bool delegate() nothrow @nogc isLost) @system
 {
+    notInCallback;
     names.each((ref Uses uses) => uses.enter());
     return Inside!Names(names, isLost());
 }
 
+}
+
+/// A callback that ends in an `Error` has ended: the test that catches it goes on
+/// with the library (RHG2).
+@("rhi.host.callBack.error")
+@system unittest
+{
+    import core.exception : AssertError;
+
+    bool thrown;
+    try
+        callBack(() { assert(thrown, "a callback's own"); });
+    catch (AssertError)
+        thrown = true;
+    assert(thrown);
+    notInCallback;
+    callBack(() {});
 }
 
 /// A destruction outlasts every call that entered before it.

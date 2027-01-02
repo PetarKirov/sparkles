@@ -26,6 +26,7 @@ import sparkles.rhi.vulkan.hooks : CapturedSubmit, Event, Gate, NativeCommand, N
 import sparkles.rhi.vulkan.queue_test : injectLoss, Work;
 import sparkles.rhi.vulkan.state : st;
 import sparkles.test_runner.attributes : serial;
+import sparkles.test_runner.skip : skipTest;
 import sparkles.vulkan.vulkan_c;
 
 private:
@@ -273,6 +274,67 @@ private:
         assert(before == 0 && after == 1 && heard.thread == failing && heard.length != 0);
         assert(failing != Heard.self);
         setDiagnostics(device, old.diagnostics);
+        destroyAll();
+    }
+}
+
+/// A callback that calls the library is caught before the call does anything
+/// (RHG2): what takes a lock or counts itself in, a command, and a refusal
+/// that would call it again.
+@("rhi.vulkan.seam.reentry")
+@system unittest
+{
+    import core.exception : AssertError;
+
+    static struct Back
+    {
+        Device* device;
+        Timeline* timeline;
+        CommandBuffer* open;
+        void function(ref Back) nothrow @nogc call;
+        uint heard, caught;
+
+        static void hear(void* context, scope const(char)[]) nothrow @nogc
+        {
+            auto back = cast(Back*) context;
+            ++back.heard;
+            try
+                back.call(*back);
+            catch (AssertError)
+                ++back.caught;
+        }
+    }
+
+    debug {}
+    else
+        skipTest("the check is a debug one");
+    auto w = Work.make();
+    with (w)
+    {
+        auto old = f.sink;
+        auto open = beginCommands(pool);
+        static immutable void function(ref Back) nothrow @nogc[5] calls = [
+            (ref b) { ulong v; cast(void) queryTimeline(b.timeline, v); },
+            (ref b) { SubmitDesc desc; cast(void) submit(b.device, desc); },
+            (ref b) { cast(void) createTimeline(b.device); },
+            (ref b) { barrier(b.open, Stage.transfer, Access.transferWrite, Stage.transfer, Access.transferRead); },
+            (ref b) { cast(void) createGpuHeap(b.device, 64); },
+        ];
+        hooks.clearLog();
+        foreach (i, call; calls)
+        {
+            Back back = { device, timeline, open, call };
+            setDiagnostics(device, Diagnostics(&Back.hear, &back));
+            SubmitDesc wrong = { completion: TimelinePoint(timeline, 0) };
+            assert(submit(device, wrong) == GpuError.invalidArgument);
+            setDiagnostics(device, old.diagnostics);
+            import std.conv : text;
+            assert(back.heard == 1 && back.caught == 1, text(i, ": ", back.heard, " ", back.caught));
+        }
+        assert(hooks.count("CreateSemaphore") == 0 && hooks.count("CmdPipelineBarrier2") == 0
+            && hooks.count("CreateBuffer") == 0);
+        // The device works on, and a callback that keeps to itself is heard.
+        assert(endCommands(open) == GpuError.none && copy == GpuError.none && waitIdle(device) == GpuError.none);
         destroyAll();
     }
 }

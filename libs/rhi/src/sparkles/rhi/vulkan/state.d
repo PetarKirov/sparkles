@@ -13,7 +13,7 @@ import sparkles.base.sync.mutex : Mutex;
 import sparkles.base.sync.platform : NativePlatform, Order;
 
 import sparkles.rhi.format : Format;
-import sparkles.rhi.host : countIn, Inside, Pinned, Uses;
+import sparkles.rhi.host : callBack, countIn, Inside, notInCallback, Pinned, Uses;
 import sparkles.rhi.observation : Counter, LossMark, NativeResult;
 import sparkles.rhi.record : CommandRecord;
 import sparkles.rhi.stages : QueueKind, Stage;
@@ -25,7 +25,12 @@ import sparkles.vulkan.result : resultName;
 import sparkles.vulkan.vulkan_c;
 
 version (RhiTestHooks)
-    import sparkles.rhi.vulkan.hooks : Act, Bind, brieflySleep, Gate, MarkReading, NativeCommand, NativeQueue, TestHooks;
+{
+    import std.traits : Parameters;
+
+    import sparkles.rhi.vulkan.hooks : Act, Bind, brieflySleep, Gate, insideDriver, MarkReading, NativeCommand,
+        NativeQueue, TestHooks;
+}
 
 package(sparkles.rhi) @system nothrow @nogc:
 
@@ -594,19 +599,47 @@ bool injected(string name)(ref DeviceState d, out VkResult result)
     return false;
 }
 
-/// Calls the device command `name`.
-auto native(string name, Args...)(ref DeviceState d, Args args)
+/// The allocator every object is made and destroyed with: null, but for a test
+/// that counts what the driver asks for (RHG8).
+VkAllocationCallbacks* allocatorOf(ref DeviceState d)
 {
     version (RhiTestHooks)
         if (d.hooks !is null)
+            return d.hooks.allocator;
+    return null;
+}
+
+/// Calls the device command `name`.
+auto native(string name, Args...)(ref DeviceState d, Args args)
+{
+    notInCallback;
+    version (RhiTestHooks)
+        if (d.hooks !is null)
+        {
+            ++insideDriver;
+            scope (exit)
+                --insideDriver;
             return hooked!name(d, args);
+        }
     return __traits(getMember, d.commands, fieldName(name))(args);
+}
+
+/// Calls the driver, with the test's allocator where the command takes one.
+version (RhiTestHooks) private auto driver(string name, Args...)(ref DeviceState d, Args args)
+{
+    enum field = fieldName(name);
+    Parameters!(typeof(*__traits(getMember, d.commands, field))) given;
+    static foreach (i; 0 .. Args.length)
+        static if (is(typeof(given[i]) == VkAllocationCallbacks*))
+            given[i] = allocatorOf(d);
+        else
+            given[i] = args[i];
+    return __traits(getMember, d.commands, field)(given);
 }
 
 version (RhiTestHooks) private auto hooked(string name, Args...)(ref DeviceState d, Args args)
 {
-    auto command = __traits(getMember, d.commands, fieldName(name));
-    alias R = typeof(command(args));
+    alias R = typeof(driver!name(d, args));
     enum bool records = name == "BeginCommandBuffer" || name == "EndCommandBuffer"
         || name == "ResetCommandPool" || name[0 .. 3] == "Cmd";
 
@@ -665,7 +698,7 @@ version (RhiTestHooks) private auto hooked(string name, Args...)(ref DeviceState
         if (d.hooks.takeInjection(name, result, counter, after))
         {
             if (after)
-                cast(void) command(args);
+                cast(void) driver!name(d, args);
             static if (name == "GetSemaphoreCounterValue")
                 *args[2] = counter;
             else static if (name == "GetQueryPoolResults")
@@ -689,7 +722,7 @@ version (RhiTestHooks) private auto hooked(string name, Args...)(ref DeviceState
 
     static if (name == "GetSemaphoreCounterValue")
     {
-        const read = command(args);
+        const read = driver!name(d, args);
         if (read == VK_SUCCESS)
             *args[2] = d.hooks.shown(args[1], *args[2]);
         return read;
@@ -701,7 +734,7 @@ version (RhiTestHooks) private auto hooked(string name, Args...)(ref DeviceState
 
         auto semaphore = cast(VkSemaphore) args[1].pSemaphores[0];
         if (!d.hooks.watches(semaphore))
-            return command(args);
+            return driver!name(d, args);
         // What is withheld or modelled is withheld from a wait too, which then
         // takes its whole timeout.
         const start = MonoTime.currTime;
@@ -722,7 +755,7 @@ version (RhiTestHooks) private auto hooked(string name, Args...)(ref DeviceState
     {
         import core.time : MonoTime, seconds;
 
-        const result2 = command(args);
+        const result2 = driver!name(d, args);
         // A taken submission the test never lets through ends the wait with a
         // failure, so that the test fails instead of hanging.
         const limit = MonoTime.currTime + 5.seconds;
@@ -736,14 +769,14 @@ version (RhiTestHooks) private auto hooked(string name, Args...)(ref DeviceState
     }
     else static if (name == "GetDeviceQueue")
     {
-        command(args);
+        driver!name(d, args);
         d.hooks.queues.put(NativeQueue(args[1], args[2], *args[3]));
     }
     else
     {
         static if (name == "DestroySemaphore")
             d.hooks.forget(args[1]);
-        return command(args);
+        return driver!name(d, args);
     }
 }
 
@@ -771,7 +804,7 @@ void report(ref const Diagnostics to, scope const(char)[][] parts...)
         text[length .. length + n] = part[0 .. n];
         length += n;
     }
-    to.callback(cast(void*) to.context, text[0 .. length]);
+    callBack({ to.callback(cast(void*) to.context, text[0 .. length]); });
 }
 
 /// What a native failure of a submission, a wait, a counter read or a

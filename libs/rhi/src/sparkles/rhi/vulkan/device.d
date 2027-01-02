@@ -384,7 +384,7 @@ private GpuError openInstance(ref DeviceState d, Validation validation)
     }
     VkResult result;
     if (!injected!"CreateInstance"(d, result))
-        result = global.createInstance(&info, null, &d.instance);
+        result = global.createInstance(&info, allocatorOf(d), &d.instance);
     if (result == VK_ERROR_INCOMPATIBLE_DRIVER)
     {
         d.diagnostics.report("createDevice: no Vulkan driver is installed");
@@ -410,7 +410,7 @@ private GpuError openInstance(ref DeviceState d, Validation validation)
             resolve(d.instance, "vkDestroyDebugUtilsMessengerEXT");
         if (create is null || d.destroyMessenger is null)
             return GpuError.unsupported;
-        if (const error = creationError(d, create(d.instance, &messages, null, &d.messenger),
+        if (const error = creationError(d, create(d.instance, &messages, allocatorOf(d), &d.messenger),
                 "vkCreateDebugUtilsMessengerEXT"))
             return error;
     }
@@ -689,7 +689,7 @@ private GpuError openDevice(ref DeviceState d, ref const DeviceDesc desc, Extra 
             takeDevice(*extra.hooks, info);
     VkResult created;
     if (!injected!"CreateDevice"(d, created))
-        created = d.instanceCommands.createDevice(d.physical, &info, null, &d.handle);
+        created = d.instanceCommands.createDevice(d.physical, &info, allocatorOf(d), &d.handle);
     if (const error = creationError(d, created, "vkCreateDevice"))
         return error;
     if (const name = d.commands.load((name) => cast(void*) d.instanceCommands.getDeviceProcAddr(d.handle, name)))
@@ -898,7 +898,7 @@ void destroyDevice(Device* device) @nogc
         dropNative(&d.spare.part);
         // A messenger that outlives the device must not reach it.
         if (d.messenger !is null)
-            d.destroyMessenger(d.instance, d.messenger, null);
+            d.destroyMessenger(d.instance, d.messenger, allocatorOf(*d));
         closeQueues(*d);
     }
     unmake(d);
@@ -922,7 +922,7 @@ private void close(ref DeviceState d) @nogc
     if (d.handle !is null && d.commands.destroyDevice !is null)
         native!"DestroyDevice"(d, d.handle, null);
     if (d.messenger !is null)
-        d.destroyMessenger(d.instance, d.messenger, null);
+        d.destroyMessenger(d.instance, d.messenger, allocatorOf(d));
     if (d.instance !is null && d.instanceCommands.destroyInstance !is null)
-        d.instanceCommands.destroyInstance(d.instance, null);
+        d.instanceCommands.destroyInstance(d.instance, allocatorOf(d));
 }

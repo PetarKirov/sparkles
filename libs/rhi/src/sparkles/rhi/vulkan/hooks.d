@@ -219,10 +219,17 @@ struct Journal(T)
     }
 }
 
+/// How many of this thread's native calls are running: what is allocated then
+/// is the driver's, or a layer's (RHG8).
+package(sparkles.rhi) uint insideDriver;
+
 /// ditto
 struct TestHooks
 {
 @system nothrow @nogc:
+    /// What the driver is given to allocate with; null for its own. Set before
+    /// the device is made, and for as long as it lives.
+    VkAllocationCallbacks* allocator;
     /// Extensions and features device selection treats as absent.
     const(string)[] hidden;
     /// Queues the device lacks, by `QueueKind`, made up after those it has:
