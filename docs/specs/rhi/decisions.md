@@ -4760,6 +4760,23 @@ asks for a PSO without a fragment stage.
 RHC11 lists them all, and they come before the reservation is looked at, so a
 full pool does not hide one.
 
+### RHI-D238: What a pointer points to meets the schema too
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a shader language other than Slang takes its declarations from
+a D struct.
+
+R2's generator checked a pointer and not what it points to. A pointer to three
+floats became one to a float in the shader and stepped by 4 bytes, not 12; a
+struct with padding it does not declare got another stride; and of two structs
+with one name in different modules only the first was declared, so the shader
+read the second through the wrong one. Each gave wrong data without an error.
+
+RHP3 held for every struct a shader reads through a pointer already. It now says
+where that is checked, that an array behind a pointer goes into a struct, since
+the shader language has no pointer to an array with that step, and that a
+repeated name is an error.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

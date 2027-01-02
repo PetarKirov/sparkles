@@ -90,7 +90,12 @@ and matrices as arrays of column vectors. Vectors **must** have 2 or 4
 components, aligned to their size; a triple **must** be an array of three
 scalars, never a 3-component vector, because Metal's `float3` takes 16
 bytes and Vulkan's scalar layout 12. A GPU pointer **must** be 64 bits,
-aligned to 8. A schema's size and its alignment **must** be reported apart,
+aligned to 8, and what it points to **must** itself meet this schema, checked
+wherever a schema holds the pointer, and be no array: an array behind a
+pointer **must** be wrapped in a struct, so that stepping the pointer steps by
+the array's size. Two different structs of one name in the generated
+declarations **must** be an error at compile time. A schema's size and its
+alignment **must** be reported apart,
 and the generated D code **must** assert every field's offset, every array's
 stride and the struct's size.
 
