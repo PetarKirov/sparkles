@@ -2989,7 +2989,9 @@ The values are the prototypes' where they have one: a full retire queue, a
 refused free, and the zero size of a texture the device cannot make. So is
 `driverError`, which the presentation prototype's `waitIdle` returns for a
 result it does not know. Everywhere else such a result is `deviceLost`, but
-from `waitIdle` that value means that the device has drained.
+from `waitIdle` that value means that the device has drained. The creation of
+an object other than a presenter lies outside this rule and gives
+`driverError` too (RHI-D189).
 
 ### RHI-D151: One order of checks after a lease ends
 
@@ -3841,6 +3843,39 @@ answer, or one that was not true:
   native present's own refusal is an outcome, and the cleanup follows it.
 - RHQ14's rule for an unmapped native result excepts `waitIdle`'s native wait,
   as RHQ6 had it.
+
+### RHI-D189: What the Vulkan backend's code asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D150.
+
+Writing R2's devices, memory and queues meant choosing a reading in ten places,
+and the review of that code found all ten right. The page now says them, but for
+one it said already:
+
+- the lock over the device's own lists follows RHG3 like the others;
+- RHB1 names five optional features and the capability that reports each.
+  Anisotropic samplers and the clamp of a depth bias get a capability of their
+  own, since nothing else in the record tells;
+- what `drawMesh` counts (RHC6), that an empty heap carries its error (RHM1), and
+  that unequal ranges poison a copy (RHC7);
+- a pool past its reservation hands out a poisoned buffer, and **may** hand out
+  the same one again: the calls that reach it differ in nothing (RHC11);
+- a device with fewer queues than asked opens (RHQ1), since a program works on
+  one queue and reads the record for more;
+- which programmer errors every build refuses (RHG1): a submission's arguments
+  and a command buffer's state, both cheap to tell. A dangling handle is not;
+- what a collection's failed query leaves queued (RHQ10).
+
+One value was missing. RHI-D150 calls a native result nobody mapped
+`deviceLost` everywhere but in `waitIdle`, and the backend gives `driverError`
+where the creation of a heap, a timeline or a pool meets one. It is right to.
+RHI-D150 loses the device where the library can no longer tell what the GPU
+was given, what it has done or what a slot or an image now holds. A creation
+that fails has given the GPU nothing and made nothing, so that reason ends
+there, and a device that refused one object goes on serving the rest. A
+presenter's creation stays outside (RHI-D185): it acts on a window and
+on swapchains that others share.
 
 ## Open questions
 

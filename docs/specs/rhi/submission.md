@@ -38,7 +38,9 @@ submissions to a window, is on [its own page](./presentation.md).
 **RHQ1: Queues.** A device **must** expose its queues by flat index, general
 queues first, then compute-only, then copy-only. Queue zero **must** be a
 general queue. A device **may** have no other queue, and on Metal it **must**
-report that one alone ([RHB20](./backends.md#_3-metal-4)). On a device with
+report that one alone ([RHB20](./backends.md#_3-metal-4)). A device with fewer
+queues than its creation asked for **must** open with those it has, which the
+capability record lists. On a device with
 presentation enabled, a queue reserved for presents
 ([RHW6](./presentation.md#requirements)) is not exposed.
 
@@ -480,7 +482,9 @@ hold **must** return `false` and leave the releases the caller's. A collection
 **must** query each timeline at most once, take the releases it finds due
 out of the queue before running any, run them in the order they were
 retired, outside any lock of the queue, and keep every other release queued
-when a query fails, returning what that query returned. Releases on one
+when a query fails, returning what that query returned. After such a failure a
+release found due but not yet run **may** stay queued too, for a later
+collection. Releases on one
 timeline, retired at points that do not
 decrease, therefore run in the order their points are reached. Across
 timelines the queue promises no order of reaching. A release **must not**

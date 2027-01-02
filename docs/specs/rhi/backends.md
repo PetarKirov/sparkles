@@ -40,12 +40,20 @@ colour target of a raster PSO has its own blend state
 shader writes the [stage table](./commands.md#_3-stages-and-access-kinds)
 allows in the `fragment` and `vertex` stages, the storage-image pair because
 a storage slot takes its format from its last write
-([RHD8](./descriptors.md#requirements)), not from the shader. This list, with RHB16's, **must** hold every
-feature a clause of this specification relies on, and device creation
+([RHD8](./descriptors.md#requirements)), not from the shader. This list, with
+RHB16's, **must** hold every feature a clause of this specification relies on
+without a query, and device creation
 **must** enable each one explicitly. The other features the prototype
 enables — `shaderDrawParameters`, `shaderInt16`, `shaderFloat16` and the
-16-bit storage features — are relied on by no clause: a program whose
-shaders use them checks the capability record. It **must** use
+16-bit storage features — are relied on by no clause: a program whose shaders
+use them checks the capability record. On this path and the emulated one
+(RHB16) five more are optional, enabled where the device offers them, and the
+capability record says so: `hostQueryReset` by a timestamp precision that is
+not absent, `imageCubeArray` by the format table's uses of cube arrays,
+`fullDrawIndexUint32` by a `maxIndexValue` above 2^24 − 1, and
+`samplerAnisotropy` and `depthBiasClamp` by a capability each, without which a
+sampler's write or a PSO's creation that asks for them **must** fail with
+`unsupported`. It **must** use
 `VK_KHR_unified_image_layouts` where offered, and the general layout
 otherwise. On this path and the emulated one (RHB16), every native
 timeline wait and signal **must** use `VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT`

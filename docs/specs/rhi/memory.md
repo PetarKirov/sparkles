@@ -26,7 +26,8 @@ library's decision: the program places its data, usually through the
 
 **RHM1: GPU heap allocation.** `createGpuHeap(device, size, memoryType)`
 **must** return a heap whose GPU range is `size` bytes of contiguous GPU
-virtual addresses, or an empty heap on failure. For `cpuVisible` and
+virtual addresses, or, on failure, an empty heap that carries the error. For
+`cpuVisible` and
 `readback` memory, the heap's CPU pointer **must** address the same `size`
 bytes; for `gpuOnly` memory it **must** be null. Every GPU address in the
 range **must** be usable by any pipeline and any command of the device

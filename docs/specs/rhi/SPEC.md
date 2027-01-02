@@ -110,7 +110,7 @@ A _backend_ is one implementation of the API over one native API, and a
 _path_ is one binding model of a backend: the Vulkan backend has a heap path
 and an emulated path, the Metal backend one path. A _programmer error_ is a
 use the contract forbids; the library need not detect it outside the debug
-mode, and its effect is undefined.
+mode, but for those RHG1 has every build refuse, and its effect is undefined.
 
 ## 2. The contract at a glance
 
@@ -191,6 +191,23 @@ a Boolean operation, `false`, and
 `nothrow @nogc`. Detail beyond the value **may** go to the diagnostic
 callback.
 
+Every build **must** refuse two kinds of programmer error. One is a wrong
+argument of a submission: a completion point or a wait RHQ3 does not allow, or
+a command buffer of another device or queue, not ended, named twice or
+submitted already, which is `invalidArgument`, rejected. The other is a
+command buffer used out of its state: a command recorded after its `end` is
+dropped and reported to the callback, and a second `end` returns
+`invalidArgument`. The requirements name a few more where they stand. A handle
+of a destroyed object is never among them.
+
+Creating an object, a device included, whose native call fails for neither
+memory nor a device loss **must** fail with `driverError`, or with null where
+it returns a handle, and a report to the diagnostic callback, and **must**
+leave the loss mark as it was. A presenter's creation follows
+[RHW1](./presentation.md#requirements) instead, and a descriptor's write
+[RHD3](./descriptors.md#requirements)
+([RHI-D189](./decisions.md#rhi-d189-what-the-vulkan-backend-s-code-asked-to-have-said)).
+
 **RHG2: Diagnostics.** The diagnostic callback **must** be called
 synchronously on the thread whose call failed, with a message valid only for
 the duration of the callback, and the callback **must not** call back into
@@ -240,8 +257,9 @@ these two and the emulated path's descriptor lock
 `Guarded!T` where the data it guards is contained, or declares itself
 contained ([SYG1, SYG3](../base/sync/primitives.md#_5-guarded-data)),
 and bare where that data holds a mutable indirection and declares no
-containment, as a native queue handle, the retire queue or RHB9's view
-tables may; a wait for one
+containment, as a native queue handle, the retire queue or RHB9's view tables
+may. A backend **may** hold one more lock, over the device's own lists, to
+which every rule here applies; a wait for one
 that counts against a timeout
 ([RHW2](./presentation.md#requirements)) **must** use its deadline form
 (SYM3), except when the time the timeout leaves exceeds the room left on the
@@ -265,8 +283,7 @@ reading is at the end of the range or past it, the call tries the lock without
 blocking and then reads the loss mark and the timeout again, as after any
 slice
 ([RHI-D164](./decisions.md#rhi-d164-a-presenter-s-lock-always-has-a-deadline)).
-Every call that may take one of these three
-locks **must** pin its caller
+Every call that may take one of these locks **must** pin its caller
 ([SYK9](../base/sync/SPEC.md#_4-parkers)) for the whole call, so that a
 wait for a lock blocks the thread as a native wait does and no other fiber
 of that thread runs meanwhile; so **must** every call that runs the

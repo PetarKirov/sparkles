@@ -173,7 +173,8 @@ record nothing. A count above one needs the `multiDrawIndirect` feature on
 the Vulkan paths, which their predicates require (RHB1, RHB16); Metal
 issues one native draw per record. The portable shader interface has no
 draw index: a shader tells the records of one call apart by their first
-instance, which every path honours.
+instance, which every path honours. `drawMesh` draws with a mesh PSO, its
+`groups` counting the workgroups of the PSO's first stage.
 
 **RHC7: Copies.** The command set **must** include copies from memory to
 memory, from memory to a texture region and from a texture region to memory,
@@ -181,7 +182,9 @@ each with byte offsets and pitches, and a copy and a scaled blit from one
 texture region to another, with nearest or linear filtering. Which formats a
 copy and a blit pair, what region each takes, in which units, and what becomes
 of any other are [RHG10 and RHG11](./SPEC.md#_5-the-portable-profile). The
-source and destination of one copy **must not** overlap. A row pitch **must**
+source and destination of one copy **must not** overlap. A copy from memory to
+memory whose two ranges differ in size **must** poison the command buffer with
+`invalidArgument` (RHC11). A row pitch **must**
 be a whole number of the
 format's texel blocks and hold a row of the region's blocks, and a slice
 pitch a whole multiple of the row pitch that holds a slice of its rows; a
@@ -205,7 +208,10 @@ the address copies and of the buffer copies), so a row pitch of 2^31 bytes, 2^29
 native counts and still breaks the copy.
 
 **RHC11: Failures while recording.** Recording **must not** allocate beyond
-what the pool reserved when it was created, or by `reservePool`. A command
+what the pool reserved when it was created, or by `reservePool`. Past the
+command buffers reserved, `beginCommands` **must** return a poisoned buffer
+whose error is `outOfMemory`, and several such calls **may** return the same
+one. A command
 that would need more **must** fail with `outOfMemory`, one whose formats or
 filter [RHG11](./SPEC.md#_5-the-portable-profile) does not allow with
 `invalidArgument`, and a failed native call, that of `end` included, gives the
