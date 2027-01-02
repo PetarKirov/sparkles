@@ -23,7 +23,7 @@ import sparkles.event_horizon.admission : Admission;
 import sparkles.event_horizon.capability : hasDeadlineTimer, isFiberExecutor, SpawnOptions;
 import sparkles.event_horizon.cause : CancelContext, cancelTree, Cause, Interrupt, InterruptKind,
     interruptRequested;
-import sparkles.event_horizon.clock : isClock;
+import sparkles.event_horizon.clock : isClock, timeUntil;
 import sparkles.event_horizon.connect_racer;
 import sparkles.event_horizon.errors : ErrorKind, IoError, ioError, IoErrorStage, IoResult,
     NoGcHook, OpKind, ioOk;
@@ -247,7 +247,7 @@ private struct ConnectRace(X, N, R, Ready, C, E)
                 }
                 if (action.kind == RaceAction.Kind.wait)
                 {
-                    pause(action.until - now);
+                    pause(timeUntil(action.until, now));
                     break;
                 }
                 start(sc, action);
