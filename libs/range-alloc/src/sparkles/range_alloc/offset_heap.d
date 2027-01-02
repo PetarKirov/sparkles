@@ -100,9 +100,9 @@ struct OffsetHeap(Unit = Bytes, HostAllocator = Mallocator)
     this(ulong base, ulong capacity, uint maxAllocations, ulong granule = 1)
     in (isPow2(granule), "the granule must be a power of two")
     in (base % granule == 0, "the base must lie on a granule")
-    in (capacity / granule >= 1 && capacity / granule < uint.max, "1 .. 2^32 - 1 granules")
+    in (capacity / granule >= 1 && capacity / granule < uint.max, "1 .. 2^32 - 2 granules")
     in (capacity <= ulong.max - base, "the heap must fit in 64-bit offsets")
-    in (maxAllocations >= 1 && maxAllocations <= (uint.max - 1) / 4, "1 .. 2^30 allocations")
+    in (maxAllocations >= 1 && maxAllocations <= (uint.max - 1) / 4, "1 .. 2^30 - 1 allocations")
     {
         // A constructor called again (`__ctor`) on an allocator that holds
         // books would pair them with another host, or leak them: halt.
@@ -124,8 +124,8 @@ struct OffsetHeap(Unit = Bytes, HostAllocator = Mallocator)
         hashShift_ = 64 - bits;
         keys_ = hostMakeArray!uint(books, size_t(1) << bits);
         values_ = hostMakeArray!uint(books, size_t(1) << bits);
-        assert(!nodes_.empty && !freeNodes_.empty && !keys_.empty && !values_.empty,
-            "out of host memory for the node pool");
+        if (nodes_.empty || freeNodes_.empty || keys_.empty || values_.empty)
+            assert(0, "out of host memory for the node pool"); // in every build: a constructor returns no failure
         reset();
     }
 
@@ -158,7 +158,11 @@ struct OffsetHeap(Unit = Bytes, HostAllocator = Mallocator)
     }
 
     /// Every offset is a multiple of the granule.
-    ulong alignment() const @safe pure nothrow @nogc => granule_;
+    ulong alignment() const @safe pure nothrow @nogc
+    {
+        busy_.check();
+        return granule_;
+    }
 
     /// `n` units, or the empty extent.
     E allocate(ulong n) @safe pure nothrow @nogc
@@ -350,13 +354,22 @@ struct OffsetHeap(Unit = Bytes, HostAllocator = Mallocator)
     }
 
     /// Live extents, and the most there may be.
-    uint allocations() const @safe pure nothrow @nogc => allocations_;
+    uint allocations() const @safe pure nothrow @nogc
+    {
+        busy_.check();
+        return allocations_;
+    }
     /// ditto
-    uint maxAllocations() const @safe pure nothrow @nogc => maxAllocations_;
+    uint maxAllocations() const @safe pure nothrow @nogc
+    {
+        busy_.check();
+        return maxAllocations_;
+    }
 
     /// The largest free range, in units (a scan of the free lists' top bin).
     ulong largestFree() const @safe pure nothrow @nogc
     {
+        busy_.check();
         if (usedTopBins_ == 0)
             return 0;
         const top = bsr(usedTopBins_);
@@ -371,7 +384,10 @@ struct OffsetHeap(Unit = Bytes, HostAllocator = Mallocator)
     /// Host memory the books hold, in bytes: the node pool, its free list and
     /// the offset table (the struct itself aside).
     size_t bookkeepingBytes() const @safe pure nothrow @nogc
-        => nodes_.length * Node.sizeof + (freeNodes_.length + keys_.length + values_.length) * uint.sizeof;
+    {
+        busy_.check();
+        return nodes_.length * Node.sizeof + (freeNodes_.length + keys_.length + values_.length) * uint.sizeof;
+    }
 
 private:
     enum uint unused = uint.max;

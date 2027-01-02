@@ -70,6 +70,11 @@ two: every extent starts on one and occupies whole ones), at most
 classes per power of two (3 is the C++ original's). The boundary table's
 leaves hold `2^leafBits` granules each; `leafBits = 0` makes it one dense
 array of an entry per granule, made with the heap.
+
+An entry has 32 bits, one of which marks a live extent, so the heap has a
+limit: its granules and `maxAllocations` together stay below 2^31 - 1
+($(LREF fits)). A larger space needs a coarser granule. Asking for more is an
+error of the program, and the constructor halts.
 */
 struct TlsfHeap(Unit = Bytes, HostAllocator = Mallocator, uint subBinBits = 3, uint leafBits = 0)
 if (subBinBits >= 1 && subBinBits <= 5 && (leafBits == 0 || (leafBits >= 4 && leafBits <= 24)))
@@ -116,15 +121,23 @@ if (subBinBits >= 1 && subBinBits <= 5 && (leafBits == 0 || (leafBits >= 4 && le
 
     @disable this(this);
 
+    /// Whether a heap may have so many granules (`capacity / granule`) and
+    /// extents live at once: at least one of each, together below 2^31 - 1.
+    static bool fits(ulong granules, ulong maxAllocations) @safe pure nothrow @nogc
+    {
+        enum ulong limit = live - 1;
+        return granules && maxAllocations && granules < limit && maxAllocations < limit - granules;
+    }
+
     /// The heap; `base` a multiple of `granule`.
     this(ulong base, ulong capacity, uint maxAllocations, ulong granule = 1)
     in (isPow2(granule), "the granule must be a power of two")
     in (base % granule == 0, "the base must lie on a granule")
-    in (capacity / granule >= 1 && capacity / granule < live - 1 - maxAllocations,
-        "at least a granule, and granules and allocations below 2^31 - 1 together")
     in (capacity <= ulong.max - base, "the heap must fit in 64-bit offsets")
-    in (maxAllocations >= 1 && maxAllocations < live - 1, "1 .. 2^31 - 2 allocations")
     {
+        // In every build: beyond it, granules and nodes would share an entry.
+        if (!fits(capacity / granule, maxAllocations))
+            assert(0, "TlsfHeap: at least a granule and an allocation, and together below 2^31 - 1");
         // A constructor called again (`__ctor`) on an allocator that holds
         // books would pair them with another host, or leak them: halt.
         if (!nodes_.empty || !leaves.empty)
@@ -182,7 +195,11 @@ if (subBinBits >= 1 && subBinBits <= 5 && (leafBits == 0 || (leafBits >= 4 && le
     }
 
     /// Every offset is a multiple of the granule.
-    ulong alignment() const @safe pure nothrow @nogc => granule_;
+    ulong alignment() const @safe pure nothrow @nogc
+    {
+        busy_.check();
+        return granule_;
+    }
 
     // What may make a leaf of a paged table has its host allocator's
     // attributes, inferred.
@@ -387,13 +404,22 @@ if (subBinBits >= 1 && subBinBits <= 5 && (leafBits == 0 || (leafBits >= 4 && le
     }
 
     /// Live extents, and the most there may be.
-    uint allocations() const @safe pure nothrow @nogc => allocations_;
+    uint allocations() const @safe pure nothrow @nogc
+    {
+        busy_.check();
+        return allocations_;
+    }
     /// ditto
-    uint maxAllocations() const @safe pure nothrow @nogc => maxAllocations_;
+    uint maxAllocations() const @safe pure nothrow @nogc
+    {
+        busy_.check();
+        return maxAllocations_;
+    }
 
     /// The largest free range, in units (a scan of the top non-empty class).
     ulong largestFree() const @safe pure nothrow @nogc
     {
+        busy_.check();
         if (bins_.usedTop == 0)
             return 0;
         const top = bsr(bins_.usedTop);
@@ -408,7 +434,10 @@ if (subBinBits >= 1 && subBinBits <= 5 && (leafBits == 0 || (leafBits >= 4 && le
     /// Host memory the books hold now, in bytes: the node pool, the leaf
     /// directory and the leaves made so far (the struct itself aside).
     size_t bookkeepingBytes() const @safe pure nothrow @nogc
-        => nodes_.length * Node.sizeof + leaves.length * LeafEntry.sizeof + leafBytes_;
+    {
+        busy_.check();
+        return nodes_.length * Node.sizeof + leaves.length * LeafEntry.sizeof + leafBytes_;
+    }
 
 private:
     // A node is named by 1 to the pool's length, in the lists and in the
@@ -963,6 +992,25 @@ unittest
     assert(heap.expand(e, 1000) && e.length == 2000);
     assert(heap.available == (12 << 10) - 256 - 512 - 2048);
     assert(heap.deallocate(e) && heap.deallocate(d));
+}
+
+@("tlsfHeap.limitOnGranulesAndAllocations")
+@safe pure nothrow @nogc
+unittest
+{
+    // By size alone, no heap built; the constructor asks the same.
+    alias Heap = TlsfHeap!Slots;
+    enum ulong limit = (1UL << 31) - 1;
+    assert(!Heap.fits(limit - 1, 1) && Heap.fits(limit - 2, 1));
+    assert(!Heap.fits(1, limit - 1) && Heap.fits(1, limit - 2));
+    assert(!Heap.fits(1 << 30, (1 << 30) - 1) && Heap.fits(1 << 30, (1 << 30) - 2));
+    assert(!Heap.fits(0, 1) && !Heap.fits(1, 0));
+    // No sum that wraps.
+    assert(!Heap.fits(ulong.max, 1) && !Heap.fits(1, ulong.max) && !Heap.fits(ulong.max, ulong.max));
+    assert(!Heap.fits(1UL << 63, 1UL << 63) && !Heap.fits(1, uint.max) && !Heap.fits(1UL << 32, 1));
+    // The same whatever the table.
+    static assert(TlsfHeap!(Slots, Mallocator, 3, 12).fits(limit - 2, 1));
+    static assert(!TlsfHeap!(Slots, Mallocator, 3, 12).fits(limit - 1, 1));
 }
 
 @("tlsfHeap.maxAllocationsAndBookkeeping")

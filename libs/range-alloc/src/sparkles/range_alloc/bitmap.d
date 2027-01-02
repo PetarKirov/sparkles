@@ -74,7 +74,8 @@ if (isPow2(blockSize))
         free_ = blocks_;
         bits_ = hostMakeArray!ulong(books, cast(size_t)((blocks_ + 63) / 64));
         full_ = hostMakeArray!ulong(books, (bits_.length + 63) / 64);
-        assert(blocks_ == 0 || (!bits_.empty && !full_.empty), "out of host memory for the bitmap");
+        if (blocks_ && (bits_.empty || full_.empty))
+            assert(0, "out of host memory for the bitmap"); // in every build: a constructor returns no failure
         sealTail();
     }
 
@@ -302,10 +303,18 @@ if (isPow2(blockSize))
     }
 
     /// Blocks managed.
-    ulong blocks() const @safe pure nothrow @nogc => blocks_;
+    ulong blocks() const @safe pure nothrow @nogc
+    {
+        busy_.check();
+        return blocks_;
+    }
 
     /// Host memory the books hold, in bytes: the bitmap and its summary.
-    size_t bookkeepingBytes() const @safe pure nothrow @nogc => (bits_.length + full_.length) * ulong.sizeof;
+    size_t bookkeepingBytes() const @safe pure nothrow @nogc
+    {
+        busy_.check();
+        return (bits_.length + full_.length) * ulong.sizeof;
+    }
 
 private:
     enum ulong notFound = ulong.max;

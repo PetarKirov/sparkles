@@ -1,8 +1,9 @@
 /**
 What must halt, each in a child process of its own: compositions with two
-owners for an extent, a second claim on a parent, a second construction, and
-every hook that calls back into the allocators that called it (RAL4, RAL10,
-RAL17, RAL18).
+owners for an extent, a second claim on a parent, a second construction, a
+constructor whose host allocator refuses its books, a heap past its limit, and
+every call a hook makes back into the allocators that called it (RAL4, RAL10,
+RAL15, RAL17, RAL18).
 
 A witness prints `ready` when all that must work has worked, makes the call
 that must halt, and prints `survived` if it returns, in the hook too. The
@@ -12,9 +13,12 @@ module sparkles.range_alloc.halts_test;
 
 import core.stdc.stdio : fflush, puts, stdout;
 
+import std.algorithm.iteration : filter;
 import std.algorithm.searching : canFind;
+import std.array : join;
 import std.experimental.allocator.mallocator : Mallocator;
 import std.file : thisExePath;
+import std.meta : AliasSeq;
 import std.process : environment, execute;
 
 import sparkles.range_alloc;
@@ -310,7 +314,88 @@ private immutable witnesses = [
         say("ready");
         list.deallocateAll();
     }),
-];
+
+    // Past the limit on granules and extents, over a host that hands out
+    // nothing: no build makes so large a heap.
+    Witness("limit.tlsfHeap", "2^31 - 1", {
+        say("ready");
+        auto t = TlsfHeap!(Slots, Scarce)(Scarce(0), 0, (1UL << 31) - 2, 1);
+    }),
+] ~ refusals ~ directCalls;
+
+// Every block of books each constructor asks its host for, refused in turn.
+private enum Witness[] refusals = () {
+    Witness[] all;
+    static foreach (A; AliasSeq!(BitmapBlocks!(1, Slots, Scarce), OffsetHeap!(Slots, Scarce),
+        TlsfHeap!(Slots, Scarce), TlsfHeap!(Slots, Scarce, 3, 4)))
+        static foreach (k; 0 .. books!A)
+            all ~= Witness("refused." ~ A.stringof ~ "." ~ cast(char)('0' + k), "out of host memory", &refused!(A, k));
+    return all;
+}();
+
+// The blocks the constructor below takes: a paged heap's two first leaves too.
+private template books(A)
+{
+    static if (is(A == BitmapBlocks!(1, Slots, Scarce)) || is(A == TlsfHeap!(Slots, Scarce)))
+        enum books = 2;
+    else
+        enum books = 4;
+}
+
+// A host allocator that hands out `left` blocks and refuses the next.
+private struct Scarce
+{
+    int left;
+
+    void[] allocate(size_t n) @trusted => left-- > 0 ? Mallocator.instance.allocate(n) : null;
+    bool deallocate(void[] b) @system => Mallocator.instance.deallocate(b);
+}
+
+private void refused(A, int k)()
+{
+    void construct(int blocks)
+    {
+        static if (is(A == BitmapBlocks!(1, Slots, Scarce)))
+            auto a = A(Scarce(blocks), 0, 64);
+        else
+            auto a = A(Scarce(blocks), 0, 64, 4);
+        assert(a.allocate(1));
+    }
+
+    construct(books!A);
+    say("ready");
+    construct(k);
+}
+
+// Every public call of each marked building block, made directly while its
+// mark says that a call over it runs.
+private enum Witness[] directCalls = () {
+    Witness[] all;
+    static foreach (A; AliasSeq!(BumpRange!Slots, Bits, OffsetHeap!Slots, TlsfHeap!Slots))
+        static foreach (call; ["alignment", "allocate(1)", "alignedAllocate(1, 2)", "goodAllocSize(1)",
+            "deallocate(e)", "deallocateAll", "owns(e)", "expand(e, 1)", "empty", "allocateAll", "available",
+            "space", "isLive(e)", "freesInAnyOrder", "blocks", "allocations", "maxAllocations", "largestFree",
+            "bookkeepingBytes"])
+            static if (!isConstant!(A, call) && __traits(compiles, (ref A a, ref Slot e) { mixin("a." ~ call ~ ";"); }))
+                all ~= Witness("direct." ~ A.stringof ~ "." ~ call, "RAL18", &direct!(A, call));
+    return all;
+}();
+
+// An `enum ulong alignment` is no call.
+private enum bool isConstant(A, string call) = call == "alignment" && __traits(compiles, { enum n = A.alignment; });
+
+private void direct(A, string call)()
+{
+    static if (is(A == BumpRange!Slots) || is(A == Bits))
+        auto a = A(0, 8);
+    else
+        auto a = A(0, 8, 4);
+    auto e = a.allocate(1);
+    mixin("a." ~ call ~ ";"); // returns while nothing runs
+    a.busyMark.word_ = BusyMark.blocked;
+    say("ready");
+    mixin("a." ~ call ~ ";");
+}
 
 // A space whose hooks do what a witness says.
 private struct Hook(bool releasing)
@@ -417,9 +502,9 @@ unittest
         if (!ok)
             failed[i] = w.name ~ ": status " ~ cast(char)('0' + (child.status & 7)) ~ "\n" ~ child.output;
     }
-    foreach (f; failed)
-        if (f.length)
-            throw new Exception(f);
+    const all = failed.filter!(f => f.length).join("\n");
+    if (all.length)
+        throw new Exception(all);
 }
 
 // The same hooks may call an allocator that is no part of the composition.
