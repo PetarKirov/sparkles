@@ -58,6 +58,12 @@
         ]
       );
 
+      # Whether CI runs `sparkles:rhi`'s driver tests, on lavapipe: the one
+      # system whose lavapipe they have run on. It costs the CI shell the pinned
+      # Mesa with its LLVM, the validation layers and Slang, 940 MiB (233 MiB to
+      # download) that the other systems' jobs do not pay.
+      rhiInCi = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
+
       # ── Package tiers ──────────────────────────────────────────────────
       #
       # `ciPackages` is the floor: exactly what `ci test`,
@@ -89,6 +95,9 @@
       # `shader-compile` looks for, and one that cannot shadow the shell's own
       # `ldc2`.
       ++ [ config.packages.ldc2-vulkan ]
+      # Slang, with which `sparkles:rhi`'s tests compile their shaders again and
+      # compare them with the committed SPIR-V; without it that check skips.
+      ++ lib.optional rhiInCi pkgs.shader-slang
       # `fc-list`, the oracle the font platform listing (FTD18) is compared
       # with, from the same fontconfig the test loads ($SPARKLES_FONTCONFIG_LIB);
       # without it the comparison skips.
@@ -262,10 +271,11 @@
         # without them installed.
         pkgs.vulkan-validation-layers
 
-        # The RHI prototypes' shader compiler (docs/research/rhi/experiments/):
-        # Slang has 64-bit pointers and compiles one source to SPIR-V and to
-        # Metal, which the D shader path cannot do yet. It moves to
-        # `ciPackages` when a CI job runs the prototypes.
+        # The shader compiler of `sparkles:rhi`'s tests and of the RHI
+        # prototypes (docs/research/rhi/experiments/): Slang has 64-bit
+        # pointers and compiles one source to SPIR-V and to Metal, which the D
+        # shader path cannot do yet. In the CI tier too where its tests run
+        # (`rhiInCi`).
         pkgs.shader-slang
 
         # Profiling
@@ -330,6 +340,25 @@
       ];
 
       # ── Shell hooks, split on the same seam ────────────────────────────
+
+      # What `sparkles:rhi`'s driver tests need: of both tiers where `rhiInCi`,
+      # else of the dev tier alone.
+      rhiHook = ''
+        # Where the Khronos loader looks for explicit layers. The package is
+        # inert without it: the loader searches system directories, and a nix
+        # store path is not one of them, so `--validation` on the ui-sdl3
+        # examples would silently enable nothing.
+        #
+        # Defaulted rather than assigned, so a developer testing against a
+        # locally built layer can set it before entering the shell.
+        export VK_LAYER_PATH="''${VK_LAYER_PATH:-${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d}"
+
+        # The driver `sparkles:rhi`'s tests run on: the host's may lack
+        # descriptor heaps. They skip where this is unset.
+        ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+          export SPARKLES_RHI_MESA=${pkgs.mesa}
+        ''}
+      '';
 
       ciShellHook = ''
         # Seed writable sources, preserving any existing user versions. The
@@ -408,6 +437,7 @@
         export SPARKLES_FONTS_PATH=${config.packages.sparkles-fonts}/fonts
         # Test-only faces (variable CFF2) the bundle does not ship.
         export SPARKLES_FONT_TEST_CORPUS=${config.packages.sparkles-font-test-corpus}
+        ${lib.optionalString rhiInCi rhiHook}
         ${lib.optionalString (pkgs.stdenv.hostPlatform.isLinux || pkgs.stdenv.hostPlatform.isFreeBSD) ''
           # fontconfig, which the platform listing (FTD18) loads at run time
           # rather than links (FTA7). A Nix store has no global library path,
@@ -461,22 +491,7 @@
       devShellHook = ''
         export GITHUB_TOKEN="$(gh auth token)"
 
-        # Where the Khronos loader looks for explicit layers. The package is
-        # inert without it: the loader searches system directories, and a nix
-        # store path is not one of them, so `--validation` on the ui-sdl3
-        # examples would silently enable nothing. Dev tier, not CI — no job
-        # runs a Vulkan example, and interpolating the path here would pull
-        # the layers into the CI shell's closure.
-        #
-        # Defaulted rather than assigned, so a developer testing against a
-        # locally built layer can set it before entering the shell.
-        export VK_LAYER_PATH="''${VK_LAYER_PATH:-${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d}"
-
-        # The driver `sparkles:rhi`'s tests run on: the host's may lack
-        # descriptor heaps. They skip where this is unset.
-        ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-          export SPARKLES_RHI_MESA=${pkgs.mesa}
-        ''}
+        ${rhiHook}
 
         # Pinned corpora for the wired runtime JSON bench
         # (libs/wired/bench/runtime; its --data-dir flag overrides this).
@@ -528,6 +543,9 @@
 
           shellHook =
             ciShellHook
+            # Of `sparkles:rhi`'s drivers lavapipe is always here: its tests fail
+            # where they would skip, so that CI is not green without a driver.
+            + lib.optionalString (tier == "ci" && rhiInCi) "export SPARKLES_RHI_REQUIRE=lavapipe\n"
             + lib.optionalString (tier == "dev") devShellHook
             + lib.optionalString greeting "figlet 'sparkles : *'\n"
             + extraShellHook

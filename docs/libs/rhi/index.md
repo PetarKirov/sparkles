@@ -80,11 +80,15 @@ capability. One that does not is not told apart, and goes to the driver.
 
 `dub test :rhi` runs the models on any machine. The tests on a driver need the
 Mesa the development shell names in `$SPARKLES_RHI_MESA` and the validation
-layers, and each skips where its GPU is missing. `dub test :rhi -b bench -- -i
-litmus` runs the counter bound's litmus test optimized, which proves something
-only on an Arm host. A test that keeps a device open for a minute is taken to
-hang, says so by name and ends. Under a debugger, set
-`SPARKLES_RHI_NO_TIME_LIMIT=1`.
+layers, and each skips where its GPU is missing. `SPARKLES_RHI_REQUIRE` names
+GPUs whose tests fail instead: `discrete`, `integrated` or `lavapipe`, or several
+with commas between; any other name fails them all. CI runs them on lavapipe, on x86_64 Linux alone, and its
+shell requires that one; the tests on a hardware GPU skip there. A test that keeps a
+device open for a minute is taken to hang, says so by name and ends. Under a
+debugger, set `SPARKLES_RHI_NO_TIME_LIMIT=1`.
+
+`dub test :rhi -b bench -- -i litmus` runs the counter bound's litmus test
+optimized, which proves something only on an Arm host.
 
 Run AddressSanitizer as `ci test :rhi --sanitize address`. It turns off
 `detect_stack_use_after_return`, which gives every fiber a second stack: with it

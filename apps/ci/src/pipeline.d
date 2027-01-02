@@ -472,6 +472,7 @@ RunExpected!void runPipeline(in PipelineRequest r)
         "nix-wasm": "the Nix evaluator's WebAssembly modules: the Nix backend",
         "freebsd": "FreeBSD: another host system",
         "sync": "base.sync's model checks: their own job",
+        "rhi": "sparkles:rhi under ThreadSanitizer and optimized: its own job",
         "pin-plan": "the binary cache's pin set: CI's planning job",
         "pin-build": "the binary cache's pin builds: the Nix backend",
         "pin-cache": "pushing the pin set: CI's credentials",
@@ -487,8 +488,8 @@ RunExpected!void runPipeline(in PipelineRequest r)
     static immutable ciJobs = ["placements", "test", "platform", "slow-tests-list", "slow-tests",
         "extracted-tests", "sanitize", "nix-build", "shader-reproducibility", "wasm-reproducibility",
         "nix-build-android", "static-apps",
-        "lint", "docs", "cloud-env", "text-conformance", "nix-wasm", "sync", "freebsd", "spec-evidence",
-        "pin-plan", "pin-build", "pin-cache", "ci"];
+        "lint", "docs", "cloud-env", "text-conformance", "nix-wasm", "sync", "rhi", "freebsd",
+        "spec-evidence", "pin-plan", "pin-build", "pin-cache", "ci"];
     foreach (job; ciJobs)
         if (!verdicts.any!(v => v.job == job))
             skip(job, job == "placements" ? "CI's planning job: the pipeline reads ci/pipeline.json itself"

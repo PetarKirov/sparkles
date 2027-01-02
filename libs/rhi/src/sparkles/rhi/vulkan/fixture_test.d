@@ -5,13 +5,15 @@ validation layers on, and the count of what they said.
 The pinned Mesa is `$SPARKLES_RHI_MESA`, which the development shell sets; a
 test whose driver or GPU is missing skips. `$SPARKLES_RHI_REQUIRE` names the
 members of `Gpu` whose tests must run, separated by commas: there a missing one
-fails. CI's shell sets it to `lavapipe`, so that CI cannot pass without a driver.
+fails, and so does every test on a driver where it names none of them. CI sets
+it to `lavapipe`, so that CI cannot pass without a driver.
 */
 module sparkles.rhi.vulkan.fixture_test;
 
 version (unittest):
 
 import core.atomic : atomicExchange, atomicLoad, atomicOp;
+import std.array : array;
 
 import sparkles.rhi;
 import sparkles.rhi.vulkan.device : createDeviceWithHooks;
@@ -26,15 +28,24 @@ enum Gpu : string
     lavapipe = "llvmpipe", /// Mesa's software driver, one general queue.
 }
 
-/// Whether `required`, which names some members of `Gpu`, names this one.
+/// Whether `required`, which names some members of `Gpu`, names this one. A name
+/// of none of them is a slip, which would otherwise require nothing.
 private bool namesGpu(string required, Gpu gpu) @safe pure
 {
-    import std.algorithm.iteration : map, splitter;
+    import std.algorithm.iteration : filter, map, splitter;
     import std.algorithm.searching : canFind;
     import std.conv : to;
     import std.string : strip;
+    import std.traits : EnumMembers;
 
-    return required.splitter(',').map!strip.canFind(gpu.to!string);
+    static immutable string[] members = [EnumMembers!Gpu].map!(g => g.to!string).array;
+    bool found;
+    foreach (name; required.splitter(',').map!strip.filter!(n => n.length != 0))
+    {
+        assert(members.canFind(name), "$SPARKLES_RHI_REQUIRE names " ~ name ~ ", which is no member of Gpu");
+        found |= name == gpu.to!string;
+    }
+    return found;
 }
 
 @("rhi.vulkan.fixture.namesGpu")
@@ -42,16 +53,24 @@ private bool namesGpu(string required, Gpu gpu) @safe pure
 {
     assert(namesGpu("lavapipe", Gpu.lavapipe) && !namesGpu("lavapipe", Gpu.discrete));
     assert(namesGpu("discrete, lavapipe", Gpu.lavapipe) && namesGpu("discrete, lavapipe", Gpu.discrete));
-    assert(!namesGpu("", Gpu.lavapipe) && !namesGpu("lava", Gpu.lavapipe));
+    assert(!namesGpu("", Gpu.lavapipe));
 }
 
-/// Skips a test for the lack of something `gpu` needs, or fails it where the
-/// environment says that it must run.
-private noreturn missing(Gpu gpu, string what)
+@("rhi.vulkan.fixture.namesGpu.slip")
+@system pure unittest
 {
-    import std.process : environment;
+    import core.exception : AssertError;
+    import std.exception : assertThrown;
 
-    if (namesGpu(environment.get("SPARKLES_RHI_REQUIRE"), gpu))
+    foreach (slip; ["lava", "lvp", "lavapipe, lvp", "Lavapipe"])
+        assertThrown!AssertError(namesGpu(slip, Gpu.lavapipe), slip);
+}
+
+/// Skips a test for the lack of something its driver needs, or fails it where
+/// that is `required`.
+private noreturn missing(bool required, string what)
+{
+    if (required)
         assert(false, "$SPARKLES_RHI_REQUIRE names this driver, and the test " ~ what);
     skipTest(what);
 }
@@ -309,8 +328,9 @@ Fixture open(Gpu gpu, TestHooks* hooks = null, DeviceDesc desc = DeviceDesc.init
 {
     import std.process : environment;
 
+    const required = namesGpu(environment.get("SPARKLES_RHI_REQUIRE"), gpu);
     if (environment.get("SPARKLES_RHI_MESA").length == 0)
-        missing(gpu, "needs the pinned Mesa: $SPARKLES_RHI_MESA is unset");
+        missing(required, "needs the pinned Mesa: $SPARKLES_RHI_MESA is unset");
     startLimit(file, line);
     scope (failure)
         endLimit();
@@ -320,7 +340,7 @@ Fixture open(Gpu gpu, TestHooks* hooks = null, DeviceDesc desc = DeviceDesc.init
     desc.diagnostics = sink.diagnostics;
     const made = hooks is null ? createDevice(desc) : createDeviceWithHooks(desc, hooks);
     if (made.error == GpuError.unsupported && (sink.said("no Vulkan GPU") || sink.said("validation layer is missing")))
-        missing(gpu, "needs a driver for " ~ gpu ~ " and the validation layers: " ~ sink.last.idup);
+        missing(required, "needs a driver for " ~ gpu ~ " and the validation layers: " ~ sink.last.idup);
     assert(made.error == GpuError.none, sink.last.idup);
     return Fixture(cast(Device*) made.device, sink, hooks, deviceCaps(cast(Device*) made.device));
 }

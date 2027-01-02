@@ -1158,6 +1158,33 @@ jobs:
       - *sampler-stop
       - *sampler-upload
 
+  # What no test shard runs of sparkles:rhi, on lavapipe of the pinned Mesa: its
+  # races, each workload clean and its planted fault reported
+  # (docs/specs/rhi/testing.md, oracle 12), and its tests in the optimized build,
+  # which leaves `debug` blocks out and so compiles lines the shards never do.
+  rhi:
+    name: rhi under ThreadSanitizer and optimized
+    needs: bootstrap-x86_64-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *sampler-start
+      - *setup-nix-ci
+
+      # Here as well as in the shell, so that one switched off is not both.
+      - name: The races, and a planted fault for each
+        env: &rhi-env
+          SPARKLES_RHI_REQUIRE: lavapipe
+        run: ci run libs/rhi/tools/check-rhi-tsan.d
+
+      - name: The tests, optimized
+        env: *rhi-env
+        run: ci test :rhi -b bench --no-coverage
+
+      - *sampler-stop
+      - *sampler-upload
+
   # The `_umtx_op` seam has no hosted runner: a FreeBSD virtual machine runs
   # base.sync's suite (DS24).
   freebsd:
@@ -1282,6 +1309,7 @@ jobs:
       - cloud-env
       - nix-wasm
       - sync
+      - rhi
       - freebsd
       - pin-build
       - pin-cache
@@ -1383,6 +1411,7 @@ jobs:
       - cloud-env
       - nix-wasm
       - sync
+      - rhi
       - freebsd
       - pin-build
       - pin-cache
