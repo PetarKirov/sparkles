@@ -212,6 +212,55 @@ immutable Trace[] traces = [
         t.expect(at.y[0 .. vertices], i => seed);
     }, [Twin("all"), Twin("no shader", race), Twin("no index", race), Twin("no indirect", race)]),
 
+    // A dispatch of no workgroups writes nothing, whatever its root declares, and
+    // one whose record says so is taken to (RHI-D259, RHI-D260).
+    Trace("S2.empty", (ref t, twin) {
+        auto at = Places.of(t);
+        const seed = t.seed;
+        auto record = t.words(3, MemoryType.cpuVisible);
+        record.cpu[] = [0, 1, 1];
+        t.submit((c) {
+            write(t, c, at.y, seed);
+            const again = t.root(CorpusRoot(destination: at.y.pointer, count: count, seed: seed + 1),
+                touch(at.y.range, Stage.none, Access.shaderWrite));
+            if (twin == "a record of none")
+                dispatchIndirect(c, again, record.range);
+            else
+                dispatch(c, again, Uint32x3(twin == "one workgroup", 1, 1));
+            toHost(c);
+        });
+        t.finish();
+        t.expect(at.y, i => valueOf(seed, i));
+    }, [Twin("none"), Twin("one workgroup", race), Twin("a record of none", race)]),
+
+    // Of two records the bytes between them are another's to write, while the
+    // indices of a draw are read to the range's end (RHI-D260).
+    Trace("S2.between", (ref t, twin) {
+        auto at = Places.of(t);
+        auto block = t.words(64, MemoryType.cpuVisible);
+        block.cpu[] = 0;
+        auto records = block[0 .. 21], indices = block[32 .. 40], written = twin == "the gap" ? block[5 .. 16]
+            : twin == "a record" ? block[16 .. 21] : twin == "the last index" ? block[39 .. 40] : block[40 .. 64];
+        foreach (first; [0, 16])
+            *cast(DrawIndexedIndirectArguments*) &records.cpu[first] = DrawIndexedIndirectArguments(3, 1);
+        const seed = t.seed;
+        const root = t.root(CorpusRoot(destination: at.y.pointer, seed: seed),
+            touch(at.y[0 .. 1].range, Stage.none, Access.shaderWrite));
+        auto target = Target.make(t);
+        t.submit((c) {
+            initializeTexture(c, target.texture);
+            barrier(c, Stage.transfer, Access.transferWrite, Stage.colorOutput, Access.colorWrite);
+            target.pass(c, {
+                bindPso(c, t.programs.markVertices);
+                drawIndexedIndirect(c, root, indices.range, IndexType.uint32, IndirectRange(records.range, 2, 64));
+            });
+            copyMemory(c, written.range, t.words(written.count).range);
+            barrier(c, Stage.vertex, Access.shaderWrite, Stage.host, Access.hostRead);
+        });
+        t.finish();
+        t.expect(at.y[0 .. 1], i => seed);
+    }, [Twin("the gap"), Twin("past the indices"), Twin("a record", race), Twin("the last index", race)]),
+
     // The host rewrites a root once it has seen the point, while `submit` is
     // still in the driver, or before it has.
     Trace("S2.hostRoot", (ref t, twin) {

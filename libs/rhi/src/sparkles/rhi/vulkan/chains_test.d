@@ -68,6 +68,18 @@ immutable Case[] cases = [
     }),
     Case("a heap between", true, between: (ref _, ref t, c) { setTextureDescriptorHeap(c, t.slots); }),
 
+    // What leaves nothing breaks nothing: the last two are wrong where they stand,
+    // for the place of the one and the missing PSO of the other (RHI-D255).
+    Case("a copy of no bytes between", false, between: (ref _, ref t, c) {
+        copyMemory(c, GpuRange(4096, 0), GpuRange(8192, 0));
+    }),
+    Case("a setter between", false, between: (ref _, ref t, c) { setScissor(c, Scissor(0, 0, 1, 1)); }),
+    Case("a dispatch of nothing between", false, between: (ref _, ref t, c) { dispatch(c, 0, Uint32x3(0, 1, 1)); }),
+    Case("a PSO bound for it", true, between: (ref _, ref t, c) {
+        bindPso(c, t.programs.fill);
+        dispatch(c, 0, Uint32x3(0, 1, 1));
+    }),
+
     // One thing of the second changed.
     Case("offset", true, (ref _, ref a, ref b) { b.pass.offset = Uint32x2(1, 0); b.pass.extent = Uint32x2(15, 16); }),
     Case("extent", true, (ref _, ref a, ref b) { b.pass.extent = Uint32x2(16, 15); }),

@@ -14,9 +14,12 @@ module sparkles.rhi.vulkan.track_test;
 
 version (unittest):
 
+import std.algorithm.iteration : map;
+import std.array : array;
 import std.conv : text;
 
 import sparkles.rhi;
+import sparkles.rhi.arguments_test : indicesRead, recordsRead;
 import sparkles.rhi.hazard_test : Command, Job, order, Point, touch;
 import sparkles.rhi.record : CommandKind, CommandRecord, RenderPassRecord;
 import sparkles.rhi.stages : offeredStages, QueueKind;
@@ -354,6 +357,9 @@ struct Track
             return all;
         }
 
+        Command[] records(uint size)
+            => recordsRead(r.arguments, size).map!(at => touch(at, Stage.indirect, Access.indirectRead)).array;
+
         final switch (r.kind) with (CommandKind)
         {
         case barrier, copyMemory, initializeTexture, copyMemoryToTexture, copyTextureToMemory, copyTexture,
@@ -368,16 +374,16 @@ struct Track
             bound.stages = stagesOf[cast(Pso*) r.pso];
             return null;
         case drawIndexed:
-            return touch(r.indices, Stage.indexInput, Access.indexRead) ~ shaders() ~ attachments(Moment.draw);
+            return touch(indicesRead(r.indices, r.indexType, r.drawIndexed), Stage.indexInput, Access.indexRead)
+                ~ shaders() ~ attachments(Moment.draw);
         case drawIndirect:
-            return touch(r.arguments.arguments, Stage.indirect, Access.indirectRead) ~ shaders()
-                ~ attachments(Moment.draw);
+            return records(DrawIndirectArguments.sizeof) ~ shaders() ~ attachments(Moment.draw);
         case dispatchIndirect:
-            return touch(r.arguments.arguments, Stage.indirect, Access.indirectRead) ~ shaders();
+            return records(DispatchIndirectArguments.sizeof) ~ shaders();
         case drawIndexedIndirect:
-            return [touch(r.indices, Stage.indexInput, Access.indexRead),
-                touch(r.arguments.arguments, Stage.indirect, Access.indirectRead)] ~ shaders()
-                ~ attachments(Moment.draw);
+            // All of its indices, whatever its records take (RHI-D260).
+            return touch(r.indices, Stage.indexInput, Access.indexRead)
+                ~ records(DrawIndexedIndirectArguments.sizeof) ~ shaders() ~ attachments(Moment.draw);
         case draw:
             return shaders() ~ attachments(Moment.draw);
         case dispatch:
