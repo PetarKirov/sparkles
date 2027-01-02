@@ -10,8 +10,9 @@ reviewed: 2026-12-19
 
 [The specification](./SPEC.md) is authoritative for requirements; this page
 records why its central choices were made and what is still undecided. A
-decision is `accepted` when the owner made it, and `proposed` when it is the
-authors' recommendation awaiting the owner. An open question names the
+decision is `accepted` when the owner made it, or when the author made it
+under a delegation of the owner's that its State names, and `proposed` when it
+is the authors' recommendation awaiting the owner. An open question names the
 requirements it affects, who resolves it, and the work it blocks.
 
 ## Decisions
@@ -1937,6 +1938,44 @@ and its window through a loss and rebuilds only the native surface and
 swapchain when the presenter is reattached (RHI-D53); that one opaque
 window handle cannot name a Wayland surface; and that a device in the
 original serves one window.
+
+### RHI-D103: Only a parent without indirections is restored from a copy
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a parent that holds a pointer and has no `deallocate` is
+worth binding.
+
+RAL11 restored "a parent made of plain values" from a copy, and RAL4's plain
+value excludes destructors, postblits, copy constructors and assignment
+operators, not pointers. A one-unit parent that keeps its top behind a
+pointer is such a value: the eighteenth independent round's witness,
+`rollback.d`, restores the copy and finds no unit free, where an explicit
+`deallocate` frees it, in debug and optimized builds alike. The copy
+restores only a parent that is copyable and holds no indirection, which is
+the test P7's `bound.d` already makes; any other parent takes the extent
+back, or the binding does not compile (RAL11, oracle 28). State kept in a
+global or behind an index shows in no type, so it is forbidden to an
+allocator without indirections rather than detected. "Plain values" keeps
+its RAL4 meaning everywhere else.
+
+### RHI-D112: The range-allocator protocol has one table of prototypes
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** R1's combinators need another primitive.
+
+RAL3 detects a primitive by its exact signature, but the signatures were
+spread over the page, and RAL3 rejected results by `ref` while RAL10 and
+RAL18 asked for two. RAL2's table gives every prototype, and RAL3 names the
+two exceptions. Eleven come from P7's `extent.d`, `alignment` and `allocate`
+included, and `deallocateAllAt` from RAL10. P7 has none of the other six, so
+they are chosen here: `space` returns the extent; `isLive` is a `bool`,
+since RAL17 leaves no unknown answer; `freesInAnyOrder` is a method, so that
+one check detects every row; the marks are returned by `ref`, as RAL10 and
+RAL18 say; and the last-use point is `lastUsePoint`, a value on the clock's
+timeline, as the points P7's `Retiring` takes are, with zero, which no
+submission signals (RHQ3), for none. It answers for the last extent handed out
+or
+grown, so the allocator keeps one word and not a table of live extents.
 
 ## Open questions
 

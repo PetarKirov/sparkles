@@ -47,23 +47,40 @@ extent of one unit to an allocator of another **must not** compile.
 
 **RAL2: The concept.** A type **must** count as a range allocator when it
 has an `alignment` and an `allocate(n)` returning its extent type, and
-**must not** if it defines `reallocate`. The optional primitives are those of
-the table below, with Phobos's meaning unless the table says otherwise.
+**must not** if it defines `reallocate`. The primitives are those of
+the table below, with Phobos's meaning unless the table says otherwise. `E`
+is the allocator's extent type, `Extent!U` for its unit `U`; for a parent
+whose currency is not an extent (RAL3), it is that currency. Only the first
+two are required.
 
-| Primitive         | Meaning                                                                                                                                              |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `alignedAllocate` | an extent whose offset is a multiple of the given alignment                                                                                          |
-| `goodAllocSize`   | the units a request of `n` occupies                                                                                                                  |
-| `deallocate`      | returns an extent; the empty extent succeeds and changes nothing                                                                                     |
-| `deallocateAll`   | returns every extent                                                                                                                                 |
-| `owns`            | whether an extent lies in the space this allocator hands out                                                                                         |
-| `expand`          | grows an extent in place                                                                                                                             |
-| `empty`           | whether nothing is allocated                                                                                                                         |
-| `allocateAll`     | the whole space, if nothing is allocated                                                                                                             |
-| `available`       | the free units in all free ranges together                                                                                                           |
-| `space`           | the extent of the whole space this allocator hands out within                                                                                        |
-| `isLive`          | whether no unit of an extent, as handed out, is free or retired                                                                                      |
-| `deallocateAllAt` | a retiring allocator's bulk reset at a point (RAL10); not Phobos's; only a retiring allocator with a clock defines it, and no combinator forwards it |
+| Prototype                             | Meaning                                                                                                                    |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `ulong alignment`                     | required: every extent's offset is a multiple of it; an `enum`, a field or a property                                      |
+| `E allocate(ulong n)`                 | required: `n` units, or the empty extent                                                                                   |
+| `E alignedAllocate(ulong n, ulong a)` | an extent whose offset is a multiple of `a`, a power of two                                                                |
+| `ulong goodAllocSize(ulong n)`        | the units a request of `n` occupies                                                                                        |
+| `bool deallocate(E e)`                | returns an extent; the empty extent succeeds and changes nothing                                                           |
+| `bool deallocateAll()`                | returns every extent                                                                                                       |
+| `Ternary owns(E e)`                   | whether an extent lies in the space this allocator hands out                                                               |
+| `bool expand(ref E e, ulong delta)`   | grows an extent in place by `delta` units                                                                                  |
+| `Ternary empty()`                     | whether nothing is allocated                                                                                               |
+| `E allocateAll()`                     | the whole space, if nothing is allocated                                                                                   |
+| `ulong available()`                   | the free units in all free ranges together                                                                                 |
+| `E space()`                           | the extent of the whole space this allocator hands out within (RAL17)                                                      |
+| `bool isLive(E e)`                    | whether no unit of an extent, as handed out, is free or retired (RAL17)                                                    |
+| `bool freesInAnyOrder()`              | a declaration, always `true`: it frees any live extent in any order (RAL10); an allocator that does not must not define it |
+| `ref RetirementMark retirementMark()` | the library's retirement mark (RAL10)                                                                                      |
+| `ref BusyMark busyMark()`             | the library's busy mark (RAL18)                                                                                            |
+| `bool deallocateAllAt(ulong point)`   | a retiring allocator's bulk reset at a point (RAL10)                                                                       |
+| `ulong lastUsePoint()`                | the point a user on another queue waits for before touching the extent last handed out or grown (RAL10); zero means none   |
+
+The last two are not Phobos's: only a retiring allocator with a clock
+defines them, and no combinator forwards them. Their points are values of
+its clock's one timeline, where zero is never signalled
+([RHQ3](./submission.md#_1-queues-and-submissions)). `lastUsePoint` speaks of
+the last `allocate`, `alignedAllocate`, `allocateAll` or `expand` of this
+allocator that succeeded with a nonempty extent, and is read before the next
+one.
 
 _Rationale:_ Moving GPU data is a GPU copy the caller records, so no
 allocator may pretend to reallocate.
@@ -75,7 +92,8 @@ check **must** count a primitive only when the type has a non-template
 member function overload of the primitive's name whose signature, read by
 introspection, is exactly the protocol's: its parameter types (a value
 parameter may be `const` or `in`; none `ref`, `out` or `lazy`, except
-`expand`'s extent, by mutable `ref`), its result type (not by `ref`), not
+`expand`'s extent, by mutable `ref`), its result type (not by `ref`, except
+`retirementMark`'s and `busyMark`'s, which **must** be by mutable `ref`), not
 `@disable`d, not variadic, not an `immutable` or `shared` method; and when
 a call of it on a mutable allocator with arguments of the protocol's types
 compiles to exactly that result. Templates **must not** count: a forwarding
@@ -88,7 +106,8 @@ parent whose currency is not an extent, the same check in that currency),
 never by whether a call compiles or a member of the name exists, so that no
 composition advertises a primitive its parent lacks. The declarations
 `freesInAnyOrder`, `retirementMark` and RAL18's busy mark, `busyMark`, are
-detected the same way, by exact signature. The checks cover
+detected the same way, by the exact signatures of RAL2's table. Attributes are
+no part of the match: a `const` or a `@safe` method counts. The checks cover
 member functions only: an allocator whose primitive is an alias to a free
 function, or reached through `alias this`, is not recognized.
 
@@ -356,9 +375,9 @@ needs are the program's. A last-use point covers a unit only while the
 unit names the same bytes: over an allocator list whose factory makes a
 space again at an index on other memory, or on memory something else
 used while the space was gone, the units keep the points of the memory
-before, and the waits a reuse needs are the program's (RAL12). It
-reports the point through an optional primitive beside
-`allocate` and `expand`, which keep Phobos's signatures. Over a parent
+before, and the waits a reuse needs are the program's (RAL12). It reports the
+point through the optional primitive `lastUsePoint` (RAL2), and `allocate` and
+`expand` keep Phobos's signatures. Over a parent
 nobody else frees into, whose units name the same bytes for as long as
 they carry their points, a returned point proves the
 coverage the reuse needs, not that a wait for it is valid natively: RHQ3's
@@ -385,12 +404,19 @@ free releases each object once. A parent beneath it **must not** destroy
 what backs the extent within the `deallocate` that took it back, so that the
 object is released before its memory goes. It **must not** ask the space to
 place anything when the parent returned no extent, and it **must** undo the
-allocation of an extent it could not place (RAL5): a parent made of plain
-values **must** be restored exactly, from a copy taken before the
-allocation; any other parent **must** take the extent back through
-`deallocate`, which restores its free units and live extents (not
-necessarily the order of its free lists), and a refusal **must** halt. A
-binding over a parent that can do neither **must not** compile.
+allocation of an extent it could not place (RAL5). A parent that is copyable
+and holds no indirection — no pointer, slice, class reference, associative
+array or delegate in any field, at any depth — **must** be restored exactly,
+from a copy taken before the allocation; any other parent **must** take the
+extent back through `deallocate`, which restores its free units and live
+extents (not necessarily the order of its free lists), and a refusal **must**
+halt. A binding over a parent that can do neither **must not** compile. RAL4's
+plain values are not enough for the copy: a plain value may hold a pointer,
+and a copy of a parent whose state lies behind one restores nothing. An
+allocator that holds no indirection **must** keep its whole allocation state
+within itself, none of it in a global or behind an index, since no type shows
+that and a copy would not restore it
+([RHI-D103](./decisions.md#rhi-d103-only-a-parent-without-indirections-is-restored-from-a-copy)).
 It **must not** define `deallocateAll` unless it can release every object it
 placed. A space **may** define an abandon hook, which destroys an object's
 host-side state and releases no native object; a binding over a space

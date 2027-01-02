@@ -219,8 +219,9 @@ covers, which nothing else uses between, RAL10's search through marked
 allocators held by reference, visiting each type once (RHI-D94), its mark
 checked at every reference and a claim made for each parent reached
 (RHI-D98), and its
-rules naming range allocators only, and RAL10's refused reset, which
-changes nothing at any level). **Deliverable:** the
+rules naming range allocators only, and RAL10's refused reset, which changes
+nothing at any level; RHI-D103 settles which parent a binding restores from a
+copy, and RHI-D112 the prototype of every primitive). **Deliverable:** the
 allocators, moved from the prototype into `sparkles:range-alloc`, with the
 interval-set models as the test suite and the trace benchmark as a
 benchmark matrix that also replays the C++ allocator. **Acceptance:** every
