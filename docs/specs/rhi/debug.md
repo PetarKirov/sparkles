@@ -328,7 +328,8 @@ texture (RHM9), its own initialization, a command that names it or its view
 and a shader's access through a slot that it invalidated (RHD8) alike, one
 error for the texture, at the first use that an exact access or a command
 makes, and at most one possible hazard before it, at the first use that only a
-conservative declaration makes, a use in a submission that is not replayed
+conservative declaration makes, both apart from what a missing initialization
+of the same texture gave before, a use in a submission that is not replayed
 being none here too; on a live device, an
 object destroyed, a command pool included, or a command pool reset, while one
 of these still uses it: a recorded command buffer not yet discarded, but for
