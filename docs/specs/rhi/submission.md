@@ -390,7 +390,13 @@ its reservations included, make no native call in place of the last one,
 record what it would have passed, and, unless it was rejected before, report
 the outcome of an accepted submission, whose point an observation finds
 reached when the test says so. A device so used makes no native submission
-again. Where a test asks for it, native recording, pool resets and
+again. A test **must** also be able to hold a `submit`, captured or not, just
+before its native call and just after it, for as long as it likes, so that
+another thread acts while the `submit` is in progress (RHG7, RHV3); in a
+captured one the record stands in for the native call, and its point can be
+reached while the `submit` is held
+([RHI-D143](./decisions.md#rhi-d143-what-the-tests-may-hold-and-probe)). Where
+a test asks for it, native recording, pool resets and
 destructions are captured in the same way
 ([RHI-D127](./decisions.md#rhi-d127-a-broken-variant-never-runs-on-a-driver)).
 

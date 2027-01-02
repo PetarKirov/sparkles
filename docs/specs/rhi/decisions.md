@@ -2799,6 +2799,27 @@ known, and a pair that depends on it is judged then. Nothing waits in the
 usual case: the outcome follows one native call later, and a reached point is
 an outcome by itself.
 
+### RHI-D143: What the tests may hold and probe
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D127.
+
+Three checks asked for something the test hooks did not offer. L3 resets a pool
+and destroys a timeline while a `submit` is in progress, and a captured
+`submit` came back at once: RHQ9 now lets a test hold one on either side of its
+native call. Oracle 9 wants validation's verdict on a recording that is illegal
+natively, which a run on a driver may not be given: the captured calls go
+through the layer alone, over a dispatch table that ends in the test.
+And oracle 20 asked for a deliberate error per tool while recording, which a
+tool that instruments shaders cannot report:
+[Metal Shader Validation](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-shader-usage)
+joins Vulkan's GPU-assisted validation as having none.
+
+The traces never said whether host tracking is on, and without it every
+submission that touches mapped memory adds a report of incomplete coverage.
+They run with it on, as the corpora do, and a trace that expects such a report
+says so.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

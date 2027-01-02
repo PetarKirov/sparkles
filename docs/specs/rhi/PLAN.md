@@ -294,8 +294,9 @@ complete search it requires, RHI-D101 that the search be exhaustive, and
 RHI-D92 what the bound's litmus test must show, and
 RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
 inside a render pass at a stage other than vertex or fragment, is a programmer
-error, and RHI-D113 that its stage is a lower bound and never `host`.
-**Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
+error, RHI-D113 that its stage is a lower bound and never `host`, and RHI-D143
+what its tests can hold and probe. **Deliverable:** `sparkles:rhi` with the
+Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
 variant and the trace models S1–S5, L2, L3 and the submission half of F1
@@ -340,7 +341,9 @@ RHB15's tolerance on both drivers, against the reference canvas.
 ### R3: The debug mode
 
 **Obligations:** RHV1–RHV9, and the debug-mode halves of RHD7, RHM4, RHM9,
-RHC4, RHS2 and RHG4. **Prerequisites:** R2. **Deliverable:** the tracker,
+RHC4, RHS2 and RHG4. **Prerequisites:** R2; RHI-D142 settles what the history
+keeps until a submission's outcome is known, and RHI-D143 how a `submit` is
+held. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
 programmer error, captured before the native call and never run (RHI-D127), is

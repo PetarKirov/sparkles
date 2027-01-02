@@ -159,7 +159,8 @@ debug mode **must** treat an observation of a point (RHQ4) as known to
 every host thread; handing it from one thread to another is the program's.
 An observation orders host accesses only: a later submission's conflicting
 access is checked by RHV3 alone.
-The corpora (RHV5) run with host tracking selected.
+The corpora (RHV5) and the traces of [oracle 23](./testing.md#_3-oracles) run
+with host tracking selected.
 
 _Rationale:_ A word written and restored between two library calls while a
 reader is pending leaves every snapshot the library could take unchanged.
