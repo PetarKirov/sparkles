@@ -40,3 +40,19 @@ SPARKLES_RHI_WRITE_REFERENCES=1 dub test :rhi-oracle
 
 The painter's shaders are `libs/rhi/test/shaders/painter.slang`, compiled, hashed
 and audited with the other tests' shaders of `sparkles:rhi`.
+
+## What a draw costs
+
+`tools/draw-bench.d` is the benchmark of
+[the prototype P1](../../docs/research/rhi/experiments/p1-nga-port/README.md) on
+`sparkles:rhi`, printed in the same columns: N draws with a root each, then one
+draw of N instances.
+
+```bash
+ci run libs/rhi-oracle/tools/draw-bench.d -b bench -- "RX 9070"
+```
+
+Take several runs. RADV's `vkCmdDraw` takes four times as long, in a whole run,
+where the program's stack lies at a few of its 256 positions within a page: one
+of them for this benchmark, and one for the prototype's. A larger frame on the
+stack of whoever calls it makes them more.
