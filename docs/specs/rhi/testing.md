@@ -1738,13 +1738,23 @@ directory, produced by the code committed beside it; all were recorded between
     conservatively. A copy from another queue into the static buffer, with no
     wait, is then one hazard all the same, with the last dispatch that read it
     (RHV3, RHV8, RHI-D282). _The table of RHV10:_ for each row that makes an
-    entry, the command on queue 0 and then, on queue 1 with no wait, a write,
-    or a read for a write's row, of the first and of the last byte, slot or
-    subresource that the row names, and of the next one outside on each side,
-    an own run each: one hazard for each inside and none outside, a slot's
-    being the CPU's write, unobserved; for each row that is whole, a write
-    before the command and ordered before it has no report, and for each that
-    is not it has one; and a root that a dispatch wrote and the CPU then
+    entry, but for those of a render pass, the command on queue 0 and then, on
+    queue 1 with no wait, a write, or a read for a write's row, of the first
+    and of the last byte, slot or subresource that the row names, and of the
+    next one outside on each side, an own run each: one hazard for each inside
+    and none outside. A slot's is the CPU's write, unobserved, and the one
+    outside an `initializeTexture`, which writes all of its texture, is
+    another texture of the same heap whose bytes lie apart. For each of these
+    rows that is a write of the GPU, a write X before the command on queue 0,
+    ordered before it and lying within what the row names, and a read of what
+    X wrote on queue 1 with no wait: one hazard, with the command, where its
+    write is whole, and where it is not a second, with X. A pass that clears,
+    draws with a blend
+    and stores, after a write of its target that a barrier makes visible to
+    `colorRead` and `colorWrite`, is one hazard with an unordered copy from
+    the target, with its end, none of the older three being left; what its
+    beginning and its draws enter is seen by the cases below, each against a
+    write from before the pass. A root that a dispatch wrote and the CPU then
     observed and wrote anew, announced, gives no incomplete coverage (RHV2,
     RHV10, RHI-D283). A
     compute write, a barrier to the vertex stage and a draw whose PSO has a
