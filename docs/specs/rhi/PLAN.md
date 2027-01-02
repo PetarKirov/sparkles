@@ -520,15 +520,16 @@ The specification is a draft. Its gate requires:
       found with no answer or with two; no verdict on R6 and R8. The decision
       RHI-D247, which the author took under the owner's delegation, answers them
       (`rhi-review-938eb2460-astra-42/`).
-- [ ] The forty-third independent round, of the RHI-D247 amendment, for R2, R3
-      and R7.
+- [x] The forty-third independent round, of the RHI-D247 amendment, at
+      `63350f74c` (2027-01-02): R1 to R5 and R7 ready, each by name; no verdict
+      on R6 and R8. Its one note, that a misplaced draw after a compute PSO is
+      one error, made a word of RHC4 exact
+      (`rhi-review-63350f74c-astra-43/`).
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4
-and R5 are cleared, at `938eb2460`. R2, R3 and R7 were cleared at `d4c4701ba`,
-and not as RHI-D235 to RHI-D246 amended them; the forty-third round is to judge
-them as RHI-D247 amends them again. R6 and R8 have no verdict, so
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1 to R5
+and R7 are cleared, at `63350f74c`. R6 and R8 have no verdict, so
 neither is cleared to start. The open items above hold only the slices that
 verdict does not clear, and the traces have their two readings.
 

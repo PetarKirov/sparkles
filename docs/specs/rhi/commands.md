@@ -102,8 +102,8 @@ end the current PSO selection. A draw or dispatch **must** be preceded by a
 `bindPso` recorded in the same command buffer, and a dispatch after a render
 pass by one recorded after that pass. A draw or dispatch without such a
 binding is a programmer error on every backend, which the debug mode
-**must** report. So is a draw other than `drawMesh` whose bound PSO has no
-vertex stage and, on a device with mesh shading, a `drawMesh` whose bound PSO
+**must** report. So is a draw other than `drawMesh` whose bound raster PSO has no
+vertex stage and, on a device with mesh shading, a `drawMesh` whose bound raster PSO
 has no mesh stage.
 
 _Rationale:_ On Metal a render pass ends the compute encoder and its
