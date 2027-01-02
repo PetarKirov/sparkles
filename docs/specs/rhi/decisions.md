@@ -5920,6 +5920,45 @@ native objects that still name it. The surface does the second on Android by its
 own [reference](https://docs.vulkan.org/refpages/latest/refpages/source/vkCreateAndroidSurfaceKHR.html).
 Nobody can ask an activity to keep its window.
 
+### RHI-D293: What can change before the acceptance
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHC2, RHI-D142 or RHI-D290.
+
+RHV11 took the heaps live at a `submit` for all that an unknown write can reach.
+RHC2 asks that a reached object be alive from the acceptance, and between the two
+another thread may destroy a heap and make one at the same address. The bound was
+too tight, and the program is right. A heap made in that window now begins in
+doubt, and a rejection takes that back. The other way, to have every reached
+object alive from the call on, would have taken a freedom from programs without
+the debug mode to spare it a mark.
+
+Between its replay and its acceptance this can change under a submission, and
+each has its rule:
+
+- _A heap it may reach by an unknown address_ is destroyed: legal, and its marks go
+  with it (RHV3). _One is made:_ it begins in doubt (RHV11).
+- _A heap or a texture it reaches by a known root or slot_ is destroyed. What is
+  reached was decided by the bytes and slots at the call (RHC2), so the object is
+  in use if the submission is accepted. The error waits for that (RHV4).
+- _An object it names_ is destroyed, or a pool reset: in use until the call returns
+  (RHG7), and an error at once (RHV4).
+- _A texture is made_ over bytes that it accesses, and initialized: the entries are
+  the heap's and not the texture's, and are checked (RHV3, RHM9).
+- _A slot is rewritten, or memory written by the CPU:_ an error from the start of
+  the call (RHC2). The library's own write of a slot, or an announced one, meets
+  the entries of the replay, and the pair waits for the outcome (RHV9, RHV3).
+- _Another submission is replayed:_ it finds the entries and those they would end,
+  and reports what holds under the outcome (RHI-D142). It follows no root that the
+  open one may write (RHV11).
+- _A third is replayed after one of them is rejected:_ the writes of that one are
+  gone, and no other's.
+- _The point is seen reached:_ that makes the outcome known, accepted (RHV3). A
+  root rewritten after that, before the call returns, meets a copy already made.
+- _The device is lost:_ the outcome is still one of RHQ14's, and no later
+  submission is replayed (RHQ6).
+- _A lease ends:_ by this submission's own acceptance, or by a loss (RHW2).
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

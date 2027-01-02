@@ -257,15 +257,24 @@ judged, for every command replayed later, on any queue and ordered or not:
 | an attachment, a texture through any slot, the GPU's choice too, a copy or a blit to a texture, `initializeTexture`, a timestamp, a declaration that only reads, a PSO that reads no root, an empty command, a command dropped | none                                                       |
 
 _Every mapped one_ is every byte of every heap of the device that the CPU can
-address and that is live at that `submit`, since an object reached has to be
-alive from then on ([RHC2](./commands.md#_1-recording)); an implementation that
-proves a tighter bound **may** use it. It is no access: it enters nothing into
-the history, conflicts with nothing and gives no report of its own.
+address and that is live at that `submit`, or is made while the submission's
+outcome is unknown: an object reached has to be alive only from the acceptance
+on ([RHC2](./commands.md#_1-recording)). A heap made then begins with every
+byte in that doubt, and with what the other rows of the same submission write
+at its addresses, which may have been another heap's until then. One made
+after the outcome is known begins as said above. An implementation that proves
+a tighter bound **may** use it: a write of no bytes, a write without room
+known to be a texture's, or a submission not replayed in which nothing can
+write a buffer, leaves every byte as it was. The doubt is no access: it enters
+nothing into the history, conflicts with nothing and gives no report of its
+own
+([RHI-D293](./decisions.md#rhi-d293-what-can-change-before-the-acceptance)).
 
 A write stands while its submission's outcome is unknown, so a root is not
 followed then even if that submission is rejected later. A rejection **must**
-take its writes back, for what is replayed after it, and leave the CPU's as
-they are. An announced CPU write **must** make the bytes it covers, and no
+take its writes back, for what is replayed after it and from the heaps made
+meanwhile, and leave the CPU's as they are. An announced CPU write **must**
+make the bytes it covers, and no
 others, the CPU's again, whatever is still pending: by
 [RHS4](./commands.md#_2-synchronization) no submission in flight may touch them,
 and one known to is a conflict that RHV9 reports. An observation or a barrier to
@@ -274,9 +283,10 @@ the host makes no byte the CPU's.
 Slots are judged by what the library itself keeps of each, under the same lock:
 only its own calls write one, on the CPU, and the GPU never does. Destroying a
 heap **must** take it from the tracker under that lock before its native release,
-so that a root in it is read whole or not at all. A CPU write, of memory or of a
-slot, that runs during a `submit` is not ordered with it (RHS4), and the replay
-**may** find either value.
+so that a root in it is read whole or not at all. A CPU write, of memory or of
+a slot, that is not ordered with a `submit` which may read it is a programmer
+error from the start of that call (RHC2), and nothing is promised of what the
+replay then finds there.
 
 **RHV8: Kinds of report.** Every report **must** be either an _API
 error_, a programmer error of RHV4 that is not a conflict, or one of three
@@ -385,9 +395,11 @@ being none here too; on a live device, an
 object destroyed, a command pool included, or a command pool reset, while one
 of these still uses it: a recorded command buffer not yet discarded, but for
 the pool it came from and for the handles of an ended lease (RHW2), a
-submission accepted and not observed complete, or a
-`submit` that names it and has not returned, whether or not its point was
-observed; or, for a timeline, a thread waiting for it, a release a retire
+submission accepted and not observed complete, or a `submit` that names it and
+has not returned, whether or not its point was observed, or one that only
+reaches it by what was replayed (RHC2) and whose outcome is unknown, reported
+once it is accepted; or, for a timeline, a thread waiting for it, a release a
+retire
 queue holds at one of its points, or a presenter that keeps it; a timeline
 named only by a wait is named like any other, and the error is one report
 however many of them hold (RHC1, RHG4, RHG7, RHQ16); an

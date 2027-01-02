@@ -2345,7 +2345,8 @@ directory, produced by the code committed beside it; all were recorded between
     replay and before its outcome, and D submitted meanwhile to another queue,
     the function is not called and D has its incomplete coverage, whatever the
     outcome is, and with W accepted a possible hazard of the two besides; once
-    W is rejected, a second dispatch with R calls it. _A
+    W is rejected, a second dispatch with R calls it. The tracker is told that
+    outcome directly, as in oracle 25. _A
     destination nobody knows:_ with host tracking on, a mapped root S holds a
     pointer to X, written by the CPU and announced. A copy writes the address
     of S into a root R in a `gpuOnly` heap, and a barrier makes that visible.
@@ -2359,16 +2360,30 @@ directory, produced by the code committed beside it; all were recorded between
     at S, it is not called, and E's is the one. It is not called either, with
     one report for each, where D has no declaration, its root the CPU's, or
     one that says that it writes elsewhere; and with a submission of a broken
-    chain in place of D and the copy, the chain's error and E's coverage are
-    the two. Where D declares, of a root the GPU wrote, only a write of a
+    chain in place of D and the copy, in which a dispatch could write S, the
+    chain's error and E's coverage are the two. Where D declares, of a root
+    the GPU wrote, only a write of a
     storage texture through a slot index in it, it is called once. After D as
     said, with its submission observed complete, a
     CPU write over S, announced, has the function called once by E in the next
-    submission, and one over four bytes of S does not; nor is it called for a
-    root in a mapped heap that no announced write covered, E alone having a
-    report. With no host tracking and D as said, no root in a mapped heap is
-    followed any more, and with no D, E calls the function once (RHV2, RHV11,
-    RHI-D290). Two dispatches of a pending
+    submission, and one over four bytes of S does not. In a run of its own
+    with a fresh pipeline, the function is not called for a root in a mapped
+    heap that no announced write covered, E alone having a report. With no
+    host tracking and D as said, no root in a heap that was live then is
+    followed any more, one in a mapped heap made after D's outcome is, and the
+    submission has one report more, the host's (RHV9); with no D, E calls the
+    function once and the host's report is the one (RHV2, RHV11, RHI-D290). _A
+    heap made before the outcome:_ with no host tracking, a submission W whose
+    dispatch writes 8 bytes through a root that the GPU wrote, in a `gpuOnly`
+    heap, is held after its replay; another thread destroys a mapped heap A,
+    which no recording names, and makes a mapped heap B, which the stand-in
+    places at A's address. W is accepted, and E, whose submission waits for
+    W's point, has its root in B: the function is not called, and E's pipeline
+    has its incomplete coverage. With W rejected, which the tracker is told,
+    and E waiting for nothing, or with A kept and B made elsewhere after W's
+    outcome, the CPU writing B's root in both, it is called once (RHV11,
+    RHI-D293). Two
+    dispatches of a pending
     submission
     read one root and, through it, one slot, and are ordered by nothing, as
     two reads need no order. An announced CPU write over that root is one
