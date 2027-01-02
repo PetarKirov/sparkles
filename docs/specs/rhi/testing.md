@@ -972,8 +972,9 @@ directory, produced by the code committed beside it; all were recorded between
       With `VK_ERROR_UNKNOWN` from the creation of the set's second object it
       returns `deviceLost`, the callback told, the first object destroyed once
       inside the acquire, with no image requested and no batch owed to the
-      drain for it. The result and the releases are the same where that second
-      creation is held while another thread marks the loss and quarantines the
+      drain for it. The result, the report and the releases are the same where
+      that second creation is held while another thread marks the loss and
+      quarantines the
       device, and then fails for memory; no older object is destroyed then or
       later (RHQ8, RHQ15, RHI-D221). In a run of its own, the third set made
       and its lease presented, the proofs of one frame are let through: the
@@ -986,8 +987,9 @@ directory, produced by the code committed beside it; all were recorded between
       for no wait of more than zero for it and grants a lease; a loss
       marked 10 ms after
       its entry ends that lease, and the drain submits one batch, for it. With
-      the fence never let through, each of several frames in a row is granted
-      at once, its acquire looking at every proof then due, the fence among
+      the fence never let through, each of several frames in a row, an image
+      ready for each, is granted at once, its acquire looking at every proof
+      then due, the fence among
       them, and its record showing no wait of more than zero for the fence or
       for a frame's point, and the old swapchain stays. In the twin the
       creation that named the old swapchain failed for memory, so none can
@@ -995,10 +997,15 @@ directory, produced by the code committed beside it; all were recorded between
       ask for no more than the earlier ones left of the 50 ms, and returns
       `timeout`, and with the fence let through 10 ms after its entry
       it releases the old swapchain, creates one and, its image ready, grants
-      a lease (RHW2, RHW5, RHI-D218). The program observes a frame's point,
-      its fence withheld, and destroys the timeline: the presenter's later
-      looks name the fence alone, and the destroy is clean (RHQ4, RHW9, RHG7,
-      RHI-D223).
+      a lease (RHW2, RHW5, RHI-D218). The program observes the point of the
+      last frame its timeline signals, that frame's fence withheld, and
+      destroys the timeline: the presenter's later looks for that frame name
+      the fence alone, and the destroy is clean. So it is in a second run, on
+      a device with two queues or in the model, where the program does not ask
+      that timeline but observes the point of a join on another queue and
+      another timeline that waited for the frame's (RHQ2), and destroys the
+      frame's timeline once every `submit` that names it, the join's included,
+      has returned (RHQ4, RHQ16, RHW9, RHG7, RHI-D223, RHI-D226).
       The borrow's leg runs on Weston, with the event
       loop's read
       of
@@ -1483,7 +1490,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
       RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
       RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218, RHI-D219,
-      RHI-D221, RHI-D222, RHI-D223, RHI-D225).
+      RHI-D221, RHI-D222, RHI-D223, RHI-D225, RHI-D226).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

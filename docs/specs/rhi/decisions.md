@@ -4532,6 +4532,22 @@ that asks for time, a set of semaphores and fence made for a lease, a size set
 again between two requests, and further detail to the diagnostic callback are
 all legal.
 
+### RHI-D226: What round 37's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D222 or RHI-D223.
+
+- A native wait that only looks has no remaining timeout behind it, so a test
+  build records zero for what it was converted from and for the converted value,
+  as for its argument (RHQ9).
+- A test can hold a native creation before the library sees its result (RHQ9),
+  which is how P1 quarantines the device between a set's two objects.
+- A frame's point can be observed without asking its timeline, through a join
+  on another queue (RHQ4). P1 runs that case too: a presenter that remembered
+  only observations made on the frame's own timeline would ask a destroyed one.
+- P1 says which frame a timeline is destroyed after, whose looks name the fence
+  alone, and that each frame in a row has an image ready.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

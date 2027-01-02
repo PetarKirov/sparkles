@@ -428,14 +428,15 @@ find, and to the signal of an acquired image's semaphore, apart from the
 image, which a stand-in for the window system gives, to have a swapchain's
 creation ask for more images than RHW2 says and a presenter start with a
 chosen number of sets of semaphores and fence, to pause a native present
-before
-the library sees its result, and to mark a loss or a quarantine just before or
+before the library sees its result, and a native creation likewise, and to
+mark a loss or a quarantine just before or
 just after a chosen reading of the
 loss mark. They **must** also record the
 timeout argument
 of every native wait the library makes that takes one, and beside it the
 remaining timeout it was converted from and the value that conversion gave
-before a slice cut it, so that a test can check both (RHW2, RHI-D99, RHI-D109,
+before a slice cut it, both zero for a wait that asks for nothing (RHW2), so
+that a test can check both (RHW2, RHI-D99, RHI-D109,
 RHI-D159), and each attempt at a lock the library waits for or tries, with the
 deadline it asked for, if any, and the reading of the clock it was made from,
 one that ran out included, each reading of the
