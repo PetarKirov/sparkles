@@ -48,8 +48,9 @@ the glyph-run representation belong to their own efforts.
 
 ### RHI-D4: Presentation is a layer beside the device
 
-**State:** proposed · **Revisit when** a platform's presentation cannot be
-joined to a timeline-signalled submission.
+**State:** proposed; its account of the original corrected by RHI-D102
+(owner, 2027-01-02) · **Revisit when** a platform's presentation cannot
+be joined to a timeline-signalled submission.
 
 The original puts the window in the device description. Its swapchain policy
 cannot present on Wayland, a device that owns its window loses it with the
@@ -1884,6 +1885,58 @@ F1's scenarios use (read-modify-writes, relaxed loads and stores, steps
 conditional on a load, more locations), or offer an exhaustive strategy
 without the reduction, which the explorer does not have (`Strategy` has
 only `exhaustive` and `pct`), for F1 to check its verdicts against.
+
+### RHI-D102: RHI-D4's account of the original is corrected
+
+**State:** accepted (owner, 2027-01-02) · **Revisit with** RHI-D4.
+
+RHI-D4 gave three reasons against the original's presentation, checked
+here against `sebbbi/NoGraphicsAPI` at `ffd9f2ab`. One holds, one is
+wrong and one is overstated.
+
+- **Holds: one device cannot serve two windows.** The window is in the
+  device description: `DeviceDesc.window` is a `void*` holding an `HWND`
+  on Windows or a `CAMetalLayer*` on Apple, and null makes a headless
+  device
+  ([`NoGraphicsAPI.hpp` L463](https://github.com/sebbbi/NoGraphicsAPI/blob/ffd9f2ab6b7442dcfbe0cb0051d84d0edb078d89/include/NoGraphicsAPI/NoGraphicsAPI.hpp#L463)).
+  The swapchain's format, colour space and image count sit beside it
+  ([L464–L466](https://github.com/sebbbi/NoGraphicsAPI/blob/ffd9f2ab6b7442dcfbe0cb0051d84d0edb078d89/include/NoGraphicsAPI/NoGraphicsAPI.hpp#L464-L466)),
+  the swapchain is changed through the device
+  ([L704](https://github.com/sebbbi/NoGraphicsAPI/blob/ffd9f2ab6b7442dcfbe0cb0051d84d0edb078d89/include/NoGraphicsAPI/NoGraphicsAPI.hpp#L704)),
+  and the device destroys it
+  ([`NoGraphicsAPI.cpp` L1059–L1065](https://github.com/sebbbi/NoGraphicsAPI/blob/ffd9f2ab6b7442dcfbe0cb0051d84d0edb078d89/src/NoGraphicsAPI.cpp#L1059-L1065)).
+  With one `window` per description, and acquisition naming no window
+  ([L715](https://github.com/sebbbi/NoGraphicsAPI/blob/ffd9f2ab6b7442dcfbe0cb0051d84d0edb078d89/include/NoGraphicsAPI/NoGraphicsAPI.hpp#L715)),
+  one device cannot serve two windows.
+- **Wrong: a device that owns its window loses it with the device.** The
+  device does not own its window; the header requires that "the
+  window/layer must outlive the device"
+  ([L460](https://github.com/sebbbi/NoGraphicsAPI/blob/ffd9f2ab6b7442dcfbe0cb0051d84d0edb078d89/include/NoGraphicsAPI/NoGraphicsAPI.hpp#L460)):
+  the application owns it. What goes with the device is the swapchain.
+- **Overstated: its swapchain policy cannot present on Wayland.** The
+  policy is not what stops the original there, because the original does
+  not present on Linux at all. Its README says that
+  "Linux currently supports headless use"
+  ([README L12](https://github.com/sebbbi/NoGraphicsAPI/blob/ffd9f2ab6b7442dcfbe0cb0051d84d0edb078d89/README.md?plain=1#L12)),
+  and `create_device` returns `unsupported` for a window on any Vulkan
+  platform but Windows
+  ([`NoGraphicsAPI.cpp` L1720–L1723](https://github.com/sebbbi/NoGraphicsAPI/blob/ffd9f2ab6b7442dcfbe0cb0051d84d0edb078d89/src/NoGraphicsAPI.cpp#L1720-L1723)).
+  Its one opaque handle has no room for a Wayland surface, which needs the
+  display connection beside it. Its swapchain code also refuses a surface
+  whose extent is not fixed
+  ([L2335–L2337](https://github.com/sebbbi/NoGraphicsAPI/blob/ffd9f2ab6b7442dcfbe0cb0051d84d0edb078d89/src/NoGraphicsAPI.cpp#L2335-L2337)),
+  as no Wayland surface's is, so P6 found that a port presenting on
+  Wayland still fails
+  ([P6](../../research/rhi/experiments/p6-present/README.md#what-was-surprising)).
+
+RHI-D4's choice is unchanged: a presenter per window, beside the device,
+built on `sparkles:vulkan-wsi`. Its reasons, restated, are that the
+window belongs to the application, not the device; that a swapchain held
+as device state goes with the device, while RHI-D16 keeps the presenter
+and its window through a loss and rebuilds only the native surface and
+swapchain when the presenter is reattached (RHI-D53); that one opaque
+window handle cannot name a Wayland surface; and that a device in the
+original serves one window.
 
 ## Open questions
 

@@ -96,10 +96,12 @@ four reasons, all of them observed here:
    `chooseExtent` takes the window's pixels there, and it also handles
    pre-rotation, alpha, present-mode switching and present ids. Rewriting all
    of that inside the RHI would duplicate a library sparkles already ships.
-2. **Device loss must not take the window with it.** A device that owns the
-   window has to be recreated together with it. In P6 the window, its
-   `sparkles:wsi` state and the event loop live on, and only the surface,
-   swapchain and device are made again.
+2. **Device loss must not take the presentation with it.** The original
+   keeps the swapchain as device state, so it is destroyed with the device,
+   which recovering from a loss requires destroying, while the
+   application's window, which must outlive the device, stays. In P6 the
+   window, its `sparkles:wsi` state and the event loop live on, and only
+   the surface, swapchain and device are made again.
 3. **One device, several windows.** `DeviceCaps` already says that queue zero
    presents. A presenter checks that for its own surface
    (`vkGetPhysicalDeviceSurfaceSupportKHR`) and refuses the window otherwise.

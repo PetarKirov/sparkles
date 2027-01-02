@@ -196,6 +196,10 @@ The specification is a draft. Its gate requires:
       fix to the explorer's bound and keeps F1's rule, by a reviewer other
       than the author: four rounds, the last finding nothing blocking on
       2027-01-01 (`rhi-review-author-side/d101-round-*.md`).
+- [x] A review of the RHI-D102 amendment, which corrects RHI-D4's account
+      of the original's presentation, by a reviewer other than the author:
+      two rounds, the last finding nothing blocking on 2027-01-02
+      (`rhi-review-author-side/d102-round-*.md`).
 
 No slice starts before the gate.
 
