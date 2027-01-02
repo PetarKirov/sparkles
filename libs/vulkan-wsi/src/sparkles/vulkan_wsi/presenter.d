@@ -244,11 +244,16 @@ struct Presenter
     /// `VK_KHR_present_wait` (`VulkanDevice.presentWait`).
     PresentWait presentWait;
 
+    // A rebuild replaced the swapchain and did not get to the end.
+    private bool _unfinished;
+
     @disable this(this);
 
-    /// Whether there is a swapchain with an area to draw.
+    /// Whether there is a swapchain with an area to draw, and all that
+    /// drawing into it takes. Not after a $(LREF rebuild) that failed part
+    /// way, until one succeeds.
     bool ready() const @safe pure nothrow @nogc
-        => swapchain.handle !is null && swapchain.extent.width > 0
+        => !_unfinished && swapchain.handle !is null && swapchain.extent.width > 0
             && swapchain.extent.height > 0;
 
     /**
@@ -258,6 +263,9 @@ struct Presenter
     per-image semaphores — the old ones may still be waited on by a present,
     so they are retired, for $(LREF reap). Waits for the frames in flight
     first, never for the device.
+
+    One that fails may have replaced the swapchain and not what belongs to it.
+    The next call then rebuilds, `force` or not.
     */
     PresentationResult!SwapchainResize rebuild(Context, Size, Io = typeof(null))(ref Context vk,
         in Size size, bool force = false, in Size minAlloc = Size.init,
@@ -275,8 +283,11 @@ struct Presenter
         started = MonoTime.currTime;
         if (auto failed = borrow(io))
             return err!SwapchainResize(failed);
-        auto updated = Swapchain.recreate(swapchain, vk, size, force, minAlloc, presentMode,
-            growOnly);
+        const before = swapchain.handle;
+        auto updated = Swapchain.recreate(swapchain, vk, size, force || _unfinished, minAlloc,
+            presentMode, growOnly);
+        if (swapchain.handle !is before)
+            _unfinished = true;
         auto returned = giveBack(io);
         timing.create = MonoTime.currTime - started;
         if (updated.hasError)
@@ -294,6 +305,7 @@ struct Presenter
         auto synced = sync.setImages(vk, cast(uint) swapchain.images.length);
         if (synced.hasError)
             return err!SwapchainResize(synced.error);
+        _unfinished = false;
         ++stats.swapchainsBuilt;
         // The old swapchain is retired: its presents are not waited on.
         presentWait.forget();
@@ -328,6 +340,7 @@ struct Presenter
         sync = FrameSync.init;
         target = RenderTarget.init;
         swapchain = Swapchain.init;
+        _unfinished = false;
     }
 }
 
@@ -757,6 +770,159 @@ version (unittest)
     assert(p.sync.finishedWithin(vk, 0).error == VkResult.VK_ERROR_OUT_OF_HOST_MEMORY);
     assert(submitsToFail == 0 && !wouldHang);
     assert(!p.sync.waitAll(vk).hasError && !wouldHang && unsignalledFences.length == 0);
+}
+
+version (unittest)
+{
+    // A device that makes objects until it runs out, each with a number of its
+    // own, and knows which of them are alive; and a surface for it.
+    private size_t objectsLeft, objectsMade;
+    private bool[512] objectAlive;
+
+    private extern (C) VkResult makeObject(Info, Handle)(VkDevice, const(Info)*,
+        const(VkAllocationCallbacks)*, Handle* made) nothrow @nogc
+    {
+        if (objectsLeft == 0)
+            return VkResult.VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        --objectsLeft;
+        objectAlive[++objectsMade] = true;
+        *made = cast(Handle) cast(void*) objectsMade;
+        return VkResult.VK_SUCCESS;
+    }
+
+    private extern (C) void destroyObject(Handle)(VkDevice, Handle object,
+        const(VkAllocationCallbacks)*) nothrow @nogc
+    {
+        assert(objectAlive[cast(size_t) cast(void*) object], "destroyed twice");
+        objectAlive[cast(size_t) cast(void*) object] = false;
+    }
+
+    private extern (C) nothrow @nogc
+    {
+        VkResult roomyCaps(VkPhysicalDevice, VkSurfaceKHR, VkSurfaceCapabilitiesKHR* caps)
+        {
+            *caps = VkSurfaceCapabilitiesKHR.init;
+            caps.minImageCount = 2;
+            caps.currentExtent = VkExtent2D(64, 64);
+            caps.minImageExtent = VkExtent2D(1, 1);
+            caps.maxImageExtent = VkExtent2D(4096, 4096);
+            return VkResult.VK_SUCCESS;
+        }
+        VkResult oneFormat(VkPhysicalDevice, VkSurfaceKHR, uint* count, VkSurfaceFormatKHR* items)
+        {
+            if (items !is null)
+                items[0] = VkSurfaceFormatKHR(VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+                    VkColorSpaceKHR.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
+            *count = 1;
+            return VkResult.VK_SUCCESS;
+        }
+        VkResult oneMode(VkPhysicalDevice, VkSurfaceKHR, uint* count, VkPresentModeKHR* items)
+        {
+            if (items !is null)
+                items[0] = VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR;
+            *count = 1;
+            return VkResult.VK_SUCCESS;
+        }
+        VkResult twoImages(VkDevice, VkSwapchainKHR, uint* count, VkImage* items)
+        {
+            if (items !is null)
+                items[0 .. 2] = cast(VkImage) cast(void*) 0x10;
+            *count = 2;
+            return VkResult.VK_SUCCESS;
+        }
+    }
+
+    private struct ScarceVk
+    {
+        InstanceCommands instance;
+        DeviceCommands device;
+        VkPhysicalDevice physicalDevice;
+        VkSurfaceKHR surface;
+        VkQueue queue = cast(VkQueue) cast(void*) 2;
+        bool dynamicRendering;
+    }
+
+    private ScarceVk scarceVk()
+    {
+        ScarceVk vk;
+        with (vk.instance)
+        {
+            getPhysicalDeviceSurfaceCapabilitiesKHR = &roomyCaps;
+            getPhysicalDeviceSurfaceFormatsKHR = &oneFormat;
+            getPhysicalDeviceSurfacePresentModesKHR = &oneMode;
+        }
+        // The fakes of the tests above allocate nothing, which their types do not say.
+        with (vk.device)
+        {
+            device = cast(VkDevice) cast(void*) 1;
+            getSwapchainImagesKHR = &twoImages;
+            createSwapchainKHR = &makeObject!(VkSwapchainCreateInfoKHR, VkSwapchainKHR);
+            createRenderPass = &makeObject!(VkRenderPassCreateInfo, VkRenderPass);
+            createImageView = &makeObject!(VkImageViewCreateInfo, VkImageView);
+            createFramebuffer = &makeObject!(VkFramebufferCreateInfo, VkFramebuffer);
+            createSemaphore = &makeObject!(VkSemaphoreCreateInfo, VkSemaphore);
+            createFence = &makeObject!(VkFenceCreateInfo, VkFence);
+            destroySwapchainKHR = &destroyObject!VkSwapchainKHR;
+            destroyRenderPass = &destroyObject!VkRenderPass;
+            destroyImageView = &destroyObject!VkImageView;
+            destroyFramebuffer = &destroyObject!VkFramebuffer;
+            destroySemaphore = &destroyObject!VkSemaphore;
+            destroyFence = &destroyObject!VkFence;
+            waitForFences = cast(typeof(waitForFences)) &fakeWait;
+            resetFences = cast(typeof(resetFences)) &fakeReset;
+            queueSubmit = cast(typeof(queueSubmit)) &fakeSubmit;
+            queueWaitIdle = cast(typeof(queueWaitIdle)) &fakeIdle;
+            acquireNextImageKHR = cast(typeof(acquireNextImageKHR)) &fakeAcquire;
+            queuePresentKHR = cast(typeof(queuePresentKHR)) &fakePresent;
+        }
+        fenceAnswer = acquireAnswer = presentAnswer = VkResult.VK_SUCCESS;
+        objectsMade = 0;
+        objectAlive[] = false;
+        return vk;
+    }
+}
+
+@("vulkan_wsi.presenter.aRebuildThatFailsPartWayIsRepairedByTheNext")
+@system unittest
+{
+    import std.algorithm.searching : canFind;
+    import sparkles.wsi.types : PhysicalSize;
+
+    // The first build and a rebuild, each run out of memory at every object
+    // they make in turn. Until a rebuild gets to its end nothing is drawn;
+    // the next one needs no `force`, and nothing is lost on the way.
+    const size = PhysicalSize(64, 64);
+    auto record(uint) => ok!string();
+    CommandPool pool;
+    pool.buffers = [cast(VkCommandBuffer) cast(void*) 0x40, cast(VkCommandBuffer) cast(void*) 0x41];
+    foreach (dynamic; [false, true])
+        foreach (again; [false, true])
+        {
+            size_t failures;
+            for (bool failed = true; failed; ++failures)
+            {
+                auto vk = scarceVk();
+                vk.dynamicRendering = dynamic;
+                Presenter p;
+                objectsLeft = size_t.max;
+                if (again)
+                    assert(!p.rebuild(vk, size).hasError && p.ready);
+                objectsLeft = failures;
+                failed = p.rebuild(vk, size, again).hasError;
+                assert(p.ready == !failed);
+                assert(p.presentFrame!record(vk, pool).value.presented == !failed);
+
+                objectsLeft = size_t.max;
+                assert(!p.rebuild(vk, size).hasError && p.ready);
+                assert(p.presentFrame!record(vk, pool).value.presented);
+                p.destroy(vk);
+                assert(!objectAlive[].canFind(true), "an object was lost");
+            }
+            // Each fails once: the swapchain, a view and a semaphore for each
+            // image, and without dynamic rendering a framebuffer; at first a
+            // render pass and two semaphores and fences for the frames too.
+            assert(failures - 1 == 5 + (dynamic ? 0 : 2) + (again ? 0 : 4 + (dynamic ? 0 : 1)));
+        }
 }
 
 @("vulkan_wsi.presenter.presentsCarryIdsAndCompleteWithoutWaiting")
