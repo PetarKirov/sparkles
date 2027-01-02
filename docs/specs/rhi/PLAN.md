@@ -185,15 +185,19 @@ The specification is a draft. Its gate requires:
       an image's return, ended and foreign borrows, the calls without a borrow
       and the fence reset in F1, was read at `c11bb0687` by both
       (`rhi-review-c11bb0687-astra-27/`, `rhi-review-c11bb0687-traces/`), who
-      agree (RHI-D178). The item stays open, for P1 and F1 and so for R5, for
-      what RHI-D173 to RHI-D176 rewrite or add: a submission whose wait is
-      unknown, enqueued and not, before a native wait that succeeds and one
-      that reports a loss; a batch or a submission that itself reports the
-      loss; each way `waitIdle` first learns of a loss, with a failure at each
-      step after it; the two X11 connections; a destruction over a rejected
-      consuming submission of a discarded lease and of a present; a cleanup
-      refused for memory at an acquire; the detached presenter destroyed
-      without a borrow; and, in F1, the reset of a fence already unsignalled.
+      agree (RHI-D178). What RHI-D173 to RHI-D176 rewrote or added, eight
+      groups about unknown waits, a loss a submission or `waitIdle` itself
+      reports, two X11 connections, destructions without a borrow, a refused
+      cleanup and a fence reset twice, was read at `5dce6cf94` by both
+      (`rhi-review-5dce6cf94-astra-28/`, `rhi-review-5dce6cf94-traces/`), who
+      agree (RHI-D183). The item stays open, for P1 and F1 and so for R5, for
+      what RHI-D179 to RHI-D182 rewrite or add: an image's return with an
+      unmapped result, both ways; an older consuming submission taken on by an
+      enqueued present and not by a rejected one; a discard's two results; two
+      rejected consuming submissions and one refusal; that refusal against a
+      lost surface and against the recovery's `timeout`; and, in F1, a
+      reservation that fails before the reset and a `waitIdle` that fails on a
+      live device.
       Oracle 33, which stands for
       P1
       and F1 on
@@ -344,7 +348,17 @@ The specification is a draft. Its gate requires:
       owner's delegation, answer the findings, RHI-D177 corrects three rules for
       R1's code, and RHI-D178 records the readings of the traces
       (`rhi-review-c11bb0687-astra-27/`).
-- [ ] The twenty-eighth independent round, of the RHI-D173 to RHI-D178
+- [x] The twenty-eighth independent round, of the RHI-D173 to RHI-D178
+      amendment, at `5dce6cf94` (2027-01-02), by astra, with four blocking
+      findings, all in the cleanup on a live device: R1, R2, R3, R4 and R7
+      ready; R5 not ready, for an image's return made twice, for an enqueued
+      present that could leave older cleanup undone, for a discard without a
+      result of its own, and for an acquire's refused cleanup, whose result and
+      end were open; no verdict on R6 and R8. The decisions RHI-D179 to
+      RHI-D182, which the author took under the owner's delegation, answer the
+      findings, and RHI-D183 records the readings of the traces
+      (`rhi-review-5dce6cf94-astra-28/`).
+- [ ] The twenty-ninth independent round, of the RHI-D179 to RHI-D183
       amendment, with a verdict for R5, a confirmation that R1, R2, R3, R4 and
       R7 stay ready, and a reading of the variants of P1 and F1 named above.
 
@@ -522,7 +536,8 @@ device has a presenter, and RHI-D171 the order of a present's locks and where
 cleanup waits for a borrow, RHI-D173 and RHI-D174 what an unknown wait ends in
 and which step gives `waitIdle`'s result, and RHI-D175 which window systems
 require a borrow and how a parked release names its connection, and RHI-D176
-when a present and an acquire do the presenter's cleanup. RHI-D170, with
+and RHI-D179 to RHI-D181 when a present, a discard and an acquire do the
+presenter's cleanup and what they return when it fails. RHI-D170, with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
 the means to go there and wait again when it marks the loss itself, and

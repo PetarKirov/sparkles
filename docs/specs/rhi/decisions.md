@@ -3581,7 +3581,9 @@ be expected to know whether anything of it was parked.
 
 ### RHI-D176: What round 27's readers asked to have said
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**State:** accepted (author, under the owner's delegation of 2027-01-02); which
+calls do the older cleanup, and what an acquire's refused cleanup returns, are
+RHI-D180's and RHI-D181's ·
 **Revisit with** RHI-D171.
 
 Two readers of `c11bb0687` agreed on every verdict of oracle 23 they derived,
@@ -3709,6 +3711,24 @@ frees memory can do something about it.
 - The present fence is reset after the submission's last reservation and before
   its native call (RHW9). A reservation that fails then rejects the submission
   on a live device, and no reset can have lost it first.
+
+### RHI-D183: Two readings at 5dce6cf94
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `5dce6cf94` the eight groups of P1 and F1
+that RHI-D178 had left unread, and agree with each other and the page on the
+outcomes it prints. One of them the page printed without a requirement behind
+it, an older consuming submission made again by any next present: both readers
+noted the gap, and RHI-D180 closed it.
+
+Nobody has read the variants as they now stand: an image's return with an
+unmapped result; the older work of an enqueued and of a rejected present; a
+discard's two results; one refusal with two consuming submissions left; that
+refusal against a lost surface and against the recovery's `timeout`; and, in F1,
+a reservation that fails before the reset and a `waitIdle` that fails on a live
+device.
 
 ## Open questions
 
