@@ -71,3 +71,15 @@ struct AtomicsRoot
     uint invocations;
     uint padding;
 };
+
+struct CorpusRoot
+{
+    uint* source;
+    uint* destination;
+    uint count;
+    uint seed;
+    uint work;
+    uint mode;
+    uint width;
+    uint slot;
+};

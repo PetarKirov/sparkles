@@ -89,9 +89,10 @@ hang, says so by name and ends. Under a debugger, set
 Run AddressSanitizer as `ci test :rhi --sanitize address`. It turns off
 `detect_stack_use_after_return`, which gives every fiber a second stack: with it
 the interleaving model's tests need gigabytes, and without it some tens of
-megabytes. The whole suite with its three drivers takes about 3 GiB on 32
-threads, for which `ci host-run` needs `--mem 5900M`: `ci` keeps some of that
-for itself, and ends a run that passes the rest.
+megabytes. The whole suite with its three drivers takes more than 3.8 GiB on 32
+threads, which is what `ci` leaves it under `ci host-run --mem 5900M`. There,
+run it in parts: `-- -i "corpus|traces"`, `-- -i "profile|ported|textures"`,
+and `-- -e` with all five names.
 
 The tests' shaders are committed as SPIR-V beside their Slang in
 `libs/rhi/test/shaders`, with the hashes of both. One test holds them to the

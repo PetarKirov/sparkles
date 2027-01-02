@@ -225,6 +225,9 @@ struct TestHooks
 @system nothrow @nogc:
     /// Extensions and features device selection treats as absent.
     const(string)[] hidden;
+    /// Queues the device lacks, by `QueueKind`, made up after those it has:
+    /// for captured submissions alone.
+    uint[3] pretendQueues;
     /// Serialize queue zero, as presentation will (RHG3).
     bool serializeQueueZero;
     /// Changes what the driver says of a GPU before selection reads it.

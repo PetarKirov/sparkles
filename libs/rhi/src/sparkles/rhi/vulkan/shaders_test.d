@@ -121,8 +121,21 @@ struct AtomicsRoot
     uint padding;
 }
 
+/// The corpus's, for all of its shaders.
+struct CorpusRoot
+{
+    GpuPointer!uint source;
+    GpuPointer!uint destination;
+    uint count; /// Words, or invocations.
+    uint seed;
+    uint work; /// How long an invocation waits before its access.
+    uint mode;
+    uint width; /// Of a texture; of a pool of vertices.
+    uint slot; /// A texture's.
+}
+
 /// Every root.
-alias Roots = AliasSeq!(RootData, RootDataGenerate, ShaderAbiRoot, SceneRoot, SlotsRoot, AtomicsRoot); /// ditto
+alias Roots = AliasSeq!(RootData, RootDataGenerate, ShaderAbiRoot, SceneRoot, SlotsRoot, AtomicsRoot, CorpusRoot);
 
 static foreach (Root; Roots)
     mixin assertWire!Root;
@@ -157,6 +170,14 @@ immutable Module[] modules = [
     Module("scene_whole.frag", "scene", "wholeNumbers", "fragment"),
     Module("slots.comp", "slots", "computeMain", "compute", Uint32x3(1, 1, 1)),
     Module("atomics.comp", "atomics", "computeMain", "compute", Uint32x3(64, 1, 1)),
+    Module("corpus_fill.comp", "corpus", "fillMain", "compute", Uint32x3(64, 1, 1)),
+    Module("corpus_copy.comp", "corpus", "copyMain", "compute", Uint32x3(64, 1, 1)),
+    Module("corpus_mark.comp", "corpus", "markMain", "compute", Uint32x3(64, 1, 1)),
+    Module("corpus_take.comp", "corpus", "takeMain", "compute", Uint32x3(64, 1, 1)),
+    Module("corpus_sample.comp", "corpus", "sampleMain", "compute", Uint32x3(64, 1, 1)),
+    Module("corpus_mark.vert", "corpus", "markVertex", "vertex"),
+    Module("corpus_full.vert", "corpus", "fullVertex", "vertex"),
+    Module("corpus_color.frag", "corpus", "colorFragment", "fragment"),
 ];
 
 /// The SPIR-V of `name`.
@@ -471,7 +492,11 @@ private string auditError(Root)(const(ubyte)[] code)
             ["root_data_generate.comp", "RootDataGenerate"], ["shader_abi.comp", "ShaderAbiRoot"],
             ["solid.vert", "void"], ["solid.frag", "void"], ["mesh.task", "void"], ["mesh.mesh", "void"],
             ["mesh.frag", "void"], ["scene.vert", "SceneRoot"], ["scene.frag", "void"], ["scene_two.frag", "void"],
-            ["scene_whole.frag", "void"], ["slots.comp", "SlotsRoot"], ["atomics.comp", "AtomicsRoot"]))
+            ["scene_whole.frag", "void"], ["slots.comp", "SlotsRoot"], ["atomics.comp", "AtomicsRoot"],
+            ["corpus_fill.comp", "CorpusRoot"], ["corpus_copy.comp", "CorpusRoot"],
+            ["corpus_mark.comp", "CorpusRoot"], ["corpus_take.comp", "CorpusRoot"],
+            ["corpus_sample.comp", "CorpusRoot"], ["corpus_mark.vert", "CorpusRoot"], ["corpus_full.vert", "void"],
+            ["corpus_color.frag", "CorpusRoot"]))
         assert(auditError!(mixin(test[1]))(binary!(test[0])) is null,
             test[0] ~ ": " ~ auditError!(mixin(test[1]))(binary!(test[0])));
 }

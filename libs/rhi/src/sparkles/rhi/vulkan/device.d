@@ -282,6 +282,15 @@ private struct Extra
         else
             return false;
     }
+
+    /// How many queues of a kind are made up.
+    uint pretends(size_t kind) const nothrow @nogc
+    {
+        version (RhiTestHooks)
+            return hooks is null ? 0 : hooks.pretendQueues[kind];
+        else
+            return 0;
+    }
 }
 
 DeviceInit createDevice(ref const DeviceDesc desc) => open(desc, Extra.init);
@@ -653,6 +662,7 @@ private GpuError openDevice(ref DeviceState d, ref const DeviceDesc desc, Extra 
         made[kind] = wanted[kind] < offered ? wanted[kind] : offered;
         if (made[kind] > room)
             made[kind] = room;
+        total += extra.pretends(kind);
         if (made[kind] == 0)
             continue;
         total += made[kind];
@@ -699,13 +709,14 @@ private GpuError openDevice(ref DeviceState d, ref const DeviceDesc desc, Extra 
         return GpuError.outOfMemory;
     uint index;
     foreach (kind; 0 .. 3)
-        foreach (i; 0 .. made[kind])
+        foreach (i; 0 .. made[kind] + extra.pretends(kind))
         {
             auto queue = &d.queues[index];
+            const exists = i < made[kind]; // a made-up one stands on the first general one
             queue.kind = cast(QueueKind) kind;
-            queue.family = c.plan.family[kind];
+            queue.family = c.plan.family[exists ? kind : QueueKind.general];
             queue.index = index++;
-            native!"GetDeviceQueue"(d, d.handle, queue.family, cast(uint) i, &queue.handle);
+            native!"GetDeviceQueue"(d, d.handle, queue.family, exists ? cast(uint) i : 0, &queue.handle);
             if (!resize(*queue, desc.queueReservation))
                 return GpuError.outOfMemory;
         }
