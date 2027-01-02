@@ -2906,6 +2906,30 @@ so nothing new is asked: the loss comes before any other result, except
 RHW6's refusal of a wrong thread, and each place now says so or points to where
 it is said.
 
+### RHI-D148: No real image behind a captured present
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D127 or RHI-D143.
+
+A broken variant that ends in a present is captured before its submission, and
+nothing said what became of the present. It cannot be real:
+[`vkQueuePresentKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html)
+waits for a semaphore whose signal must have been submitted (03268), and the
+signal was captured. Nor can the image then be returned, as a captured device
+submits nothing again. So no real image is acquired for such a variant: its
+window system is a stand-in, and the presentation it reports, enqueued, is the
+fixture's choice and no statement about a driver. The correct twin runs over
+the real one.
+
+The same hooks let a test withhold a present fence's status or a point, the two
+proofs the recovery of RHI-D139 waits for, in either order. Its wait for
+fences joins RHW2's budget and conversions, whose lists had been written before
+there was one.
+
+Which image an acquire grants is the window system's choice, so P1 disposes of
+each lease alike and takes the first image that comes back, which N images
+yield within N + 1 grants.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

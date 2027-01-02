@@ -380,7 +380,9 @@ on demand, with the same observable effects as a real loss, and to make
 `waitIdle` fail a chosen number of times. They **must** also be able to
 pause a waiter after the driver returns and a native callback before it
 publishes its status, so that a destroy, a failed drain and quarantine can
-be raced against each (RHQ16). They **must** also record the timeout argument
+be raced against each (RHQ16), and to withhold from the library, each until
+the test lets it through, a present fence's signalled status and a value a
+timeline has reached (RHW5). They **must** also record the timeout argument
 of every native wait the library makes that takes one, and beside it the
 remaining timeout it was converted from, so that a test can check the
 conversion (RHW2, RHI-D99, RHI-D109), and each taking and each release of a
@@ -398,8 +400,16 @@ before its native call and just after it, for as long as it likes, so that
 another thread acts while the `submit` is in progress (RHG7, RHV3); in a
 captured one the record stands in for the native call, and its point can be
 reached while the `submit` is held
-([RHI-D143](./decisions.md#rhi-d143-what-the-tests-may-hold-and-probe)). Where
-a test asks for it, native recording, pool resets and
+([RHI-D143](./decisions.md#rhi-d143-what-the-tests-may-hold-and-probe)). A
+lease a captured `submit` names, as its presentation's or as an ended one,
+**must** be granted by a stand-in for the window system, since a real image
+acquired for it could be neither presented nor returned. From that acquisition
+on everything is the model's: the presenter's own submissions, its waits and
+its image returns, and a presentation that reports enqueued, with a present
+fence the test signals. On Metal every call from `waitForDrawable` to
+`present` is captured with the commits
+([RHI-D148](./decisions.md#rhi-d148-no-real-image-behind-a-captured-present)).
+Where a test asks for it, native recording, pool resets and
 destructions are captured in the same way
 ([RHI-D127](./decisions.md#rhi-d127-a-broken-variant-never-runs-on-a-driver)).
 

@@ -159,8 +159,9 @@ that mode (RHW8), Vulkan's own progress bound is the same number. That refusal
 is the library's rule, stricter than Vulkan's, which forbids only an infinite
 wait past the bound.
 
-The budget there covers the cleanup's wait, the wait for queue
-zero's lock that the cleanup's resubmissions take (RHW6), and the native
+The budget there covers the cleanup's wait, any wait for the present fences
+that a retired swapchain's destruction needs (RHW5), the wait for queue zero's
+lock that the cleanup's resubmissions take (RHW6), and the native
 acquire. The wait for the lock is made by the lock's deadline form
 ([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)), or by its form
 without a deadline when what the timeout leaves exceeds the room left on
@@ -168,10 +169,11 @@ the clock, its range less its reading, compared before the two are added;
 such a wait counts as requesting what the
 timeout leaves, and leaves the later requests what remains of the
 timeout when it returns (RHI-D93, RHI-D99). The
-conversion of what the timeout leaves to the nanoseconds of a native
-wait, the cleanup's and the native acquire's, **must** saturate, never
-wrap: at the largest value each native call accepts, for the acquire
-below `UINT64_MAX` where forward progress cannot be guaranteed for the surface
+conversion of what the timeout leaves to the nanoseconds of a native wait, the
+cleanup's, the present fences' and the native acquire's, **must** saturate,
+never wrap: at the largest value each native call accepts, which for the first
+two is `UINT64_MAX` always, and for the acquire below `UINT64_MAX` where
+forward progress cannot be guaranteed for the surface
 (VUID-vkAcquireNextImageKHR-surface-07783, RHI-D99), and while an image of a
 retired generation is held, since Vulkan does not say whether that image
 counts there (RHI-D114).

@@ -797,13 +797,15 @@ directory, produced by the code committed beside it; all were recorded between
       the least one that passes the cap, each become the cap, and the greatest
       one that fits, and zero, convert exactly; under both caps of the
       acquire, `UINT64_MAX` and one below it where forward progress cannot be
-      guaranteed or an older image is held, and under the cleanup's wait's. An
-      acquire and a cleanup's
-      wait that start with `Duration.max` and nothing to wait for before them
-      each record the cap of their own native call: the acquire `UINT64_MAX`,
+      guaranteed or an older image is held, and under that of the cleanup's
+      wait and of the wait for a present fence. An acquire, a cleanup's wait
+      and a recovery's wait for a present fence that start with `Duration.max`
+      and nothing to wait for before them each record the cap of their own
+      native call: the acquire `UINT64_MAX`,
       or one below it where progress cannot be guaranteed or while an image of
-      a retired generation is held, and the cleanup's wait the largest value
-      `vkWaitSemaphores` takes, which no surface changes. Each is observed
+      a retired generation is held, and the other two `UINT64_MAX`, the
+      largest value `vkWaitSemaphores` and `vkWaitForFences` take, which no
+      surface changes. Each is observed
       through the timeout
       argument the test build records for
       every native wait, since a call that returns at once cannot reveal it
@@ -873,28 +875,35 @@ directory, produced by the code committed beside it; all were recorded between
       and reaches no native call, and after the pool's reset a new recording
       from it is submitted and runs; submitting the buffer instead gives one
       ended-lease error, and nothing reaches the
-      driver, whatever the call returns, also when a later lease of a
-      live presenter has the same image, and destroying, before the pool is
+      driver, whatever the call returns, also when a later lease of a live
+      presenter has the same image, all of it over a stand-in from the
+      acquisition on (RHQ9), and destroying, before the pool is
       reset, the program's view alone, or in another run the texture the copy
       reads, is one API error, the recording's hold on it (RHV4, RHG7,
       RHI-D130, RHI-D145); for a
       new extent passed by the program, on a surface that states none of its
       own (RHW3) and does not change, while an older lease is held, a rebuild
       whose first reservation fails returns `outOfMemory` with no native
-      creation, and the old lease can be presented and the old swapchain,
-      asked at its own extent again, grants another; with the new swapchain's
+      creation, and the old lease can be presented, and then the old
+      swapchain, asked at its own extent again, grants another; with the new
+      swapchain's
       enumeration giving one image more than was asked for, by injection, and
       the second reservation failing, it returns `outOfMemory`, the new
       swapchain is destroyed without an acquire or a consuming submission, and
       the old lease can still be presented or discarded; while it is held,
       each further acquire returns `timeout` and creates nothing; after it is
-      presented, with its present fence held back, an acquire of 50 ms returns
-      `timeout`, with no creation either; once the fence has signalled and the
-      submission is observed, the acquire destroys the old swapchain, then
-      creates one that names none, and grants a lease; the same four steps
-      follow a native creation that fails for memory after it named the old
-      swapchain, and a creation that fails in the last of them is repeated by
-      the next acquire, still naming none (RHW5, RHI-D139); the same second
+      presented, and the present enqueued, an acquire of 50 ms returns
+      `timeout`, with no creation either, while the present fence's status is
+      withheld though the submission is observed, and in another run while the
+      fence is seen signalled and the submission's point is withheld; once
+      both are there, the acquire destroys the old swapchain, then creates one
+      that names none, and grants a lease; when the lease is discarded
+      instead, the acquire waits for the consuming submission's point and the
+      image's return, and for no fence; the same four steps follow a native
+      creation that fails for memory after it named the old swapchain, and a
+      creation that fails for memory in the last of them returns `outOfMemory`
+      and is repeated by the next acquire, still naming none (RHQ9, RHW5,
+      RHI-D139); the same second
       failure in a presenter's creation leaves
       nothing behind, and in a reattachment leaves the presenter detached
       (RHW7, RHW9, RHI-D117, RHI-D131);
@@ -920,14 +929,20 @@ directory, produced by the code committed beside it; all were recorded between
       A is discarded, an acquire that observes A's consuming point releases
       the swapchains, then the surface, and grants a lease on a new surface,
       while one whose budget ends before that point still returns surface lost
-      (RHW5, RHI-D114); a lease is cleared through its view in a pass, the
-      recording ended, and the lease discarded, and acquires are repeated
-      until one grants the same native image under a new serial, which is
-      cleared, copied to memory after a barrier from the pass's write to the
-      copy's read, and presented: clean, though the program records no
+      (RHW5, RHI-D114); on a presenter created to allow copies, each lease
+      granted is cleared through its view in a pass, the recording ended, and
+      the lease discarded, until a grant brings back an image already seen,
+      under a new serial: of N images the swapchain holds, N + 1 grants do, an
+      acquire that times out being repeated and the count starting over when
+      the generation changes, and the model, which has no window system,
+      forces the identity. That lease is cleared, copied to memory after a
+      barrier from the pass's write to the copy's read, followed by a barrier
+      to the host, and presented: clean, though the program records no
       `initializeTexture` and waits for no earlier frame, and clean again when
-      the first lease was presented instead; without that barrier, a hazard
-      between the pass and the copy, captured (RHW2, RHM8, RHI-D137); a
+      every earlier lease was presented instead, and when a copy to memory, of
+      contents nobody states, is the lease's first access. Without the barrier
+      between pass and copy, one hazard between them, captured over a stand-in
+      from the acquisition on (RHQ9, RHW2, RHM8, RHI-D137, RHI-D148); a
       presenter is created on a device with only the predecessor `EXT`
       swapchain and
       surface maintenance extensions, the pinned Mesa with its `KHR` pair
@@ -945,7 +960,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D39, RHI-D40, RHI-D41, RHI-D43, RHI-D45, RHI-D46, RHI-D48,
       RHI-D49, RHI-D52, RHI-D54, RHI-D55, RHI-D61, RHI-D66, RHI-D76, RHI-D114,
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
-      RHI-D145, RHI-D147).
+      RHI-D145, RHI-D147, RHI-D148).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1398,11 +1413,13 @@ directory, produced by the code committed beside it; all were recorded between
       observed loss, `deviceLost`, as in P1. The pool's reset then ends the
       native encoding before it resets the allocator, and the pool records and
       submits again (RHI-D130, RHI-D138, RHI-D145).
-    - _First use of a lease._ One image in two leases: cleared and discarded,
-      then the same texture leased again, cleared, copied and presented, with
-      no `initializeTexture` and no wait for the earlier frame, is clean, as
-      it is when the first was presented; without the barrier between the pass
-      and the copy, a hazard, captured (RHW2, RHI-D137).
+    - _First use of a lease._ On a presenter created to allow copies, P1's
+      sequence to the same texture again, each earlier lease discarded, or
+      each presented, which the stand-in layer forces: cleared, copied and
+      presented, with no `initializeTexture` and no wait for the earlier
+      frame, is clean, as is a copy as the first access; without the barrier
+      between the pass and the copy, one hazard, every call from the
+      drawable's wait on captured (RHQ9, RHW2, RHI-D137, RHI-D148).
     - _A visible session._ One recorded run on an unlocked session with the
       window in view, with FIFO and with immediate. It _passes_ when, in each
       mode, the run stays clean under API and shader validation; every
@@ -1480,7 +1497,7 @@ The runs are the T-numbers of [section 2](#_2-runs).
 | RHQ6            | partial    | T8          | `waitIdle` drains under injected loss, and a failed wait (`injectWaitIdleFailures`) reports its own error, not `deviceLost`; never observed after a real hang; P1 reads no counter after `vkDeviceWaitIdle`'s success (RHQ4, RHB18)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | RHQ7            | verified   | T8          | `deviceGeneration`; [P6's loss results](../../research/rhi/experiments/p6-present/README.md#device-loss)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | RHQ8            | partial    | T8          | Destruction after the drain runs in T8. `destroyGpuHeap`, `destroyTexture` and the other destroy calls release native objects at once on a lost device too; destroying between an injected loss and `waitIdle`, deferred to the drain and child first, is neither implemented nor tested                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| RHQ9            | partial    | T8          | `injectDeviceLoss`, `injectDeviceLossNow`; every call reports the injected loss, but no real loss was observed to compare its effects with (RHQ6); no prototype records a native wait's timeout argument (RHI-D99, RHI-D109) or its locks, nor captures a submission before the native call (RHI-D127) or holds one beside it (RHI-D143)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| RHQ9            | partial    | T8          | `injectDeviceLoss`, `injectDeviceLossNow`; every call reports the injected loss, but no real loss was observed to compare its effects with (RHQ6); no prototype records a native wait's timeout argument (RHI-D99, RHI-D109) or its locks, nor captures a submission before the native call (RHI-D127) or holds one beside it (RHI-D143), nor withholds a fence's status or stands in for a window system (RHI-D148)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | RHQ10           | partial    | T8          | `RetireQueue`, `retireQueueChecks`: run-once, point order on one timeline (also interleaved with another, while it moves), the order retired across two, and a failed query on a second timeline, all on fake timelines; never on two real semaphores; oracle 14; `RetireQueue` has one action per release and no abandonment (RHI-D30), and nothing keeps a release of what a `submit` names from being retired before that call returns; no collection pins its caller, and nothing detects a release that suspends its fiber (RHI-D97); oracles 8 and 23 (F2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | RHQ11, RHQ13    | partial    | T8          | `RetireQueue`; [P6's join latencies](../../research/rhi/experiments/p6-present/README.md#join-on-cancel); cancellation joining every accepted point rests on RHQ14, which no prototype implements; no join pins its caller (RHI-D97)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | RHQ12           | partial    | T8          | `RetireQueue`'s join returns `deviceLost` and holds releases; the caller's `waitIdle`, then `releaseAfterDrain`, runs them; injected loss only; neither the join nor `releaseAfterDrain` pins its caller (RHI-D97)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
