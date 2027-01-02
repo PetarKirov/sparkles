@@ -189,7 +189,9 @@ the failure as a `GpuError` value, a null handle, an empty aggregate or, from
 a Boolean operation, `false`, and
 **must not** throw or abort. Recording and submission **must** be
 `nothrow @nogc`. Detail beyond the value **may** go to the diagnostic
-callback.
+callback. Where a call returns a handle and these pages name a value for its
+failure, the handle is null and the callback's message **must** name the
+value.
 
 Every build **must** refuse two kinds of programmer error. One is a wrong
 argument of a submission: a completion point or a wait RHQ3 does not allow, or

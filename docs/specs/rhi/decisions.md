@@ -4009,6 +4009,33 @@ error: the program has to mend the call before a larger pool can help.
 A real buffer that was poisoned keeps its real state. It was begun once and is
 ended once, whatever failed in between.
 
+### RHI-D196: What round 30's readers asked to have said
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D187 or RHI-D189.
+
+- The loss that suppresses a report is that of the device the call is made on
+  (RHW2). A lease of the lost device, given to its presenter after a
+  reattachment, is an ended lease on a live one.
+- A lost surface that a cleanup step finds goes to the callback, though
+  retiring the generation discharges the step (RHW9): the message is how a
+  present's caller learns of it.
+- A wait for a point that runs out leaves its step due and the cleanup goes on
+  (RHW9). Where the program's own leases alone reach the bound, the cleanup
+  waits for nothing, so that the refusal is at once (RHW2), and where a surface
+  is lost the cleanup runs before the answer (RHW5).
+- Of several predicates that fail, the callback hears one (RHW1, RHW5).
+- A surface's maximum of zero images means none (RHW2), and a device without
+  host query resets has no timestamp class (RHC9).
+
+Reading the sentences since RHI-D184 against each other found three pairs more.
+A command recorded after the `end` of a buffer whose lease has ended had a report
+from RHG1 and none from RHW2; it has none. A PSO refused with `unsupported` has
+no way to say so but a null handle; RHG1 now says how such a value is given. And
+RHG1 refuses four uses of a command buffer in a `submit` that RHV4 did not list.
+A fourth, the reservation before "any native creation" against an extent judged
+on a new surface before anything is reserved, was settled with RHI-D192.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

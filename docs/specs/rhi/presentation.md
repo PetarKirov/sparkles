@@ -38,8 +38,8 @@ Metal part comes from prototype P9, which never had a window anyone could see
 **RHW1: A presenter per window.** A device created with presentation
 enabled **must** accept presenters, one per window, created from the
 window's native handles. Creation **must** fail with `unsupported` when the
-device cannot present to the window, and **must** name the missing predicate
-to the diagnostic callback. Creating a presenter for a window
+device cannot present to the window, and **must** name a missing predicate to
+the diagnostic callback. Creating a presenter for a window
 that still has a presenter, attached, detached, parked or retained (RHW7),
 **must** fail with `invalidArgument` before any native call, and the debug
 mode reports it. A device **must** never own a window.
@@ -178,7 +178,8 @@ order
 ([RHI-D151](./decisions.md#rhi-d151-one-order-of-checks-after-a-lease-ends)):
 
 1. A presenter call from the wrong thread is refused (RHW6).
-2. A call that begins after a loss has been observed gets no ended-lease
+2. A call that begins after a loss of the device it is made on has been
+   observed gets no ended-lease
    report, since the loss may have ended the lease before the program could
    know of it: `end`, `submit` and a present return `deviceLost` (RHQ6), and a
    recording call is dropped and makes no report.
@@ -207,11 +208,13 @@ release; what the cleanup discharged stays discharged whatever the acquire
 returns. If the presenter then still holds more images of the current
 swapchain than it lets it acquire with a guarantee of progress, the acquire
 **must** return `timeout` without requesting one, at once when the program's
-own leases of that swapchain alone exceed that bound; an image of a retired
+own leases of that swapchain alone exceed that bound, its cleanup then waiting
+for nothing; an image of a retired
 generation counts only against its own swapchain. Every creation of a
 swapchain **must** ask for one image more than the minimum the surface reports
-for the promised mode, or for the maximum it reports there, if it has one and
-that is less, so that the program can hold one lease while it acquires the
+for the promised mode, or for the maximum it reports there, if that is less
+and not zero, which means none, so that the program can hold one lease while
+it acquires the
 next. The bound is the swapchain's image count, read from the swapchain after
 creation, less the minimum image
 count the surface reports for the swapchain's present mode, read through the
@@ -460,8 +463,9 @@ the device lost, as RHQ14 maps such a result: no native submission is made,
 the submission is uncertain, the presentation is device lost, the lease is
 invalid and no fence is armed, as in the table's last row
 ([RHI-D110](./decisions.md#rhi-d110-an-unmapped-failure-to-prepare-a-present-fence-loses-the-device)).
-A failure of the presenter's own cleanup **must** be reported to the
-diagnostic callback, and the presenter **must** retry only the step that
+A failure of the presenter's own cleanup, a lost surface that a step finds
+included, **must** be reported to the diagnostic callback, and the presenter
+**must** retry only the step that
 failed, never one that succeeded: a consuming submission that was rejected
 **must** be submitted again, an accepted one **must** keep its point, and
 an observed one leaves only the image's return outstanding. Only a refusal for
@@ -487,8 +491,10 @@ Before each step, and after one that failed, it **must** read the loss mark: a
 loss found there, whichever thread marked it, ends the cleanup, and an acquire
 then returns `deviceLost`, a destruction parks or retains (RHW7), and the
 outcomes a present or a discard has decided stand.
-The first step refused for memory on entry to an acquire **must** end its
-cleanup at once: the steps done stay done, the others outstanding, and no
+A wait for a point that runs out leaves its step due and does not end the
+cleanup. The
+first step refused for memory on entry to an acquire **must** end its cleanup
+at once: the steps done stay done, the others outstanding, and no
 image is requested. The extent is judged only after the cleanup, before
 anything is reserved or created for it. Of the results that then compete, an
 acquire **must** return the first of these: what RHW6's checks give, and
@@ -659,8 +665,9 @@ it offers a format of RHW1's list, that it offers the promised mode (RHW8)
 and,
 if the presenter was
 created to allow copies, that its images can be copied from (RHW2). Where one
-fails the acquire **must** return `unsupported` and name it to the diagnostic
-callback, and **must not** pass the mode to any other query, create a
+fails the acquire **must** return `unsupported` and name one that failed to
+the diagnostic callback, and **must not** pass the mode to any other query,
+create a
 swapchain or request an image
 ([RHI-D186](./decisions.md#rhi-d186-a-new-surface-is-checked-like-the-first)).
 It **must** keep the format and colour space of the last lease granted since
@@ -679,8 +686,8 @@ and each later acquire follows the table's second row, until one finds the
 window free
 ([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device)).
 
-An acquire that returns surface lost or `unsupported` returns as soon as it
-knows, whatever is left of its timeout, and the library never sleeps in its
+An acquire that returns surface lost or `unsupported` returns once its cleanup
+is done, whatever is left of its timeout, and the library never sleeps in its
 place, so the program **must** pace its retries itself, by the window's events
 or a timer.
 

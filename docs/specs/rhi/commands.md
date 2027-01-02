@@ -277,7 +277,8 @@ inside one, `vertex` and `fragment` are the native stages
 
 **RHC9: Timestamp precision.** The capability record **must** report, per
 path, one of two precision classes for timestamps outside and inside render
-passes, and a program **must not** compare times across classes:
+passes, or that it has none there (RHB1), and a program **must not** compare
+times across classes:
 
 | Path            | Outside a render pass                              | Inside a render pass                                       |
 | --------------- | -------------------------------------------------- | ---------------------------------------------------------- |

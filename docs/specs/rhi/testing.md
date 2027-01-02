@@ -824,16 +824,20 @@ directory, produced by the code committed beside it; all were recorded between
       model: with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` from the surface's
       creation, and in a second run from the swapchain's, it is refused with
       `invalidArgument`, one report to the callback and no API error, the
-      device live; with a memory failure, a lost surface and
-      `VK_ERROR_UNKNOWN` at each native call of the creation that can give it,
-      in turn, it returns `outOfMemory`, surface lost and `deviceLost`, only
-      the last
-      marking the device lost. Each time what Y had made is released once, a
+      device live; with a memory failure, a lost surface,
+      `VK_ERROR_DEVICE_LOST` and `VK_ERROR_UNKNOWN` at each native call of the
+      creation that can give it, in turn, it returns `outOfMemory`, surface
+      lost and twice `deviceLost`, only the last two marking the device lost.
+      Each time what Y had made is released once, a
       second presenter for Y is no duplicate, and but for the lost device X's
       next acquire and present succeed. A reattachment answered with each of
-      the four returns the same, leaves the presenter detached, and a later
-      one succeeds, on a third device where the second was lost (RHW1, RHW7,
-      RHI-D185). With a creation, a reattachment and a rebuild for a new
+      these returns the same, leaves the presenter detached, and a later one
+      succeeds, on a third device where the second was lost; one refused for a
+      missing predicate returns `unsupported` and detaches it too, while one
+      whose first reservation fails returns `outOfMemory` with nothing
+      released, the presenter still attached (RHW1, RHW7, RHW9, RHI-D185). A
+      rebuild answered with each at each of its native calls returns as RHW1's
+      table says. With a creation, a reattachment and a rebuild for a new
       extent held before the new swapchain's images are read, another thread
       marks the loss, and in a second run quarantines the device too; the
       reading then fails for memory, and in a third run succeeds. Each call
@@ -905,8 +909,8 @@ directory, produced by the code committed beside it; all were recorded between
       acquire, refused nothing, submits B's, then returns A's image, and is
       `deviceLost`. In the twin that return is answered with a lost surface:
       the first acquire still gives `outOfMemory`, and the next, B's
-      submission accepted, surface lost, no other image being returned (RHW9,
-      RHI-D184). A destruction given none
+      submission accepted, surface lost, the callback told and no other image
+      returned (RHW9, RHI-D184). A destruction given none
       makes no call into the window system and reports
       parked: on a live device, which it marks lost and does not quarantine,
       and on a lost one, before the drain and after it; on a quarantined one
@@ -1160,7 +1164,9 @@ directory, produced by the code committed beside it; all were recorded between
       returns, also when a later lease of a live presenter has the same image;
       presenting the ended lease, discarding it again, or giving a live one to
       another presenter returns `invalidArgument` with one API error each and
-      no native call, and so without the debug mode, which alone reports it
+      no native call, as does a lease of the device lost before, given to its
+      presenter after a reattachment, and so without the debug mode, which
+      alone reports it
       (RHW2, RHI-D187);
       all of it over a stand-in from the
       acquisition on (RHQ9), and destroying, before the pool is
@@ -1233,13 +1239,17 @@ directory, produced by the code committed beside it; all were recorded between
       after the swapchains and the old surface are destroyed (RHW5, RHI-D136);
       with that new surface listing FIFO alone for a presenter created with
       mailbox, in another run without transfer-source usage for one created to
-      allow copies, and in a third with no format of RHW1's list, the acquire
+      allow copies, in a third with no format of RHW1's list, and in a fourth
+      with no support for queue zero, the acquire
       returns `unsupported`, the callback
       told which, with no query given the mode, no swapchain and no image
       requested, the surface is released and the device live; the next
       acquire, the capability still missing, does the same with another
       surface, and one made once it is back grants a lease (RHW2, RHW5,
-      RHI-D186); with the swapchain's creation on that new surface answered
+      RHI-D186); the same four on the surface the presenter has, at a rebuild
+      for a new extent, leave it and the old swapchain in place and a held
+      lease good to present; with the swapchain's creation on that new surface
+      answered
       with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` the acquire returns surface
       lost, releases that surface, leaves the device live and is repeated
       until the window is free; the same answer to a rebuild for a new extent,
