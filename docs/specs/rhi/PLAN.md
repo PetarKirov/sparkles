@@ -534,13 +534,22 @@ The specification is a draft. Its gate requires:
       the author took under the owner's delegation, answer them, with what a listing
       of every field of a pass against both native APIs found besides
       (`rhi-review-a85c175ab-astra-44/`).
-- [ ] The forty-fifth independent round, of RHI-D249 to RHI-D252.
+- [x] The forty-fifth independent round, of RHI-D249 to RHI-D252, at `21a408679`
+      (2027-01-02): R1, R4 and R5 ready; R2, R3 and R7 not, for two depth planes
+      in one pass, a pass's own first and last accesses, a suspended pass whose
+      break nobody was to report, and an object of another device; no verdict on
+      R6 and R8. RHI-D253 to RHI-D258, which the author took under the owner's
+      delegation, answer them, with what a listing of every argument of the
+      library's interface found besides (`rhi-review-21a408679-astra-45/`).
+- [ ] The forty-sixth independent round, of RHI-D253 to RHI-D258.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1 and
-R4 are cleared, at `a85c175ab`. R2, R3, R5 and R7 were, at `63350f74c`, and wait for
-the verdict on RHI-D249 to RHI-D252. R6 and R8 have no verdict, so neither is
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4 and R5
+are cleared, at `21a408679`; RHI-D257 adds to R5 what a lease's handles may do,
+which the next round reads too. R2, R3 and R7 were cleared at `63350f74c`, and
+wait for the verdict on RHI-D253 to RHI-D258. R6 and R8 have no verdict, so
+neither is
 cleared to start. The open items above hold only the slices that
 verdict does not clear, and the traces have their two readings.
 
@@ -611,7 +620,9 @@ when a far timeline value is refused early, RHI-D151 that a dropped command
 uses nothing, and RHI-D235 to RHI-D248 how far a blend may be off and what
 R2's code asked of clears, shader capabilities, refusals, pointees and targets, and
 RHI-D249 to RHI-D251 which device is selected, what a pass does to its attachments
-and where it begins and ends.
+and where it begins and ends, and RHI-D253 to RHI-D258 what a subresource is,
+how a pass orders its own accesses and its segments follow each other, what
+every argument may be, and where a mesh draw's stages stand.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
@@ -663,8 +674,11 @@ the slice is being built and has had no review.
 **Obligations:** RHV1–RHV9, and the debug-mode halves of RHD7, RHM4, RHM9,
 RHC4, RHS2 and RHG4. **Prerequisites:** R2; RHI-D142 settles what the history
 keeps until a submission's outcome is known, RHI-D143 how a `submit` is held,
-RHI-D155, RHI-D242, RHI-D245, RHI-D247, RHI-D248, RHI-D250 and RHI-D251 which
-commands of a poisoned recording are checked and which refusals are reported, and RHI-D195 that an overflow buffer's are not. **Deliverable:** the tracker,
+RHI-D155, RHI-D242, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and
+RHI-D255 to RHI-D257 which commands of a poisoned recording are checked and
+which errors are reported, and how often, RHI-D253, RHI-D254 and RHI-D258 what
+the tracker keeps apart and what orders it, and RHI-D195 that an overflow
+buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
 programmer error, captured before the native call and never run (RHI-D127), is
@@ -705,7 +719,8 @@ wrapping, RHI-D109 what P1 bounds and only records, RHI-D110 each failure to
 prepare the present fence, RHI-D114 what a lease allows once its generation
 has retired, RHI-D130, RHI-D138 and RHI-D145 what its end does to recordings,
 RHI-D151 in which order a call is judged after it, RHI-D252 what a command that
-names its handles then does to another recording,
+names its handles then does to another recording, RHI-D257 what else they may
+do,
 RHI-D131
 when the cleanup memory is reserved, RHI-D137 that it starts initialized,
 RHI-D139 how an acquire recovers once no swapchain is current, RHI-D147 which
@@ -805,7 +820,9 @@ which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
 RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
 RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
 the parts every backend shares, and RHI-D235, RHI-D237 to RHI-D239, RHI-D241, RHI-D242,
-RHI-D244, RHI-D245, RHI-D247, RHI-D248, RHI-D250 and RHI-D251 as for R2, and RHI-D252 as for R5. The wire schema of a struct that points to
+RHI-D244, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and RHI-D253 to
+RHI-D258 as for R2, and RHI-D252 and RHI-D257 as for R5. The wire schema of a
+struct that points to
 itself, directly or through others, needs care: Slang 2026.20 fails to emit Metal
 code for the cycle, so the declaration for Metal spells the pointer that closes
 it as a 64-bit address, at the same offset, and the shader casts it (RHI-D246).
