@@ -855,8 +855,10 @@ directory, produced by the code committed beside it; all were recorded between
       presented once a borrow is ready again, and after a present its point
       and outcome, while the borrow it had ended is not ready in any later
       call, nor is a copy of it kept from an earlier loan or one of another
-      connection. For the next case the swapchain has at least two images more
-      than its mode's minimum (RHW2), and the program holds three leases
+      connection. For the next case, and for each run below that holds three
+      leases, the test has the swapchain's creation ask for two images more
+      than its mode's minimum (RHQ9), one more than RHW2 does, and the program
+      holds three leases
       before it takes the connection back. A present given none submits, its
       consuming submission included, and is not attempted; a second one, and
       then a discard, made once a `waitIdle` that returned `none` has observed
@@ -1180,8 +1182,16 @@ directory, produced by the code committed beside it; all were recorded between
       failure in a presenter's creation leaves
       nothing behind, and in a reattachment leaves the presenter detached
       (RHW7, RHW9, RHI-D117, RHI-D131);
-      image counts follow the present mode's minimum, the swapchain is
-      created with a present-mode list naming only that mode, every creation
+      a stand-in surface that lists the four formats of RHW1 in the reverse
+      order, after `rgba16Float` and after `bgra8Unorm` in another colour
+      space, gives leases of `bgra8Unorm`, and with the first of the four
+      withdrawn one by one before a creation, `rgba8Unorm`, `bgra8Srgb` and
+      `rgba8Srgb`; a rebuild keeps `rgba8Unorm` when `bgra8Unorm` comes back,
+      and takes `bgra8Unorm` when `rgba8Unorm` is gone; a creation, a rebuild
+      and a reattachment ask for the present mode's minimum and one more, and
+      for the maximum where that equals the minimum (RHW1, RHW2, RHI-D191);
+      the swapchain is created with a present-mode list naming only that mode,
+      every creation
       structure captured, a rebuild's and a reattachment's included, has
       `clipped` off with copies allowed and without, and transfer-source usage
       only with them (RHW2, RHI-D156), and the bound
@@ -1199,8 +1209,8 @@ directory, produced by the code committed beside it; all were recorded between
       after the swapchains and the old surface are destroyed (RHW5, RHI-D136);
       with that new surface listing FIFO alone for a presenter created with
       mailbox, in another run without transfer-source usage for one created to
-      allow copies, and in a third with no format the profile attaches, the
-      acquire returns `unsupported`, the callback
+      allow copies, and in a third with no format of RHW1's list, the acquire
+      returns `unsupported`, the callback
       told which, with no query given the mode, no swapchain and no image
       requested, the surface is released and the device live; the next
       acquire, the capability still missing, does the same with another
@@ -1275,7 +1285,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
-      RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187).
+      RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187, RHI-D191).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1669,7 +1679,8 @@ directory, produced by the code committed beside it; all were recorded between
     swapchain, semaphores, fences and extensions; this is their counterpart
     for RHW1–RHW9's Metal parts, and it is no trace of oracle 23. It runs under
     Metal API and shader validation, and every native call the presenter makes
-    is recorded in order.
+    is recorded in order. Every creation and reattachment sets the layer's
+    `pixelFormat` to `bgra8Unorm`, whatever it was before (RHW2, RHI-D191).
     - _Acquisition, over a stand-in layer._ `nil` once, then a drawable:
       leased within the budget. `nil` at once and for ever: an acquire of 100
       ms returns `timeout`, with no more calls than pauses of 1, 2, 4, 8 and

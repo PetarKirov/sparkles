@@ -46,9 +46,8 @@ mode reports it. A device **must** never own a window.
 
 _On Vulkan_, the predicates are these. A presenter **must** fail with
 `unsupported` when
-queue zero cannot present to the window's surface, when the surface offers no
-format [RHG9](./SPEC.md#_5-the-portable-profile) makes a colour target, when
-no complete pair
+queue zero cannot present to the window's surface, when the surface offers
+none of the formats named below, when no complete pair
 of maintenance extensions is present — `VK_KHR_swapchain_maintenance1` on
 the device with `VK_KHR_surface_maintenance1` on the instance, or the
 predecessors `VK_EXT_swapchain_maintenance1` with
@@ -57,6 +56,11 @@ per-mode image counts RHW2 and RHW5 need, when the device was created without
 the swapchain maintenance feature enabled, or when the instance lacks
 `VK_KHR_get_surface_capabilities2`, which RHW2's image count needs; it
 **must** use one complete pair, never a mix.
+
+Of `bgra8Unorm`, `rgba8Unorm`, `bgra8Srgb` and `rgba8Srgb`, in this order, the
+presenter **must** take the first that the surface offers with the colour
+space `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`, whatever order the surface lists
+them in ([RHI-D191](./decisions.md#rhi-d191-one-format-and-one-image-count)).
 
 Every other failure of a native call that makes a presenter, in a creation, a
 reattachment (RHW7) or a rebuild (RHW5) — the surface's creation, its queries,
@@ -192,8 +196,12 @@ returns. If the presenter then still holds more images of the current
 swapchain than it lets it acquire with a guarantee of progress, the acquire
 **must** return `timeout` without requesting one, at once when the program's
 own leases of that swapchain alone exceed that bound; an image of a retired
-generation counts only against its own swapchain. The bound is the swapchain's
-image count, read from the swapchain after creation, less the minimum image
+generation counts only against its own swapchain. Every creation of a
+swapchain **must** ask for one image more than the minimum the surface reports
+for the promised mode, or for the maximum it reports there, if it has one and
+that is less, so that the program can hold one lease while it acquires the
+next. The bound is the swapchain's image count, read from the swapchain after
+creation, less the minimum image
 count the surface reports for the swapchain's present mode, read through the
 surface maintenance extension RHW1 requires. Because the swapchain names only
 that mode (RHW8), Vulkan's own progress bound is the same number. That refusal
@@ -299,8 +307,9 @@ _acquisition thread_, which makes that call and nothing else
   `invalidArgument`, and the generation stays.
 
 Metal's acquire never returns out of date, surface lost, `unsupported` or a
-suboptimal lease. A lease's
-format is `bgra8Unorm` or `bgra8Srgb`. The layer's textures allow copying from
+suboptimal lease. The presenter **must** set the layer's `pixelFormat` to
+`bgra8Unorm`, which is every lease's format. The layer's textures allow
+copying from
 them (`framebufferOnly` off) only if the presenter was created to.
 
 **RHW3: The window decides the extent.** When the surface reports no extent
@@ -611,8 +620,10 @@ creation that names none can be refused while the window still has one, so it
    `outOfMemory`, leaves the same state, with nothing left to wait for.
 
 Every rebuild **must** first check, on the surface it will use, a new one
-included, what a creation checks there: that queue zero can present to it and
-it offers a usable format (RHW1), that it offers the promised mode (RHW8) and,
+included, what a creation checks there: that queue zero can present to it
+(RHW1) and
+it offers a format of RHW1's list, that it offers the promised mode (RHW8)
+and,
 if the presenter was
 created to allow copies, that its images can be copied from (RHW2). Where one
 fails the acquire **must** return `unsupported` and name it to the diagnostic
@@ -620,7 +631,7 @@ callback, and **must not** pass the mode to any other query, create a
 swapchain or request an image
 ([RHI-D186](./decisions.md#rhi-d186-a-new-surface-is-checked-like-the-first)).
 It **must** keep the format of the leases before where the surface still
-offers it; each lease names its own.
+offers it, and otherwise choose as RHW1 does; each lease names its own.
 A rebuild that fails, there or at any other step, **must** release what it
 made, a surface included. Where it had not named an old swapchain yet, the
 swapchains and leases from before stay as they were, and the next acquire that
@@ -630,6 +641,11 @@ swapchain (RHW1) **must** treat its surface as lost: the device stays live,
 and each later acquire follows the table's second row, until one finds the
 window free
 ([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device)).
+
+An acquire that returns surface lost or `unsupported` returns as soon as it
+knows, whatever is left of its timeout, and the library never sleeps in its
+place, so the program **must** pace its retries itself, by the window's events
+or a timer.
 
 A surface found lost during a rebuild or a recovery follows the table's second
 row instead.

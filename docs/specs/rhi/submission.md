@@ -412,9 +412,10 @@ alike: a wait for it is not satisfied and takes its timeout, which is no
 success that a counter fails to confirm (RHB18). They **must** be able to do
 the same to the images of a swapchain, which a native acquire then does not
 find, and to the signal of an acquired image's semaphore, apart from the
-image, which a stand-in for the window system gives, to pause a native present
-before the library sees its result, and to
-mark a loss or a quarantine just before or just after a chosen reading of the
+image, which a stand-in for the window system gives, to have a swapchain's
+creation ask for more images than RHW2 says, to pause a native present before
+the library sees its result, and to mark a loss or a quarantine just before or
+just after a chosen reading of the
 loss mark. They **must** also record the
 timeout argument
 of every native wait the library makes that takes one, and beside it the

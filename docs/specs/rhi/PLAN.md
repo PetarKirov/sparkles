@@ -195,13 +195,14 @@ The specification is a draft. Its gate requires:
       by both (`rhi-review-583837959-astra-29/`,
       `rhi-review-583837959-traces/`), who agree (RHI-D190), and F1 has
       nothing unread left. The item stays open, for P1 and so for R5, for what
-      RHI-D184 to RHI-D187 add: a refused submission beside an image's return
+      RHI-D184 to RHI-D187 and RHI-D191 add: a refused submission beside an
+      image's return
       that loses the device or the surface, with a good extent and with one
       out of range; a presenter's creation and reattachment answered with each
       class of failure; a rebuild refused by a predicate, by a busy window, by
       a failed query or by the reading of its images; a present and a discard
-      of an ended or a foreign lease; and a reattachment and a parked release
-      on a live device.
+      of an ended or a foreign lease; a reattachment and a parked release on a
+      live device; and the format and the image count a creation chooses.
       Oracle 33, which stands for
       P1
       and F1 on
@@ -370,7 +371,7 @@ The specification is a draft. Its gate requires:
       author took under the owner's delegation, answer the findings, RHI-D189
       states what the review of R2's first code asked for, and RHI-D190 records
       the readings of the traces (`rhi-review-583837959-astra-29/`).
-- [ ] The thirtieth independent round, of the RHI-D184 to RHI-D190 amendment,
+- [ ] The thirtieth independent round, of the RHI-D184 to RHI-D191 amendment,
       with a verdict for R5, a confirmation that R1, R2, R3, R4 and R7 stay
       ready, and a reading of the variants of P1 named above.
 
@@ -552,8 +553,9 @@ require a borrow and how a parked release names its connection, and RHI-D176
 and RHI-D179 to RHI-D181 and RHI-D184 when a present, a discard and an acquire
 do the presenter's cleanup, in which order, and what they return when it
 fails, RHI-D185 and RHI-D186 what a failure while a presenter is made or
-rebuilt gives, and RHI-D187 what a call gives that no state of the presenter
-allows. RHI-D170, with
+rebuilt gives, RHI-D187 what a call gives that no state of the presenter
+allows, and RHI-D191 which format and how many images a creation asks for.
+RHI-D170, with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
 the means to go there and wait again when it marks the loss itself, and
@@ -619,8 +621,8 @@ of native
 calls, and for
 the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
-RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175 and
-RHI-D187, and R5's tests of
+RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
+RHI-D187 and RHI-D191, and R5's tests of
 the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and

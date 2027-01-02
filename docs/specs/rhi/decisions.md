@@ -3900,6 +3900,31 @@ predicate, a busy window, a failed query or the reading of its images; an
 ended or a foreign lease presented or discarded; and a reattachment and a
 parked release on a live device.
 
+### RHI-D191: One format and one image count
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program asks for an sRGB, a wide-gamut or a floating-point
+window, or for more leases at once.
+
+- _Format._ A surface lists formats in an order of its driver's own, so the
+  first usable one differed between drivers, and no page said which to take.
+  RHW1 now has a list. The plain formats come first because the painters blend
+  encoded colours, and an sRGB target blends linear ones (RHG12);
+  `sparkles:vulkan-wsi` prefers them too. `bgra8Unorm` leads as the one Metal's
+  layer takes as well. Only the sRGB non-linear colour space counts, since the
+  lease names a format and no colour space. On Metal the page allowed an sRGB
+  layer and nothing could ask for it; it is `bgra8Unorm`, as in P9.
+- _Image count._ An acquire's bound is the count less the mode's minimum, so
+  the count asked for decides how many leases a program can hold. One more than
+  the minimum lets it hold one and acquire another, which is what a frame in
+  flight takes, and `sparkles:vulkan-wsi` asks for the same. Two
+  implementations over one driver then have one bound. A driver **may** still
+  make more, and a surface's maximum **may** allow no extra image; an acquire
+  past the bound says so by `timeout`.
+- _Pacing._ A lost surface or a missing predicate is answered at once, so a loop
+  around the acquire would spin. The program knows when its window changes and
+  the library does not, so the program waits (RHW5).
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
