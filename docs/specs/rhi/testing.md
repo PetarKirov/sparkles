@@ -851,7 +851,12 @@ directory, produced by the code committed beside it; all were recorded between
       `deviceLost`, and neither makes a native call; `releaseParkedPresenters`
       of a live device returns `none`; and a surface that reports an extent of
       its own of zero by zero, met in a rebuild, gives `invalidArgument`
-      (RHW3, RHW7, RHI-D187). The borrow's leg runs on Weston, with the event
+      (RHW3, RHW7, RHI-D187). So it does in a creation and in a reattachment
+      after the drain, as does a size of zero passed for a surface that states
+      none: no swapchain is asked for, the new surface is released once, the
+      callback names the extent and there is no API error; the window then
+      takes a presenter, and the detached one reattaches, once its size has an
+      area (RHW3, RHI-D193). The borrow's leg runs on Weston, with the event
       loop's read
       of
       the display armed and the completion of an unrelated operation ready.
@@ -1300,7 +1305,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
-      RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187, RHI-D191, RHI-D192).
+      RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187, RHI-D191, RHI-D192, RHI-D193).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1694,8 +1699,11 @@ directory, produced by the code committed beside it; all were recorded between
     swapchain, semaphores, fences and extensions; this is their counterpart
     for RHW1–RHW9's Metal parts, and it is no trace of oracle 23. It runs under
     Metal API and shader validation, and every native call the presenter makes
-    is recorded in order. Every creation and reattachment sets the layer's
-    `pixelFormat` to `bgra8Unorm`, whatever it was before (RHW2, RHI-D191).
+    is recorded in order. Every creation and reattachment that gets to
+    configure the layer sets its `pixelFormat` to `bgra8Unorm`, whatever it
+    was before (RHW2, RHI-D191); one refused earlier, for a layer in use, a
+    live device of its own or a size without area, sets nothing (RHW1, RHW3,
+    RHW7, RHI-D193).
     - _Acquisition, over a stand-in layer._ `nil` once, then a drawable:
       leased within the budget. `nil` at once and for ever: an acquire of 100
       ms returns `timeout`, with no more calls than pauses of 1, 2, 4, 8 and

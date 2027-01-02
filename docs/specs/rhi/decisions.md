@@ -3954,6 +3954,28 @@ missing:
 - The destruction of a live device whose own wait fails. Nothing proves it idle,
   so it is quarantined.
 
+### RHI-D193: A presenter is made at a size
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program needs a presenter for a window it has not shown.
+
+RHW1 and RHW9 had a creation make the swapchain, and only an acquire took a
+size. On a surface that reports none, as Wayland's, the first swapchain had no
+extent to ask for, and on a minimized window no legal one. Two readings were
+possible: refuse, or make the presenter without a swapchain and wait for an
+acquire, as the presentation prototype does.
+
+A creation takes the size and refuses one it cannot use. Making the swapchain
+later would move every failure of RHW1's table, and the reservation, to the
+first acquire, and give a presenter one more state. The price is small: a
+program knows when its window has no area, and has nothing to draw then. An
+acquire's `paused` stays, since there the presenter exists already.
+
+`invalidArgument` is shared with real mistakes, but a program can tell them
+apart: it passed a size without area and knew, or the window shrank between its
+last event and the call, which the callback says and the debug mode, which
+reports only mistakes, does not.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
