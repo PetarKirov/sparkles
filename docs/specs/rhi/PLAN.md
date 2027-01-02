@@ -217,13 +217,17 @@ The specification is a draft. Its gate requires:
       acquired an image, a loss without a quarantine, an out-of-date swapchain
       whose rebuild failed and a rebuild on a lost device, was read at
       `f72eac39b` by both (`rhi-review-f72eac39b-astra-33/`,
-      `rhi-review-f72eac39b-traces/`), who agree (RHI-D212). The item stays
-      open, for P1 and so for R5, for what RHI-D209 to RHI-D211 add: an
-      acquire whose own leases exceed the bound, with the lock held and free
-      and the extent changed or not; the destruction of an attached presenter
-      with no native object left; two faults in the checks of one generation;
-      and the extent's read failing, or a loss marked inside it, on a
-      swapchain that fits. Oracle 33, which stands for
+      `rhi-review-f72eac39b-traces/`), who agree (RHI-D212). What RHI-D209 to
+      RHI-D211 added, five groups of P1 about an acquire whose own leases
+      exceed the bound, the destruction of an attached presenter with no
+      native object left, two faults in the checks of one generation, and the
+      extent's read failing, or a loss marked inside it, on a swapchain that
+      fits, was read at `67551788f` by both (`rhi-review-67551788f-astra-34/`,
+      `rhi-review-67551788f-traces/`), who agree (RHI-D215). The item stays
+      open, for P1 and so for R5, for what RHI-D213 adds: one frame whose
+      point and fence both fail, and the point withheld while the fence fails,
+      each on a retired swapchain and on one that still grants, and both
+      proofs withheld on the latter. Oracle 33, which stands for
       P1
       and F1 on
       Metal and is no trace of oracle 23, needs no second reading, though both
@@ -425,7 +429,13 @@ The specification is a draft. Its gate requires:
       RHI-D211, which the author took under the owner's delegation, answer the
       findings, and RHI-D212 records the readings of the traces
       (`rhi-review-f72eac39b-astra-33/`).
-- [ ] The thirty-fourth independent round, of the RHI-D209 to RHI-D212
+- [x] The thirty-fourth independent round, of the RHI-D209 to RHI-D212
+      amendment, at `67551788f` (2027-01-02): R1 to R4 and R7 ready; R5 not,
+      for the order of a presented frame's two proofs; no verdict on R6 and R8.
+      The decisions RHI-D213 and RHI-D214, which the author took under the
+      owner's delegation, answer the finding and the notes, and RHI-D215
+      records the readings of the traces (`rhi-review-67551788f-astra-34/`).
+- [ ] The thirty-fifth independent round, of the RHI-D213 to RHI-D215
       amendment, with a verdict for R5, a confirmation that R1 to R4 and R7
       stay ready, and a reading of the variants of P1 named above.
 

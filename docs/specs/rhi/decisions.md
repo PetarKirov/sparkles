@@ -4352,6 +4352,19 @@ live device, another a lost device.
   destroys (RHQ8). A claim with no native object behind it is parked state too
   when the device is destroyed (RHV4).
 
+### RHI-D215: Two readings at 67551788f
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `67551788f` the variants of P1 that
+RHI-D212 had left unread, and agree with each other and the page on every
+verdict it prints. Astra wrote its predictions down before it saw the other
+reading. Both asked which proof of a presented frame comes first, which
+RHI-D213 settles.
+
+Nobody has read what RHI-D213 adds to P1, which the plan lists with round 35.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
