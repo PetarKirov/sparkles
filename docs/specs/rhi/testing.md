@@ -868,8 +868,15 @@ directory, produced by the code committed beside it; all were recorded between
       surface for the rest of the process; so it does marked inside the older
       one's, before its last native call, or between the reading before it and
       its first, and the older one completes; marked after the second it
-      leaves only the surface, and inside the surface's own release nothing,
-      no other surface being made. With the loss alone the same objects are
+      leaves only the surface, and inside the surface's own release neither
+      swapchain nor surface, no other surface being made. After that last run,
+      with the loss alone, a destruction before the drain, and in a second run
+      one after it given no ready borrow where one is required, reports
+      parked, and another presenter for the window is refused as a duplicate
+      until `releaseParkedPresenters` has returned `none` after the drain;
+      then it is made on a live device. After the drain and with a ready
+      borrow the destruction reports released, and under quarantine retained
+      (RHW1, RHW7, RHI-D210). With the loss alone the same objects are
       released after the drain. Where two swapchains were retired by rebuilds
       and a third is usable with an image ready, a loss between the two
       destructions leaves the newer, and one inside the last leaves neither;
@@ -1369,7 +1376,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
       RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
-      RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209).
+      RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

@@ -4258,6 +4258,23 @@ changed, the acquire has given up a wait it could have used, and loses nothing
 else. A lock that is not free counts as a
 wait that ran out, so the call ends there.
 
+### RHI-D210: The claim on the window is parked too
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D169.
+
+A loss inside the release of a lost surface leaves an attached presenter with no
+swapchain and no surface. RHW7 parked a presenter's native state and said
+nothing of one that has none, so its destruction could report parked or
+released, and the window be taken or free. Whether a semaphore is left over
+decided it, which is the library's business. The claim on the window now goes
+with the device whether or not native objects are left: a program reads one
+answer from the device's state and the borrow. A detached presenter keeps its
+own rule, since its window belongs to no device any more.
+
+RHW7 states the answers as a table, and the sentences that gave them one by one
+are gone.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

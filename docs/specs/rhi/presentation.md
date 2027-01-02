@@ -844,22 +844,34 @@ already created and leaves
 the presenter _detached_, with no native
 state and its window alive: a detached presenter makes no native call,
 its acquire, present and discard return `deviceLost` as on the lost device,
-`releaseParkedPresenters` finds nothing of it, its destruction releases its
-host-side state and reports released, without a ready borrow too and with no
-device marked lost, and a later
-reattachment tries again. Leases of the
+`releaseParkedPresenters` finds nothing of it, and a later reattachment tries
+again. Leases of the
 lost device **must** be invalid after the loss. The program **must** reattach or
 destroy every presenter attached to a lost device before destroying that
 device; destroying a lost device while a presenter is still attached to
 it, drained or not, is a programmer error the debug mode reports. Under quarantine ([RHQ15](./submission.md#_2-device-loss)) the presenter cannot be
 reattached: the old window **must** stay alive with the quarantined device,
-and the program presents to a new window. A presenter destroyed on a lost
-device whose drain is not established, whether its destruction began
-before or after the loss was observed, provided the loss is observed
-before its native release begins, **must** release only its host-side state
-and _park_ its native state with the device, and the window **must** stay
-alive while that
-state is parked. Destruction decides once, when its native release begins, or
+and the program presents to a new window.
+
+A presenter's destruction **must** release its host-side state in every case,
+and **must** do with its native state, and with its claim on the window (RHW1),
+what this table says, and report it, so that the program knows which windows to
+keep: a window whose claim is not free **must** stay alive. To _park_ both is
+to leave them with the device, and an attached presenter's claim is parked or
+retained also where no native object is left
+([RHI-D210](./decisions.md#rhi-d210-the-claim-on-the-window-is-parked-too)).
+
+| The presenter, and its device at the decision               | The borrow (RHW6)          | It reports | Who releases the native state                      | The claim on the window     |
+| ----------------------------------------------------------- | -------------------------- | ---------- | -------------------------------------------------- | --------------------------- |
+| attached, live                                              | ready, or none is required | released   | the destruction, after RHW9's cleanup              | free                        |
+| attached, live on entry and marked lost by this destruction | required and missing       | parked     | `releaseParkedPresenters`, once the drain is there | held until that release     |
+| attached, lost, the drain not established                   | any                        | parked     | `releaseParkedPresenters`, once the drain is there | held until that release     |
+| attached, lost and drained                                  | ready, or none is required | released   | the destruction                                    | free                        |
+| attached, lost and drained                                  | required and missing       | parked     | `releaseParkedPresenters`                          | held until that release     |
+| attached, quarantined, whichever call marked it (RHQ15)     | any                        | retained   | nobody                                             | held as long as the process |
+| detached, whatever the device                               | any                        | released   | there is none                                      | free                        |
+
+Destruction decides once, when its native release begins, or
 would if it had one, and from the device's state read then, whether it
 releases, parks or retains; a quarantine after that reading turns what it
 parked into retained state and leaves its answer as it was; a loss observed
@@ -868,20 +880,15 @@ counts as observed after the decision, and native release calls cannot
 fail, so no presenter's state is split between the two. A native release
 that began before the loss was observed **must** complete, under
 quarantine too: it begins only after every step is discharged, so every
-use of its objects was observed complete. Destruction **must** report
-whether it released, parked or retained the native state (retained if the device is quarantined at the decision,
-whichever call marked it: this presenter's failure (RHW9), another
-presenter's or `quarantineDevice`), so the program knows which windows to
-keep. A destruction given no ready borrow where one is required (RHW6) **must
-not** be refused, since a connection that failed may never be ready again. On
-a live device it **must** first mark the device lost, before anything else of
-it, which closes admission and ends the leases, and then goes on as if the
-loss had been observed just before. It **must** take no lock of a queue and
-make no submission, wait for the GPU, image return, native release or call
-into the window system. It releases its host-side state like any other and
-parks the native
-state, if it has any, with the drain established too; under quarantine it
-retains it
+use of its objects was observed complete. A destruction given no ready borrow
+where one is required (RHW6) **must
+not** be refused, since a connection that failed may never be ready again. One
+of a presenter attached to a live device **must** first mark the device lost,
+before anything else of it, which closes admission and ends the leases, and
+then goes on as if the
+loss had been observed just before. A destruction without that borrow **must**
+take no lock of a queue and make no submission, wait for the GPU, image
+return, native release or call into the window system
 ([RHI-D169](./decisions.md#rhi-d169-a-destruction-without-a-borrow-parks)).
 Where the connection never lends again, the program can quarantine the device
 before the drain; after it, the parked state, the window, the connection and
@@ -889,8 +896,9 @@ the device have to stay for as long as the process lives. Once
 the drain is established,
 `releaseParkedPresenters(device, borrow)`, a quiesced operation called with exclusive access to
 the device as `waitIdle` is (RHG3), on the owner thread of the borrow's
-connection, **must** release the state parked for that connection's windows
-and no other's. Its second argument names the connection on every window
+connection, **must** release the state parked for that connection's windows,
+the claims on them included, and no other's. Its second argument names the
+connection on every window
 system: where a borrow is required (RHW6) it is the ready borrow, and
 elsewhere a token of the open connection, which the window system's package
 gives out with or without a window and which nothing has to make ready. Any
