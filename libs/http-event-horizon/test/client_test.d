@@ -14,138 +14,7 @@ import sparkles.http.body_source;
 import sparkles.http.client;
 import sparkles.http.stream;
 
-private alias Sim = SimNet!(TestSched.Waker);
-private alias SimRow = Ctx!(Sim, SimResolver!(TestSched.Waker), TestClock!(TestSched.Waker));
-
-/// What a scenario has.
-private struct World
-{
-    TestSched* sched;
-    SimRow row;
-
-    Sim net() => row.cap!"net";
-    auto now() => row.cap!"clock".now;
-}
-
-/// Runs `scenario` on a simulated network and checks that nothing is left.
-private void simulated(scope void delegate(ref World) scenario, SimLink link = SimLink.init) @system
-{
-    TestSched sched;
-    auto net = Sim(sched.waker());
-    net.link(link);
-    auto clock = TestClock!(TestSched.Waker)(sched.waker());
-    auto resolver = SimResolver!(TestSched.Waker)(sched.waker());
-    resolver.answer("h.test", AddressFamily.ipv4, [ipv4("10.0.0.1", 0)]);
-    auto world = World(&sched, SimRow(net, resolver, clock));
-    bool done;
-    Throwable failure;
-    sched.run(() {
-        try
-            scenario(world);
-        catch (Throwable t)
-            failure = t;
-        done = true;
-    });
-    advanceAndSettle(sched, clock);
-    if (failure !is null)
-        throw failure;
-    assert(done, "the scenario did not reach its end");
-    assert(net.openHandles == 0, "a stream or a listener was left open");
-    assert(net.lentSlices == 0 && net.parkedFibers == 0);
-    assert(sched.liveFibers == 0);
-}
-
-/// One step of a scripted peer.
-private struct Step
-{
-    enum Kind { expect, send, wait, end, reset, silence }
-
-    Kind kind;
-    string bytes;
-    Duration time;
-}
-
-private Step expect(string bytes) => Step(Step.Kind.expect, bytes);
-private Step send(string bytes) => Step(Step.Kind.send, bytes);
-private Step wait(Duration time) => Step(Step.Kind.wait, null, time);
-private enum Step end = Step(Step.Kind.end);
-private enum Step reset = Step(Step.Kind.reset);
-/// Neither reads nor sends until the client is gone.
-private enum Step silence = Step(Step.Kind.silence);
-
-/// Plays `steps` on a stream. The bytes are compared as they arrive.
-private void play(S)(ref S stream, ref World world, const Step[] steps)
-{
-    ubyte[] input;
-    foreach (i, step; steps)
-        final switch (step.kind)
-        {
-            case Step.Kind.expect:
-                while (input.length < step.bytes.length)
-                {
-                    ubyte[4096] room;
-                    auto n = stream.recvInto(room[]);
-                    assert(!n.hasError && n.value, text("step ", i, ": the client ended after: ", cast(string) input));
-                    input ~= room[0 .. n.value];
-                }
-                const got = cast(string) input[0 .. step.bytes.length];
-                assert(got == step.bytes, text("step ", i, ": ", got));
-                input = input[step.bytes.length .. $];
-                break;
-            case Step.Kind.send:
-                cast(void) stream.sendAll(cast(const(ubyte)[]) step.bytes);
-                break;
-            case Step.Kind.wait:
-                cast(void) world.row.cap!"clock".sleep(step.time);
-                break;
-            case Step.Kind.end:
-                cast(void) stream.shutdownSend;
-                break;
-            case Step.Kind.reset:
-                static if (__traits(compiles, stream.reset()))
-                    stream.reset();
-                return;
-            case Step.Kind.silence:
-                cast(void) world.row.cap!"clock".sleep(1000.hours);
-                return;
-        }
-    assert(input.length == 0, text("the client sent more: ", cast(string) input));
-    ubyte[1] more;
-    auto n = stream.recvInto(more[]);
-    assert(n.hasError || n.value == 0, "the client sent more than the script expects");
-}
-
-/// Runs `fn` with a client while a server at 10.0.0.1:80 plays the script.
-private void against(alias fn)(const Step[] steps, SimLink link = SimLink.init, ClientConfig* config = null)
-{
-    simulated((ref world) {
-        auto listener = move(world.net.listen(ipv4("10.0.0.1", 80)).value);
-        cast(void) withScope!((ref sc) {
-            sc.spawnDaemon(() {
-                auto stream = move(listener.accept.value);
-                play(stream, world, steps);
-            });
-            auto outcome = withHttpClient!((ref client) { fn(client, world); })(*world.sched, world.row, config ? *config : ClientConfig.init);
-            assert(!outcome.hasError, outcome.hasError ? outcome.error.rule : null);
-        })(*world.sched);
-    }, link);
-}
-
-private enum string getHead = "GET /x?q HTTP/1.1\r\nHost: h.test\r\nUser-Agent: sparkles-http\r\nConnection: close\r\n\r\n";
-
-/// The body of a response up to its end.
-private string bodyOf(R)(ref R response)
-{
-    string all;
-    for (;;)
-    {
-        auto piece = response.read;
-        assert(!piece.hasError, text(piece.error.kind, ": ", piece.error.rule));
-        if (piece.value.length == 0)
-            return all;
-        all ~= cast(const(char)[]) piece.value;
-    }
-}
+import scenario;
 
 /// HC6, HC8: a response in every framing, with the wire cut in every way.
 @("client.get")
@@ -169,47 +38,6 @@ private string bodyOf(R)(ref R response)
                 assert(got.value.fields.get("x-a").value == "1", "the head stays");
             })([expect(getHead), send(answer), end], SimLink(segmentSize: segment, latency: 1.msecs));
 }
-
-/// A source of `pieces` pieces that come after `pause` each, or that fails.
-private struct SlowBody
-{
-    World* world;
-    Duration pause;
-    string[] pieces;
-    bool fails;
-    BodySize size = BodySize.unknown;
-    size_t released_;
-    uint asked;
-
-    BodySize length() const => size;
-
-    IoResult!(const(ubyte)[]) next()
-    {
-        ++asked;
-        auto slept = world.row.cap!"clock".sleep(pause);
-        if (slept.hasError)
-            return ioErr!(const(ubyte)[])(slept.error);
-        if (pieces.length == 0)
-            return fails ? ioErr!(const(ubyte)[])(ErrorKind.notFound, OpKind.read)
-                : ioOk(cast(const(ubyte)[]) null);
-        auto piece = cast(const(ubyte)[]) pieces[0];
-        pieces = pieces[1 .. $];
-        return ioOk(piece);
-    }
-
-    void released(size_t n)
-    {
-        released_ += n;
-    }
-}
-
-private Request post(string url = "http://h.test/") => Request(url, "POST");
-
-private string postHead(string framing, string more = null)
-    => "POST / HTTP/1.1\r\nHost: h.test\r\nUser-Agent: sparkles-http\r\n" ~ framing ~ "\r\n" ~ more
-        ~ "Connection: close\r\n\r\n";
-
-private enum string okay = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
 
 /// HC3, HC10: bodies of a known and of an unknown length, and where they end.
 @("client.send.bodies")
@@ -235,7 +63,8 @@ private enum string okay = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
             auto got = client.send(post, source);
             assert(!got.hasError && world.now - MonoTime.zero == 1.seconds);
             assert(got.value.requestBody == RequestBody.stopped, "H1C5");
-            assert(got.value.finishRequest.error.kind == HttpErrorKind.reset);
+            const unsent = got.value.finishRequest.error;
+            assert(unsent.kind == HttpErrorKind.reset && unsent.attempts.count == 1);
         })([expect(postHead("Content-Length: 1")), wait(1.seconds), send("HTTP/1.1 413 No\r\n\r\n")], link);
     }
     // An empty body is announced as such.
@@ -251,7 +80,7 @@ private enum string okay = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
 {
     simulated((ref world) {
         auto listener = move(world.net.listen(ipv4("10.0.0.1", 80)).value);
-        cast(void) withScope!((ref sc) {
+        together!((ref sc) {
             sc.spawnDaemon(() {
                 auto stream = move(listener.accept.value);
                 ubyte[1000] room;
@@ -276,7 +105,7 @@ private enum string okay = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
     simulated((ref world) {
         auto listener = move(world.net.listen(ipv4("10.0.0.1", 80)).value);
         size_t received;
-        cast(void) withScope!((ref sc) {
+        together!((ref sc) {
             sc.spawn(() {
                 auto stream = move(listener.accept.value);
                 ubyte[1000] room;
@@ -370,7 +199,7 @@ private enum string okay = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
     against!((ref client, ref world) {
         auto made = client.open(post, BodySize.unknown);
         auto exchange = &made.value();
-        cast(void) withScope!((ref sc) {
+        together!((ref sc) {
             sc.spawn(() {
                 assert(!exchange.write(cast(const(ubyte)[]) "one").hasError);
                 cast(void) world.row.cap!"clock".sleep(1.hours);
@@ -425,7 +254,10 @@ private enum string okay = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
                 assert(done.hasError == (maximum == 4));
                 assert(all[] == (maximum >= 5 ? "hello" : chunked ? "hell" : ""));
                 if (done.hasError)
+                {
                     assert(done.error.kind == HttpErrorKind.limit && done.error.limit == HttpLimit.decodedBody);
+                    assert(done.error.attempts.count == 1);
+                }
             })([expect(getHead), send("HTTP/1.1 200 OK\r\n" ~ (chunked
                 ? "Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n" : "Content-Length: 5\r\n\r\nhello"))]);
 }
@@ -438,7 +270,7 @@ private enum string okay = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
     simulated((ref world) {
         auto listener = move(world.net.listen(ipv4("10.0.0.1", 80)).value);
         size_t sent;
-        cast(void) withScope!((ref sc) {
+        together!((ref sc) {
             sc.spawnDaemon(() {
                 auto stream = move(listener.accept.value);
                 ubyte[1000] room;
@@ -517,6 +349,13 @@ private enum string okay = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
             assert(got.value.read.value == [c]);
         check(got.value.read.error, world, HttpPhase.receiveBody, 40.seconds, HttpLimit.none, Processed.yes);
     })(slowly);
+    // HC20: the time for everything does not stand still while the source pauses.
+    against!((ref client, ref world) {
+        auto source = SlowBody(&world, 35.seconds, ["a", "b"]);
+        Request request = {url: "http://h.test/", method: "POST", times: RequestTimes(total: 40.seconds)};
+        check(client.send(request, source).error, world, HttpPhase.receiveHead, 40.seconds, HttpLimit.none,
+            Processed.unknown);
+    })([expect(postHead("Transfer-Encoding: chunked") ~ "1\r\na\r\n"), silence]);
     // A request that the peer stops reading.
     static immutable char[100_000] payload = 'u';
     against!((ref client, ref world) {
@@ -579,15 +418,15 @@ private enum string okay = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
     config.userAgent = "mine";
     enum first = "GET / HTTP/1.1\r\nHost: h.test\r\n";
     against!((ref client, ref world) { assert(!client.get("http://h.test/").hasError); })(
-        [expect(first ~ "User-Agent: mine\r\nConnection: close\r\n\r\n"), send(okay)], SimLink.init, config);
+        [expect(first ~ "User-Agent: mine\r\n\r\n"), send(okay)], SimLink.init, config);
     config.userAgent = null;
     against!((ref client, ref world) { assert(!client.get("http://h.test/").hasError); })(
-        [expect(first ~ "Connection: close\r\n\r\n"), send(okay)], SimLink.init, config);
+        [expect(first ~ "\r\n"), send(okay)], SimLink.init, config);
     against!((ref client, ref world) {
         Fields fields;
         cast(void) fields.add("user-agent", "own");
         assert(!client.send(Request("http://h.test/", fields: &fields)).hasError);
-    })([expect(first ~ "user-agent: own\r\nConnection: close\r\n\r\n"), send(okay)]);
+    })([expect(first ~ "user-agent: own\r\n\r\n"), send(okay)]);
 }
 
 /// HC32: the filter sees each address, and nothing connects to one that it refuses.
@@ -663,7 +502,7 @@ private enum string okay = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
     {
         simulated((ref world) {
             auto listener = move(world.net.listen(unixSocket("/run/a.sock").value).value);
-            cast(void) withScope!((ref sc) {
+            together!((ref sc) {
                 sc.spawnDaemon(() {
                     for (;;)
                     {
@@ -720,7 +559,7 @@ private struct NoAddress
         bool finished;
         simulated((ref world) {
             auto listener = move(world.net.listen(ipv4("10.0.0.1", 80)).value);
-            cast(void) withScope!((ref sc) {
+            together!((ref sc) {
                 sc.spawnDaemon(() {
                     auto stream = listener.accept;
                     ubyte[100] room;
@@ -738,7 +577,7 @@ private struct NoAddress
                             cast(void) stream.value.sendAll(cast(const(ubyte)[]) "0\r\n\r\n");
                     }
                 });
-                cast(void) withScope!((ref mine) {
+                together!((ref mine) {
                     bool cancelled;
                     world.sched.atWait(world.sched.waits + at, () { cancelled = true; mine.cancel(); });
                     const before = world.sched.waits;
@@ -802,7 +641,7 @@ private struct NoAddress
         counted.refuseFrom = from;
         simulated((ref world) {
             auto listener = move(world.net.listen(ipv4("10.0.0.1", 80)).value);
-            cast(void) withScope!((ref sc) {
+            together!((ref sc) {
                 sc.spawnDaemon(() {
                     auto stream = listener.accept;
                     ubyte[1000] room;
@@ -980,7 +819,7 @@ private void echo(S)(ref S stream)
                     return; // a system without them
                 auto listener = move(listening.value);
                 const port = isUnix ? 80 : listener.localAddress.value.port;
-                cast(void) withScope!((ref sc) {
+                together!((ref sc) {
                     sc.spawnDaemon(() {
                         for (;;)
                         {
@@ -1046,7 +885,7 @@ private void echo(S)(ref S stream)
     onLoop((ref sched, ref row) {
         auto listener = move(row.cap!"net".listen(ipv4("127.0.0.1", 0)).value);
         const url = text("https://localhost:", listener.localAddress.value.port, "/secret-path");
-        cast(void) withScope!((ref sc) {
+        together!((ref sc) {
             sc.spawnDaemon(() {
                 auto stream = listener.accept;
                 if (!stream.hasError)
@@ -1074,7 +913,7 @@ private void echo(S)(ref S stream)
     onLoop((ref sched, ref row) {
         auto listener = move(row.cap!"net".listen(ipv4("127.0.0.1", 0)).value);
         const url = text("https://localhost:", listener.localAddress.value.port, "/");
-        cast(void) withScope!((ref sc) {
+        together!((ref sc) {
             // What was sent is not read: the system resets the connection.
             sc.spawnDaemon(() { cast(void) listener.accept; });
             cast(void) withHttpClient!((ref client) {
@@ -1084,4 +923,29 @@ private void echo(S)(ref S stream)
             })(sched, row, ClientConfig(trust: authority.trust));
         })(sched);
     });
+}
+
+/// HC1: what a program throws comes out, and nothing is left behind then either.
+@("client.throws")
+@system unittest
+{
+    import std.exception : collectException;
+
+    import sparkles.base.memory_source : CountingSource;
+
+    static CountingSource counted;
+    counted = CountingSource.init;
+    auto config = new ClientConfig(memory: counted.source);
+    foreach (isAnswered; [false, true])
+        served((Asked a) => isAnswered ? ok : status(200, null, 1.hours), (ref world, servers) {
+            auto thrown = collectException(withHttpClient!((ref client) {
+                if (isAnswered)
+                    assert(client.get("http://h.test/").value.status == 200);
+                auto open = client.open(post, BodySize.of(1));
+                assert(!open.hasError);
+                throw new Exception("of the program");
+            })(*world.sched, world.row, *config));
+            assert(thrown !is null && thrown.msg == "of the program");
+            assert(counted.blocks == 0, text(counted.blocks));
+        });
 }

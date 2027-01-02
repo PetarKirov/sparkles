@@ -10,6 +10,7 @@ import sparkles.base.memory_source : SourcedArray;
 import sparkles.event_horizon.address : SockAddr;
 import sparkles.event_horizon.errors : ioOk, IoResult;
 import sparkles.event_horizon.net : SendResult;
+import sparkles.http.signal : Signal;
 import sparkles.tls.errors : TlsError;
 import sparkles.tls.stream : TlsStream;
 
@@ -81,23 +82,57 @@ struct HttpStream(N, X)
     bool isTruncated() const => _isSecure && _secure.isTruncated;
 }
 
+/// Where the connections are counted that their owners close themselves.
+package struct Account
+{
+    Signal* news; /// told when one is closed
+    private uint _returned;
+
+@safe nothrow @nogc:
+    void giveBack()
+    {
+        ++_returned;
+        news.tell();
+    }
+
+    uint takeReturned()
+    {
+        const n = _returned;
+        _returned = 0;
+        return n;
+    }
+}
+
 /**
 A connection that the server of an [upgrade](docs/specs/http/client.md) handed over.
 It is a byte stream of its caller, and the first bytes that it receives are those
 that came behind the head of the response. No limit or deadline of HTTP applies.
+Until it is closed it is one of the connections that its client may have, and it must not
+outlive that client.
 */
 struct HttpConnection(N, X)
 {
     private HttpStream!(N, X) _stream;
     private SourcedArray!ubyte _early;
     private size_t _taken;
+    private Account* _account;
 
     @disable this(this);
 
-    package this(HttpStream!(N, X) stream, SourcedArray!ubyte early)
+    package this(HttpStream!(N, X) stream, SourcedArray!ubyte early, Account* account)
     {
         _stream = move(stream);
         _early = move(early);
+        _account = account;
+    }
+
+    ~this()
+    {
+        if (_account is null)
+            return;
+        _stream.drop();
+        _account.giveBack();
+        _account = null;
     }
 
     /// Parks until at least one byte is there. Zero is the peer's end.
@@ -135,8 +170,12 @@ struct HttpConnection(N, X)
     /// Closes; idempotent.
     void close()
     {
+        if (_account is null)
+            return;
         _stream.close();
         destroy(_early);
         _taken = 0;
+        _account.giveBack();
+        _account = null;
     }
 }
