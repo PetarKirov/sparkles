@@ -563,7 +563,11 @@ one data file:
   records. The workflow's planning job passes the `refs/perf/data` commit it
   read to each shard (`--history-tip`). A shard given none reads the newest
   commit of the ref whose committer time is not later than the measured
-  commit's, so CI providers with no planning job agree too.
+  commit's, so CI providers with no planning job agree too. A shard that
+  cannot read those records whole **must** fail: packed from others, it and
+  its siblings would leave a package to each other, and no job would test it.
+  A planning job that read no history passes `none`, and every shard then
+  packs on equal weights.
 
 Before `ci pipeline` exists, the same placements serve `ci test` in its
 ordinary, `--sanitize address` and `--special-modes all` forms, and the

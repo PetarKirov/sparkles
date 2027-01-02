@@ -12,7 +12,7 @@ degradation, so a shard still runs a deterministic share of the packages.
 module placements_run;
 
 import std.array : array, join;
-import std.conv : to;
+import std.conv : text, to;
 import std.file : exists, readText;
 import std.format : format;
 import std.path : baseName, buildPath;
@@ -45,14 +45,25 @@ struct ShardChoice
     string[] degradations;
 }
 
+/// The `--history-tip` of a run whose planning job read no history.
+enum noHistory = "none";
+
 /**
 The packages of shard `k` (1-based) of `placementName`: `allPackages` packed
 by their recorded weights at the run's history tip. `requestedTip` is the
-planning job's `--history-tip`, or empty.
+planning job's `--history-tip`, $(LREF noHistory) when it read none, or empty.
+
+The run's other shards pack on their own, so this one fails when it could
+not read all of what they read: packed from other weights, the shards would
+leave packages to each other, and no job would test them (CIC14). It tries
+again after each of `retryAfter`, in seconds.
 */
 Expected!(ShardChoice, string) chooseShard(string repoRoot, string[] allPackages, string placementName,
-    uint k, uint n, string requestedTip, string remote) @trusted
+    uint k, uint n, string requestedTip, string remote, in uint[] retryAfter = [2, 8]) @trusted
 {
+    import core.thread : Thread;
+    import core.time : seconds;
+
     auto loaded = loadPlacements(repoRoot);
     if (loaded.hasError)
         return err!ShardChoice(loaded.error);
@@ -63,28 +74,56 @@ Expected!(ShardChoice, string) chooseShard(string repoRoot, string[] allPackages
     ShardChoice choice;
     ulong[string][] records;
     const from = remote.length ? remote : canonicalRemote;
-    auto history = openHistory(historyCacheDir(from), from,
-        buildPath(repoRoot, "nix", "perf-data-signers"));
-    if (history.hasError)
-        choice.degradations ~= history.error ~ "; packing on equal weights";
-    else
+
+    // Why the history could not be read whole, or null.
+    string read()
     {
+        choice.degradations = null;
+        records = null;
+        auto history = openHistory(historyCacheDir(from), from, buildPath(repoRoot, "nix", "perf-data-signers"));
+        if (history.hasError)
+            return history.error;
         choice.degradations ~= history.value.degradations;
         const head = runGitStdout(["log", "-1", "--format=%ct", "HEAD"], workDir: repoRoot);
         const notAfter = head.status == 0 ? head.output.strip.to!long : long.max;
         choice.historyTip = historyTip(history.value, requestedTip, notAfter);
-        if (choice.historyTip.length)
+        if (!choice.historyTip.length && requestedTip.length)
+            return "--history-tip " ~ requestedTip ~ " is not a commit of the history";
+        // A cached history may lack the commit the others find.
+        if (!requestedTip.length && history.value.unreachable)
+            return "cannot reach " ~ from;
+        if (!choice.historyTip.length)
         {
-            string[] ignored;
-            records = placementWallTimes(history.value, choice.historyTip, placementName,
-                weightWindow * p.shards * 2, ignored);
-            foreach (c; ignored)
-                choice.degradations ~= "ignored the runs of " ~ c ~ ": unsigned or signed by an unlisted key";
-        }
-        else if (requestedTip.length)
-            return err!ShardChoice("--history-tip " ~ requestedTip ~ " is not a commit of the history");
-        else
             choice.degradations ~= "no history to pack from; packing on equal weights";
+            return null;
+        }
+        string[] ignored;
+        bool incomplete;
+        records = placementWallTimes(history.value, choice.historyTip, placementName,
+            weightWindow * p.shards * 2, ignored, &incomplete);
+        foreach (c; ignored)
+            choice.degradations ~= "ignored the runs of " ~ c ~ ": unsigned or signed by an unlisted key";
+        return incomplete ? "cannot read every record at " ~ choice.historyTip : null;
+    }
+
+    if (requestedTip == noHistory)
+        choice.degradations ~= "the planning job read no history; packing on equal weights";
+    else
+    {
+        string why = read();
+        foreach (wait; retryAfter)
+        {
+            if (why is null || n < 2)
+                break;
+            Thread.sleep(wait.seconds);
+            why = read();
+        }
+        if (why !is null && n > 1)
+            return err!ShardChoice(text(why, "; shard ", k, "/", n, " of ", placementName,
+                " cannot tell which packages the others leave to it (`--history-tip ", noHistory,
+                "`, given to them all, packs without the history)"));
+        if (why !is null) // one shard runs everything, whatever the weights
+            choice.degradations ~= why;
     }
     choice.records = records.length;
 
@@ -138,6 +177,34 @@ string placementMatrix(in Placements placements, string provider, string tip, st
     if (tip.length)
         matrix["tip"] = JSONValue(tip);
     return matrix.toString;
+}
+
+/// CIC14: a shard that cannot read the history fails, unless it is the only
+/// one, or the run was planned without it; then the shards cover every package.
+@("placementsRun.chooseShard.anUnreadHistoryIsNoOtherPacking")
+@system
+unittest
+{
+    import std.algorithm.sorting : sort;
+    import std.array : array;
+    import std.file : deleteme, mkdirRecurse, rmdirRecurse, write;
+
+    const root = deleteme ~ "-choose-shard";
+    mkdirRecurse(buildPath(root, "ci"));
+    scope (exit)
+        rmdirRecurse(root);
+    write(buildPath(root, "ci", "pipeline.json"), `{"schema":"sparkles.ci.pipeline","version":1,"placements":[`
+        ~ `{"name":"p","system":"x86_64-linux","compiler":"ldc2","mode":"test","shards":2,"timeoutMinutes":60,`
+        ~ `"runners":{"github":"ubuntu-latest"}}]}`);
+    const gone = buildPath(root, "no-such-remote.git");
+    auto all = ["libs/a", "libs/b", "libs/c"];
+
+    assert(chooseShard(root, all, "p", 1, 2, null, gone, null).hasError);
+    assert(chooseShard(root, all, "p", 1, 2, "0123456789012345678901234567890123456789", gone, null).hasError);
+    assert(chooseShard(root, all, "p", 1, 1, null, gone, null).value.packages.length == 3);
+    auto both = chooseShard(root, all, "p", 1, 2, noHistory, gone).value.packages
+        ~ chooseShard(root, all, "p", 2, 2, noHistory, gone).value.packages;
+    assert(both.sort.array == all);
 }
 
 @("placementsRun.placementMatrix.perProvider")

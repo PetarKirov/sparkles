@@ -274,25 +274,31 @@ The run directories that trusted commits of `tip` added, newest first.
 Runs a commit with a missing or unlisted signature added are left out, and
 each such commit is reported in `ignored`.
 */
-HistoryRun[] trustedRuns(in History h, string tip, out string[] ignored) @trusted
-    => trustedDirs(h, tip, "runs", 5, ignored);
+HistoryRun[] trustedRuns(in History h, string tip, out string[] ignored, bool* incomplete = null) @trusted
+    => trustedDirs(h, tip, "runs", 5, ignored, incomplete);
 
 /**
 The record directories under `root` that trusted commits of `tip` added,
 newest first: each the first `depth` components of an added path, so
 `runs/<yyyy>/<mm>/<dd>/<run>` (depth 5) or `prs/<yyyy>/<mm>/<number>` (depth
 4). Directories a commit with a missing or unlisted signature added are left
-out, and each such commit is reported in `ignored`.
+out, and each such commit is reported in `ignored`. `incomplete` is set when
+git could not say, and never cleared.
 */
-HistoryRun[] trustedDirs(in History h, string tip, string root, size_t depth, out string[] ignored) @trusted
+HistoryRun[] trustedDirs(in History h, string tip, string root, size_t depth, out string[] ignored,
+    bool* incomplete = null) @trusted
 {
     const commits = historyCommits(h, tip);
+    if (!commits.length && incomplete) // a tip is at least one commit
+        *incomplete = true;
     bool[string] trust;
     foreach (c; commits)
         trust[c.id] = c.trusted;
 
     const r = git(h.gitDir, ["log", "--format=commit %H", "--name-only", "--diff-filter=A", "--no-renames",
         tip, "--", root]);
+    if (!r.ok && incomplete)
+        *incomplete = true;
     HistoryRun[] runs;
     bool[string] seen;
     string current;
@@ -318,14 +324,18 @@ HistoryRun[] trustedDirs(in History h, string tip, string root, size_t depth, ou
 }
 
 /// Read `paths` of `tip`'s tree, fetching their missing blobs in one batch.
-string[string] readFiles(in History h, string tip, in string[] paths) @trusted
+/// `incomplete` is set when the tree has one that could not be read.
+string[string] readFiles(in History h, string tip, in string[] paths, bool* incomplete = null) @trusted
 {
     string[string] files;
     if (paths.length == 0)
         return files;
     // Blob ids from the trees, which the partial clone holds; no blob is read.
     string[string] oidOf;
-    foreach (line; git(h.gitDir, ["ls-tree", "-r", tip, "--"] ~ paths.dup).output.lineSplitter)
+    const listed = git(h.gitDir, ["ls-tree", "-r", tip, "--"] ~ paths.dup);
+    if (!listed.ok && incomplete)
+        *incomplete = true;
+    foreach (line; listed.output.lineSplitter)
     {
         const tab = line.indexOf('\t');
         const meta = tab > 0 ? line[0 .. tab].split(" ") : null;
@@ -367,6 +377,8 @@ string[string] readFiles(in History h, string tip, in string[] paths) @trusted
     foreach (path, oid; oidOf)
         if (auto c = oid in contentOf)
             files[path] = *c;
+        else if (incomplete)
+            *incomplete = true;
     return files;
 }
 
@@ -381,17 +393,18 @@ string[] listFiles(in History h, string tip, string dir) @trusted
 The wall times the trusted records of `placement` hold, newest record first,
 reading at most `maxRecords` of them: per record, a map from task id to
 `task.wall` in nanoseconds. A record of another schema or version is skipped.
+`incomplete` is set when git could not read a part of them.
 */
 ulong[string][] placementWallTimes(in History h, string tip, string placement, uint maxRecords,
-    out string[] ignoredCommits) @trusted
+    out string[] ignoredCommits, bool* incomplete = null) @trusted
 {
     // Two batched fetches: every candidate run.json, then the task files of
     // the records that match (OBH9). The newest runs are the candidates.
     enum candidates = 400;
-    auto runs = trustedRuns(h, tip, ignoredCommits);
+    auto runs = trustedRuns(h, tip, ignoredCommits, incomplete);
     if (runs.length > candidates)
         runs = runs[0 .. candidates];
-    const heads = readFiles(h, tip, runs.map!(r => r.dir ~ "/run.json").array);
+    const heads = readFiles(h, tip, runs.map!(r => r.dir ~ "/run.json").array, incomplete);
     string[] chosen;
     foreach (run; runs)
     {
@@ -404,7 +417,7 @@ ulong[string][] placementWallTimes(in History h, string tip, string placement, u
     string[] taskPaths;
     foreach (dir; chosen)
         taskPaths ~= listFiles(h, tip, dir ~ "/tasks");
-    const contents = readFiles(h, tip, taskPaths);
+    const contents = readFiles(h, tip, taskPaths, incomplete);
     ulong[string][] records;
     foreach (dir; chosen)
     {
@@ -780,6 +793,15 @@ unittest
     assert(walls.length == 2 && walls[0]["test:base:unittest:serial"] == 20
         && walls[1]["test:base:unittest:serial"] == 10, "newest first, placement q left out");
     assert(ignored.length == 1, "the forged commit is reported");
+
+    // CIC14: a shard that cannot read what the others read must know it.
+    bool incomplete;
+    placementWallTimes(h, tip, "p", 10, ignored, &incomplete);
+    assert(!incomplete);
+    const cut = openHistory(buildPath(root, "cut.git"), remote, signers).value;
+    assert(git(cut.gitDir, ["config", "remote.origin.url", buildPath(root, "missing.git")]).ok);
+    assert(placementWallTimes(cut, tip, "p", 10, ignored, &incomplete).length == 0 && incomplete,
+        "the clone has the commit and none of its blobs");
     const refused = appendRecords(appender, remote, signers, [rec("gh-4-1-0123456789ab-1", "p", 5)],
         buildPath(root, "good"), "after the forgery");
     assert(refused.hasError, "an appender refuses an unverified tip");
