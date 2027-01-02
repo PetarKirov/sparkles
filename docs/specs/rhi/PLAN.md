@@ -172,14 +172,17 @@ The specification is a draft. Its gate requires:
       pass left open when the lease ended, a loss observed just before the
       present, and a texture that only a dropped copy names, were read at
       `e703b4e78` by both (`rhi-review-e703b4e78-astra-23/`,
-      `rhi-review-e703b4e78-traces/`), who agree (RHI-D158). The item is open
-      again, for P1 and so for R5, by what RHI-D159 to RHI-D161 rewrote or
-      added: the recorded arguments of the longest and the 584-year timeouts,
-      now a slice beside the converted value; a loss or a quarantine between
-      two slices of each wait; an image acquired as the loss is marked; an
-      image that comes after several slices; a lost surface whose cleanup runs
-      out of time at the lock; and a loss on each side of the last reading
-      before the native present. F1 is unchanged. Oracle 33, which stands for
+      `rhi-review-e703b4e78-traces/`), who agree (RHI-D158). What RHI-D159 to
+      RHI-D161 rewrote or added in P1, six groups of variants about slices, a
+      lost surface and the last reading of the loss mark, was read at
+      `bf2e828bd` by both (`rhi-review-bf2e828bd-astra-25/`,
+      `rhi-review-bf2e828bd-traces/`), who agree (RHI-D167). The item stays
+      open, for P1 and so for R5, for what RHI-D162 to RHI-D164 add: the
+      borrow's leg on Weston, with its failures and its destructions; a loss
+      and a quarantine while a present waits for the reserved queue's held
+      lock; a present that fails to enqueue while the loss is marked; and the
+      recorded deadlines of a lock, at the end of the clock's range too. F1 is
+      unchanged in substance. Oracle 33, which stands for
       P1
       and F1 on
       Metal and is no trace of oracle 23, needs no second reading, though both
@@ -301,8 +304,18 @@ The specification is a draft. Its gate requires:
       The decisions RHI-D159 to RHI-D161, which the author took under the
       owner's delegation, answer the findings
       (`rhi-review-2ae7c99c0-astra-24/`).
-- [ ] The twenty-fifth independent round, of the RHI-D159 to RHI-D161
-      amendment, with a verdict for R5 and for R7, and a reading of P1's
+- [x] The twenty-fifth independent round, of the RHI-D159 to RHI-D161
+      amendment, at `bf2e828bd` (2027-01-02), by astra, with three blocking
+      findings: R1, R2, R3, R4 and R7 ready; R5 not ready, for a loss found
+      while an accepted present waits for a lock, for a wait for a lock that
+      could still have no deadline, and for a borrow of Wayland's display that
+      waits and runs callbacks inside a presenter's call; no verdict on R6 and
+      R8. The decisions RHI-D162 to RHI-D164, which the author took under the
+      owner's delegation, answer the findings, and RHI-D167 the readings of the
+      traces (`rhi-review-bf2e828bd-astra-25/`).
+- [ ] The twenty-sixth independent round, of the RHI-D162 to RHI-D167
+      amendment, with a verdict for R5, a confirmation that R1, whose wording
+      RHI-D165 and RHI-D166 change, and R7 stay ready, and a reading of P1's
       variants named above.
 
 A slice **may** start once the independent reviewer's verdict clears it by
@@ -347,7 +360,10 @@ reset of a combinator, and the routes to a returned none or an older point among
 and so do the last-use points of RAL10 (oracle 5), in debug and optimized builds; RAL15 and RAL16 are measured again
 with double-free detection on (RHI-D23).
 **Excludes:** thread safety, multiple clocks or timelines per retiring
-allocator.
+allocator. **Status:** built on the branch `feat/range-alloc`, with the
+slice's evidence in its own copy of the ledger; the review of that code
+(`rhi-review-8f1ca9102-r1-code/`) is outstanding, and the slice is not done
+before it.
 
 ### R2: The Vulkan heap path
 

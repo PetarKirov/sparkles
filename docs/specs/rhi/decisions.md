@@ -3337,6 +3337,28 @@ of granule 1, retiring one extent of the second marked its live neighbour's
 units as retired, whose own free was then refused. A collector that counted
 rounded units could likewise count one size in and another out.
 
+### RHI-D167: Two readings at bf2e828bd
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `bf2e828bd` the six groups of P1's
+variants that RHI-D159 to RHI-D161 had rewritten or added, each before seeing
+the other's answers and neither blind. They agree with each other and with the
+page on all six: the recorded arguments of the longest and the 584-year
+timeouts, a loss or a quarantine between two slices, an image acquired as the
+loss is marked, an image that comes after several slices, a lost surface whose
+cleanup runs out of time at the lock, and a loss on each side of the last
+reading. Both read the waits for a lock as having a deadline, which RHI-D164 now
+says.
+
+RHI-D162 to RHI-D164 add variants that nobody has read: the borrow's leg, with
+its failures and its destructions; a loss and a quarantine while a present waits
+for the reserved queue's held lock; a present that fails to enqueue while the
+loss is marked; and the recorded deadlines of a lock, at the end of the clock's
+range too. What a present does with no borrow, which P1 and F1 had as a failed
+borrow, keeps its verdict.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
