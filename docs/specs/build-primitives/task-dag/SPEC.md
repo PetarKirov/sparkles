@@ -532,8 +532,34 @@ hold no pointers. An output line travels in the event envelope's `text` field,
 beside the payload. Output is line-assembled at the boundary, with an explicit
 final unterminated line event. Per-task output is bounded in memory, each line
 counted with its terminator so that empty lines count too, and spills to its
-task directory when necessary. Distinct task ids have distinct task
-directories, all under the run's root (T10). A failed task's diagnostic tail
+task directory when necessary. No line is kept or reported longer than a
+process's framer keeps one (`maxLineBytes`, 1 MiB): an in-process action's
+longer line, and a process's line its redaction lengthened past it, is
+kept and reported as its head, cut, and its spool says it is not whole. A
+line dropped from memory is let go of at once, so memory holds at most
+the budget and one such line, spill file or none. Distinct task ids have distinct task
+directories, all under the run's root (T10). The spill file is made anew,
+whatever its name held removed first, in its task directory, reached from
+the directory its driver names as the spill files' base without following
+a link, so a link put in place of a directory never takes it elsewhere. A
+driver that pinned that base hands it over open, and the spill file is made
+and read beneath that directory, whatever its name holds by then; a base
+named with a trailing slash is the directory without it.
+It is written only through the descriptor it was made with: a line after
+its spool closes it is a line lost, never one written by path into
+whatever then holds the name. It is read back only as the file the spool
+made, by its device and inode, linked once, reached as it was made, and
+never through a link or as a FIFO or device that could block the
+scheduler; a read takes no more than the bytes the spool wrote, and
+yields them only when their length and digest are those of the bytes
+written. Once the spool has closed it, nothing holds the file itself:
+its identity establishes the file only while it is linked. A file made
+anew at the name, at the same device and inode after the spool's was
+removed, is read as the spool's only when it holds exactly the bytes the
+spool wrote, so what is read back is always the transcript written,
+never another. A platform
+whose spill file cannot be made so, Windows among them, keeps none: past the budget the oldest
+lines are dropped, and the spool says it is not whole. A failed task's diagnostic tail
 and spill path remain available until final reporting.
 
 ### 3.6 File claims and freshness

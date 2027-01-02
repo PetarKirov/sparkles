@@ -1104,6 +1104,11 @@ Manifest lists, digest records and preimages have a bound of their own.
 
 **Revisit when** two active worktrees are seen evicting each other's results.
 
+**Superseded in part** by the store's
+[D4](../../store/memory-model.md#_7-decisions): recency is refreshed when a
+result is used, not when a lease is created
+([ST26](../../store/memory-model.md#_4-9-recency)). Plain LRU stands.
+
 ## D39: A spike on write and network isolation (accepted)
 
 **Question.** Invariant 6 says the source tree is read and never written, and
@@ -2048,3 +2053,95 @@ alone do not verify a flag's class (`-mdcompute-targets` satisfied them under
 `lastWins` despite being cumulative in LDC); real-compiler differential tests
 establish each flag's class. Because BGA6's normalized argument vector changes,
 `formatVersion` in `BGK1` is bumped.
+
+## D65: Only an allowlisted failure is cached (accepted)
+
+**Question.** An action **must** fail when a write or flush of one of its
+outputs fails (BGS2), and D30 publishes a compile, archive or link with any
+exit status. A compile that runs out of space writing its object therefore
+exits non-zero, is published, and every later build of that key replays the
+out-of-space failure after space has been freed: the case D30 says to
+revisit, a replayed failure a cold build does not reproduce. A compile whose
+driver loses a child to the OOM killer fails the same way. The graph sees
+only the exit status. What is cached?
+
+**Options considered.**
+
+- **(a)** Exclude the causes one by one: do not publish a failure when the
+  file system of its output or temporary directory was below `ci`'s disk
+  reserve (CIC23) at a sample while it ran, or a full-disk eviction ran
+  meanwhile; a later revision added a rise of the action's cgroup
+  `oom_kill` count. Each cause found later needs a rule of its own, and
+  until it has one it is cached.
+- **(b)** Treat a replayed failure as advisory: a hit on a failed result
+  re-runs the action once per run, and replays it only if it fails again.
+  Covers every transient cause; gives up D30's saving for failures.
+- **(c)** Publish no failures (reverses D30).
+- **(d)** Accept the residue of (a): a replayed failure is curable by
+  `ci cache remove --key <key>`, and `ci cache explain` and the action's
+  cache note say that a failure was replayed from the cache.
+
+**Choice (the owner's, 2026-12-05).** An allowlist (BGA9). A failed action
+is published, and so can be served as a hit, only when all hold: it exited
+on its own with a nonzero status (not a signal, a cancellation or a time
+limit, and nothing `ci` met itself running it failed); no resource condition
+was seen while it ran (the disk reserve at every sample, no full-disk
+eviction, no rise of the cgroup's `oom_kill` count); and it is not a test. A
+failed test is never replayed; it always runs again. Everything else is not
+cached: `EIO`, `EDQUOT`, `EROFS`, `EMFILE` or `ENFILE`, a process that could
+not start, a network error, and any cause `ci` cannot detect, where `ci`
+meets it. The only residue is a failure that left no trace in those
+conditions and still ended in a normal nonzero exit; `ci cache remove
+--key` cures it. Invariant 5 names this residue as its one exception. Separately, every failure and every test run is recorded
+in a failure history (BGA13), which is not a store result and affects no
+hit.
+
+**Why this one.** (a) and (d) cache by default and exclude what is known to
+go wrong, so every cause not yet found is replayed until someone finds it.
+The allowlist inverts that: it caches only a failure in which none of the
+observations it lists found a veto, and keeps (a)'s two measurements as two
+of its conditions.
+(b) re-runs every failure, which costs a deterministic compile error its
+saving on every run. (c) loses that saving too, for the same error. The
+failure history keeps what (c) would have kept for flaky tests.
+
+**Trade-offs.** A compile that fails for its own reasons while the disk is
+nearly full, or while another of its processes is killed for memory, is not
+cached, and runs again next time. A failure whose cause leaves no trace in
+the conditions (an I/O error the compiler met itself, a shortage between two
+samples) is cached until removed or evicted.
+
+**Revisit when** a replayed failure is found that a cold build does not
+reproduce and that the conditions could have caught.
+
+## D66: Where the failure history is kept (proposed)
+
+**Question.** BGA13 records every failure and every test run beside the
+store. Where, in what form, and for how long?
+
+**Options.**
+
+- **(a)** One append-only file a month,
+  `<cache home>/sparkles/history/failures-<YYYY-MM>.log`, tab-separated lines
+  each written by one appending write; `ci cache gc` drops months more than
+  90 days past, and the oldest while the history exceeds 16 MiB.
+- **(b)** A record per run, under the run's own directory
+  (`sparkles/ci/runs/<run-id>/`), read together by `ci cache flaky`. Runs'
+  directories are pruned on their own schedule, so the history's retention
+  follows theirs.
+- **(c)** Records inside the store, as small results under a reserved key.
+
+**Choice (proposed, pending the owner).** (a). One appending write per
+record never interleaves records of concurrent runs on a local file system,
+so no lock is needed; a month's file is small and is read whole by `ci cache
+flaky`. (b) ties the history to how long run directories are kept, which is
+set for other reasons. (c) is ruled out by the owner: the history must not
+be a store result.
+
+**Trade-offs.** On a network file system an appending write is not atomic,
+and two records may interleave; a line that does not parse is skipped. The
+size bound can drop a month that still holds the only failure of a rare
+flaky test.
+
+**Revisit when** the owner decides, or `ci cache flaky` needs more than 90
+days.

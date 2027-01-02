@@ -1473,6 +1473,16 @@
                 "link": "/specs/build-primitives/build-graph/fileset-native-workspace"
               }
             ]
+          },
+          {
+            "text": "Store",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "Memory model",
+                "link": "/specs/store/memory-model"
+              }
+            ]
           }
         ]
       },

@@ -350,6 +350,7 @@ optional argument of [`VFO5`](#vfo5-sharing-of-created-entries); passing
 | `mkdirAt(name, sharing)`                     | `create`                                                | nothing; `exists` if present                                                                              |
 | `statAt(name, mask)`                         | `stat`                                                  | a `Stat` of the entry itself                                                                              |
 | `stat(mask)`                                 | `stat`                                                  | a `Stat` of the directory the handle holds                                                                |
+| `sync()`                                     | none                                                    | nothing; the directory's entries are flushed to stable storage                                            |
 | `readlinkAt(name, buffer)`                   | `stat`                                                  | the target bytes, as a slice of `buffer`                                                                  |
 | `symlinkAt(name, target)`                    | `create`                                                | nothing; see [`VFO10`](#vfo10-symbolic-link-targets)                                                      |
 | `symlinkTo(name, target, path)`              | `create`; `lookup` on `target`                          | nothing; an absolute link, see [`VFO10`](#vfo10-symbolic-link-targets)                                    |
@@ -366,8 +367,13 @@ optional argument of [`VFO5`](#vfo5-sharing-of-created-entries); passing
 
 A `File` **must** provide `read(buffer)`, `write(bytes)`, `stat(mask)`,
 `readAt(offset, buffer)` ([`VFO14`](#vfo14-positional-read)), `sync()` and
-`close()`, gated by the rights it was opened with, and `map()` where the
-backend offers it ([`VFO11`](#vfo11-mapping)).
+`close()`, gated by the rights it was opened with, `map()` where the
+backend offers it ([`VFO11`](#vfo11-mapping)), and `lock(kind,
+wait)` and `unlock()` where the backend offers file locks
+([`VFB10`](./backends.md#vfb10-file-locks)). `abandon()` empties a `File`, and
+`Dir.abandon()` a `Dir`, without closing it: the descriptor, and any lock it holds, stay with the
+process until it exits or runs another program. A forked child uses it on
+what it inherited, which it must not close (store ST36).
 
 <a id="vfo4-open-modes"></a>
 **VFO4: Open modes.** `openFile` **must** take its mode as a template
@@ -414,8 +420,10 @@ using the same compile-time rights as every other operation
 and its device. They **must** fill the modification time only when the mask
 requests it, and likewise the change time and the file's identity on its
 device: the inode on POSIX, the file index on Windows. Under
-`version (Posix)` a `Stat` also carries the permission bits. On Windows the
-executable bit is always false.
+`version (Posix)` a `Stat` also carries the permission bits. On POSIX it
+also carries the entry's link count (`hasLinks`, `links`): from `fstatat`,
+or from `statx` when the file system filled it; the NT backend does not
+fill it yet. On Windows the executable bit is always false.
 
 _Rationale:_ Hashing a tree by content needs the kind and executable bit of
 every entry, and only some uses need a time; the permission bits let a caller
@@ -432,7 +440,14 @@ of every other listing of the same directory. Entries come in an unspecified
 order, never include `.` or `..`, and carry a name and a kind hint that may be
 `unknown`. A listing holds its names in a buffer of its own, 1024 bytes, enough
 for the longest name on any supported platform; each name is valid until the
-next advance, and a longer one yields `bufferTooSmall`.
+next advance, and a longer one yields `bufferTooSmall`. A listing **must**
+report, once, every entry present from before it was opened until after it
+ended, whatever other entries are created or removed meanwhile, the entry it
+just reported included; whether it reports an entry created or removed while
+it is open is unspecified, as POSIX leaves it for
+[`readdir`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/readdir.html).
+The store's collection protocol rests on this
+([store A3](../../store/memory-model.md#_5-the-handshake)).
 
 <a id="vfo8-rename-stays-in-one-root"></a>
 **VFO8: Rename stays in one root.** `renameAt` **must** fail with
@@ -738,8 +753,8 @@ every policy.
 <a id="vfd3-listing-until-empty"></a>
 **VFD3: Listing until empty.** `removeTree` **must** list each directory
 through its own handle ([`VFO7`](#vfo7-listing)) and list it again until a
-listing yields no entries, because removing entries during a listing can make
-the listing skip some. When removing an emptied directory finds new entries in
+listing yields no entries, because a listing need not report the entries
+created while it is open ([`VFO7`](#vfo7-listing)). When removing an emptied directory finds new entries in
 it, `removeTree` lists it again, up to the [re-listing limit](#_11-limits),
 and then fails with `notEmpty`.
 

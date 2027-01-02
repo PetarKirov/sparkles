@@ -104,8 +104,11 @@ contents.
 `exists` if `dstName` is taken and with `unsupported` where the platform or
 file system cannot refuse to replace; `linkAt(dir, name, dstDir, dstName)`, a
 hard link to the entry itself, failing with `exists` if `dstName` is taken;
-and `setPermissions(file, bits)`, which sets an open file's permission bits
-exactly. `hasRenameNoReplace!V`, `hasLinkAt!V` and `hasSetPermissions!V` are
+and `setPermissions(file, bits)`, which sets an open file's or an open
+directory's permission bits exactly (the `File` and `Dir` handles each offer
+it, a `File` opened for reading included, as is `File.sync`; on macOS a flush is `F_FULLFSYNC`, since plain
+`fsync` there stops at the drive's cache, and a file system that refuses it
+fails the flush). `hasRenameNoReplace!V`, `hasLinkAt!V` and `hasSetPermissions!V` are
 true exactly then; [`VFO9`](./SPEC.md#vfo9-atomic-write) chooses its commit by
 them. On POSIX `BlockingVfs` **must** offer all three: `renameat2` with
 `RENAME_NOREPLACE` on Linux and `renameatx_np` with `RENAME_EXCL` on Darwin,
@@ -131,6 +134,45 @@ where the capability points. `BlockingVfs` **must** offer it on Linux, by
 `F_GETPATH`; on Windows it does not yet. `MemVfs` offers it, as `/` and the
 directory's path from the tree's root, and counts it as a stat. `RingVfs`
 offers it where `BlockingVfs` does, calling it inline: it reads no file.
+
+<a id="vfb10-file-locks"></a>
+**VFB10: File locks.** A backend **may** offer advisory whole-file locks:
+`lockFile(file, kind, wait)` takes a shared or exclusive lock (`LockKind`) on
+the file an open handle names, and `unlockFile(file)` drops it;
+`hasFileLock!V` is true exactly then. A lock belongs to the open file: two
+opens of one file conflict even in one process, a lock of the other kind on
+the same handle converts it, and closing the handle drops it. Without `wait`,
+a lock another open file holds in a conflicting kind fails with
+`wouldBlock`. On POSIX `BlockingVfs` **must** offer it by `flock`, whose
+locks belong to the open file description, so they are shared with every
+descriptor duplicated from it, a forked child's included, and end when the
+last of those closes. `RingVfs` offers it where `BlockingVfs` does, on the
+pool. `MemVfs` offers it and never blocks: a waiting lock it cannot take
+fails with `wouldBlock`. Windows does not yet offer it.
+
+<a id="vfb11-file-system-identity"></a>
+**VFB11: File-system identity.** A backend **may** report the file system an
+open handle, of a directory or a file, is on: `fsInfo(handle)` gives an
+`FsInfo`, its kernel-reported `FsType` and whether the handle names the root
+of a mount, a bind mount of a file or of a directory of the same file system
+included (`mountRoot`, meaningful when `mountRootKnown`); `hasFsInfo!V` is
+true exactly then. On Linux `BlockingVfs` **must** offer it from `fstatfs`'s
+magic number, which ext2, ext3 and ext4 share, and `statx`'s
+`STATX_ATTR_MOUNT_ROOT` (Linux 5.8; `mountRootKnown` is false before it); on
+macOS from `fstatfs`'s `f_fstypename`, and by comparing the path `F_GETPATH`
+reports with `f_mntonname`. `RingVfs` offers it where `BlockingVfs` does,
+inline. `MemVfs` offers it: each mount it makes is given a type (`tmpfs` by
+default and for its own root), and a regular file can be mounted, as a bind
+mount of one file makes it. Windows does not yet offer it. For a `tmpfs` it
+also reports `inode64` (meaningful when `inode64Known`): on Linux from the
+super block's options in `/proc/self/mountinfo`: Linux prints `inode64`
+whenever the mount uses 64-bit inode numbers, and hides both `inode64` and
+`inode32` only for a mount using 32-bit numbers where 64-bit is not the
+build's default (`shmem_show_options`), so naming neither is a known
+32-bit mount; unknown only when the mount cannot be found. It also reports
+the mount's own type as the mount table lists it (`mountType`: `ext4`,
+say, where the type says only the ext family). `MemVfs` mounts with
+`inode64` unless told not to.
 
 ## 2. Native results
 
@@ -310,7 +352,8 @@ double. It also makes races reproducible: the scenarios of
 <a id="vfm1-what-it-models"></a>
 **VFM1: What it models.** `MemVfs` **must** model directories, regular files
 with contents and an executable bit, symbolic links with opaque targets, a
-settable modification time, and a device id per subtree for mount boundaries.
+settable modification time, a device id per subtree for mount boundaries,
+and the file locks of [`VFB10`](#vfb10-file-locks), one open file per handle.
 It **must not** model permissions beyond [`VFM5`](#vfm5-sharing-is-recorded),
 hard links, reparse tags or case-insensitive names; a scenario that needs one
 of those runs on a native backend.
@@ -345,3 +388,103 @@ report it through its test inspection interface. Under `version (Posix)` its
 ([`VFB7`](#vfb7-mapping)) by copying the file's contents into storage the
 `Mapping` owns, from the process heap and not its arena, so a later write to
 the file leaves the mapping unchanged, and it counts the call as a read.
+
+<a id="vfm7-processes"></a>
+**VFM7: Processes.** `MemVfs` **must** model processes as far as file locks
+([`VFB10`](#vfb10-file-locks)) depend on them: every handle belongs to the
+process current when it was opened (`process`, 0 by default), and each open
+makes an open file. `fork(parent)` gives a new process a copy of each of the
+parent's handles naming the same open file, as a fork without `exec` does,
+and `inherited` names the child's copy of a handle; `exit(p)` closes every
+handle of `p`, as the kernel does at a process's death. A lock belongs to
+the open file and ends when its last handle closes, so a forked child that
+outlives its parent keeps the parent's locks, and an unlock through either
+copy drops it. A file offset stays with each handle, unlike POSIX, which
+shares it with the open file; no test yet depends on that.
+
+<a id="vfm8-crash-images"></a>
+**VFM8: Crash images.** `MemVfs` **must** be able to build the tree a reboot
+could find. After `startCrashLog`, which takes the tree as it stands as
+durable, it records each change: one backend call or tree edit, a rename
+being one change kept whole or not at all, and a write a change of its own:
+the bytes it wrote and where. A write that did not grow the file sets no
+length, so an image that keeps it without an earlier write that grew the
+file has the older length, and none of its bytes past that length; a write
+that grew the file extends it to at least its end; a truncation, or a file
+written whole, sets the length. An entry's removal
+names what it removed, and replay removes only that. A file's execute bit
+is part of its creation. `sync` of a file makes its contents durable; of a
+directory, the entries added to and removed from it, so a new directory's
+own entry is durable only once its parent is flushed. `unflushedChanges`
+counts the rest, and `buildCrashImage(target, keep, fate)` replays into a
+fresh backend every durable change and each unflushed one `keep` accepts, in
+order, each unflushed write landing on its own byte range whole, cut short
+or as zeros (`WriteFate`), one fate for every write or one per change.
+So a test can build an image in which a later change reached the disk and
+an earlier one did not, as real storage allows until a flush orders them.
+A kept change, durable or chosen, keeps the earlier changes it depends on,
+whole, as a journalling file system commits a change's predecessors first:
+the change that freed the name it links (a rename that freed it puts its
+entry at its new name), the changes that took a removed directory's entries
+out (`rmdir` removes only an empty directory), and the change that took a
+moved directory's destination out from beneath it. A kept rename also keeps
+what makes its destination reachable, recursively: an entry whose old name
+the image drops must not lose its new one too (store memory model, A7).
+So does a change kept only because another needs it. Replay starts again
+from the beginning each time it keeps a change more. A link that is neither
+may land in a directory the image does not reach, and be lost, as a new
+entry is until its parent is flushed; a link into a directory that no kept
+change makes reachable is skipped. `keep` and `fate` are asked once per
+unflushed change, before replay, however often it starts again.
+`buildCrashImage` returns false, and `crashImageRefusal` says why, when no
+image exists (`inconsistent`: a change it needs cannot be found) or when the
+target's arena ran out (`arena`: give it larger arenas); a test treats an
+`inconsistent` subset as no image and skips it, an image refused with no
+unflushed change kept is a model error, and a test that needs an image
+asserts that `buildCrashImage` built it. An entry the image does not keep,
+or keeps only where nothing reaches it, takes no node of `target`, flushed
+contents included (they land when a kept change first names their node),
+and a removed one gives its node back, but not its bytes: a file's landed
+contents grow by doubling, so the bytes an image needs grow with every file
+it lands, removed ones included, and a log that writes and removes many
+files needs a byte arena as large as all of them. A symbolic link and its
+target are one change, and a link the image makes for a later kept change
+(a rename of it) has its target too. A tree edit's namespace change and
+the contents it writes are separate changes: `writeFile` can be kept with an
+empty file. Some images go further than
+a journalling file system would: a later write can land without an earlier
+one in the same block, and a write after an unkept truncation lands on the
+older bytes. Those only make a test fail that a real file system would
+pass, never the reverse. Two limits go the other way, so a test must not
+lean on them: a write's fate keeps its head or nothing, never its tail
+without its head, though writeback can land a later page first; and a tree
+edit (VFM3's `writeFile`, `mkdirs`, `rename`, `remove`) is one change even
+when it touches several directories, so a flush of one makes the others'
+entries durable too. A test acting out a participant whose intermediate
+durability matters uses the backend calls, one change each.
+A crash image can log and crash again: what it creates never takes the
+log identity of an entry it recovered. Contents, entries and the execute
+bit at creation are modelled; later mode changes, times and sharing are
+not.
+
+**VFM9: Injected faults.** `MemVfs` **must** let a test make a chosen call
+fail. `injectFault(Fault)` arms a fault, eight at most, and `clearFaults`
+disarms them all. A fault names an operation and, optionally, the entry the
+call names (an `…At` call's name, or the entry a handle's call opened); of
+the calls it matches it lets `skip` pass, fails the next `times` (every one
+when `times` is 0) with the error kind and errno it gives, and lets the rest
+pass. A failing call changes nothing. A write can instead be made short: it
+writes only its first `shortTo` bytes and reports that count. A failing
+`sync` of a file with `loseWrites` loses for good the unflushed writes it
+carried: no later flush makes them durable, so a later `sync` that succeeds,
+as the kernel's can after reporting a lost write once, does not bring them
+back into a crash image (VFM8). On a directory `loseWrites` does nothing:
+the store's fault model treats a failed metadata flush as ending further
+metadata changes (store memory model, A7). `refuseChanges(true)` models that
+end: until it is turned off, every call that would change the tree or a
+file (an open for writing, a creation, removal, rename, write, flush or
+permission change) fails with `EROFS` and changes nothing, before any armed
+fault is consulted, and so do the tree edits a hook uses to act out another
+participant (VFM3: `writeFile`, `rename`, `remove`, `mkdirs`, `symlink`,
+`setMtime`, which return false). Reading, listing, locking and closing
+still work.
