@@ -1953,7 +1953,7 @@
     "id": "presenter",
     "term": "presenter",
     "summary": "The object that attaches one window to a GPU device and presents frames to it, kept separate from the device so it survives device loss.",
-    "definition": "An object that attaches one `sparkles:wsi` window to a device able to present, owns the swapchain, hands its images out as ordinary textures and joins its semaphores to the program's submission. See [presentation](/specs/rhi/presentation).",
+    "definition": "An object that attaches one `sparkles:wsi` window to a device able to present, owns its swapchain or the use of its Metal layer, hands the images out as ordinary textures and joins their synchronization to the program's submission. See [presentation](/specs/rhi/presentation).",
     "authority": [
       {
         "text": "Sparkles: `sparkles:rhi` presentation",

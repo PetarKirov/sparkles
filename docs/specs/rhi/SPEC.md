@@ -72,9 +72,12 @@ descriptor heaps; the same Vulkan backend emulating the heaps through descriptor
 indexing where a Vulkan 1.4 driver lacks them (KosmicKrisp on macOS); and native
 Metal 4. The API is the same on all three, but the shader binary is not: each
 path has its own binary interface, so a program ships one set of shader binaries
-per path and picks them by the path the device reports. Presentation is
-specified for Vulkan; presenting through Metal 4 is an open question
-([Q8](./decisions.md#q8-presenting-on-metal-4)). Older devices and layers —
+per path and picks them by the path the device reports. Presentation is one
+contract on all three, over a swapchain or a Metal layer; macOS still defaults
+to the Vulkan backend until a Metal presenter has been seen on a visible
+screen
+([RHI-D125](./decisions.md#rhi-d125-a-visible-run-gates-the-macos-default)).
+Older devices and layers —
 Vulkan 1.1 phones, MoltenVK — are out of scope until the owner decides otherwise
 ([Q3](./decisions.md#q3-an-older-device-tier)). Direct3D 12 and WebGPU are out
 of scope.
@@ -189,7 +192,9 @@ callback.
 **RHG2: Diagnostics.** The diagnostic callback **must** be called
 synchronously on the thread whose call failed, with a message valid only for
 the duration of the callback, and the callback **must not** call back into
-the library. It runs inside the failing call, possibly while one of the
+the library. It is never called from the presenter's acquisition thread on
+Metal ([RHW2](./presentation.md#requirements)), whose failures the next
+acquire reports. It runs inside the failing call, possibly while one of the
 library's locks is held, and **must not** suspend its fiber, nor wait
 for anything another fiber of its own thread provides, which could run
 only if the callback suspended (RHI-D97). While the failing call is
@@ -253,9 +258,12 @@ program's completions and abandonments, a collection, a join and
 thread at a time is then also one call at a time, and a call in progress,
 the program code it runs included, is never a suspended fiber, so the
 quiesced operations above need no rule for fibers (RHI-D90, RHI-D97).
-The library waits through `sparkles.base.sync` only for these locks; a
-call that waits through any other of its primitives **must** pin its
-caller in the same way, and no pinned call waits on a `Condition`, which
+The library waits through `sparkles.base.sync` only for these locks and, on
+Metal, for its acquisition thread: an acquire, a reattachment or a destruction
+waits there for an answer ([RHW2](./presentation.md#requirements)), by the
+deadline form and its exception above where a timeout counts. A call that
+waits through any other of its primitives than a lock **must** pin its caller
+in the same way, and no pinned call waits on a `Condition`, which
 a pin other than its lock's forbids (SYK9). Every other wait the library makes
 is native and
 blocks the thread, and the program code a call runs adds no suspension
@@ -267,6 +275,13 @@ timeline from several threads **must** order taking a value and
 submitting it, or give each thread a timeline of its own, so that each
 submission signals a greater value
 ([RHQ3](./submission.md#_1-queues-and-submissions), RHI-D95).
+
+The acquisition thread is the only thread the library starts. It **must**
+start when the presenter is created and end in the presenter's destruction,
+which joins it; it **must** call `nextDrawable` alone, run no program code, a
+completion, an abandonment and the diagnostic callback included, and take none
+of the locks above. Only the presenter it belongs to speaks to it, so it is no
+use of the presenter or the device by a second thread.
 
 _Rationale:_ Painters record in parallel from per-thread pools. A hidden lock
 there would serialize them. The prototypes needed one lock, the
@@ -334,7 +349,9 @@ creation or by explicit reservation; a request past the reservation
 **must** fail before it commits anything
 ([RHC11](./commands.md#_1-recording),
 [RHQ14](./submission.md#_1-queues-and-submissions)). Object creation and
-presenter rebuilds **may** allocate. The debug mode and the native
+presenter rebuilds **may** allocate; the acquisition thread, with everything
+it hands over, is allocated at the presenter's creation, which fails with
+`outOfMemory` if it cannot start. The debug mode and the native
 drivers' own allocations are outside this promise.
 
 _Rationale:_ The D attributes forbid the garbage collector and exceptions,

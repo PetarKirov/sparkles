@@ -149,7 +149,9 @@ The specification is a draft. Its gate requires:
       RHI-D107, RHI-D109 and RHI-D110 rewrote: S3, L1, the end of L3, F1's
       fence reset and P1's blocked acquire and long timeout. The fixtures of
       RHI-D97 to RHI-D101 have astra's reading alone, and the rewritten ones
-      and those RHI-D103 to RHI-D114 add have none yet. Oracle 23 requires
+      and those RHI-D103 to RHI-D117 add have none yet, nor does oracle 33,
+      which stands for P1 and F1 on Metal and is no trace of theirs. Oracle 23
+      requires
       two readers of a trace before a slice relies on it.
 - [x] Two independent reviews of the RHI-D56 to RHI-D68 amendment, the
       tenth and eleventh rounds, both at `fe248d3cc` (2026-12-22): both
@@ -213,9 +215,10 @@ The specification is a draft. Its gate requires:
       implementer would read it, at `3af473450` (2027-01-02), by astra, a new
       reader: not ready, with eight blocking findings. The decisions RHI-D103
       to RHI-D116, which the author took under the owner's delegation, answer
-      seven of them and its lower ones; the eighth, Metal's presenter, is Q8
+      seven of them and its lower ones, and RHI-D119 to RHI-D125, from
+      prototype P9, the eighth, Metal's presenter
       (`rhi-review-3af473450-astra-18/`).
-- [ ] The independent reviewer's next round, of the RHI-D103 to RHI-D116
+- [ ] The independent reviewer's next round, of the RHI-D103 to RHI-D125
       amendment, with a verdict for each slice by name.
 
 A slice **may** start once the independent reviewer's verdict clears it by
@@ -397,10 +400,9 @@ MoltenVK and pre-1.4 drivers until Q3.
 ### R7: Metal 4
 
 **Obligations:** RHB10–RHB14, RHB19, RHP10, RHB15, RHB17, RHG9–RHG14 and RHS7
-for Metal, and the
-Metal presenter once Q8 settles its contract. **Prerequisites:** R2, R3, and
-for the presenter Q8, which blocks that half of the slice and not only the
-macOS default.
+for Metal, and RHW1–RHW9 with their Metal parts. **Prerequisites:** R2 and R3;
+for the presenter RHI-D119 to RHI-D125, which resolve Q8, and R5's tests of
+the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and
 shader validation, the corpus
@@ -413,9 +415,12 @@ every stage on both sides (RHI-D77) and later barriers widened only by
 those after the first (RHI-D84), a render pass followed by a
 compute-to-compute barrier and a chain that reaches the host through the
 first barrier, whose destination always takes `host`, among them, whose cost in time is measured, and the
-Metal drain model of oracle 8 holds (RHB17); the Metal
-presenter meets the contract Q8 settles. **Excludes:** Metal before
-Metal 4, and making Metal the macOS default before its presenter exists.
+Metal drain model of oracle 8 holds (RHB17); the Metal presenter passes oracle
+33 under API and shader validation: a layer that answers `nil`, runs out,
+answers late or for an old size, every exit of RHW9's Metal table, a resize,
+two windows, a loss, a reattachment and a failed one. One recorded run on an
+unlocked, visible session gates making Metal the macOS default (RHB14,
+RHI-D125) and nothing else of the slice. **Excludes:** Metal before Metal 4.
 
 ### R8: Painters
 

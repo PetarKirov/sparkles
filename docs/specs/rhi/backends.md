@@ -206,8 +206,9 @@ uses. The root **must** be argument-table slot 0, the texture heap's base
 resource identifier slot 1 and the sampler heap slot 2. Texture descriptor
 heaps **must** be texture view pools whose resource identifiers are
 contiguous. Timelines **must** be shared events, and each queue **must** have a
-completion event of its own, which it signals after every operation
-admitted to it, commits and event waits and signals alike.
+completion event of its own, which it signals after every operation admitted
+to it, commits, event waits and signals, and drawable waits and signals
+([RHW4](./presentation.md#requirements)) alike.
 
 **RHB12: Barriers.** A barrier **must** give the ordering and visibility of
 [RHS1](./commands.md#_2-synchronization) for every pair of stages it names,
@@ -305,9 +306,11 @@ returning `VK_SUCCESS` or `VK_ERROR_DEVICE_LOST` on the lost device
 **must** be what establishes the drain
 ([RHQ6](./submission.md#_2-device-loss)). On Metal, the drain **must** be
 established only once the last operation admitted to each queue is proved
-finished: a commit by its feedback, and an event wait or signal outside any
-commit, such as an empty join's, by the queue's completion event (RHB11) reaching a
-value signalled after it. A device where some queue's proof cannot be
+finished: a commit by its feedback, and an event or drawable wait or signal
+outside any commit, such as an empty join's or a present's, by the queue's
+completion event (RHB11) reaching a value signalled after it. A drawable wait
+the window system never ends therefore keeps the drain from being established.
+A device where some queue's proof cannot be
 obtained **must** be quarantined (RHQ15).
 
 _Rationale:_ Vulkan's rules for a lost device make the wait return and
@@ -320,10 +323,11 @@ and signals encoded outside one: a join with no command buffers commits
 nothing, so counting commits alone can declare the drain while a wait is
 still blocked.
 
-**RHB14: Build-time selection.** A build for macOS **must** select the Metal
-backend by default if that backend provides a presenter
-([Q8](./decisions.md#q8-presenting-on-metal-4)), and the Vulkan backend
-otherwise; either **may** be selected by configuration. Every other platform
+**RHB14: Build-time selection.** A build for macOS **must** select the Vulkan
+backend by default until the Metal presenter's run on a visible session is
+recorded, and the Metal backend from then on
+([RHI-D125](./decisions.md#rhi-d125-a-visible-run-gates-the-macos-default));
+either **may** be selected by configuration. Every other platform
 builds the Vulkan backend.
 
 **RHB15: Parity.** Every backend **must** pass the same acceptance suite:

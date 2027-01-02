@@ -212,7 +212,7 @@ program's alternative when it cannot afford the retained memory.
 ### RHI-D16: A presenter survives loss, and an acquired image is a lease
 
 **State:** accepted (owner, 2026-12-19); what a lease allows once its
-generation has retired settled by RHI-D114 · **Revisit:** Q8.
+generation has retired settled by RHI-D114 · **Revisit:** Q8, resolved by RHI-D119.
 
 The presenter object and its window survive a device loss, and only the
 native surface and swapchain state is rebuilt when it is reattached (RHI-D53), which waits for
@@ -221,7 +221,7 @@ until then (RHQ8, RHW7). An
 acquired image is a lease for one acquisition serial within one generation,
 and presenting returns the submission's outcome apart from the
 presentation's (RHW2, RHW9). A Metal presenter shares the lease and the two
-outcomes; its pacing contract is Q8's.
+outcomes (RHI-D119).
 
 ### RHI-D17: Tagless allocators need disjoint spaces
 
@@ -274,7 +274,7 @@ rewritten but not read until it is (RHM9).
 ### RHI-D21: Presentation reports every exit and owns its cleanup
 
 **State:** accepted (owner, 2026-12-19); its exits completed by RHI-D110 for
-a present fence that cannot be prepared · **Revisit:** Q8.
+a present fence that cannot be prepared · **Revisit:** Q8, resolved by RHI-D119.
 
 The presentation outcome adds "not attempted" and "failed to enqueue", and
 an accepted submission's point is always returned. The presenter owns each
@@ -332,7 +332,7 @@ that invalidates outstanding child handles.
 
 ### RHI-D26: Presentation cleanup is retried by the presenter's own calls
 
-**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8, resolved by RHI-D119.
 
 The present fence is prepared before acceptance, and a failure to prepare it
 rejects the submission. A failed cleanup is retried one step at a time by
@@ -392,7 +392,7 @@ every caller, untestable from outside.
 
 ### RHI-D31: A presenter cleanup that cannot be discharged loses the device
 
-**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8, resolved by RHI-D119.
 
 When a presenter's destruction cannot discharge its cleanup on a live
 device, the presenter marks the device lost and quarantined; admission
@@ -459,7 +459,7 @@ conservative workloads.
 
 ### RHI-D36: Queue zero serializes its native calls when presenting
 
-**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8, resolved by RHI-D119.
 
 On a device with presentation enabled, several threads may use queue zero
 at once: the library holds a lock from a call's reservations to its
@@ -472,7 +472,7 @@ lock serves the program's render threads, not several presenter threads.
 ### RHI-D37: Presenter calls run on the connection's owner thread
 
 **State:** accepted (owner, 2026-12-20); the timeout bounds the wait an
-acquire requests, not its duration (RHI-D109) · **Revisit:** Q8, or a window
+acquire requests, not its duration (RHI-D109) · **Revisit:** Q8, resolved by RHI-D119, or a window
 system whose connection is free-threaded on every platform.
 
 The display borrow is the window system's: Wayland and AppKit confine it to
@@ -499,7 +499,7 @@ program waits would need no hidden waits, at the cost RHI-D33 rejected.
 
 ### RHI-D39: A presenter destroyed on a lost device parks its native state
 
-**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8, resolved by RHI-D119.
 
 A presenter destroyed on a lost device whose drain is not established,
 whether its destruction began before or after the loss was observed,
@@ -512,7 +512,7 @@ decision is made once, when native release begins (RHI-D47).
 
 ### RHI-D40: Presenter creation reserves its destruction's cleanup
 
-**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8, resolved by RHI-D119.
 
 Creation reserves the library's memory that destruction's consuming
 submissions need, and a rebuild or reattachment that needs more reserves
@@ -524,7 +524,7 @@ lost device that retains its memory while the rebuild needs more.
 ### RHI-D41: The acquire's image bound follows the present mode
 
 **State:** accepted (owner, 2026-12-20); the images it counts are the current
-swapchain's (RHI-D114) · **Revisit:** Q8.
+swapchain's (RHI-D114) · **Revisit:** Q8, resolved by RHI-D119.
 
 The bound past which an acquire returns `timeout` uses the minimum image
 count the surface reports for the swapchain's present mode, through
@@ -544,7 +544,7 @@ would burden every caller for a path only quarantine reaches.
 
 ### RHI-D43: Presents use a reserved queue where the device has one
 
-**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8, or a measured
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8, resolved by RHI-D119, or a measured
 cost of the extra queue.
 
 Where queue zero's family has a second queue, the device reserves it for
@@ -593,7 +593,7 @@ testing §5).
 
 ### RHI-D47: Destruction decides once whether it parks, and reports it
 
-**State:** accepted (owner, 2026-12-21) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-21) · **Revisit:** Q8, resolved by RHI-D119.
 
 A presenter's destruction decides when its native release begins whether
 to release or park, and native release calls cannot fail, so no
@@ -621,7 +621,7 @@ with a number gives P1 something to inject past (RHW9).
 
 ### RHI-D49: Releasing parked state is a quiesced operation
 
-**State:** accepted (owner, 2026-12-21) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-21) · **Revisit:** Q8, resolved by RHI-D119.
 
 `releaseParkedPresenters` needs exclusive device access and the
 connection's owner thread, so a program whose owner thread also renders
@@ -677,7 +677,7 @@ times makes it inconclusive (RHI-D54; oracle 23, P1).
 
 ### RHI-D53: A reattachment releases before it creates
 
-**State:** accepted (owner, 2026-12-21) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-21) · **Revisit:** Q8, resolved by RHI-D119.
 
 Vulkan allows a window at most one swapchain that is not retired, some
 window systems enforcing it per surface, and the old ones belong to the
@@ -834,7 +834,7 @@ the second reading on that understanding, and PLAN's item is ticked.
 ### RHI-D61: The swapchain names one present mode, and the lock wait is timed
 
 **State:** accepted (owner, 2026-12-22); its timeout read as a budget for
-wait requests by RHI-D76 (owner, 2026-12-23) · **Revisit:** Q8.
+wait requests by RHI-D76 (owner, 2026-12-23) · **Revisit:** Q8, resolved by RHI-D119.
 
 Vulkan's progress bound for an acquire uses the largest minimum image count
 of the modes named at swapchain creation, or the surface's generic minimum
@@ -2113,7 +2113,7 @@ remainders that still overflow, under both caps of the acquire
 ### RHI-D110: An unmapped failure to prepare a present fence loses the device
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit:** Q8.
+**Revisit:** Q8, resolved by RHI-D119.
 
 RHW9 rejected a submission for any failure to reset its present fence, the
 lease held. Vulkan lists three failures of `vkResetFences`: out of device
@@ -2192,7 +2192,7 @@ submission order, but Metal's document speaks of the command buffer alone
 ### RHI-D114: A lease outlives its generation
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit:** Q8.
+**Revisit:** Q8, resolved by RHI-D119.
 
 RHW5 forbade new leases on a retired generation and did not say what becomes
 of one already held. It stays the program's until presented or discarded, and
@@ -2291,9 +2291,159 @@ sum), and Apple's pages do not say what one does, so the Metal backend skips
 the draw. A skipped draw runs no vertex shader, whose writes Vulkan would
 make, so those are left unspecified.
 
+### RHI-D119: One presentation contract, with a part for each backend
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a slice finds a rule that binds the wrong backend.
+
+Prototype P9 put P1's Metal backend in front of a `CAMetalLayer`, and its
+[proposed contract](../../research/rhi/experiments/p9-metal-present/README.md#proposed-contract-for-q8)
+resolves Q8. RHW3, RHW4 and RHW7 hold on Metal, and RHW1, RHW2, RHW5, RHW6,
+RHW8 and RHW9 hold by other means. Each now states the common rule first and
+what each backend adds after it. A separate Metal page would have let the two
+drift, and a program is written against the common part. The result types are
+one set, with the values Metal never returns named, so the same code handles
+both.
+
+The presentation outcome called "presented" is _enqueued_ on every backend: no
+API here reports that a frame was shown, and P9's presented handler ran before
+the GPU had finished when the display slept. Three things in the common part
+are narrower than before. A lease is promised as a colour target, and as a
+copy source on request, no longer as any texture, since a layer's textures
+allow no more by default. `invalidArgument` for an impossible extent is an
+acquire's result. And a zero timeout never waits, on both.
+
+What the earlier presentation decisions become on Metal:
+
+| Decisions                                                     | On Metal                                                                   |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| RHI-D16, RHI-D39, RHI-D47, RHI-D49, RHI-D109                  | as they are                                                                |
+| RHI-D21                                                       | the outcomes hold, with the exits of Metal's table (RHI-D123)              |
+| RHI-D26, RHI-D31, RHI-D40, RHI-D48, RHI-D110                  | nothing to apply to: no cleanup is submitted and there is no present fence |
+| RHI-D36, RHI-D37                                              | as they are; the acquisition thread is the library's (RHI-D120)            |
+| RHI-D41, RHI-D61                                              | the bound is `maximumDrawableCount`, over every generation                 |
+| RHI-D43, RHI-D46, RHI-D52, RHI-D54, RHI-D55, RHI-D66, RHI-D76 | Vulkan's: no present queue, and `present` is not a queue operation         |
+| RHI-D45                                                       | Vulkan's: no maintenance extension                                         |
+| RHI-D53                                                       | release before create holds, on one layer                                  |
+| RHI-D81                                                       | Vulkan's; a point on Metal is a shared event's value                       |
+| RHI-D93, RHI-D99                                              | the deadline rule holds for the wait for the acquisition thread            |
+| RHI-D114                                                      | a lease outlives its generation; no surface is lost                        |
+| RHI-D117                                                      | the leases' drawables are released, and nothing is submitted               |
+
+Beyond P9's text, RHW1 refuses a 32nd presenter on a device, since the SDK
+header of `MTL4CommandQueue` allows a queue 32 residency sets, and looks a
+window up in the library's own record as well as at the layer's `device`, which
+a detached presenter leaves unset. P9 inferred that a window may close while
+its state is parked; no run closed one during a loss, so RHW7 keeps the window
+alive on both.
+
+### RHI-D120: A library thread calls nextDrawable
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** `CAMetalDisplayLink` or a timeout parameter replaces the
+thread, or the visible run shows what bounds the layer's drawables.
+
+[`nextDrawable`](<https://developer.apple.com/documentation/quartzcore/cametallayer/nextdrawable()>)
+blocks for up to a second and takes no timeout, so a program's shorter timeout
+needs another thread to make the call. P9 kept timeouts of 1 to 4 ms to within
+15 % of their length with one, and a request that outlived its acquire served
+the next. The layer's own timeout stays on, because without it a thread could
+block for ever and a destruction that joins it would too.
+
+The thread does nothing else. That keeps RHG2 and RHG3 as they are for the
+program: no callback runs on a thread it did not start, and the acquire's wait
+pins its caller like a wait for a lock (RHI-D90, RHI-D97).
+
+`nil` means an invalid layer, a full pool after a second, or no memory, and
+the call does not say which, so an acquire retries and then returns `timeout`.
+An invalid layer may answer at once; the pause before each retry keeps that
+from spinning. P9 saw no `nil` and had no such pause: the 1 ms it starts at
+and the 16 ms it ends at, one refresh at 60 Hz, are chosen here.
+
+### RHI-D121: The layer changes only between requests
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** Apple documents setting a layer's properties during a
+request, or the visible run shows a resize held up by one.
+
+P9 set `drawableSize` while `nextDrawable` was running on the other thread and
+saw no fault, but Apple's pages promise nothing about it. The presenter
+therefore waits for the outstanding request first. In P9's session a request
+took about 8 ms, so a resize is late by a refresh; on a layer with no free
+drawable it can be late by the layer's second, which the program sees as
+`timeout`, its older leases still presentable. The size is read back because
+the layer kept its old one, silently, for 0 × 0 and for 20000 × 20000.
+
+### RHI-D122: Nothing leaves between the drawable's wait and its signal
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a run shows what a queue does with a drawable wait nobody
+follows by a commit.
+
+Apple asks for `waitForDrawable` before the commit, one `signalDrawable` after
+it, and `present` last. P9 found the order unguarded: leaving the signal out,
+signalling twice and presenting twice were silent under API validation, and
+signalling after `present` crashed. What a wait with no commit behind it does
+is not documented and was not run, so RHW4 makes it impossible: what can fail
+comes first, and the four calls follow without an exit, a loss included. An
+empty submission commits an empty command buffer for the same reason, which no
+run has tried.
+
+The queue's completion event is signalled after the drawable's signal. P9's
+backend signalled it before, so its drain did not cover that last operation.
+
+### RHI-D123: A drawable is kept only while nobody else keeps it
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the visible run measures reuse of a presented drawable.
+
+A drawable that is submitted, and released without a present, is handed out
+again at the next request while the GPU still writes it, in every recorded run
+of P9, and no validation layer reported it: Metal 4 keeps nothing a command
+buffer uses alive. So the presenter keeps it until its point is observed.
+After `present` the system keeps it, and the presenter must not, or it starves
+itself of drawables.
+
+That second half was recorded only with the display awake, where a presented
+texture did not come back in 15 requests before its submission ended. With the
+display asleep the presented handler ran 0.6 ms after the submission at the
+median, whose job took 40 ms, so the system may let go of a drawable early
+there, and no run shows
+whether it then hands the texture out. RHW2 therefore refuses to lease a
+texture whose last submission is not observed complete, however it came back;
+on an awake display the check costs a comparison.
+
+### RHI-D124: A Metal layer offers FIFO and immediate
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** Q9, or the visible run.
+
+[`displaySyncEnabled`](https://developer.apple.com/documentation/quartzcore/cametallayer/displaysyncenabled)
+on is FIFO and off is immediate; nothing in the layer replaces a waiting frame
+by a newer one, so mailbox is `unsupported`.
+[`maximumDrawableCount`](https://developer.apple.com/documentation/quartzcore/cametallayer/maximumdrawablecount)
+takes 2 or 3 and throws an exception at another number, which the presenter
+must therefore refuse first. The layer's textures allow copying from them only
+on request, since Apple gives a cost for it. P9 ran all four combinations of
+the two settings at 120 frames a second and could not tell them apart.
+
+### RHI-D125: A visible run gates the macOS default
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the run is recorded.
+
+Every run of P9 was made with the Mac's screen locked. No drawable had a
+`presentedTime`, no `nil` was seen, and the layer handed out more drawables
+than its maximum, so nothing there shows a frame on a screen, a full pool or
+pacing. The contract's shape does not rest on those, and R7 can build and
+fault-inject the presenter without them. Making Metal what macOS users get
+does, so RHB14 keeps the Vulkan backend as the default until `run.sh all`, or
+the library's own equivalent, has run on an unlocked, visible session.
+
 ## Open questions
 
-Q1 and Q2 are decided (RHI-D7, RHI-D8); the numbering of the others is kept.
+Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
+numbering of the others is kept.
 
 ### Q3: An older-device tier
 
@@ -2359,22 +2509,17 @@ checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49, RHI-D53, RHI-D61, RHI-D76, RHI-D81, RHI-D109, RHI-D110, RHI-D114. **Resolver:** the owner, after a Metal
-presenter prototype. **Blocks:** R7's Metal presenter,
-and with it making the Metal backend the macOS default.
-
-No Metal 4 presenter has been specified or built. A prototype, P9, is running,
-and its contract comes as a later amendment. It would present a
-`CAMetalLayer` drawable, which has no swapchain generation, no binary
-semaphores and no present fences, and whose drawable count and display
-synchronization are layer properties. It keeps the lease and the two
-outcomes (RHI-D16); whether the rest of RHW1–RHW9 holds unchanged, and what
-replaces swapchain retirement (RHW5), is open.
+**Resolved** by RHI-D119 to RHI-D125, from prototype P9
+([results](../../research/rhi/experiments/p9-metal-present/README.md)): the
+contract of RHW1–RHW9 holds, with a part of its own for Metal. What P9 could
+not show on a locked session gates only the macOS default (RHI-D125). The
+heading stays for the links to it.
 
 ### Q9: Present mode and pacing
 
 **Affects:** RHW2, RHW6, RHW8, RHI-D46, RHI-D52, RHI-D54, RHI-D55,
-RHI-D61, RHI-D66, RHI-D76. **Resolver:** the owner. **Blocks:** nothing before R5.
+RHI-D61, RHI-D66, RHI-D76, RHI-D124, RHI-D125. **Resolver:** the owner.
+**Blocks:** nothing before R5.
 
 FIFO stalled after 7–11 presents on Weston with both lavapipe and RADV,
 because the compositor stopped sending frame callbacks, while mailbox ran
@@ -2404,8 +2549,7 @@ with no work between the barriers would be evidence short of an answer.
 ### Q11: Waiting from a fiber
 
 **Affects:** RHG2, RHG3, RHQ4, RHQ6, RHQ10, RHQ11, RHQ12, RHQ16, RHW6,
-RHI-D89, RHI-D90, RHI-D96, RHI-D97.
-**Resolver:** the owner.
+RHI-D89, RHI-D90, RHI-D96, RHI-D97, RHI-D120. **Resolver:** the owner.
 **Blocks:** nothing before R2.
 
 `waitTimeline` and `waitIdle` block the calling thread in a native wait.

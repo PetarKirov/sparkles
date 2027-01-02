@@ -23,17 +23,29 @@ the program as ordinary textures and render views, joins the binary
 semaphores to the program's own submission, and outlives a lost device.
 Headless programs link none of it.
 
-The requirements below are the Vulkan presenter's, on both Vulkan paths.
-A Metal 4 presenter, over a `CAMetalLayer`, is needed before the Metal
-backend can be the default on macOS. It **must** keep the lease of RHW2 and
-the two outcomes of RHW9; whether it keeps the rest of this contract
-unchanged is [open question Q8](./decisions.md#q8-presenting-on-metal-4).
+Metal 4 has no swapchain. The window's `CAMetalLayer` hands out _drawables_,
+each a texture that goes back to the layer once nobody holds it, and has
+neither present fences nor binary semaphores. So each requirement below says
+first what holds on every backend, and then, under _On Vulkan_ and _On Metal_,
+what each adds; a clause under one of them does not bind the other. A program
+written to the first parts alone runs on both. The result types are one set
+on every backend, and RHW2 and RHW9 name the values Metal never returns. The
+Metal part comes from prototype P9, which never had a window anyone could see
+([limits of the evidence](./testing.md#_5-limits-of-the-evidence)).
 
 ## Requirements
 
 **RHW1: A presenter per window.** A device created with presentation
 enabled **must** accept presenters, one per window, created from the
-window's native handles. A presenter **must** fail with `unsupported` when
+window's native handles. Creation **must** fail with `unsupported` when the
+device cannot present to the window, and **must** name the missing predicate
+to the diagnostic callback. Creating a presenter for a window
+that still has a presenter, attached, detached, parked or retained (RHW7),
+**must** fail with `invalidArgument` before any native call, and the debug
+mode reports it. A device **must** never own a window.
+
+_On Vulkan_, the predicates are these. A presenter **must** fail with
+`unsupported` when
 queue zero cannot present to the window's surface, when no complete pair
 of maintenance extensions is present — `VK_KHR_swapchain_maintenance1` on
 the device with `VK_KHR_surface_maintenance1` on the instance, or the
@@ -42,23 +54,59 @@ predecessors `VK_EXT_swapchain_maintenance1` with
 per-mode image counts RHW2 and RHW5 need, when the device was created
 without the swapchain maintenance feature enabled, or when the instance lacks
 `VK_KHR_get_surface_capabilities2`, which RHW2's image count needs; it
-**must** use one complete pair, never a mix, and **must** name the missing
-predicate to the diagnostic callback. Creating a presenter for a window
-that still has a presenter, attached, detached, parked or retained (RHW7),
-**must** fail with `invalidArgument` before any native call, and the debug
-mode reports it. A device **must** never own a window.
+**must** use one complete pair, never a mix.
+
+_On Metal_, a presenter is created from the window's `CAMetalLayer`, which it
+**must** retain. It **must** fail with `invalidArgument`, the layer
+unchanged, when the layer's `device` is already set, since someone else then
+draws into it. It sets the layer's device, and only then asks the layer for
+its residency set, which belongs to that device, and adds it to queue zero; a
+layer that has none for the device is `unsupported`. A queue takes 32
+residency sets and [RHB11](./backends.md#_3-metal-4) uses one, so a device has
+at most 31 presenters, parked ones included, and one more **must** fail with
+`outOfMemory`. Until it releases the layer, the presenter owns its `device`,
+`pixelFormat`, `framebufferOnly`, `drawableSize`, `maximumDrawableCount` and
+`displaySyncEnabled`, and leaves `allowsNextDrawableTimeout` on and
+`presentsWithTransaction` off; the window keeps the others, `contentsScale`
+among them, and the program changes none of the presenter's. A creation that
+fails leaves the layer with no device.
 
 **RHW2: Acquire, and the lease.** Acquiring **must** take a timeout and
-return a lease: a render view and a texture for the next swapchain image,
-its extent and format, the swapchain generation, an acquisition serial and
-whether the swapchain is suboptimal; or `paused` when the window has no
-area, having made no native call. Every other result acquires nothing and
-starts no signal cycle: `timeout`; out of date or surface lost, which retire
-the generation, so that a later acquire rebuilds the swapchain, after a lost
-surface once its leases have ended (RHW5); `outOfMemory`; or `deviceLost`,
-which an unmapped native result
-also gives, marking the device lost. An image is _held_ from its native
-acquisition until it is presented or released to the swapchain. Before it
+return a lease: a render view and a texture for the next image of the window,
+its extent and format, the generation, an acquisition serial and
+whether the image is suboptimal; or `paused` when the window has no
+area, having made no native call. Every other result acquires nothing:
+`timeout`; `invalidArgument` for an extent the window system does not take;
+out of date or surface lost, which only Vulkan returns; `outOfMemory`; or
+`deviceLost`. A _generation_ is one configuration of the window's images, and
+a new extent starts another (RHW5).
+
+The timeout is one budget for the waits the whole call requests, each asking
+for at most what the earlier ones left. With zero the acquire **must not**
+wait: it grants a lease if an image is ready and returns `timeout` otherwise.
+The longest timeout (`Duration.max`) waits without limit and **must not**
+return `timeout` because a sum or a conversion wrapped (RHI-D93, RHI-D99). The
+budget bounds what the call asks to wait, not the time it takes: a wait
+**may** be rounded up, so the elapsed time can pass the timeout, and a
+test records it apart. When the program's own leases alone leave no image to
+give, the acquire **must** return `timeout` at once.
+
+A lease's handles **must** be usable as a colour target, and as a copy source
+if the presenter was created to allow that, which fails with `unsupported`
+where the window system does not; no other use is promised. They **must** be
+used only by the submission that presents
+that lease, and by nothing recorded for a later one. Recording or submitting a handle
+of an ended lease is a programmer error the debug mode **must** report when
+it sees that use, even when a later acquire returns the same image; a copy
+of a handle the program merely keeps is no use. A lease **may** be discarded
+unpresented, as RHW9 says.
+
+_On Vulkan_, an image is _held_ from its native
+acquisition until it is presented or released to the swapchain, and a result
+that acquires nothing starts no signal cycle (RHW9). Out of date and surface
+lost retire the generation, so that a later acquire rebuilds the swapchain,
+after a lost surface once its leases have ended (RHW5); an unmapped native
+result gives `deviceLost` and marks the device lost. Before it
 requests an image, an acquire that is not paused **must** run the
 presenter's outstanding cleanup (RHW9), waiting, with no lock held and for
 at most its timeout, for the consuming points of the images it is to
@@ -68,64 +116,125 @@ swapchain than it lets it acquire with a guarantee of progress, the acquire
 **must** return `timeout` without requesting one, at once when the program's
 own leases of that swapchain alone exceed that bound; an image of a retired
 generation counts only against its own swapchain. The bound is the swapchain's
-image count, read
-from the swapchain after creation, less the minimum image count the
-surface reports for the swapchain's present mode, read through the surface
-maintenance extension RHW1 requires. Because the swapchain names only that
-mode (RHW8), Vulkan's own progress bound is the same number. That refusal is the library's rule, stricter than Vulkan's, which
-forbids only an infinite wait past the bound. The timeout is one budget for
-the wait requests of the whole call: the cleanup's wait, the wait for queue
-zero's lock that the cleanup's resubmissions take (RHW6), made by the
-lock's deadline form
+image count, read from the swapchain after creation, less the minimum image
+count the surface reports for the swapchain's present mode, read through the
+surface maintenance extension RHW1 requires. Because the swapchain names only
+that mode (RHW8), Vulkan's own progress bound is the same number. That refusal
+is the library's rule, stricter than Vulkan's, which forbids only an infinite
+wait past the bound.
+
+The budget there covers the cleanup's wait, the wait for queue
+zero's lock that the cleanup's resubmissions take (RHW6), and the native
+acquire. The wait for the lock is made by the lock's deadline form
 ([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)), or by its form
 without a deadline when what the timeout leaves exceeds the room left on
-the clock, its range less its reading, compared before the two are added,
-so that no sum wraps and the longest timeout waits and never
-returns `timeout` at once, such a wait counting as requesting what the
-timeout leaves, and leaving the later requests what remains of the
-timeout when it returns (RHI-D93, RHI-D99), and the native acquire
-together, each requesting at most what the earlier ones left. The
+the clock, its range less its reading, compared before the two are added;
+such a wait counts as requesting what the
+timeout leaves, and leaves the later requests what remains of the
+timeout when it returns (RHI-D93, RHI-D99). The
 conversion of what the timeout leaves to the nanoseconds of a native
 wait, the cleanup's and the native acquire's, **must** saturate, never
 wrap: at the largest value each native call accepts, for the acquire
 below `UINT64_MAX` where forward progress cannot be guaranteed for the surface
 (VUID-vkAcquireNextImageKHR-surface-07783, RHI-D99), and while an image of a
 retired generation is held, since Vulkan does not say whether that image
-counts there (RHI-D114). The budget
-bounds what the call asks to wait, not the time it takes: a driver
-**may** round a wait up, so the elapsed time can pass the timeout, and a
-test records it apart.
+counts there (RHI-D114).
 If waiting for the lock uses the whole budget, the acquire **must** return
 `timeout`, make no native acquire and keep the cleanup outstanding for its
 next call. A native acquire with a zero timeout that reports the image not
-ready **must** return `timeout`. The lease's
-handles **must** be usable like any other texture, including as a copy
-source where the surface allows it, only by the submission that presents
-that lease, and by nothing recorded for a later one. Recording or submitting a handle
-of an ended lease is a programmer error the debug mode **must** report when
-it sees that use, even when a later acquire returns the same image; a copy
-of a handle the program merely keeps is no use. The presenter **must** make every
+ready **must** return `timeout`. The presenter **must** make every
 layout transition the native swapchain needs itself, out of sight of the
-program (RHS6). A lease **may** be discarded unpresented, as RHW9
-says.
+program (RHS6).
+
+_On Metal_, `nextDrawable` takes no timeout: it blocks for up to one second and
+then returns `nil`. The presenter therefore has a thread of its own, the
+_acquisition thread_, which makes that call and nothing else
+([RHI-D120](./decisions.md#rhi-d120-a-library-thread-calls-nextdrawable)):
+
+- At most one request **must** be outstanding. An acquire makes one if none
+  is, and waits for the answer within its budget. One that times out leaves
+  the request, and its answer **must** be kept for a later acquire.
+- `nil` is no result of the acquire. The thread **must** ask again while an
+  acquire waits, each time after a pause of 1 ms that doubles up to 16 ms and
+  starts over once a drawable comes, so that a layer that refuses at once is
+  not called in a spin; the acquire returns `timeout` when its budget ends.
+- An answer **must** be released, unleased, if it was asked for before a
+  change of the layer's size or device, or if its texture has another extent
+  than the acquire's.
+- An answer whose texture belongs to a submission of this presenter that is
+  not yet observed complete **must not** be leased until it is; the acquire
+  waits for that point within its budget and keeps the answer if it ends.
+- The bound is `maximumDrawableCount` (RHW8), over every generation. The
+  drawables that count are the program's leases and those of accepted
+  submissions that were not presented (RHW9). At the bound an acquire waits
+  within its budget for the points of the latter; below it, one **may** still
+  time out, because the remaining drawable can be the one on screen.
+- An acquire whose extent differs from the layer's **must** set
+  `drawableSize` only while no request is outstanding, as **must** any change
+  of a property the presenter owns
+  ([RHI-D121](./decisions.md#rhi-d121-the-layer-changes-only-between-requests)).
+  It first waits within its budget for the outstanding answer and releases it.
+  If the budget ends before, it returns `timeout` and the layer keeps its old
+  size, so after a resize the program **may** see `timeout` for as long as one
+  request lasts. It then sets the size and reads it back, since the layer
+  ignores a size it cannot take without a word; a size not taken returns
+  `invalidArgument`, and the generation stays.
+
+Metal never returns out of date, surface lost or a suboptimal lease. A lease's
+format is `bgra8Unorm` or `bgra8Srgb`. The layer's textures allow copying from
+them (`framebufferOnly` off) only if the presenter was created to.
 
 **RHW3: The window decides the extent.** When the surface reports no extent
-of its own, the swapchain extent **must** be the window's size in pixels,
-passed to each acquire.
+of its own, the image extent **must** be the window's size in pixels,
+passed to each acquire. A Metal layer never reports one.
 
 **RHW4: Timeline-only public API.** Presenting **must** take the frame's
-lease and `SubmitDesc` and submit it together with the swapchain's
-semaphores. The public API **must** have no binary semaphores.
+lease and `SubmitDesc` and submit it, to queue zero, together with the window
+system's own synchronization: the swapchain's semaphores on Vulkan, the
+drawable's wait and signal on Metal. The public API **must** have no binary
+semaphores and no drawables.
+
+_On Metal_, everything that can fail **must** be done before the drawable's
+wait is queued: the check of the loss mark, the submission's reservations and
+the registration of its commit feedback
+([RHI-D122](./decisions.md#rhi-d122-nothing-leaves-between-the-drawable-s-wait-and-its-signal)).
+Then, holding queue zero's lock, the backend **must** call `waitForDrawable`,
+commit, `signalDrawable` once and then the signals of the submission's point
+and of the queue's completion event (RHB11), in that order, and leave by no
+other path; a `SubmitDesc` with no command buffers commits an empty one of the
+library's, so no wait is queued without a commit. After releasing the lock it
+calls the drawable's `present`, never before the signal. A loss observed while
+those calls are made stops none of them: the submission is accepted. The
+library **must** read the loss mark once more before `present`, and if it is
+set it does not call `present`, the presentation is device lost, and the
+presenter keeps the drawable until the drain. An error in a later commit
+feedback leaves the accepted point and the returned outcomes as they are and
+marks the device lost ([RHQ14](./submission.md#_1-queues-and-submissions)).
 
 **RHW9: Two outcomes, and every exit owned.** Presenting **must** return the
 outcome of the submission ([RHQ14](./submission.md#_1-queues-and-submissions))
-and, apart from it, the outcome of the presentation: presented, suboptimal,
-out of date, surface lost, device lost, not attempted (the display could not
-be borrowed, or the submission was rejected), or failed to enqueue (the
-native present failed for memory and queued nothing); an unmapped native
-result of the present is device lost and marks the device lost. An accepted
-submission's completion point **must** be returned whatever the
-presentation's outcome. Each acquisition's signal cycle — the acquire's
+and, apart from it, the outcome of the presentation, one of these:
+
+| Outcome                   | It means                                                                                              | On Metal |
+| ------------------------- | ----------------------------------------------------------------------------------------------------- | -------- |
+| enqueued                  | the frame was handed to the window system; whether and when it is shown is not known                  | returned |
+| suboptimal                | enqueued, and the swapchain no longer matches the surface exactly                                     | never    |
+| out of date, surface lost | the window system took the present and rejected it                                                    | never    |
+| failed to enqueue         | the native present failed for memory and queued nothing                                               | never    |
+| not attempted             | the display could not be borrowed, or the submission was rejected                                     | returned |
+| device lost               | the device was lost; an unmapped native result of the present gives it too, and marks the device lost | returned |
+
+An accepted submission's completion point **must** be returned whatever the
+presentation's outcome. It certifies the submission's commands, never that
+the frame was shown. Every exit **must** leave each acquisition with one owner
+until it is discharged, as its backend's table says, and a discard ends the
+lease: a command buffer recorded with its handles **must not** be submitted.
+Destroying a presenter **must** first discard every lease the program still
+holds, of every generation, as a discard call would, so
+that each ends and its handles are an ended lease's (RHW2)
+([RHI-D117](./decisions.md#rhi-d117-destruction-discards-the-leases-still-held)).
+
+_On Vulkan_, each acquisition's signal cycle — the acquire's
 semaphore or fence, the frame's render-finished semaphore and the present
 fence — **must** have one owner until it is discharged, and every exit
 **must** discharge it as the table says:
@@ -183,11 +292,8 @@ the retired generations that still have a lease or an outstanding step,
 failing with `outOfMemory` and leaving the old state intact; so destruction
 never fails for want of the library's memory, however many generations the
 held leases span. A retired generation's share **may** be reused once it has
-neither. Destruction takes the display borrow. It **must** first discard every
-lease the program still holds, of every generation, as a discard call would,
-so that each ends and its handles are an ended lease's (RHW2), and then
-discharge every outstanding step
-([RHI-D117](./decisions.md#rhi-d117-destruction-discards-the-leases-still-held));
+neither. Destruction takes the display borrow and, once the leases are
+discarded, **must** discharge every outstanding step;
 a step the driver refuses for memory, in a consuming
 submission or an observation, it retries at once, without sleeping, up to
 three times, four attempts in all. While a lost device's drain is not established, a step that
@@ -205,6 +311,25 @@ date or surface lost is discharged by retiring the generation (RHW5).
 Leases are counted by serial, so a later acquire of the same image
 starts a new cycle.
 
+_On Metal_, an acquisition owes the window system nothing, so there are no
+present fences, no consuming submissions, no retries and no memory reserved
+for them, and a paused acquire has no cleanup to skip. What an exit leaves is
+the drawable
+([RHI-D123](./decisions.md#rhi-d123-a-drawable-is-kept-only-while-nobody-else-keeps-it)):
+
+| Exit                                         | The work and the lease                                                                                                                 | The drawable                                                                 |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Submission rejected                          | no point committed; the lease stays held and **may** be presented again                                                                | the lease's                                                                  |
+| Lease discarded before a submission accepted | the lease ends                                                                                                                         | released at once; nothing is submitted                                       |
+| Accepted, display not borrowed               | the point is returned; not attempted                                                                                                   | kept until the point is observed, then released                              |
+| Accepted and presented                       | the point is returned; enqueued                                                                                                        | released after `present`: the window system holds it                         |
+| Accepted, a loss seen before `present`       | the point is returned; device lost                                                                                                     | kept until the drain                                                         |
+| Submission uncertain, or loss observed later | the lease is invalid; the submission's outcome is reported as known, and the presentation's is device lost if `present` was not called | kept until the drain (RHW7), or for the rest of the process under quarantine |
+
+The presenter **must** release what it keeps inside its own calls, as soon as
+one of them observes the point, and **must not** keep a presented drawable: the
+layer has two or three, and keeping them starves the presenter itself.
+
 _Rationale:_ In the presentation prototype a present that failed for
 memory left its fence reset with no present queued to signal it, and the
 next wait for that fence would never have returned; and a failure to borrow
@@ -221,18 +346,21 @@ device's work as no longer in use; that rule speaks of a wait that
 returned `VK_ERROR_DEVICE_LOST`, not of a success, so it does not stand in
 for RHW5's observations of the submissions that used the images.
 
-**RHW5: Retirement without waiting.** The presenter **must** reuse its
+**RHW5: Retirement without waiting.** The presenter **must** release what a
+submission still uses only once that submission has been observed complete, or
+the drain of a lost device is established (RHW7), and **must not** wait for
+the device to idle for it. A new extent starts a generation and retires the
+last one, which **must not** grant new leases; a lease of it stays the
+program's until it is presented or discarded, at the extent it was given.
+
+_On Vulkan_, the presenter **must** reuse its
 per-frame presentation state, and destroy an old swapchain, only once the
-present fences that prove it unused have signalled, and every submission
-that used one of its images has been observed complete, without waiting for
-the device to idle; on a lost device, once the drain is established (RHW7). A
-retired generation **must not** grant new leases. A
+present fences that prove it unused have also signalled. A
 device that lacks swapchain present fences is outside this contract
 ([decisions Q3](./decisions.md#q3-an-older-device-tier)).
 
-A lease held when its generation retires stays the program's until it is
-presented or discarded, and its swapchain **must** live until every lease of it
-has ended. What the program **may** do with the lease, and what the next
+A retired swapchain **must** live until every lease of it has ended. What the
+program **may** do with the lease, and what the next
 acquire does, depend on why the generation retired
 ([RHI-D114](./decisions.md#rhi-d114-a-lease-outlives-its-generation)):
 
@@ -252,11 +380,19 @@ and release them unpresented. It offers a lost surface no way back, and a
 surface cannot be destroyed before its swapchains, nor a swapchain before the
 uses of its images are complete.
 
+_On Metal_, there is no swapchain to retire: a drawable of an old extent
+stays valid for as long as it is held, and a lease of a
+retired generation **may** be presented or discarded like any other. What
+outlives a generation is the presenter's hold on the layer: it **must** take
+the layer's residency set off queue zero, clear the layer's `device` and
+release the layer only once every submission that used one of its drawables has
+been observed complete, or the drain is established.
+
 **RHW6: Display borrowing.** Every presenter call that may touch the window
 system's connection — creation, acquire, present, present wait,
-reattachment and destruction — **must** take the borrow of that connection
-as a parameter when the window system requires one, as
-`sparkles:vulkan-wsi` does. The borrow is the window system's: on a
+reattachment and destruction — **must** take the borrow of that connection as
+a parameter when the window system requires one, as `sparkles:vulkan-wsi`
+does. The borrow is the window system's: on a
 connection whose window system confines it to one thread, as Wayland's and
 AppKit's do, it **may** be taken only on that owner thread, and it is not
 reentrant. A presenter **must** be used by one thread at a time, which
@@ -271,7 +407,9 @@ from another thread **must** be refused with `invalidArgument` before any
 native call or submission, a check made before any other, a lost
 device's `deviceLost` included. Each call **must** hold the borrow only
 while it calls into the
-window system. An acquire holds it for its native acquire, which requests no
+window system.
+
+_On Vulkan_, an acquire holds it for its native acquire, which requests no
 longer a wait than the acquire's timeout leaves (RHW2). The timeout bounds
 that request and not how long the other windows' events wait, since a driver
 may round the wait up and the thread may be descheduled before it serves them;
@@ -291,28 +429,32 @@ Where queue zero's family has a second queue, a device with presentation
 enabled **must** reserve it for presents, unexposed (RHQ1), and serialize
 the presents there with a lock of its own, so that a native present that
 blocks, as FIFO may, delays no submission; without one, queue zero's lock
-covers the present, and P1 measures the delay. The presenter's own consuming submissions (RHW9)
-run only inside its calls.
+covers the present, and P1 measures the delay. The presenter's own consuming
+submissions (RHW9) run only inside its calls.
 
-**RHW7: Surviving loss.** After a device loss, a presenter **must**
+_On Metal_, an acquire holds the borrow while it sets the layer's properties
+and not while it waits for the acquisition thread, which calls `nextDrawable`
+without one, and a present holds it for
+the drawable's `present`, which took 0.03 ms at the median in P9. The owner
+thread is AppKit's main thread, where the program also reads the window's size
+and its layer. A present takes queue zero's lock for its submission (RHW4) and
+none for `present`, which is no queue operation, so no queue is reserved.
+
+**RHW7: Surviving loss.** A presenter's _native state_ is, on Vulkan, its
+swapchains, surface, semaphores and fences, and, on Metal, the drawables it
+keeps, the layer's residency set on queue zero, the layer's `device` and its
+reference to the layer. After a device loss, a presenter **must**
 survive: once the lost device's drain is established
 ([RHQ8](./submission.md#_2-device-loss)), it releases its own native
-state — swapchain, surface, semaphores and fences — when it is next reattached or destroyed, and reattaching it to a new device
+state when it is next reattached or destroyed, and reattaching it to a new device
 **must** fail with `deviceLost` until the lost device's drain is
 established ([RHQ6](./submission.md#_2-device-loss)), because the window's
-surface and swapchain stay with the lost device until then; once it is
+surface and swapchain, or its layer, stay with the lost device until then; once it is
 established, reattaching **must** rebuild that state for the same window, with the window, its event
-loop and the program's reference to the presenter untouched. A
-reattachment first reserves its cleanup memory (RHW9), then releases the
-whole old native state — swapchain before surface, with their semaphores
-and fences — and only then creates the new surface and swapchain, because
-Vulkan allows a window at most one swapchain that is not retired (some
-window systems enforce it per surface) and the old one belongs to the lost
-device; releasing the old surface first is
-conservative, since some window systems accept a second surface of a
-window. Releasing before creating is the portable order, holding under
-Vulkan's per-window text and under a per-surface enforcement alike. A creation that then fails releases whatever it already created,
-a new surface included, and leaves the presenter _detached_, with no native
+loop and the program's reference to the presenter untouched. A reattachment
+**must** release the whole old native state first and only then create the new
+one. A creation that then fails releases whatever it already created and
+leaves the presenter _detached_, with no native
 state and its window alive: a detached presenter makes no native call,
 its acquire, present and discard return `deviceLost` as on the lost
 device, `releaseParkedPresenters` finds nothing of it, its destruction
@@ -326,9 +468,9 @@ reattached: the old window **must** stay alive with the quarantined device,
 and the program presents to a new window. A presenter destroyed on a lost
 device whose drain is not established, whether its destruction began
 before or after the loss was observed, provided the loss is observed
-before its native release begins, **must** release only its host-side
-state and _park_ its native state — swapchain, surface, semaphores and
-fences — with the device, and the window **must** stay alive while that
+before its native release begins, **must** release only its host-side state
+and _park_ its native state with the device, and the window **must** stay
+alive while that
 state is parked. Destruction decides once, when its native release
 begins and from the device's state read then, whether it releases or
 parks; a loss observed between that read and the first native release call
@@ -352,10 +494,42 @@ parked is a programmer error the debug mode reports. Under quarantine,
 parked state and its windows are retained for the rest of the process.
 `waitIdle` and `destroyDevice` never touch the window system.
 
+_On Vulkan_, a reattachment reserves its cleanup memory (RHW9) before it
+releases anything, and releases swapchains before the surface. It releases
+before it creates because
+Vulkan allows a window at most one swapchain that is not retired (some
+window systems enforce it per surface) and the old one belongs to the lost
+device; releasing the old surface first is
+conservative, since some window systems accept a second surface of a
+window. Releasing before creating is the portable order, holding under
+Vulkan's per-window text and under a per-surface enforcement alike.
+
+_On Metal_, a reattachment sets the new device on the same layer and adds the
+layer's new residency set to the new device's queue zero; the old set is
+invalid once the device changes. A reattachment and a destruction first wait
+for the outstanding request, if any, and release its answer, which no GPU work
+uses; a destruction then ends and joins the acquisition thread, on a lost
+device and under quarantine too. So each **may** take as long as one request:
+up to a second by Apple's documentation, and the reason the layer's timeout
+stays on. A failed reattachment leaves the layer with no device and the thread
+with the detached presenter. The presenter holds its own reference to the
+layer, but the rule that the window stays alive holds here as well: a window
+closed during a loss was never run.
+
 **RHW8: Present mode.** The present mode — FIFO, mailbox or immediate —
-**must** be a parameter of presenter creation, changeable only by
-recreating the swapchain, and a mode the surface does not offer **must** be
-refused with `unsupported` rather than replaced. The swapchain **must** be
-created with a present-mode list naming only that mode, so that Vulkan
-bounds its progress by that mode's minimum image count (RHW2). Which mode a program
+**must** be a parameter of presenter creation, and a mode the window system
+does not offer **must** be
+refused with `unsupported` rather than replaced. Which mode a program
 should use for pacing is [open question Q9](./decisions.md#q9-present-mode-and-pacing).
+
+_On Vulkan_, the mode is changeable only by recreating the swapchain, which
+**must** be created with a present-mode list naming only that mode, so that
+Vulkan bounds its progress by that mode's minimum image count (RHW2).
+
+_On Metal_, FIFO is `displaySyncEnabled` on and immediate is it off; a layer
+has no mailbox, which **must** be refused. Creation also takes the number of
+drawables, `maximumDrawableCount`: 2 or 3, 3 if it is left out, and any other
+number **must** be refused with `invalidArgument`, since the layer throws an
+exception at one. The Vulkan presenter ignores that number: its count follows
+the surface
+([RHI-D124](./decisions.md#rhi-d124-a-metal-layer-offers-fifo-and-immediate)).
