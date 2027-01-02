@@ -897,12 +897,14 @@ directory, produced by the code committed beside it; all were recorded between
       and where a loss is injected and observed while it is open,
       `deviceLost`, each clean and with no native recording call; a command
       recorded into it after the lease's end that names nothing of the lease
-      is clean and reaches no native call, and so is a draw, its PSO bound
-      before, recorded into a pass that was still open when the lease ended; a
-      texture that only a copy recorded after the lease's end names is
-      destroyed before the pool's reset, clean; where another thread observes
-      an injected loss just before the program presents a recording whose
-      lease it still holds, the present returns `deviceLost` with no report
+      is clean and reaches no native call, and so is a draw recorded into a
+      pass that was still open when the lease ended, its PSO bound in that
+      pass before, and ending the recording then succeeds, whether or not the
+      program ends the pass first; a texture with no live view that only a
+      copy recorded after the lease's end names is destroyed before the pool's
+      reset, clean; where another thread has observed an injected loss before
+      the program's present of a recording whose lease it still holds begins,
+      the present returns `deviceLost` with no report
       and no native call (RHW2, RHI-D151); on a live device, after the pool's
       reset, which returns its reservation, a new recording from it is
       submitted and runs; submitting the buffer instead gives one

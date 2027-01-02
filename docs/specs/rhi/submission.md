@@ -241,11 +241,11 @@ Admission **must** close at the first observation: a call that starts after
 any call has observed the loss **must** return `deviceLost`. A wait in
 progress when the loss is observed on another thread **must** return
 `deviceLost` without waiting for its point or its timeout, and an
-observation in progress returns `deviceLost` as RHQ14's last rule says. A
-wait whose native success the counter does not confirm is itself an
+observation in progress returns `deviceLost` as RHQ14's last rule says. A wait
+whose native success a counter read that succeeds contradicts is itself an
 observation of the loss: it marks the device lost and returns `deviceLost`
-(RHQ4, [RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), and so is
-a `waitIdle` whose native success a counter does not confirm.
+(RHQ4, [RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), and so is a
+`waitIdle` whose native success a counter so contradicts.
 
 **RHQ6: Loss is sticky, and the drain is proven.** After any call has
 observed the loss, every later call on that device **must** return

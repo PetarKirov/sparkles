@@ -2990,7 +2990,8 @@ from `waitIdle` that value means that the device has drained.
 ### RHI-D151: One order of checks after a lease ends
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-its last check corrected by RHI-D155 · **Revisit:** with RHI-D130 or RHI-D145.
+its rule for a poisoned buffer corrected by RHI-D155 · **Revisit:** with
+RHI-D130 or RHI-D145.
 
 RHI-D145 meant a program in the middle of a frame when its lease ends to go on
 without an error, and RHW2 said only that its commands are dropped. A debug

@@ -141,9 +141,10 @@ order
 2. A call that begins after a loss has been observed gets no ended-lease
    report, since the loss may have ended the lease before the program could
    know of it: `end`, `submit` and a present return `deviceLost` (RHQ6), and a
-   recording call is dropped.
+   recording call is dropped and makes no report.
 3. On a live device, the debug mode reports one ended-lease error at a command
-   that names a handle of an ended lease, and one at a `submit` of a command
+   that names a handle of an ended lease in its arguments, and one at a
+   `submit` of a command
    buffer recorded with one, by the lease's serial, even when a later lease
    has the same image
    ([RHI-D130](./decisions.md#rhi-d130-the-end-of-a-lease-ends-its-recordings-holds)).

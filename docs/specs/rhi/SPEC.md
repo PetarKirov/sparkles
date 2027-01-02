@@ -136,7 +136,8 @@ mode, and its effect is undefined.
    may still touch is freed without proof: an observed point, or a drain
    established after a loss.
 6. **Errors are values.** Every operation that can fail returns an error
-   value, a null handle or an empty aggregate. Device loss is one such value,
+   value, a null handle, an empty aggregate or `false`. Device loss is one
+   such value,
    it is sticky, and it never throws.
 7. **One host API on every path; one shader binary per path.** The host
    calls, their arguments and their results are the same on every backend
@@ -184,7 +185,8 @@ memory imported without a copy. The first three are requirements here
 ## 4. Requirements that span the topics
 
 **RHG1: Errors are values.** Every operation that can fail **must** report
-the failure as a `GpuError` value, a null handle or an empty aggregate, and
+the failure as a `GpuError` value, a null handle, an empty aggregate or, from
+a Boolean operation, `false`, and
 **must not** throw or abort. Recording and submission **must** be
 `nothrow @nogc`. Detail beyond the value **may** go to the diagnostic
 callback.

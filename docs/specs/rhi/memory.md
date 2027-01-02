@@ -83,8 +83,9 @@ CPU **must not** be able to address it.
 
 **RHM7: Size and alignment.** `getTextureSizeAlign(device, desc)` **must**
 return the bytes and the alignment that a texture of that description
-occupies, and the capability `textureHeapAlignment` **must** be a multiple
-of every alignment it returns. `createTexture(device, desc, heap, offset)`
+occupies, and the capability `textureHeapAlignment` **must** be a multiple of
+every alignment it returns for a description the device supports.
+`createTexture(device, desc, heap, offset)`
 **must** succeed for any offset that is a multiple of the returned alignment
 and leaves the texture inside the heap, given memory for the descriptor
 itself, and **must** return null for any other offset. A texture heap **must** be
