@@ -855,10 +855,13 @@ directory, produced by the code committed beside it; all were recorded between
       acquire, `UINT64_MAX` and one below it where forward progress cannot be
       guaranteed, and under that of the cleanup's wait and of the wait for a
       present fence. A slice's deadline for a lock is checked the same way:
-      with a reading that
-      leaves the clock 100 ms of its range it is the end of the range, and
-      with one that leaves nothing the lock is tried without blocking (RHG3,
-      RHI-D164). An acquire, a cleanup's wait
+      a slice that ends exactly at tick `long.max - 1`, one that would end a
+      tick later and one cut to the 100 ms left before `MonoTime.max` each get
+      that tick as their deadline, and the lock's own conversion
+      (`Deadline.at`) is asked and does not answer "never" (`isNever`) for
+      any; with a reading at either of the two last ticks the lock is tried
+      without blocking (RHG3, RHI-D164, RHI-D168). An acquire, a cleanup's
+      wait
       and a recovery's wait for a present fence that start with `Duration.max`
       and nothing to wait for before them each record the cap of their own
       native call as the converted value, and the slice's 250 ms as the
@@ -1081,7 +1084,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D49, RHI-D52, RHI-D54, RHI-D55, RHI-D61, RHI-D66, RHI-D76, RHI-D114,
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
-      RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164).
+      RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

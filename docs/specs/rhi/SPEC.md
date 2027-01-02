@@ -245,8 +245,12 @@ tables may; a wait for one
 that counts against a timeout
 ([RHW2](./presentation.md#requirements)) **must** use its deadline form
 (SYM3), except when the time the timeout leaves exceeds the room left on the
-clock (`MonoTime`), its range less its reading, which the check
-compares before adding the two, so that no sum wraps: that wait **must**
+clock (`MonoTime`), its range less its reading, which the check compares in
+ticks before adding the two, so that no sum wraps. That range ends at the last
+deadline the lock treats as one, tick `long.max - 1`, since `MonoTime.max`
+itself means no deadline to `sparkles.base.sync`
+([RHI-D168](./decisions.md#rhi-d168-the-clock-ends-at-the-last-finite-deadline)).
+That wait **must**
 use the form without a deadline, so the longest timeout (`Duration.max`)
 waits and never returns `timeout` at once, and it counts as requesting
 what the timeout leaves, and leaves what remains of the timeout when it
@@ -254,8 +258,8 @@ returns (RHI-D93, RHI-D99). That exception is not for the locks a Vulkan
 presenter's call waits for, with a timeout or without one: each such wait
 **must** have a deadline, so that it ends for a loss. It is the slice
 ([RHW2](./presentation.md#requirements)), not the timeout, that is compared
-with the room, before the two are added, and shortened to fit it; where no
-deadline after the reading can be represented, the call tries the lock without
+with the room, before the two are added, and shortened to fit it; where the
+reading is at the end of the range or past it, the call tries the lock without
 blocking and then reads the loss mark and the timeout again, as after any
 slice
 ([RHI-D164](./decisions.md#rhi-d164-a-presenter-s-lock-always-has-a-deadline)).

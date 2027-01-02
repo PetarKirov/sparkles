@@ -3268,7 +3268,8 @@ changes there.
 
 ### RHI-D164: A presenter's lock always has a deadline
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**State:** accepted (author, under the owner's delegation of 2027-01-02); the clock's
+range ends a tick earlier (RHI-D168) ·
 **Revisit when** `sparkles.base.sync`'s deadline form saturates on its own, or
 its lock can be interrupted.
 
@@ -3358,6 +3359,22 @@ for the reserved queue's held lock; a present that fails to enqueue while the
 loss is marked; and the recorded deadlines of a lock, at the end of the clock's
 range too. What a present does with no borrow, which P1 and F1 had as a failed
 borrow, keeps its verdict.
+
+### RHI-D168: The clock ends at the last finite deadline
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** `sparkles.base.sync` represents "no deadline" outside the
+clock's range.
+
+RHI-D164 shortened a slice to the end of the clock's range, and that end is the
+one reading a lock does not take as a deadline: `Deadline` keeps tick `long.max`
+for "never", so `lockUntil` with `MonoTime.max` waits like `lock`. The
+twenty-sixth round's `deadline.d` showed it for a reading 100 ms before the end,
+where the presenter would again have waited for the lock's holder and nothing
+else. The range therefore ends a tick earlier, and a reading there or past it
+takes the attempt that does not block. For every other user the change is
+invisible: a timeout that ends at `MonoTime.max` waited without a deadline
+before and does now.
 
 ## Open questions
 
