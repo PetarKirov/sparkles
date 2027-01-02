@@ -36,3 +36,26 @@ in the tree of tabs and panes: pick it there to bring it back.
 
 Lines between panes inside one floating group cannot be dragged here yet. Files and the
 credits do not open while a session is shown; go back to the local tabs for them.
+
+## What programs report
+
+A program on the server is treated as a local one: its title and directory name the pane,
+its notifications are shown and logged as theirs are, and its
+[status](./getting-started.md#track-a-task) is in Activity (`Leader i`)
+and on the tabs. What was there when you attached, or is still there after a
+reconnection, does not notify you again.
+
+Settings, under **Rex**, which apply at once:
+
+| Setting                                 | Default | What it does                                                         |
+| --------------------------------------- | ------- | -------------------------------------------------------------------- |
+| `rex.activity.blocked`, `error`, `done` | on      | notify when a program enters this state                              |
+| `rex.activity.working`                  | off     | the same when one starts to work                                     |
+| `rex.activity.programMessages`          | on      | pass on the notifications that programs send themselves              |
+| `rex.activity.sounds`                   | off     | let the desktop play its sound for the alerts above                  |
+| `rex.workspace.showActivity`            | on      | show the marks on the tabs                                           |
+| `rex.terminal.copyOnSelection`          | off     | take over what is selected with the mouse in a pane that you control |
+
+A program's copy (OSC 52) goes to your clipboard when the setting `clipboard.osc52.write` allows
+it and no other client has control of the pane. Texts up to 8 MiB arrive, whole or not at
+all; a message says when one did not.

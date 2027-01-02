@@ -4,7 +4,7 @@ module sparkles.terminal_view.program_status;
 import sparkles.base.buffer : HeapBuffer;
 import sparkles.base.text.readers : readInteger;
 
-import sparkles.terminal_view.osc_scan : decodeLine, delimiter, isIdentifier, validPair;
+import sparkles.terminal_view.osc_scan : appendSanitized, decodeLine, delimiter, isIdentifier, validPair;
 
 @safe pure nothrow @nogc:
 
@@ -47,6 +47,8 @@ struct ProgramStatus
     BlockedKind kind;
     int progress = -1;
     ulong updated;
+    /// Tells a report of a terminal elsewhere from a repeated one; 0 for a local one.
+    ulong stamp;
     private char[128] idBytes;
     private char[32] appBytes;
     private char[192] titleBytes;
@@ -56,6 +58,53 @@ struct ProgramStatus
     const(char)[] app() const scope return => appBytes[0 .. appLen];
     const(char)[] title() const scope return => titleBytes[0 .. titleLen];
     const(char)[] message() const scope return => messageBytes[0 .. messageLen];
+}
+
+/// What a terminal elsewhere says of one of its programs (`TRX9`), already decoded.
+struct ProgramReport
+{
+    const(char)[] id, state, kind, app, title, message; ///
+    int progress = -1; ///
+    ulong stamp;       /// Another one for each report.
+}
+
+/**
+`from` as a record, under the limits of OSC 7501: an unknown state is `idle`, controls are
+dropped and a long text is cut. False when its id is not one.
+*/
+bool readReport(scope const ProgramReport from, out ProgramStatus r)
+{
+    static size_t keep(scope const(char)[] text, scope char[] into)
+    {
+        size_t n;
+        cast(void) appendSanitized(text, into, n);
+        return n;
+    }
+
+    bool isValid = true;
+    if (from.id.length > r.idBytes.length
+        || from.id.length && (!pathWithinLimits(from.id, isValid) || !isValid))
+        return false;
+    r.idBytes[0 .. from.id.length] = from.id[];
+    r.idLen = from.id.length;
+    static foreach (s; __traits(allMembers, ProgramState))
+        if (from.state == s)
+            r.state = __traits(getMember, ProgramState, s);
+    static foreach (k; __traits(allMembers, BlockedKind))
+        if (from.kind == k && r.state == ProgramState.blocked)
+            r.kind = __traits(getMember, BlockedKind, k);
+    if (from.progress >= 0 && from.progress <= 100
+        && (r.state == ProgramState.working || r.state == ProgramState.blocked))
+        r.progress = from.progress;
+    if (from.app.length <= r.appBytes.length && isIdentifier(from.app))
+    {
+        r.appBytes[0 .. from.app.length] = from.app[];
+        r.appLen = from.app.length;
+    }
+    r.titleLen = keep(from.title, r.titleBytes[]);
+    r.messageLen = keep(from.message, r.messageBytes[]);
+    r.stamp = from.stamp;
+    return true;
 }
 
 private bool parse(scope const(char)[] body, out ProgramStatus r, out bool clear)
@@ -198,6 +247,12 @@ struct ProgramStatuses
             return;
         if (clear)
             return prune(false, r.id);
+        set(r);
+    }
+
+    /// Replaces the record of `r`'s id, or adds it.
+    private void set(ref ProgramStatus r)
+    {
         r.updated = ++generation;
         size_t oldest;
         foreach (i, ref current; rows[])
@@ -214,6 +269,54 @@ struct ProgramStatuses
             rows[oldest] = r;
         else
             rows ~= r;
+    }
+
+    /// Takes a report of a terminal elsewhere. One that is here already changes nothing.
+    package void take(scope const ProgramReport report)
+    {
+        ProgramStatus r;
+        if (!readReport(report, r))
+            return;
+        if (auto held = find(r.id))
+        {
+            r.updated = held.updated;
+            if (r == *held)
+                return;
+        }
+        set(r);
+    }
+
+    /// Removes one record, and not those below it.
+    package void remove(scope const(char)[] id)
+    {
+        foreach (i, ref r; rows[])
+            if (r.id == id)
+            {
+                foreach (next; i + 1 .. rows.length)
+                    rows[next - 1] = rows[next];
+                rows.length = rows.length - 1;
+                ++generation;
+                return;
+            }
+    }
+
+    /// Makes `all` the only records. Those that stay keep their place and generation.
+    package void replace(scope const(ProgramReport)[] all)
+    {
+        for (size_t i = rows.length; i > 0; --i)
+        {
+            bool stays;
+            foreach (ref report; all)
+                if (report.id == rows[i - 1].id)
+                    stays = true;
+            if (!stays)
+            {
+                const gone = rows[i - 1].idBytes;
+                remove(gone[0 .. rows[i - 1].idLen]);
+            }
+        }
+        foreach (ref report; all)
+            take(report);
     }
 }
 
@@ -258,6 +361,49 @@ struct ProgramStatuses
     assert(s.records.length == 2 && s.records[1].progress == -1);
     s.report("state=working:progress=429496729600");
     assert(s.records[0].progress == -1);
+}
+
+/// A server sends every record again after a reconnection.
+@("program_status.remoteReports")
+@safe pure nothrow @nogc unittest
+{
+    ProgramStatuses s;
+    static immutable ProgramReport[3] first = [
+        {state: "blocked", kind: "auth", app: "sudo", message: "Pass\x1bword\n?", progress: 7, stamp: 1},
+        {id: "a/b", state: "done", kind: "auth", progress: 50, stamp: 2},
+        {id: "bad//id", state: "done", stamp: 3},
+    ];
+    s.replace(first[]);
+    assert(s.records.length == 2 && s.generation == 2);
+    assert(s.find("").kind == BlockedKind.auth && s.find("").progress == 7);
+    assert(s.find("").message == "Password?" && s.effectiveApp("a/b") == "sudo");
+    assert(s.find("a/b").kind == BlockedKind.unspecified && s.find("a/b").progress == -1);
+
+    s.replace(first[]);
+    assert(s.generation == 2, "nothing is new");
+    static immutable ProgramReport again = {id: "a/b", state: "done", stamp: 4};
+    s.take(again);
+    assert(s.generation == 3, "the same state, reported again");
+    static immutable ProgramReport unknown = {id: "a", state: "sleeping", app: "not an app"};
+    s.take(unknown);
+    assert(s.find("a").state == ProgramState.idle && !s.find("a").app.length);
+
+    s.remove("a");
+    assert(s.find("a") is null && s.find("a/b") !is null, "only the one that was named");
+    s.replace(null);
+    assert(!s.records.length);
+}
+
+@("program_status.remoteReports.longTextIsCut")
+@safe pure nothrow @nogc unittest
+{
+    static immutable char[5000] long_ = 'x';
+    const ProgramReport huge = {state: "error", title: long_[], message: long_[], app: long_[]};
+    ProgramStatus r;
+    assert(readReport(huge, r));
+    assert(r.title.length == 192 && r.message.length == 2048 && !r.app.length);
+    const ProgramReport badId = {id: long_[], state: "error"};
+    assert(!readReport(badId, r));
 }
 
 ///

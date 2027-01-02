@@ -1478,7 +1478,10 @@ void applyToWorkspace(H)(ref H host, TerminalConfig c)
     host.tabsOpener = c.ui.tabsOpener;
     host.paneChrome = c.ui.paneChrome;
     host.notificationsConfig = c.notifications;
-    host.programStatus = c.programStatus;
+    host.setProgramStatus(c.programStatus);
+    host.rexActivity = c.rex.activity;
+    host.rexShowsActivity = c.rex.workspace.showActivity;
+    host.rexCopiesSelection = c.rex.terminal.copyOnSelection;
     host.viewerLineNumbers = c.viewer.lineNumbers;
     host.viewerCodeLineNumbers = c.viewer.codeLineNumbers;
     const policy = protocolPolicyFrom(c);
@@ -1489,6 +1492,7 @@ void applyToWorkspace(H)(ref H host, TerminalConfig c)
         tv.setProgramStatusEnabled(c.programStatus.enabled);
         tv.opts.scrollbackLimit = limit;
     }
+    host.refreshActivities();
     host.invalidate();
 }
 

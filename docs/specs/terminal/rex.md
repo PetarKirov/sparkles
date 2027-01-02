@@ -211,17 +211,55 @@ Resize goes through `com.superlogical.terminal.resize`. Ownership
 changes apply when the client owns the block or no client does. A `block_event`
 names the block, its creator and the event, and the client **must** read the
 names of a terminal's events only from a terminal's creator. A reported directory
-is a `file://` URL or a plain path, and the client **must** store the path. Server
-`block_event`s update pane title, directory, process, activity, notifications
-and clipboard copies; clipboard reads use `com.superlogical.terminal.clipboard_read`
-or `blob_read` with byte offsets and an 8 MiB cap. Remote control **must** be
-on by default per host (`takeControl`), taking ownership and requesting the
+is a `file://` URL or a plain path, and the client **must** store the path. Taking
+control **must** be on by default per host (`takeControl`), taking ownership and requesting the
 client's viewport size on connect; turning it off leaves ownership manual. The
 client **must** ask once per terminal and connection: when another client takes
 control, or the user releases it, it stays so until the user asks.
 When the pending input buffer overflows, the client **must** discard the
 whole unsent batch and notify the user once. A missing key could change the
 command a later Enter would submit.
+
+What a program of a remote pane reports **must** go the way that a local program's
+report goes, under the same limits, because it is as little trusted: a title, a
+directory and a process name lose their control characters, a status record has the
+limits of [TPS1](./program-status.md), and at most 32 notifications are taken in one
+pass. An event or a field that is unknown or malformed changes nothing. A title that a
+program sets **must** stay until the program clears it or the server's label changes; a
+view of the session says nothing of it.
+
+The server holds the status records. For each terminal that comes with a view, and for
+each new connection, the client **must** read `program_status` and `process`, hold back
+the events that arrive meanwhile, and then apply those that the answer does not include.
+Activity **must** show the records of every pane. An alert follows `rex.activity`, which
+names the states that interrupt the user, in place of `programStatus.notify`; the
+route, the rate limit and what an alert may say are those of
+[TPS4](./program-status.md). What a pane had already when it came is no news, and
+neither is a record that is the same after a reconnection; a state that changed
+meanwhile is. `rex.activity.sounds`, off by default, decides whether an alert asks the
+desktop's notification server for silence. `rex.activity.programMessages` lets
+`desktop_notification` through to the pane's notification route and log.
+`rex.workspace.showActivity` shows the marks in the tabs, when
+`programStatus.showInTabs` does too. All of these **must** apply at once.
+`programStatus.enabled` withdraws remote records too, and reads them again when it is
+turned on.
+
+A copy **must** reach the clipboard only when the policy for programs' writes
+([TPR20](./protocols.md)) allows it, and through the same hook and message. Every
+client of a session hears of every copy, so `clipboard_written` counts only when this
+client has control of the pane or nobody has, and `selection_copied` only when this
+client has control and `rex.terminal.copyOnSelection` is on. A text that the event
+leaves out is read with `com.superlogical.terminal.clipboard_read` or `blob_read`:
+with the id of the event, by byte offsets, up to 8 MiB in all. The client **must**
+refuse an answer with another id or total, one that goes beyond the total, ends early,
+has no end or brings nothing; the clipboard gets the whole text or none of it. At most
+one copy is read at a time. A newer copy, anything that the user copies in the
+workspace, a lost connection, another session and a detach **must** end it, and whether
+it is allowed is decided again when it is complete. An event without a text, an id and
+a size is left alone, because an older server writes the same for an empty text and for
+one that is too large. The text **must not** be logged, and a message about it names
+only the program. The host's `remoteControl` setting is about other actions and decides
+nothing here.
 
 ## 8. Transports and Android (`TRX10`)
 
@@ -291,7 +329,7 @@ or its host leaves the configuration.
 | `TRX6`  | full                                                                                                                                                                                            | `RexDataStream`, `RexDataStream.resume`, `RexPaneStream`, `SnapshotBuffer`, `RexApcParser`, `parseResizeApc`, `parseThemeApc`, `parseChildExitApc`                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `TRX7`  | full                                                                                                                                                                                            | `TerminalView`, `TerminalView.openRemote`, `feedRemoteSnapshot`, `feedRemoteVt`, `applyRemoteResize`, `markRemoteExit`                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `TRX8`  | full                                                                                                                                                                                            | `Workspace.mintRemote`, `WorkspaceHost.applyRexView`, `WorkspaceHost.rememberRexTarget`, `WorkspaceHost.run`, `applySavedRexSession`, `SessionPicker`, `RexController.resizeSplit`, `RexController.moveBlock`, `RexController.floatBlock`, `WorkspaceHost.moveRexDivider`, `WorkspaceHost.dragFloat`, `FloatLayer`, `RenamePrompt`, `rex_layout.controller.ofManyMovesOnlyTheLastIsSent`, `workspace_host.moveDivider.theServerHasTheLastWord`, `workspace_host.applyRexView.moreThanTheLocalLimits`, `rex_live.app.layoutChangesGoThroughTheServer` |
-| `TRX9`  | partial: encoded input, paste, resize, ownership toggle and take-control default on connect, focus/zoom and title/pwd events route; notifications, activity and clipboard events follow         | `RexPaneBridge`, `RexControl.post`, `rexMaxPosted`, `RexEvent`, `ToolAction`, `RexHostConfig`                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `TRX9`  | full                                                                                                                                                                                            | `RexPaneBridge`, `RexControl.post`, `rexMaxPosted`, `RexEvent`, `ToolAction`, `RexHostConfig`, `RexCopyReader`, `RexController.readCopy`, `WorkspaceHost.applyRexReport`, `WorkspaceHost.takesRexCopy`, `TerminalView.replaceRemoteStatuses`, `AlertStates`, `rex.terminal.copyReader.refusals`, `rex_report.activity.statesSettingsAndReconnection`, `rex_report.copies.policyOwnershipAndSettings`, `rex_report.copies.refusedCancelledAndOutdated`, `rex_live.app.activityNotificationsAndCopies`                                                 |
 | `TRX10` | full: one client for Unix sockets, TCP and TLS on every platform, on one event-loop thread; both Android apps attach, type and judge certificates in the emulator                               | `RexLoop`, `RexTask`, `RexSocket`, `openSocket`, `closeSocket`, `WorkspaceHost.pollRex`, `WakeSignal`, `workspace_host.pollRex.isWokenByUpdatesAndNotByTime`                                                                                                                                                                                                                                                                                                                                                                                         |
 | `TRX11` | partial: `rex` schema, CLI flags, saved-host auto-connect, the host editor (add, remove, reorder, test, whole-array save) and live endpoint reconnect exist; SSH secrets platform store follows | `RexConfig`, `TerminalSettingsStore`, `RexController`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `TRX12` | full: read-only per-host catalogs, global tree of local tabs/panes and Rex hosts, sessions, windows and blocks, fuzzy search, picking and host status/error                                     | `RexCatalog`, `RexCatalogSpec`, `rexCatalogSpecs`, `WorkspaceHost.syncRexCatalogs`, `WorkspaceHost.globalTree`, `WorkspaceHost.pickGlobalNode`, `GlobalTree`, `GlobalNode`                                                                                                                                                                                                                                                                                                                                                                           |

@@ -25,6 +25,7 @@ import sparkles.ui.components.dock : Axis, DockFrames, DockLayout, DividerFrame,
 import sparkles.ui.geometry : Rect;
 
 import std.datetime.systime : Clock, SysTime;
+import std.json : JSONValue;
 import core.time : MonoTime;
 
 import std.algorithm.comparison : min;
@@ -41,11 +42,12 @@ import global_tree : GlobalNode, GlobalNodeKind, GlobalTree;
 import session_picker : SessionEntry, SessionPicker;
 import confirmations : ClipboardRead, CloseConfirm, PasteConfirm;
 import sparkles.terminal_view.notification_log : NotificationLog, NotificationRoute;
-import sparkles.terminal_view.osc_scan : Notification;
+import sparkles.terminal_view.osc_scan : Notification, NotificationProtocol;
+import sparkles.terminal_view.program_status : ProgramReport;
 import sparkles.terminal_view.protocols : PasteConfirmRequest;
 import keymap : KeyCommand, TermCommand;
 import settings : ButtonLabels, LinkAction, NotificationsConfig, OnExit, OpenTarget,
-    OverlayStyle, PaneChrome, RexCloseConfirm, TabsOpener;
+    OverlayStyle, PaneChrome, RexActivityConfig, RexCloseConfirm, TabsOpener;
 import links : canOpen, LinkConfirm, openUri, schemeOf;
 import surfaces : pixelTarget, SurfaceContext, Surfaces;
 import sparkles.ui.components.scroll_body : ScrollBody;
@@ -55,9 +57,10 @@ import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.style : Slot;
 import workspace : applyRatio, dividerAt, dividerClamp, FloatFrame, FloatLayer, ratioAt, Direction, maxPanesPerTab, maxTabs, PaneSpec,
     Placement, Refusal, restored, saved, SavedWorkspace, Tab, Workspace;
-import sparkles.rex : parseRexColor, parseRexPaletteEntry, RexBlockClosedPayload, RexBlockEventPayload, RexColor, RexEvent,
-    RexLayer, RexLayerBlock, RexLayoutNode, RexPwdChangedPayload, RexSessionInfo,
-    RexSessionView, RexSplit, RexTitleChangedPayload, RexWindow;
+import sparkles.rex : parseRexColor, parseRexPaletteEntry, RexBlockClosedPayload, RexBlockEventPayload, RexColor, RexCopyPayload,
+    RexCopySource, RexDesktopNotificationPayload, RexEvent, RexForegroundPayload, RexLayer, RexLayerBlock, RexLayoutNode, RexProgramStatus, RexProgramStatusChangedPayload,
+    RexProgramStatusRemovedPayload, RexPwdChangedPayload, RexSessionInfo, RexSessionView,
+    RexSplit, RexTitleChangedPayload, RexWindow;
 import sparkles.rex.json : decodeWire;
 import rename_prompt : RenamePrompt;
 import rex_host : RexController, rexMaxLabel, RexPaneBridge, RexSide, RexUpdate, RexUpdateKind;
@@ -243,9 +246,14 @@ struct WorkspaceHost
         static if (__traits(compiles, h.wakeIn(50.msecs)))
             if (!isSignalled && (rex !is null || rexCatalogs.length))
                 h.wakeIn(50.msecs);
-        if (rex !is null)
-            foreach (u; rex.pollUpdates())
+        rexNotified = 0;
+        if (auto ctl = rex)
+            foreach (u; ctl.pollUpdates())
+            {
+                if (rex !is ctl)
+                    break; // an earlier one ended it
                 applyRexUpdate(u);
+            }
         foreach (ref host; rexCatalogs)
             if (host.ctl !is null)
                 foreach (u; host.ctl.pollUpdates())
@@ -277,7 +285,7 @@ struct WorkspaceHost
     NotificationLog notifications;
     /// ditto
     NotificationsConfig notificationsConfig;
-    import activity : ActivityModel, Indicator;
+    import activity : ActivityModel, AlertStates, Indicator;
     import settings : ProgramStatusConfig;
     ProgramStatusConfig programStatus;
     import resume : ResumeStore, ResumePlan;
@@ -307,7 +315,44 @@ struct WorkspaceHost
     ActivityModel activities;
     private MonoTime nextAlert;
 
-    private void updateActivity(PaneId id) @system
+    /// What the programs of a Rex server may do here (`TRX9`): `rex.activity`,
+    /// `rex.workspace.showActivity` and `rex.terminal.copyOnSelection`.
+    RexActivityConfig rexActivity;
+    /// ditto
+    bool rexShowsActivity = true;
+    /// ditto
+    bool rexCopiesSelection;
+    private bool[PaneId] rexReported;  // the panes whose programs' status is known
+    private ulong rexCopySerial;       // the copy that is being read; 0 for none
+    private RexCopySource rexCopySource; // ditto
+    private size_t rexNotified;        // since the last pass
+
+    /// Lets the next alert through, whenever the last one was.
+    version (unittest) void forgetAlertLimit() @safe pure nothrow @nogc
+    {
+        nextAlert = MonoTime.init;
+    }
+
+    /// Applies `programStatus`. What was not taken meanwhile is asked for again.
+    void setProgramStatus(in ProgramStatusConfig config) @system
+    {
+        const isBack = config.enabled && !programStatus.enabled;
+        programStatus = config;
+        if (!isBack || rex is null)
+            return;
+        rexReported = null;
+        rex.readReports();
+    }
+
+    /// Takes over what the panes' records are after a setting changed them.
+    void refreshActivities() @system
+    {
+        foreach (id, tv; pool)
+            updateActivity(id, isKnown: true);
+    }
+
+    // `isKnown`: the user has seen it, or it is as old as the connection.
+    private void updateActivity(PaneId id, bool isKnown = false) @system
     {
         import core.time : seconds;
         import sparkles.terminal_view.notification_log : routeNotification;
@@ -317,8 +362,12 @@ struct WorkspaceHost
         auto tv = pool.byId(id);
         if (tv is null)
             return;
-        const alert = activities.update(id, tv.programStatuses);
-        if (programStatus.notify && alert != ProgramState.idle
+        const isRemote = tv.opts.remote;
+        const states = isRemote
+            ? AlertStates(rexActivity.working, rexActivity.blocked, rexActivity.error, rexActivity.done)
+            : programStatus.notify ? AlertStates.needingAttention : AlertStates.init;
+        const alert = activities.update(id, tv.programStatuses, states);
+        if (!isKnown && alert != ProgramState.idle
             && tv.opts.hooks.notify !is null && MonoTime.currTime >= nextAlert)
         {
             nextAlert = MonoTime.currTime + 5.seconds;
@@ -326,6 +375,7 @@ struct WorkspaceHost
             // Notification titles reach the log. Only Activity gets the message.
             n.appendTitle(text("Pane ", id, " · ", alert));
             n.appendBody("Open Activity for details");
+            n.isSilent = isRemote && !rexActivity.sounds;
             tv.opts.hooks.notify(n, routeNotification(tv.opts.policy.notifyWhen,
                 tv.opts.visible && tv.seen));
         }
@@ -579,6 +629,7 @@ struct WorkspaceHost
             rexTakeAsked = null;
             rexDeclinedControl = null;
         }
+        rexCopySerial = 0;
         rex = ctl;
         rexAttached = false;
         rexConnected = false;
@@ -599,6 +650,7 @@ struct WorkspaceHost
             rex.stop();
             rex = null;
         }
+        rexCopySerial = 0;
         rexAttached = false;
         rexConnected = false;
         rexLastError = null;
@@ -907,7 +959,9 @@ struct WorkspaceHost
                         next.panes ~= *oldSpec;
                         if (auto s = next.spec(id))
                         {
-                            s.titlePin = block.label;
+                            // A view says nothing of the title that a program set.
+                            if (s.rexLabel != block.label)
+                                s.titlePin = s.rexLabel = block.label;
                             s.rexHostId = hostId;
                             s.rexSessionId = sessionId;
                             s.rexWindowId = w.windowId;
@@ -1370,21 +1424,161 @@ struct WorkspaceHost
         if (blockId.length && (blockId in rexPane) !is null)
             if (auto spec = ws.spec(rexPane[blockId]))
             {
-                if (name == "title_changed")
-                {
-                    auto t = decodeWire!RexTitleChangedPayload(payload);
-                    if (t.hasValue && t.value.title.length)
-                        spec.titlePin = t.value.title;
-                }
-                else if (name == "pwd_changed")
-                {
-                    auto p = decodeWire!RexPwdChangedPayload(payload);
-                    if (p.hasValue)
-                        if (auto directory = p.value.directory)
-                            spec.cwd = directory;
-                }
+                if (auto tv = pool.byId(spec.id))
+                    applyRexReport(*spec, *tv, name, payload);
                 repaint = true;
             }
+    }
+
+    // What a program of a remote pane reports. Its texts are as untrusted as those that
+    // a local program writes, and go the same ways.
+    private void applyRexReport(ref PaneSpec spec, ref TerminalView tv, string name, JSONValue payload) @system
+    {
+        import sparkles.base.logger : trace, warning;
+        import sparkles.terminal_view.osc_scan : isOscText, maxTitleBytes, sanitizeTitle;
+        import sparkles.terminal_view.protocols : maxPendingNotifications;
+
+        const id = spec.id;
+        switch (name)
+        {
+            case "title_changed":
+            {
+                auto t = decodeWire!RexTitleChangedPayload(payload);
+                if (!t.hasValue)
+                    return;
+                char[maxTitleBytes] title;
+                const n = sanitizeTitle(t.value.title, title);
+                spec.titlePin = n ? title[0 .. n].idup : spec.rexLabel;
+                return;
+            }
+            case "pwd_changed":
+            {
+                auto p = decodeWire!RexPwdChangedPayload(payload);
+                const directory = p.hasValue ? p.value.directory : null;
+                if (directory.length && isOscText(directory))
+                    spec.cwd = tv.remoteDirectory = directory;
+                return;
+            }
+            case "process_changed":
+            {
+                auto p = decodeWire!RexForegroundPayload(payload);
+                if (p.hasValue)
+                    tv.remoteProcess = plainName(p.value.foreground.label);
+                return;
+            }
+            case "program_status_changed":
+            {
+                auto p = decodeWire!RexProgramStatusChangedPayload(payload);
+                if (!p.hasValue)
+                    return;
+                auto record = p.value.record;
+                record.id = p.value.id;
+                tv.takeRemoteStatus(programReport(record));
+                return updateActivity(id);
+            }
+            case "program_status_removed":
+            {
+                auto p = decodeWire!RexProgramStatusRemovedPayload(payload);
+                if (!p.hasValue)
+                    return;
+                foreach (one; p.value.ids)
+                    tv.removeRemoteStatus(one);
+                return updateActivity(id);
+            }
+            case "desktop_notification":
+            {
+                auto p = decodeWire!RexDesktopNotificationPayload(payload);
+                if (!p.hasValue || !rexActivity.programMessages)
+                    return;
+                if (++rexNotified > maxPendingNotifications)
+                {
+                    if (rexNotified == maxPendingNotifications + 1)
+                        warning(i"rex: more than $(maxPendingNotifications) notifications at once; the others are dropped");
+                    return;
+                }
+                Notification n;
+                n.protocol = p.value.title.length ? NotificationProtocol.osc777 : NotificationProtocol.osc9;
+                n.appendTitle(p.value.title);
+                n.appendBody(p.value.body);
+                return tv.notifyRemote(n);
+            }
+            case "clipboard_written":
+            case "selection_copied":
+            {
+                const source = name == "clipboard_written" ? RexCopySource.program : RexCopySource.selection;
+                auto p = decodeWire!RexCopyPayload(payload);
+                // Its size only: it may be a password (`TPG6`).
+                if (!p.hasValue)
+                    trace(i"rex: pane $(id): a copy that is malformed");
+                else if (!takesRexCopy(spec, tv, source))
+                    trace(i"rex: pane $(id): a copy of $(p.value.bytes) bytes is not for this client");
+                else
+                    applyRexCopy(spec, source, p.value);
+                return;
+            }
+            default:
+                return;
+        }
+    }
+
+    // A label for the title bar, the log and a toast.
+    private static string plainName(scope const(char)[] name) @safe
+    {
+        import sparkles.terminal_view.osc_scan : maxTitleBytes, sanitizeTitle;
+
+        char[maxTitleBytes] plain;
+        return plain[0 .. sanitizeTitle(name, plain)].idup;
+    }
+
+    private static ProgramReport programReport(return scope const RexProgramStatus r) @safe
+        => ProgramReport(r.id, r.state, r.kind, r.app, r.title, r.message,
+            r.progress.isNull ? -1 : r.progress.get, hashOf(r.updatedAt));
+
+    /**
+    Whether a copy made in a remote pane is this user's: the policy for programs'
+    clipboard writes allows it (`TPR20`), and no other client has control of the pane. What
+    was selected with the mouse, which the server shows to every client, counts only with
+    `copyOnSelection` and when this client has control.
+    */
+    private bool takesRexCopy(in PaneSpec spec, in TerminalView tv, RexCopySource source) const @safe pure nothrow @nogc
+    {
+        const isMine = rexClientId.length && spec.rexOwner == rexClientId;
+        return tv.opts.policy.osc52Write && (source == RexCopySource.program
+            ? isMine || spec.rexOwner.length == 0 : isMine && rexCopiesSelection);
+    }
+
+    private void applyRexCopy(in PaneSpec spec, RexCopySource source, RexCopyPayload copy) @system
+    {
+        final switch (copy.delivery) with (RexCopyPayload.Delivery)
+        {
+            case none:
+                return;
+            case here:
+                return takeRexCopy(spec.id, copy.text);
+            case stored:
+                rexCopySource = source;
+                rexCopySerial = rex !is null ? rex.readCopy(spec.rexBlockId, source, copy) : 0;
+                return;
+            case tooLarge:
+                return loseRexCopy(spec.id, "it is over 8 MiB");
+            case lost:
+                return loseRexCopy(spec.id, "the server did not keep it");
+            case malformed:
+                return loseRexCopy(spec.id, "the server's answer is not one");
+        }
+    }
+
+    private void takeRexCopy(PaneId id, string text) @system
+    {
+        auto tv = pool.byId(id);
+        if (tv !is null && tv.opts.hooks.clipboardWrite !is null)
+            tv.opts.hooks.clipboardWrite(text);
+    }
+
+    private void loseRexCopy(PaneId id, string why) @system
+    {
+        rexCopySerial = 0; // an older one would be taken for this one
+        surfaces.toast("The copy by " ~ programName(id) ~ " did not arrive: " ~ why);
     }
 
     private void applyRexUpdate(RexUpdate u) @system
@@ -1402,6 +1596,7 @@ struct WorkspaceHost
                 break;
             case RexUpdateKind.disconnected:
                 rexConnected = false;
+                rexCopySerial = 0;
                 if (rex !is null && rex.reconnect)
                     warning(i"rex: disconnected from $(where); retrying in $(rex.retryDelayMs) ms");
                 else
@@ -1419,6 +1614,39 @@ struct WorkspaceHost
                 break;
             case RexUpdateKind.layoutDone:
                 layoutAnswered(u.serial);
+                break;
+            case RexUpdateKind.reports:
+                if (auto tv = paneForBlock(u.blockId))
+                {
+                    import std.algorithm.iteration : map;
+                    import std.array : array;
+
+                    const id = rexPane[u.blockId];
+                    tv.remoteProcess = plainName(u.process);
+                    tv.replaceRemoteStatuses(u.statuses.map!programReport.array);
+                    // What a pane already had when it came is no news. What changed
+                    // while the connection was away is.
+                    updateActivity(id, isKnown: id !in rexReported);
+                    rexReported[id] = true;
+                }
+                break;
+            case RexUpdateKind.copied:
+            case RexUpdateKind.copyFailed:
+                if (u.serial != rexCopySerial || u.serial == 0)
+                    break; // another copy is newer
+                rexCopySerial = 0;
+                if (auto pane = u.blockId in rexPane)
+                {
+                    if (u.kind == RexUpdateKind.copyFailed)
+                        loseRexCopy(*pane, u.message);
+                    else if (auto spec = ws.spec(*pane))
+                    {
+                        // It was asked for when this was so, and that may have changed.
+                        auto tv = pool.byId(*pane);
+                        if (tv !is null && takesRexCopy(*spec, *tv, rexCopySource))
+                            takeRexCopy(*pane, u.text);
+                    }
+                }
                 break;
             case RexUpdateKind.sessionGone:
                 if (rexSessionId.length && u.sessionId != rexSessionId)
@@ -1657,8 +1885,7 @@ struct WorkspaceHost
         };
         o.hooks.clipboardWrite = (scope const(char)[] text) {
             trace(i"pane $(id): OSC 52 clipboard write, $(text.length) bytes");
-            self.pendingClipboard = text.idup;
-            self.clipboardPending = true;
+            self.setClipboard(text.idup);
             self.surfaces.toast("Copied by " ~ self.programName(id));
         };
         // Ctrl+click on a link (`TPR7`), through the allow-list (`TPR6`).
@@ -1991,6 +2218,7 @@ struct WorkspaceHost
         restoredCommand.remove(id);
         acknowledged.remove(id);
         activities.remove(id);
+        rexReported.remove(id);
         if (owner !is null)
             owner.close(id);
         else
@@ -3210,6 +3438,12 @@ struct WorkspaceHost
         return path;
     }
 
+    private bool isRemotePane(PaneId id) @safe pure nothrow
+    {
+        auto spec = ws.spec(id);
+        return spec !is null && spec.remote;
+    }
+
     /// The tabs and panes, as the opener and the tree show them (`TSS12`).
     TreeTab[] treeTabs(bool compact = false) @system
     {
@@ -3224,7 +3458,7 @@ struct WorkspaceHost
                 TreePane p;
                 p.id = id;
                 p.title = paneTitle(id);
-                if (programStatus.showInTabs)
+                if (programStatus.showInTabs && (rexShowsActivity || !isRemotePane(id)))
                 {
                     const mark = indicator(id);
                     p.title = mark.decorate(p.title);
@@ -3591,8 +3825,7 @@ struct WorkspaceHost
         surfaces.push(new LinkConfirm(link.uri, link.hyperlink,
             canOpen(link.uri, linkSchemes, android), android,
             spec !is null ? homeShortened(spec.cwd) : null, where, (string text) {
-                self.pendingClipboard = text;
-                self.clipboardPending = true;
+                self.setClipboard(text);
                 self.surfaces.toast("Copied");
             }));
         repaint = true;
@@ -4023,6 +4256,7 @@ struct WorkspaceHost
     {
         pendingClipboard = text;
         clipboardPending = true;
+        rexCopySerial = 0; // one that is still being read is older
     }
 
     /// The user's shell, by name, for a pane that ran no command.

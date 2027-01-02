@@ -398,3 +398,80 @@ private string ownerOf(LiveRexServer server, in LiveSession session) @system
     app.type(last, "here\r");
     assert(app.until(() => app.screen(last).canFind("here")), app.screen(last));
 }
+
+@("rex_live.app.activityNotificationsAndCopies")
+@system unittest
+{
+    import sparkles.terminal_view.notification_log : NotificationRoute;
+    import sparkles.terminal_view.osc_scan : Notification;
+    import sparkles.terminal_view.program_status : ProgramState;
+
+    auto server = startServer();
+    scope (exit) server.stop();
+    auto relay = new RexRelay(server.socketPath);
+    scope (exit) relay.stop();
+    const session = server.makeSession("reports", ["/bin/sh", "-c",
+        "stty -echo; set -m; while read -r line; do eval \"$line\"; done"]);
+    auto owner = new App, other = new App;
+    scope (exit) { owner.stop(); other.stop(); }
+
+    string[][App] copies, alerts;
+    void watch(App one) @system
+    {
+        auto hooks = &one.pane(session).opts.hooks;
+        hooks.clipboardWrite = (scope const(char)[] copied) { copies[one] ~= copied.idup; };
+        hooks.notify = (in Notification n, NotificationRoute route) { alerts[one] ~= text(n.title, "|", n.body); };
+    }
+
+    owner.attach(text("ws://127.0.0.1:", relay.port), session.id);
+    assert(owner.until(() => owner.pane(session) !is null));
+    other.attach(server.endpoint, session.id, false);
+    assert(other.until(() => other.pane(session) !is null));
+    watch(owner);
+    watch(other);
+    assert(owner.until(() => owner.host.ws.spec(owner.host.rexPane[session.block]).rexOwner.length != 0));
+    assert(other.until(() => other.host.ws.spec(other.host.rexPane[session.block]).rexOwner.length != 0));
+
+    void both(scope bool delegate(App) @system holds, string what) @system
+    {
+        foreach (one; [owner, other])
+            assert(one.until(() => holds(one)), what);
+    }
+
+    // Both clients show what it says and tell the user; only one is the user's keyboard.
+    owner.type(session, "printf '\\033]7501;state=blocked:kind=permission:app=demo:msg=T0s/\\007'\n");
+    both(one => one.host.activities.rows.length == 1
+        && one.host.activities.rows[0].state == ProgramState.blocked, "blocked");
+    assert(owner.host.activities.rows[0].label.canFind("demo") && owner.host.activities.rows[0].label.canFind("OK?"));
+    owner.type(session, "printf '\\033]777;notify;make;done\\007'\n");
+    both(one => alerts.get(one, null).canFind("make|done"), "a notification");
+    assert(alerts[owner].length == 2 && alerts[other].length == 2, text(alerts.values));
+
+    owner.type(session, "printf '\\033]52;c;aGVsbG8=\\007'\n");
+    assert(owner.until(() => copies.get(owner, null) == ["hello"]));
+    // 1,200,000 bytes: more than one message or one part may hold. The euro signs shift
+    // the parts' ends into characters.
+    owner.type(session, "{ printf '\\033]52;c;'; yes 'x€' | head -c 1200000 | base64 -w0; printf '\\007'; }\n");
+    assert(owner.until(() => copies[owner].length == 2, 20.seconds), text(owner.host.surfaces.toasts));
+    assert(copies[owner][1].length == 1_200_000 && copies[owner][1][0 .. 10] == "x€\nx€\n");
+
+    // What runs in the foreground.
+    owner.type(session, "cat\n");
+    both(one => one.pane(session).foregroundProcessName == "cat", "the foreground process");
+
+    // A new connection reads the same again, and nobody is told twice.
+    const before = alerts[owner].length;
+    assert(relay.drop(RexRelayKind.control) == 1);
+    assert(owner.until(() => relay.opened(RexRelayKind.control) == 2 && owner.host.rexConnected
+        && owner.host.rex.isOnline));
+    cast(void) owner.until(() => false, 500.msecs); // what would come twice would come now
+    assert(owner.pane(session).foregroundProcessName == "cat");
+    assert(alerts[owner].length == before && copies[owner].length == 2);
+
+    // The program ends, and its status with it.
+    owner.type(session, "\x04");
+    assert(other.until(() => other.pane(session) !is null && other.pane(session).foregroundProcessName != "cat"));
+    owner.type(session, "exit\n");
+    assert(other.until(() => other.host.activities.rows.length == 0), text(other.host.activities.rows));
+    assert(copies.get(other, null).length == 0, "the other client does not have control");
+}

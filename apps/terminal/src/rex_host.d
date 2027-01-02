@@ -6,9 +6,9 @@ passes typed updates to the frame loop. The UI never blocks on a socket.
 module rex_host;
 
 import core.atomic : atomicLoad, atomicStore;
-import core.time : MonoTime, msecs;
+import core.time : MonoTime, msecs, seconds;
 import std.algorithm.iteration : filter;
-import std.algorithm.searching : any;
+import std.algorithm.searching : any, canFind;
 import std.array : array;
 import std.conv : to;
 import std.typecons : Nullable;
@@ -18,11 +18,13 @@ import sparkles.base.sync : AutoResetEvent, Mutex, WaitStatus;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.scope_ : checkCancellation, Scope;
 import sparkles.rex : RexApcKind, RexApcParser, RexApcPart, RexApcPartKind,
-    RexBlockClosedPayload, RexBootstrapRequest, RexClient, RexControl, RexDataConnectReply,
+    RexBlockClosedPayload, RexBlockEventPayload, RexBootstrapRequest, RexClient, RexControl, RexCopyPayload,
+    RexCopyReadArgs, RexCopyReader, RexCopyReadReply, RexCopySource, RexDataConnectReply,
     RexDataConnectRequest, RexDataStream, RexEndpoint, RexError, RexErrorKind, RexEvent,
-    RexEventDroppedPayload, RexEventOrder, RexEventScope, RexLoop, RexSessionDestroyedPayload,
+    RexEventDroppedPayload, RexEventOrder, RexEventScope, RexForegroundPayload, RexLoop, RexProgramStatus,
+    RexProgramStatusReply, RexSessionDestroyedPayload,
     RexSessionInfo, RexSessionView, RexSessionViewChangedPayload, RexSessionViewRequest,
-    SnapshotBuffer, RexTask, rexTerminalSubprotocol, scopeOf;
+    SnapshotBuffer, RexTask, rexTerminalSubprotocol, copyMethod, scopeOf;
 import sparkles.rex.loop : inScope;
 import sparkles.rex.json : decodeWire;
 import sparkles.ui_app.wake : WakeSignal;
@@ -58,6 +60,9 @@ enum RexUpdateKind : ubyte
     sessionGone, /// the attached session no longer exists; nothing is attached
     notice,      /// a command failed; the connection goes on
     layoutDone,  /// the layout command `serial` was answered; the view may follow
+    reports,     /// every status record of the block's programs, and the one that runs
+    copied,      /// the whole copied `text` that `serial` asked for
+    copyFailed,  /// there is none: `message` says why
 }
 
 /// One update for the frame loop.
@@ -78,7 +83,10 @@ struct RexUpdate
     string foreground, background, cursor;
     string[] palette;
     long exitCode;
-    ulong serial; // of `layoutDone`
+    ulong serial; // of `layoutDone`, `copied` and `copyFailed`
+    RexProgramStatus[] statuses; // of `reports`
+    string process;              // ditto
+    string text; // of `copied`: private, never to be logged
 }
 
 /// What the frame loop asks the controller to do.
@@ -107,6 +115,8 @@ enum RexCmdKind : ubyte
     layerState,
     renameBlock,
     renameWindow,
+    readCopy,
+    readReports,
 }
 
 /// Which side of another block a moved one goes to.
@@ -138,12 +148,29 @@ struct RexCommand
     double ratio = 0.5;
     double[4] bounds = [0, 0, 1, 1];
     ulong serial;
+    // Of `readCopy`.
+    RexCopyPayload copy;
+    RexCopySource source;
 
     // Whether `next` makes this command useless: both set the same border or layer.
     bool isReplacedBy(in RexCommand next) const @safe pure nothrow @nogc
         => kind == next.kind && (kind == RexCmdKind.resizeSplit
             ? blockId == next.blockId && other == next.other && side == next.side
             : kind == RexCmdKind.resizeLayer && layerId == next.layerId);
+}
+
+/// What a block's programs reported, while it is being read. The events that arrive
+/// meanwhile wait, because the answer may include them or not.
+private final class RexReportRead
+{
+    string blockId;
+    RexEvent[] behind;
+
+    this(string blockId, RexEvent[] behind = null) @safe pure nothrow
+    {
+        this.blockId = blockId;
+        this.behind = behind;
+    }
 }
 
 private struct RexDataRetry
@@ -232,6 +259,19 @@ private struct RexTerminalResizeRequest
     @WireName("session_id") string sessionId;
     @WireName("block_id") string blockId;
     RexTerminalResizeArgs args;
+}
+
+private struct RexReadRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+}
+
+private struct RexCopyReadRequest
+{
+    @WireName("session_id") string sessionId;
+    @WireName("block_id") string blockId;
+    RexCopyReadArgs args;
 }
 
 private struct RexBlockIdsRequest
@@ -683,6 +723,12 @@ class RexController
     private RexEventOrder order;
     private MonoTime viewRetry = MonoTime.max; // when a view that did not come is asked for again
     private string clientId;
+    private RexReportRead[string] reportReads; // by block
+    private RexReportRead[] reportQueue;
+    private bool[string] reportsKnown;         // the blocks whose reports were asked for
+    private AutoResetEvent reportReady;
+    private RexCommand copyAsked; // the newest copy, which alone matters; none if its serial is 0
+    private AutoResetEvent copyReady;
 
     this(RexEndpoint endpoint, string hostId, string label = null,
         string versionText = "dev", string preferredSession = null,
@@ -848,6 +894,25 @@ class RexController
 
     private ulong lastSerial; // the frame loop's
 
+    /**
+    Queues reading the copied text that `copy` names, which has to be a stored one. It
+    comes whole, as `RexUpdateKind.copied`, or `copyFailed` says why not. A newer one, or
+    the end of the connection, ends it without either. Returns its serial, and 0 when
+    there is no connection.
+    */
+    ulong readCopy(string blockId, RexCopySource source, RexCopyPayload copy)
+    {
+        if (!isOnline)
+            return 0;
+        RexCommand cmd = {RexCmdKind.readCopy, blockId: blockId, serial: ++lastSerial, copy: copy, source: source};
+        queue(cmd);
+        return cmd.serial;
+    }
+
+    /// Queues reading again what the programs of every block report.
+    void readReports()
+        => queue(RexCommand(RexCmdKind.readReports));
+
     /// Queues creating a new session.
     void newSession()
         => queue(RexCommand(RexCmdKind.newSession));
@@ -940,7 +1005,13 @@ class RexController
                     scope (exit)
                         streamScope = null;
                     dataRefresh = true;
-                    if (sc.trySpawn(&sendInput))
+                    copyAsked = RexCommand.init; // one of the last connection is late
+                    bool isReady = sc.trySpawn(&sendInput) && sc.trySpawn(&readCopies);
+                    // Several, so that a session with many panes does not wait for
+                    // a distant server once for each.
+                    foreach (_; 0 .. 4)
+                        isReady = isReady && sc.trySpawn(&readBlockReports);
+                    if (isReady)
                         serve();
                     atomicStore(online, 0);
                     stopDataStreams();
@@ -1096,7 +1167,149 @@ class RexController
         viewBlocks = null;
         foreach (block; view.blocks)
             viewBlocks[block.blockId] = true;
+        wantNewReports();
         return true;
+    }
+
+    // Asks for the reports of the blocks that came with the view.
+    private void wantNewReports() @system
+    {
+        const before = reportsKnown;
+        reportsKnown = null;
+        foreach (block; view.blocks)
+            if (block.isTerminal && block.available && block.blockId.length)
+            {
+                reportsKnown[block.blockId] = true;
+                if (block.blockId !in before)
+                    wantReports(block.blockId);
+            }
+        foreach (id; reportReads.keys)
+            if (id !in reportsKnown)
+                reportReads.remove(id);
+    }
+
+    private void wantReports(string blockId) @system
+    {
+        // One that is under way may have missed what this is for.
+        auto last = reportReads.get(blockId, null);
+        auto read = new RexReportRead(blockId, last !is null ? last.behind : null);
+        reportReads[blockId] = read;
+        reportQueue ~= read;
+        reportReady.set();
+    }
+
+    // A fiber that reads the reports of one block after another.
+    private void readBlockReports() @system
+    {
+        do
+            while (reportQueue.length)
+            {
+                auto read = reportQueue[0];
+                reportQueue = reportQueue[1 .. $];
+                if (reportQueue.length)
+                    reportReady.set(); // for the next fiber
+                if (reportReads.get(read.blockId, null) !is read)
+                    continue;
+                auto of = RexReadRequest(sessionId, read.blockId);
+                auto status = control.request("com.superlogical.terminal.program_status", of);
+                auto process = control.request("com.superlogical.terminal.process", of);
+                if (isCancelled || control.hasEnded)
+                    return;
+                if (reportReads.get(read.blockId, null) !is read)
+                    continue;
+                reportReads.remove(read.blockId);
+                RexUpdate u = {kind: RexUpdateKind.reports, blockId: read.blockId};
+                if (!process.hasError)
+                {
+                    auto runs = decodeWire!RexForegroundPayload(process.value.payload);
+                    if (!runs.hasError)
+                        u.process = runs.value.foreground.label;
+                }
+                auto records = status.hasError ? typeof(decodeWire!RexProgramStatusReply(status.value.payload)).init
+                    : decodeWire!RexProgramStatusReply(status.value.payload);
+                const isRead = !status.hasError && !records.hasError;
+                if (isRead)
+                {
+                    u.statuses = records.value.records;
+                    push(u);
+                }
+                else
+                    trace(i"rex: the program status of $(read.blockId) was not read");
+                foreach (e; read.behind)
+                {
+                    const isOfProcess = reportOf(e).name == "process_changed";
+                    if (isOfProcess ? process.hasError || e.seq > process.value.seq
+                        : !isRead || e.seq > status.value.seq)
+                        pushEvent(e);
+                }
+            }
+        while (reportReady.waitUntil(MonoTime.max, true) == WaitStatus.ok);
+    }
+
+    // The report that the answer to `readBlockReports` may include, or one without a name.
+    private static RexBlockEventPayload reportOf(RexEvent e) @system
+    {
+        if (e.name != "block_event")
+            return RexBlockEventPayload.init;
+        auto p = decodeWire!RexBlockEventPayload(e.payload);
+        return p.hasValue && p.value.isOfTerminal && reportNames.canFind(p.value.name)
+            ? p.value : RexBlockEventPayload.init;
+    }
+
+    private static immutable string[] reportNames =
+        ["program_status_changed", "program_status_removed", "process_changed"];
+
+    private void pushEvent(RexEvent e) @system
+    {
+        RexUpdate u = {kind: RexUpdateKind.event, event: e};
+        push(u);
+    }
+
+    // The fiber that reads copied texts. One at a time: the clipboard holds the newest.
+    private void readCopies() @system
+    {
+        do
+            while (copyAsked.serial != 0)
+            {
+                auto ask = copyAsked;
+                copyAsked = RexCommand.init;
+                readCopy(ask);
+            }
+        while (copyReady.waitUntil(MonoTime.max, true) == WaitStatus.ok);
+    }
+
+    private void readCopy(RexCommand ask) @system
+    {
+        // The server does not keep it longer.
+        const deadline = MonoTime.currTime + 60.seconds;
+        const session = sessionId;
+        auto reader = RexCopyReader(ask.copy);
+        void give(RexUpdateKind kind, string why, string text = null)
+        {
+            RexUpdate u = {kind: kind, blockId: ask.blockId, serial: ask.serial, message: why, text: text};
+            push(u);
+        }
+
+        for (;;)
+        {
+            auto reply = control.request(copyMethod(ask.source),
+                RexCopyReadRequest(session, ask.blockId, reader.next));
+            if (isCancelled || control.hasEnded || copyAsked.serial != 0
+                || sessionId != session || ask.blockId !in viewBlocks)
+                return;
+            if (reply.hasError)
+                return give(RexUpdateKind.copyFailed, reply.error.message);
+            auto part = decodeWire!RexCopyReadReply(reply.value.payload);
+            if (part.hasError)
+                return give(RexUpdateKind.copyFailed, "the server's answer is not one");
+            auto taken = reader.accept(part.value);
+            if (taken.hasError)
+                return give(RexUpdateKind.copyFailed, taken.error.message);
+            if (taken.value)
+                return give(RexUpdateKind.copied, null, reader.text);
+            if (MonoTime.currTime >= deadline)
+                return give(RexUpdateKind.copyFailed, "it took too long");
+        }
     }
 
     private void forgetSession() @system
@@ -1106,6 +1319,9 @@ class RexController
         sessionId = null;
         view = RexSessionView.init;
         viewBlocks = null;
+        reportReads = null;
+        reportQueue = null;
+        reportsKnown = null;
         viewRetry = MonoTime.max;
     }
 
@@ -1323,6 +1539,14 @@ class RexController
                     change(cmd, "the tab was not renamed", "session.set_window_label",
                         RexWindowLabelRequest(sessionId, cmd.windowId, cmd.text));
                     break;
+                case RexCmdKind.readCopy:
+                    copyAsked = cmd;
+                    copyReady.set();
+                    break;
+                case RexCmdKind.readReports:
+                    foreach (id; reportsKnown.keys)
+                        wantReports(id);
+                    break;
             }
         }
     }
@@ -1399,9 +1623,13 @@ class RexController
 
     private void handleEvent(RexEvent e)
     {
-        auto u = RexUpdate(RexUpdateKind.event);
-        u.event = e;
-        push(u);
+        const report = reportOf(e);
+        if (report.name.length && report.blockId in reportReads)
+        {
+            reportReads[report.blockId].behind ~= e;
+            return;
+        }
+        pushEvent(e);
         if (e.name == "session_view_changed" && e.sessionId == sessionId)
         {
             auto p = decodeWire!RexSessionViewChangedPayload(e.payload);
@@ -1418,6 +1646,8 @@ class RexController
                 requestSessionList();
             if (what != RexEventScope.list && p.value.sessionId == sessionId)
                 refreshView();
+            if (reportNames.canFind(p.value.blockEventName) && p.value.blockId in reportsKnown)
+                wantReports(p.value.blockId);
         }
         else if (e.name == "block_closed")
         {

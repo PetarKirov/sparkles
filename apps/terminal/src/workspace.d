@@ -62,6 +62,7 @@ struct PaneSpec
     string rexCreator;
     string rexFlavor;
     string rexOwner;
+    string rexLabel; // the server's, which a program's title hides until it changes
 
     /// Whether this pane mirrors a Rex block.
     bool isRemote() const @safe pure nothrow @nogc => remote;
@@ -714,7 +715,8 @@ struct Workspace
         const id = ++lastId;
         panes ~= PaneSpec(id: id, titlePin: label, remote: true,
             rexHostId: hostId, rexSessionId: sessionId, rexWindowId: windowId,
-            rexBlockId: blockId, rexCreator: creator, rexFlavor: flavor, rexOwner: owner);
+            rexBlockId: blockId, rexCreator: creator, rexFlavor: flavor, rexOwner: owner,
+            rexLabel: label);
         return id;
     }
     private PaneId mint(string cwd, string command) @safe pure nothrow

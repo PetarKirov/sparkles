@@ -139,7 +139,7 @@ struct DesktopIntegration
             warnedNoBus = true;
             return;
         }
-        bus.post(pane, summaryOf(n, paneTitle), n.body);
+        bus.post(pane, summaryOf(n, paneTitle), n.body, n.isSilent);
     }
 
     /**
