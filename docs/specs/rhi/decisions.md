@@ -4294,6 +4294,20 @@ are gone.
 - A loss marked while the extent is read is found after the first slice of the
   native acquire. A reading in between would only save the drain one batch.
 
+### RHI-D212: Two readings at f72eac39b
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `f72eac39b` the variants of P1 that
+RHI-D208 had left unread, and agree with each other and the page on every
+verdict it prints. Astra wrote its predictions down before it saw the other
+reading. Both met the presenter left with no native object, which RHI-D210
+settles.
+
+Nobody has read what RHI-D209 to RHI-D211 add to P1, which the plan lists with
+round 34.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

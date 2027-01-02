@@ -211,14 +211,19 @@ The specification is a draft. Its gate requires:
       failed rebuild, a loss at two releases, one during a discard's
       submission and one during a reattachment's first reservation, was read
       at `a5b75492f` by both (`rhi-review-a5b75492f-astra-32/`,
-      `rhi-review-a5b75492f-traces/`), who agree (RHI-D208). The item stays
-      open, for P1 and so for R5, for what RHI-D204 to RHI-D207 add: a
-      surface's own extent that changes while the passed size does not, and
-      the reverse; a loss inside the last release, with a usable swapchain and
-      with a lost surface; a generation that never acquired an image; a loss
-      without a quarantine at each of these; an out-of-date swapchain whose
-      rebuild failed; and a rebuild whose first reservation fails on a lost
-      device. Oracle 33, which stands for
+      `rhi-review-a5b75492f-traces/`), who agree (RHI-D208). What RHI-D204 to
+      RHI-D207 added, six groups of P1 about an extent that changes on one
+      side alone, a loss inside the last release, a generation that never
+      acquired an image, a loss without a quarantine, an out-of-date swapchain
+      whose rebuild failed and a rebuild on a lost device, was read at
+      `f72eac39b` by both (`rhi-review-f72eac39b-astra-33/`,
+      `rhi-review-f72eac39b-traces/`), who agree (RHI-D212). The item stays
+      open, for P1 and so for R5, for what RHI-D209 to RHI-D211 add: an
+      acquire whose own leases exceed the bound, with the lock held and free
+      and the extent changed or not; the destruction of an attached presenter
+      with no native object left; two faults in the checks of one generation;
+      and the extent's read failing, or a loss marked inside it, on a
+      swapchain that fits. Oracle 33, which stands for
       P1
       and F1 on
       Metal and is no trace of oracle 23, needs no second reading, though both
@@ -412,7 +417,15 @@ The specification is a draft. Its gate requires:
       answer the findings with one list of an acquire's steps (RHW2), and
       RHI-D208 records the readings of the traces
       (`rhi-review-a5b75492f-astra-32/`).
-- [ ] The thirty-third independent round, of the RHI-D204 to RHI-D208
+- [x] The thirty-third independent round, of the RHI-D204 to RHI-D208
+      amendment, at `f72eac39b` (2027-01-02): R1 to R4 and R7 ready; R5 not,
+      for the bound an acquire's cleanup goes by, for the order of the checks
+      within a generation, and for the window of an attached presenter with no
+      native object left; no verdict on R6 and R8. The decisions RHI-D209 to
+      RHI-D211, which the author took under the owner's delegation, answer the
+      findings, and RHI-D212 records the readings of the traces
+      (`rhi-review-f72eac39b-astra-33/`).
+- [ ] The thirty-fourth independent round, of the RHI-D209 to RHI-D212
       amendment, with a verdict for R5, a confirmation that R1 to R4 and R7
       stay ready, and a reading of the variants of P1 named above.
 
@@ -599,8 +612,10 @@ rebuilt gives, RHI-D187 what a call gives that no state of the presenter
 allows, RHI-D191 and RHI-D194 which format and how many images a creation asks
 for, RHI-D192 and RHI-D200 what a loss between two steps of a call does and
 who releases what, RHI-D193 and RHI-D198 the size a presenter is made at, and
-RHI-D199 when a failed rebuild is tried again, and RHI-D204 to RHI-D206 the
-steps of an acquire, its read of the extent and the order of its releases.
+RHI-D199 when a failed rebuild is tried again, RHI-D204 to RHI-D206 and
+RHI-D209 the steps of an acquire, its read of the extent, the order of its
+releases and the choice of its waits, and RHI-D210 what a destruction does
+with the window.
 RHI-D170, with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
