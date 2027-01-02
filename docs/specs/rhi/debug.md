@@ -188,7 +188,8 @@ blit, whose two sides are one subresource (RHG10,
 RHG11); a viewport or a scissor outside RHG13's ranges; a timestamp at `host`,
 at no stage, at several, or at one its command buffer's queue does not offer,
 or inside a render pass at a stage other than the vertex and fragment stages,
-or a second in one slot of a recording (RHC8);
+a stage being one error however many of these rules it breaks, or a second
+timestamp in one slot of a recording (RHC8);
 through an exact declaration, a descriptor index at or past its heap's capacity, a slot
 never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
 use of a slot that does not match the

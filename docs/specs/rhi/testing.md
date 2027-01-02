@@ -226,7 +226,9 @@ directory, produced by the code committed beside it; all were recorded between
    timestamp at the compute stage inside a render pass is flagged, and its
    twin at the fragment stage is clean; outside one, a timestamp at `host`, at
    no stage and at two stages are each flagged, and the twin at `allCommands`
-   is clean. A second timestamp in one slot is flagged, and its twins, one in
+   is clean. So they are where the queue has no valid bits, and a stage that
+   breaks two rules, `host` inside a render pass, is one error (RHI-D245). A
+   second timestamp in one slot is flagged, and its twins, one in
    another slot and one in the same slot after the pool's reset, are clean. A
    viewport that is the render area exactly is clean, and one that
    starts one sixteenth of a texel outside each edge in turn, one wider than
@@ -1850,11 +1852,15 @@ directory, produced by the code committed beside it; all were recorded between
     `invalidArgument` (RHC7, RHC11, RHI-D189), and so do a pitch of each
     kind oracle 30 lists and a second timestamp in one slot; a timestamp on a
     queue whose valid bits the test hides gives `unsupported` (RHC8,
-    RHI-D237), told to the callback and no API error of the debug mode, its twin
-    on a queue with valid bits being clean (RHV8, RHI-D242). Each check comes
+    RHI-D237), told to the callback. At `allCommands` it gives no API error, and at `host`
+    one, for the stage, as on a queue with valid bits, where the twin at
+    `allCommands` is clean (RHC11, RHV8, RHI-D245). A `drawMesh` on a device
+    whose mesh shading the test hides gives `unsupported` and, with no PSO bound
+    in the recording, one API error. Each check comes
     before the reservation: after a valid command, for the repeated timestamp its
     first write, has taken the last command slot of a real recording, the value
-    is the same and no native call is made. An overflow buffer checks none of
+    is the same, and so is the number of API errors, and no native call is made,
+    each case in a recording of its own. An overflow buffer checks none of
     it. A slot written before a reset whose native begin fails is free again
     afterwards.
 30. **Profile conformance** (planned). One field of a resumed pass changed

@@ -4848,7 +4848,7 @@ RHW7 order them already. So is a lost device, where RHQ6 decides.
 ### RHI-D242: The one report is for a programmer error
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit with** RHI-D155 or RHI-D237.
+made exact by RHI-D245 · **Revisit with** RHI-D155 or RHI-D237.
 
 RHC11 gave every command refused for its arguments one report of the debug mode,
 and RHV8 knows an API error only for what RHV4 lists. Two refusals were missing
@@ -4901,6 +4901,26 @@ therefore cannot rely on the result; it turns blending off instead. A constant
 or an alpha that no factor names is never read, and the minimum and the maximum
 read no factor at all. A NaN that is converted without a blend was unspecified
 for a float target alone and is now for all but an integer's clear.
+
+### RHI-D245: A lack of support hides no other error
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** another command can give `unsupported`.
+
+RHI-D242 gave a command refused for a lack of support no report, while RHC8 and
+RHV4 ask for one where its stage is `host`, whatever the queue. The lack is now
+what goes unreported, and the command is checked for the rest like any that
+poisons its recording.
+
+Two commands can give `unsupported`, and each was set against every error RHV4
+lists that it can have as well. A timestamp can have a wrong stage, one report,
+also where the stage breaks the rule for the queue and the one for a render pass
+at once. It cannot be a second in its slot, since the first has poisoned the
+recording. A `drawMesh`, whose value on a device without mesh shading no page
+gave, can be in a wrong place, without a bound PSO, or with an error in its root
+or its declarations: one report for each, `unsupported` in every case. A command
+after either, or after `end`, is dropped, and RHC11 and RHG1 say what is
+reported of it.
 
 ## Open questions
 

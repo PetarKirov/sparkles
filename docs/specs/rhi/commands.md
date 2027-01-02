@@ -176,7 +176,8 @@ the Vulkan paths, which their predicates require (RHB1, RHB16); Metal
 issues one native draw per record. The portable shader interface has no
 draw index: a shader tells the records of one call apart by their first
 instance, which every path honours. `drawMesh` draws with a mesh PSO, its
-`groups` counting the workgroups of the PSO's first stage.
+`groups` counting the workgroups of the PSO's first stage; on a device without
+mesh shading it **must** poison the command buffer with `unsupported` (RHC11).
 
 **RHC7: Copies.** The command set **must** include copies from memory to
 memory, from memory to a texture region and from a texture region to memory,
@@ -226,8 +227,9 @@ error of the first buffer it names that has one, an overflow buffer's
 driver. A command that would need more **must** fail with `outOfMemory`, one
 whose formats or filter [RHG11](./SPEC.md#_5-the-portable-profile) does not
 allow, whose pitches or sizes RHC7 does not, or that writes a timestamp slot
-twice (RHC8) with `invalidArgument`, a timestamp on a queue that has none with
-`unsupported`, and a failed native call, that of `end` included, gives the
+twice (RHC8) with `invalidArgument`, a timestamp on a queue that has none, or
+a `drawMesh` on a device without mesh shading, with `unsupported`, and a
+failed native call, that of `end` included, gives the
 value [RHQ14](./submission.md#_1-queues-and-submissions) maps its result to. A
 failure **must** poison its command
 buffer: the command and every later one are dropped, that is, not recorded, so
@@ -236,12 +238,11 @@ they use nothing ([RHG7](./SPEC.md#_4-requirements-that-span-the-topics));
 that value (RHQ14). These checks of a command's arguments come before any
 space is reserved. The debug mode checks the command that poisons a recording
 like any
-other, so one refused for an error RHV4 lists gets its one report there, while
-one refused for a lack of support, a timestamp on a queue without valid bits
-among them, gets none and is an ordinary failure, told to the diagnostic
-callback alone, and a
-command
-that enters a recording already poisoned for an ended lease's handle alone
+other, so each independent error of it that RHV4 lists gets its one report
+there. A lack of support is itself no such error and adds no report: it is an
+ordinary failure, told to the diagnostic callback, and the command it refuses
+is checked for the others all the same. A command that enters a recording
+already poisoned is checked for an ended lease's handle alone
 ([RHW2](./presentation.md#requirements)). Ending a recording already poisoned
 makes no native call, and on Metal its pool finishes the native encoding as
 RHW2 says
@@ -274,7 +275,8 @@ submission being read, wrote it as zero, or wrote it in an earlier use of
 the slot. The capability record **must** report the number of valid bits
 for each queue, and a timestamp **must** be written only on a queue whose
 count is not zero: on any other it **must** poison the command buffer with
-`unsupported`. A slot **must** be written at most once in one recording of a
+`unsupported`, whatever its stage. A slot **must** be written at most once in
+one recording of a
 command buffer, and a second write is a programmer error that **must** poison
 it with `invalidArgument` (RHC11). A difference of two times **must** be taken
 modulo that width. Times **may**
