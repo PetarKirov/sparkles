@@ -304,8 +304,10 @@ recording until the command buffer is discarded
 ([RHC1](./commands.md#_1-recording)) or its accepted submission is observed
 complete; what a command reaches only through root data or a descriptor
 slot is in use from the acceptance of the submission that reaches it until
-that submission is observed complete ([RHC2](./commands.md#_1-recording)). A timeline is also in use while an accepted submission waits for
-or signals it, a retire queue holds a release at one of its points, a
+that submission is observed complete ([RHC2](./commands.md#_1-recording)). A
+timeline is also in use by every accepted submission that waits for or signals
+it until that submission is observed complete, a wait already satisfied
+included, and while a retire queue holds a release at one of its points, a
 thread waits for it, or a presenter keeps it. Whatever a `submit` names —
 its command buffers and their pools, the timelines it waits for and
 signals, and their wrappers — is also in use until that call has returned,

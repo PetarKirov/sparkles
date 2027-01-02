@@ -294,22 +294,28 @@ between 2026-12-12 and 2026-12-17.
       observation made while `submit` is still in the driver, for which the
       replay keeps the bytes it captured before the native call (RHC2,
       RHV3, RHI-D73).
-    - **S3:** A writes X; B waits for A; C waits for B and reads X. Remove C's
-      wait, and add an unrelated D that waits for A: the chain passes, both
-      broken cases fail, and D's wait changes nothing. On one queue, B1 writes X
-      and signals (T, 3), B2 signals (T, 5) without waiting, and C waits for
-      (T, 5) and reads X: that is ordered (RHS5, RHQ4). On one queue again,
-      C waits for nothing and begins with a barrier from B1's write to its
-      read: ordered, since the barrier reaches back to B1 (RHS5,
-      RHI-D68); without the barrier, a hazard; the same C on another queue
-      with only the barrier, a hazard. Across queues, E on queue B waits for
-      A's point, and F, B's next submission, touches X with no barrier:
-      ordered, since a wait reaches every later submission to its queue;
-      the same with the wait made one submission earlier, in an empty
-      submission: ordered; with no wait: a hazard (RHS5, RHI-D70). The
-      prefix twin: A writes X and signals (T, 1), an empty submission on
-      A's queue then signals (U, 1) without a wait, and C on another queue
-      waits for (U, 1) and reads X: ordered, since a signal covers every
+    - **S3:** every case starts with no earlier submission on any of its
+      queues, so a negative inherits no wait. On three queues: A on queue 0
+      writes X; B on queue 1 waits for A; C on queue 0, which records no
+      barrier, waits for B and reads X: ordered, through B's wait for A.
+      Without C's wait: a hazard, since queue order alone orders nothing and
+      B's wait reaches only queue 1 (RHS5). The same with an unrelated D on
+      queue 2 that waits for A: still a hazard, since D's wait reaches only
+      queue 2 (RHI-D104). On two queues: B1 on queue 0 writes X and signals
+      (T, 3), B2 on queue 0 signals (T, 5) without waiting, and C on queue 1
+      waits for (T, 5) and reads X: that is ordered (RHS5, RHQ4). With C on
+      queue 0 instead, waiting for nothing and beginning with a barrier from
+      B1's write to its read: ordered, since the barrier reaches back to B1
+      (RHS5, RHI-D68); without the barrier, a hazard; the same C on queue 1
+      with only the barrier, a hazard. Across queues, A on queue 0 writes X, E
+      on queue 1 waits for A's point, and F, queue 1's next submission,
+      touches X with no barrier:
+      ordered, since a wait reaches every later submission to its queue; the
+      same with the wait made one submission earlier, in an empty submission:
+      ordered; with no wait: a hazard (RHS5, RHI-D70). The prefix twin: A on
+      queue 0 writes X and signals (T, 1), an empty submission on queue 0 then
+      signals (U, 1) without a wait, and C on queue 1 waits for (U, 1) and
+      reads X: ordered, since a signal covers every
       earlier submission on its queue; C waiting for nothing: a hazard
       (RHS5, RHI-D75).
     - **S4:** record the reader first on another thread, then submit writer,
@@ -399,10 +405,19 @@ between 2026-12-12 and 2026-12-17.
       since a native batch cannot be held. With W1's `submit` held in the
       driver after another thread has seen (T, 1), a dependent submission
       that thread makes, waiting for (T, 1), finds W1's effects in the
-      replay, which entered them before the native call, and is clean; a
-      reset of W1's pool, or a destruction of T, made before W1's `submit`
-      returns is a programmer error, and the same after it returns is
-      legal (RHC1, RHG7, RHQ16, RHV3, RHI-D72).
+      replay, which entered them before the native call, and is clean; a reset
+      of W1's pool, or a destruction of T, made before W1's `submit` returns
+      is a programmer error (RHC1, RHG7, RHQ16, RHV3, RHI-D72). After it
+      returns, resetting W1's pool is legal, and destroying T is still a
+      programmer error while the dependent submission, W2, which names T only
+      in its wait, is in its `submit` call or not yet observed complete,
+      though T's point was reached long before. Destroying T is legal once the
+      `submit` of every submission that names T, in a signal or a wait, has
+      returned and each of them has been observed complete, with no other
+      holder of RHG7 left. T destroyed after W1 returns and W2 is accepted,
+      and T destroyed after W2 is observed complete by another thread but
+      before its `submit` returns, are the two negatives (RHG7, RHQ16,
+      RHI-D104).
     - **F1:** inject each failure of a submission — before reservation, in
       the driver's submit, after acceptance, in later feedback — and of a
       present — acquire, submit, fence reset, display borrow, present —

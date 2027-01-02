@@ -1051,7 +1051,9 @@ withdraws them on rejection (RHV3), and whatever a `submit` names, its
 pools and the timeline wrappers included, is in use until that call has
 returned, even when its point was observed earlier (RHG7, RHC1, RHQ16).
 Oracle 23's L3 destroys T once `submit` has returned, and adds a dependent
-submission and a pool reset made before it returns.
+submission and a pool reset made before it returns. RHI-D104 corrects that
+ending: with the dependent submission waiting for T, T stays in use past
+W1's return.
 
 ### RHI-D73: Data the GPU produces is never read before submission
 
@@ -1957,6 +1959,26 @@ back, or the binding does not compile (RAL11, oracle 28). State kept in a
 global or behind an index shows in no type, so it is forbidden to an
 allocator without indirections rather than detected. "Plain values" keeps
 its RAL4 meaning everywhere else.
+
+### RHI-D104: A waited timeline is in use until its waiters are observed
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** none.
+
+Oracle 23's L3 ended by calling both a reset of W1's pool and a destruction
+of T legal once W1's `submit` had returned, in a trace where a second
+submission waits for T. Vulkan forbids destroying a semaphore until every
+batch that refers to it has completed
+([`VUID-vkDestroySemaphore-semaphore-05149`](https://docs.vulkan.org/refpages/latest/refpages/source/vkDestroySemaphore.html)),
+a batch that only waits for it included. RHG7 already put a timeline in use
+by the submissions that wait for it, but read as if a satisfied wait ended
+the use; it says that the use lasts until the waiting submission is observed
+complete. RHQ16 covers the calls, and RHQ4 the semaphores of the library's
+own. L3 separates the pool from the timeline and keeps a negative at each
+boundary. S3 names each submission's queue, since a wait serves every later
+submission to its queue (RHI-D70): a reader placed after B on B's queue
+inherits B's wait, and the case meant to be a hazard is ordered. This
+corrects the last sentence of RHI-D72's account of L3.
 
 ### RHI-D112: The range-allocator protocol has one table of prototypes
 
