@@ -953,7 +953,7 @@ of a presenter attached to a live device **must** first mark the device lost,
 before anything else of it, which closes admission and ends the leases, and
 then goes on as if the
 loss had been observed just before. A destruction without that borrow **must**
-take no lock of a queue and make no submission, wait for the GPU, image
+attempt no lock of a queue and make no submission, wait for the GPU, image
 return, native release or call into the window system
 ([RHI-D169](./decisions.md#rhi-d169-a-destruction-without-a-borrow-parks)).
 Where the connection never lends again, the program can quarantine the device

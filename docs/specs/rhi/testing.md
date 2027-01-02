@@ -267,7 +267,7 @@ directory, produced by the code committed beside it; all were recorded between
     caller must see `outOfMemory` from the write and the heap, null from the
     state (RHD3, RHM5, RHP7), and unchanged state. A heap's, a texture heap's,
     a timeline's and a command pool's creation answered with
-    `VK_ERROR_UNKNOWN` gives an empty heap with `driverError` or null, one
+    `VK_ERROR_UNKNOWN` gives an empty heap with `driverError` or null, a
     report to the callback and a live device, whose next creation succeeds; a
     memory failure gives `outOfMemory` in the heap (RHG1, RHM1, RHI-D189).
     Failures inside a recording
@@ -419,8 +419,8 @@ directory, produced by the code committed beside it; all were recorded between
 22. **Present-mode refusal** (planned). A presenter asked for a present mode
     the surface does not list, read from the surface's own query, must fail
     with `unsupported` and leave no swapchain (RHW8). On Metal, mailbox is
-    refused so, and 1 and 4 drawables with `invalidArgument`, the layer
-    unchanged.
+    refused so, and 1 and 4 drawables with `invalidArgument`, the layer left
+    with no device (RHW1).
 
 23. **Trace models** (planned). Small programs, each with a correct twin,
     run first through a CPU model of events and permitted outcomes that
@@ -830,8 +830,8 @@ directory, produced by the code committed beside it; all were recorded between
       While window X's presenter draws, one is made for window Y, in the
       model: with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` from the surface's
       creation, and in a second run from the swapchain's, it is refused with
-      `invalidArgument`, one report to the callback and no API error, the
-      device live; with a memory failure, a lost surface,
+      `invalidArgument`, a report to the callback and no API error, the device
+      live; with a memory failure, a lost surface,
       `VK_ERROR_DEVICE_LOST` and `VK_ERROR_UNKNOWN` at each native call of the
       creation that can give it, in turn, it returns `outOfMemory`, surface
       lost and twice `deviceLost`, only the last two marking the device lost.
@@ -908,7 +908,8 @@ directory, produced by the code committed beside it; all were recorded between
       size, the second grants a lease of a new generation at the new extent,
       though the old swapchain would answer suboptimal; where the size passed
       changes and the surface's own extent does not, it grants one of the same
-      generation, with no creation asked for (RHW2, RHW3, RHI-D193, RHI-D198,
+      generation, with no swapchain's creation asked for (RHW2, RHW3,
+      RHI-D193, RHI-D198,
       RHI-D205). On a swapchain that fits, that read of the extent fails for
       memory, with a lost surface and with `VK_ERROR_UNKNOWN`, in turn: the
       acquire returns `outOfMemory`, nothing retired, surface lost, every
@@ -948,7 +949,8 @@ directory, produced by the code committed beside it; all were recorded between
       release phase, and returns surface lost (RHW2, RHI-D219).
       On a presenter with no older work, a memory failure armed before a
       present, once and for the first look at its frame's point, is not met by
-      that present: it is enqueued with no report, the next acquire returns
+      that present: it is enqueued with no report of that failure, the next
+      acquire returns
       `outOfMemory`, the callback told, and the one after it, both proofs
       there and an image ready, grants a lease. A discard whose consuming
       submission is accepted, the first look at its point armed with
@@ -980,8 +982,8 @@ directory, produced by the code committed beside it; all were recorded between
       Of a retired swapchain that a creation has named, the last frame is
       observed complete and its fence withheld, the request of the acquire
       that made the new swapchain having timed out without an image. With an
-      image of the new one ready, an acquire of 50 ms looks at the fence once,
-      asks for no wait of more than zero for it and grants a lease; a loss
+      image of the new one ready, an acquire of 50 ms looks at the fence, asks
+      for no wait of more than zero for it and grants a lease; a loss
       marked 10 ms after
       its entry ends that lease, and the drain submits one batch, for it. With
       the fence never let through, each of several frames in a row is granted
@@ -989,9 +991,9 @@ directory, produced by the code committed beside it; all were recorded between
       them, and its record showing no wait of more than zero for the fence or
       for a frame's point, and the old swapchain stays. In the twin the
       creation that named the old swapchain failed for memory, so none can
-      grant: the acquire of 50 ms waits
-      for the fence, in requests that come to no more than the 50 ms, and
-      returns `timeout`, and with the fence let through 10 ms after its entry
+      grant: the acquire of 50 ms waits for the fence, in requests that each
+      ask for no more than the earlier ones left of the 50 ms, and returns
+      `timeout`, and with the fence let through 10 ms after its entry
       it releases the old swapchain, creates one and, its image ready, grants
       a lease (RHW2, RHW5, RHI-D218). The program observes a frame's point,
       its fence withheld, and destroys the timeline: the presenter's later
@@ -1004,11 +1006,11 @@ directory, produced by the code committed beside it; all were recorded between
       The program makes the borrow ready, which runs that operation's
       callback, and then, with no cleanup outstanding and no rebuild, acquires
       with a timeout of zero: the record shows no wait of more than zero asked
-      for, no lock waited for and no callback between the call's entry and its
-      return. With
-      another operation's completion ready by then, no callback runs in an
-      acquire that waits several slices or in a present either, though both
-      wait as they must; that second callback runs only once the program takes
+      for, no lock waited for and no operation's callback between the call's
+      entry and its return. With another operation's completion ready by then,
+      its callback does not run in an acquire that waits several slices or in
+      a present either, though both wait as they must; it runs only once the
+      program takes
       the connection back or its loop runs. A failure
       injected into making the borrow ready comes back from that call, and an
       acquire then given the borrow returns `invalidArgument`, for a window
@@ -1056,10 +1058,12 @@ directory, produced by the code committed beside it; all were recorded between
       contended-retry leg's native connection from before the destruction to
       after its return, once with a lease held, once with the rejected
       consuming submission of a discarded lease outstanding and once with that
-      of a present given no borrow: the record shows no attempt at a lock, no
-      submission, no wait and no image returned, and the drain later submits
+      of a present given no borrow: the record shows no attempt at a queue's
+      lock, no submission, no wait for the GPU and no image returned, and the
+      drain later submits
       one batch in each of the first two and none in the third (RHI-D169,
-      RHI-D173). A detached presenter destroyed without one reports released,
+      RHI-D173, RHI-D225). A detached presenter destroyed without one reports
+      released,
       and no device is marked lost.
       Afterwards
       `releaseParkedPresenters` returns `invalidArgument` and releases nothing
@@ -1082,14 +1086,15 @@ directory, produced by the code committed beside it; all were recorded between
       rebuild: a render
       thread submits window 2's off-screen pass, which names no lease, to
       queue zero while window 1's acquire is blocked: the acquire holds no
-      lock across any of its native calls, which the test build's record of
-      the
-      library's locks shows, the `submit` takes queue zero's lock before the
+      lock across any native request for an image, each slice included, which
+      the test build's record of the library's locks shows, the `submit` takes
+      queue zero's lock before the
       acquire returns, and each wait the acquire requests is at most 250 ms
       and at most what the timeout then leaves. Window 2's present follows the
       acquire on the
       owner thread; its delay is recorded with the run and has no bound, since
-      a wait may be rounded up and the thread descheduled (RHW6, RHI-D109).
+      a wait may be rounded up and the thread descheduled (RHG3, RHW6,
+      RHI-D109, RHI-D225).
       The contended-retry leg, apart
       from it: an acquire that must resubmit a rejected consuming submission
       while another connection's FIFO present holds queue zero's lock, here
@@ -1119,7 +1124,7 @@ directory, produced by the code committed beside it; all were recorded between
       An acquire with the longest timeout (`Duration.max`) behind a held lock
       waits for it and takes the lock once it is free, never returning
       `timeout` at once, and then makes its native acquire (RHW2, RHI-D93);
-      the record gives every attempt at the lock a deadline, the first one 250
+      the record gives every wait for the lock a deadline, the first one 250
       ms after the clock's reading, as it does in the next case (RHG3,
       RHI-D164). So does an acquire with a timeout of about 584
       years, whose sum with the clock's reading wraps into the near future,
@@ -1147,9 +1152,9 @@ directory, produced by the code committed beside it; all were recorded between
       (RHG3, RHI-D164, RHI-D168). An acquire, a cleanup's wait for the point
       of a discarded lease in a recovery and a recovery's wait for a present
       fence that start with `Duration.max`
-      and nothing to wait for before them each record the cap of their own
-      native call as the converted value, and the slice's 250 ms as the
-      argument: the acquire `UINT64_MAX`,
+      and nothing to wait for before them each record, for their first wait of
+      more than zero, the cap of their own native call as the converted value,
+      and the slice's 250 ms as the argument: the acquire `UINT64_MAX`,
       or one below it while an image of a retired generation is held, and the
       other two `UINT64_MAX`, the
       largest value `vkWaitSemaphores` and `vkWaitForFences` take, which no
@@ -1304,8 +1309,8 @@ directory, produced by the code committed beside it; all were recorded between
       copy recorded after the lease's end names is destroyed before the pool's
       reset, clean; where another thread has observed an injected loss before
       the program's present of a recording whose lease it still holds begins,
-      the present returns `deviceLost` with no report
-      and no native call (RHW2, RHI-D151); on a live device, after the pool's
+      the present returns `deviceLost` with no ended-lease report and no
+      native call (RHW2, RHI-D151); on a live device, after the pool's
       reset, which returns its reservation, a new recording from it is
       submitted and runs; submitting the buffer instead gives one
       ended-lease error, and nothing reaches the driver, whatever the call
@@ -1326,7 +1331,8 @@ directory, produced by the code committed beside it; all were recorded between
       whose first reservation fails returns `outOfMemory` with no native
       creation, and the old lease can be presented, and then the old
       swapchain, asked at its own extent again with the failure still armed,
-      grants another of the same generation, with no creation asked for, while
+      grants another of the same generation, with no swapchain's creation
+      asked for, while
       an out-of-date one, asked at its own extent, has its rebuild tried
       again, which returns `outOfMemory` while the failure is armed (RHW2,
       RHW5, RHI-D199); with every
@@ -1477,7 +1483,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
       RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
       RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218, RHI-D219,
-      RHI-D221, RHI-D222, RHI-D223).
+      RHI-D221, RHI-D222, RHI-D223, RHI-D225).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1925,7 +1931,7 @@ directory, produced by the code committed beside it; all were recorded between
       texture handed back before its submission is observed is not leased
       until it is (RHW2, RHI-D120, RHI-D123).
     - _Resize._ With a request held back, an acquire of a new extent sets no
-      property, times out, and later sets the size once; on a layer that
+      property, times out, and later sets the size; on a layer that
       answers `nil` at once at the old size and would give a drawable at the
       new one, an acquire of the new size, made with no request outstanding,
       sets the size after no answer, and one made while a request of the old

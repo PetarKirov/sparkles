@@ -4511,6 +4511,27 @@ unfinished set after a loss, which RHI-D222 and RHI-D221 settle.
 Nobody has read what RHI-D221 to RHI-D223 add to P1, which the plan lists with
 round 37.
 
+### RHI-D225: A test refuses only what a requirement forbids
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D222, or when a presentation test gains an assertion of
+absence or of an exact count.
+
+Two cases of P1 refused a lock nobody forbids. RHG3 lets a backend keep a lock
+over the device's own lists: a destruction without its borrow **may** take it to
+park its record, and an acquire **may** hold it while it reads the surface's
+extent. A destruction without a borrow attempts no lock of a queue, and no lock
+of any kind is held across a native request for an image (RHW6).
+
+Every assertion of absence or of an exact count in oracles 10, 22, 23, 27, 29
+and 33 was then held against the requirement behind it, as RHI-D222 did for the
+waits. An assertion **may** refuse what a requirement forbids, and nothing else.
+Those that refused more now name what they mean: a second look at a proof, an
+immediate try of a lock before the wait for it, a look before the first wait
+that asks for time, a set of semaphores and fence made for a lease, a size set
+again between two requests, and further detail to the diagnostic callback are
+all legal.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
