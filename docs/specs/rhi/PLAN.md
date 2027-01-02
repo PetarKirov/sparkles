@@ -698,7 +698,7 @@ merged.
 
 ### R3: The debug mode
 
-**Obligations:** RHV1–RHV9, and the debug-mode halves of RHD7, RHM4, RHM9,
+**Obligations:** RHV1–RHV10, and the debug-mode halves of RHD7, RHM4, RHM9,
 RHC4, RHS2 and RHG4. **Prerequisites:** R2; RHI-D142 settles what the history
 keeps until a submission's outcome is known, RHI-D143 how a `submit` is held,
 RHI-D155, RHI-D242, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and

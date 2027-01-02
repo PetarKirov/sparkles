@@ -5583,7 +5583,9 @@ command (RHI-D260). The range is still what the length is checked against.
 
 It is one access, and RHI-D275 holds for it whole: without gaps it ends what lies
 in the bytes it writes, and with gaps it ends nothing, not even inside one
-row. The tracker may keep it as a start, two pitches and two counts.
+row. As a read, one with gaps ends another over the same bytes, such as that
+of the frame before (RHI-D282). The tracker may keep it as a start, two
+pitches and two counts.
 
 ### RHI-D280: A replaced texture stays so
 
@@ -5669,6 +5671,34 @@ A pair goes missing where two reads raced one write, and the write keeps its
 report. The history of a program that repeats its frames no longer grows. One
 whose reads never repeat or nest still fills it, and RHV8 says so then.
 
+### RHI-D283: One list of accesses
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a command is added, or with RHI-D260.
+
+Round 50 and the builder's questions asked four times what one command accesses.
+The answers stood on six pages, some nowhere. RHV10 lists every command and
+every CPU access that the debug mode checks, so that the tracker, the model
+beside it and the page count alike. Where a page has the rule, the row points
+to it. What no page said is as R3's code has it, each of several sensible ways:
+
+- A direct indexed draw reads the indices it takes, which the call gives. An
+  indirect one reads its whole range (RHI-D260).
+- Records with bytes between them are an entry each, and back to back they are
+  one, as is a range of slots.
+- A declaration over several stages is an entry for each, since each has its own
+  order.
+- A pass that loads depth and clears stencil reads and writes the one subresource.
+- An argument in error takes no part, since where it lies is not known, and the
+  rest of its command does. A texture never initialized, or replaced, lies where it was
+  placed, and takes part.
+- A CPU access is checked as it is made and leaves no entry. What the GPU does
+  later comes after it by its `submit` (RHS4), and the GPU's own older writes still
+  need their order, so it ends none either.
+- A copy of slots reads its sources on the CPU, and the GPU writes no slot, so
+  only the slots written are checked.
+- A root that the GPU wrote and the CPU wrote again, announced, is the CPU's.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
@@ -5687,7 +5717,7 @@ fences on some targets, and each would need its own fallback.
 
 ### Q4: A validation layer of our own
 
-**Affects:** RHV1–RHV9. **Resolver:** the owner. **Blocks:** nothing before
+**Affects:** RHV1–RHV10. **Resolver:** the owner. **Blocks:** nothing before
 R3.
 
 The prototypes found that the Khronos synchronization validation sees 2 of

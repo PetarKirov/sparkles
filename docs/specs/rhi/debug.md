@@ -141,20 +141,15 @@ that write, so that whatever is ordered after the later write is ordered after
 the entry too, or a later read does, as below — or until the heap is
 destroyed, which
 **must** drop every entry of it. One write has to do so alone, and of an entry
-over several subresources for all of them. These leave none of what they write
-as it was: an initialization; an operation that ends a render pass, whatever
-its render area ([RHC3](./commands.md#_1-recording));
-a copy or a blit to whole mip levels; a copy to memory, over the bytes it
-writes, unless there is a gap between its rows or slices (RHC7); and a
-shader's write, by its
-declaration, when that is exact. A copy or a blit to a part of a mip level and
-a draw's write of an attachment subsume nothing, and an access through another
+over several subresources for all of them. Only a write that RHV10 calls
+_whole_ does, and an access through another
 texture over the same bytes is subsumed only by an access of every subresource
 ([RHI-D275](./decisions.md#rhi-d275-only-a-whole-write-subsumes)). A read of a
 submission not rejected subsumes an earlier command's read on the same queue
 where it reads all that the entry does in the same stage and neither is an
 attachment access; a conservative one only does where the entry is
-conservative too. Nothing need
+conservative too, and one with gaps (RHC7) where the entry is over the same
+bytes. Nothing need
 order the two: a barrier, a wait or an observation that orders something after
 the later read orders it after the earlier one, and a write needs no read made
 visible to it (RHS1)
@@ -181,6 +176,47 @@ last accesses a barrier or a wait (RHM9). Dropping them with the texture would
 remove the only trace of that mistake
 ([RHI-D107](./decisions.md#rhi-d107-debug-history-belongs-to-the-heap-s-bytes)).
 
+**RHV10: What each command accesses.** The replay **must** enter these
+accesses and no others, one entry for each access, or for each of the several
+that a row names, and for each stage of it; an access is exact unless its row
+says otherwise, and a write is _whole_, leaving none of what it writes as it
+was, only where its row says so
+([RHI-D283](./decisions.md#rhi-d283-one-list-of-accesses)). The size of an
+entry decides what subsumes it, and never how many reports a pair of commands
+gets, which is one (RHV3), a hazard if any conflict of the pair is exact:
+
+| Command                                                    | Access and stage                                           | What it touches                                                                                  | Whole                                                    |
+| ---------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| `copyMemory`                                               | `transferRead`, `transferWrite`; `transfer`                | the source range; the destination range                                                          | yes                                                      |
+| `copyMemoryToTexture`                                      | `transferRead`; `transfer`                                 | the bytes of the region's rows ([RHC7](./commands.md#_1-recording))                              |                                                          |
+|                                                            | `transferWrite`; `transfer`                                | the region's mip level, in each of its array layers, as one                                      | if the region is all texels of the level, all its depths |
+| `copyTextureToMemory`                                      | `transferRead`; `transfer`                                 | the region's level and layers, as one                                                            |                                                          |
+|                                                            | `transferWrite`; `transfer`                                | the bytes of the region's rows (RHC7), as one                                                    | if no gap lies between them                              |
+| `copyTexture`, `blitTexture`                               | `transferRead`, `transferWrite`; `transfer`                | each region's level and layers, as one                                                           | as for `copyMemoryToTexture`                             |
+| `initializeTexture`                                        | `transferWrite`; `transfer`                                | every subresource, as one ([RHM8](./memory.md#_2-texture-heaps-and-placement))                   | yes                                                      |
+| `beginRenderPass`, unless it resumes                       | as [RHC3](./commands.md#_1-recording) says                 | each attachment; a depth-stencil one that loads one aspect and not the other is read and written | no                                                       |
+| a draw, of its attachments                                 | as RHC3 says                                               | each attachment                                                                                  | no                                                       |
+| `endRenderPass`, unless it suspends                        | as RHC3 says                                               | each attachment                                                                                  | yes                                                      |
+| `drawIndexed`                                              | `indexRead`; `indexInput`                                  | the indices that it takes, from its first on                                                     |                                                          |
+| `drawIndexedIndirect`                                      | `indexRead`; `indexInput`                                  | all of its index range ([RHC6](./commands.md#_1-recording))                                      |                                                          |
+| every indirect command                                     | `indirectRead`; `indirect`                                 | the bytes of its records (RHC6), as one if none lie between them, else one for each record       |                                                          |
+| a draw or a dispatch whose PSO reads a root                | `shaderRead`; the stages declared                          | each declared range of the root (RHV2), also of a root the GPU wrote                             |                                                          |
+| what it reaches by a declared pointer, unless null         | `shaderRead`, `shaderWrite`; the stages declared           | the bytes declared, from the address on; exact unless declared conservatively                    | if exact                                                 |
+| what it reaches by a declared slot index                   | `descriptorRead`; the stages declared                      | the slots declared, as one; exact in the same way                                                |                                                          |
+|                                                            | `shaderRead`, `shaderWrite`; the stages declared           | the subresources of the view in each slot of textures; exact in the same way                     | if exact                                                 |
+| a barrier, a setter, a bind, a timestamp, an empty command | none                                                       |                                                                                                  |                                                          |
+| a CPU read or write announced (RHV9)                       | a read, which needs `hostRead` (RHS3), or a write; the CPU | the bytes announced                                                                              | no entry                                                 |
+| a write of a descriptor slot, a copy of slots              | a write; the CPU                                           | the slots written; a copy's sources are not checked                                              | no entry                                                 |
+
+Every read is subject to RHV3's rule for reads. The accesses of a command are
+checked together and none of them against another (section 2 of
+[commands](./commands.md#_2-synchronization)), but for a shader's write over
+its own arguments (RHV4). A command with an argument in error contributes the
+report and its other accesses. A range or a pointer that RHV4 reports
+contributes none, and a slot it reports its `descriptorRead`, if it is within
+a heap that is set, and nothing through it. A texture that is not initialized
+or was replaced contributes its accesses all the same.
+
 **RHV8: Kinds of report.** Every report **must** be either an _API
 error_, a programmer error of RHV4 that is not a conflict, or one of three
 synchronization reports: a _hazard_, a conflict between accesses that are exact; a _possible hazard_,
@@ -203,7 +239,9 @@ every host thread; handing it from one thread to another is the program's.
 An observation orders host accesses only: a later submission's conflicting
 access is checked by RHV3 alone. A CPU write or copy into a descriptor slot is
 a call of the library's, checked in the same way with host tracking or without
-([RHD4](./descriptors.md#requirements)). Each pair of a CPU access and a
+([RHD4](./descriptors.md#requirements)). An announced write makes its bytes
+the CPU's again where the GPU had written them (RHV2). Each pair of a CPU
+access and a
 command that conflict and that nothing orders is one hazard, or one possible
 hazard where the command's access is only declared conservatively, and no API
 error (RHV8,
