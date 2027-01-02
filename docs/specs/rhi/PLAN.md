@@ -707,8 +707,10 @@ which errors are reported, and how often, RHI-D253, RHI-D254 and RHI-D258 what
 the tracker keeps apart and what orders it, RHI-D259 to RHI-D262, RHI-D264 and
 RHI-D266 to RHI-D272 what it enters for an empty and an indirect command and
 for a broken chain, its initializations among it, and how it judges a barrier,
-a region, a range and a
-submission's points, and RHI-D195 that an overflow
+a region, a range and a submission's points, RHI-D273 to RHI-D277 its lock, a
+barrier to the host on a queue that waited, which writes subsume an access, a
+declared pointer into no heap and a CPU access too early, and RHI-D195 that an
+overflow
 buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
@@ -725,7 +727,10 @@ pass; the overhead benchmark meets RHV1.
 that needs a presenter, which comes with it (R5): ended leases, the owner
 thread, a window's second presenter, presenter state left at a device's
 destruction, and `releaseParkedPresenters` as a quiesced operation.
-**Status:** begun on the branch `feat/rhi-debug`.
+**Status:** stage A, the tracker with the pipeline access declarations and the
+reports, is built on the branch `feat/rhi-debug` at `15487bf85` and in review,
+with RHI-D273 to RHI-D277 to follow; the programmer-error corpus and the
+overhead benchmark come after it. Not merged.
 
 ### R4: Retiring texture and slot allocators
 
