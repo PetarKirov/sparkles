@@ -1779,10 +1779,12 @@ directory, produced by the code committed beside it; all were recorded between
     clean with `colorRead` named too, and so, after the barrier to
     `colorWrite` alone, is a draw that writes every component of the format
     without a blend, where one whose mask keeps one of them is the hazard
-    again. A depth attachment whose initialization a barrier makes visible to
+    again. A draw whose mask selects none of them is clean there too, with a
+    blend and without, as is one on `r8Unorm` whose mask selects green alone.
+    A depth attachment whose initialization a barrier makes visible to
     `depthStencilWrite` alone, and that a pass clears and stores, is clean
-    with no draw and with one whose tests
-    are off, and one hazard with one that tests depth and writes none (RHC3,
+    with no draw and with one whose tests are off, and one hazard with one
+    that tests depth, an `always` test among them, and writes none (RHC3,
     RHV3, RHI-D278). The load, the clear and the store of
     one pass are never a pair, in one segment and in two in different command
     buffers, but two draws of it that write one storage texture are. A copy from

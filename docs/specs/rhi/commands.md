@@ -122,12 +122,15 @@ read, and every other one, a store included, a write, of the whole subresource
 in `colorOutput` or `depthStencilTests`, a draw or none (RHS2). A draw adds
 accesses to the same subresources in the same stages, by the PSO and the
 depth-stencil state it is drawn with and whatever pixels it covers. Of a
-colour attachment it is a write, unless the write mask keeps every component
-the format has, and then also a read where the target is blended, whatever the
-factors, since a blend uses the destination
-([RHG12](./SPEC.md#_5-the-portable-profile)), or where the mask keeps some of
-those components. Of the depth-stencil attachment it is a read where the depth
-test or the stencil test is on, and a write where the depth test is on and
+colour attachment it is a write where the write mask selects at least one
+component that the format has. It is then also a read where the target is
+blended, whatever the factors, since a blend uses
+the destination ([RHG12](./SPEC.md#_5-the-portable-profile)), or where the
+mask leaves out another of the format's components. With none selected it is
+no access, blended or not. Of the depth-stencil attachment it is a read where
+the depth
+test or the stencil test is on, whatever it compares, and a write where the
+depth test is on and
 writes depth, or the stencil test is on with a write mask other than zero and,
 for either face, an operation other than to keep
 ([RHI-D278](./decisions.md#rhi-d278-a-pass-ends-what-came-before-it-as-it-ends)).

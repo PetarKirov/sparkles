@@ -5566,8 +5566,11 @@ itself too, since it has their stage and comes last.
 
 The page also did not say what a draw does to an attachment. RHG12 says that a
 blend uses the destination whatever the factors, and that is the one definition.
-What a write mask keeps, the draw has to leave as it was, so it depends on it in
-the same way. A test that is on reads, whatever it compares.
+What a write mask keeps, the draw has to leave as it was, so it depends on it
+in the same way. A mask that selects no component of the format leaves nothing
+to blend and nothing to write: the draw then does not access the attachment,
+blended or not. A test that is on reads, whatever it compares: one that always
+passes does not need the value, but no native API says that it reads nothing.
 
 ### RHI-D279: A copy accesses the bytes of its rows
 
