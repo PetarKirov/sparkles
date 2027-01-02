@@ -679,8 +679,9 @@ directory, produced by the code committed beside it; all were recorded between
       image (RHQ4, RHQ5, RHB18, RHW9, RHI-D81). A `vkDeviceWaitIdle`
       injected to succeed while a timeline's counter is below its last
       accepted value, and a counter read injected above every value handed
-      to the driver, at a wait, a query and `waitIdle`, each mark the device
-      lost and return `deviceLost`; their controls are observations. A
+      to the driver, at a wait, a query and `waitIdle`, each, on a device with
+      no presenter, mark the device lost and return `deviceLost`, `waitIdle`
+      after one native wait; their controls are observations. A
       query races a `submit` on a healthy device, over every order of the
       `submit`'s record of the bound and its native call against the
       query's read of the counter and its load of the bound, the two loads
@@ -906,7 +907,8 @@ directory, produced by the code committed beside it; all were recorded between
       acquisition's semaphore after it has given the image. That acquisition
       is once the one just described, once a lease's whose device is lost
       before its first submission, once one whose submission returned
-      `deviceLost` before its native call, and once one whose consuming
+      `deviceLost` before its native call, once one whose present fence's
+      reset had an unmapped result, and once one whose consuming
       submission was rejected, of a retired generation; each with the
       presenter attached, and destroyed first, so that it is parked. The
       queues are idle otherwise. `waitIdle` submits one batch for it, and
@@ -919,15 +921,33 @@ directory, produced by the code committed beside it; all were recorded between
       with two such acquisitions and the second's refused, the first batch is
       not repeated; nor is either once the native wait failed after both were
       accepted, or in a `waitIdle` made after the drain. A batch answered with
-      a loss gives the drain, and one answered with `VK_ERROR_UNKNOWN` gives
-      `driverError`, a quarantined device, no native wait and no release; a
-      frame's submission so answered before gives the same after a native wait
-      that succeeds, and the drain after one that reports a loss. A `waitIdle`
-      of a live device that finds a counter below the last accepted value,
-      with a lease held, submits the batch and waits again before it
-      establishes the drain. An acquisition a submission accepted has waited
-      for gets no batch, its present enqueued, failed to enqueue or not
-      attempted (RHQ6, RHQ9, RHW5, RHW7, RHW9, RHB17, RHI-D170). An acquire
+      a loss is followed by the other acquisition's batch and then by the
+      native wait, which gives the drain; one answered with `VK_ERROR_UNKNOWN`
+      gives `driverError`, a quarantined device, no native wait and no
+      release, and the next `waitIdle` gives `deviceLost` with no drain. A
+      frame's submission answered with `VK_ERROR_UNKNOWN` before, and in
+      another run a discard's, each once with the wait enqueued and once not,
+      which the library is not told, gets no second wait: a native wait that
+      succeeds and one that reports a loss both give `driverError`, a
+      quarantined device and no release, with the presenter attached and
+      parked, and also where a native loss had been reported before. A frame's
+      submission that itself reports a loss gets no batch, and a native wait
+      gives the drain; so does an accepted frame whose render-finished
+      consumer alone had the unmapped result, and a frame that had it after
+      its point was observed. A `waitIdle` of a live device,
+      with a lease held, that finds a counter below the last accepted value,
+      one above every value handed to the driver, a counter read that reports
+      a loss, or whose native wait itself reports one, submits the batch and
+      waits again before it establishes the drain; in each, that batch refused
+      for memory gives `outOfMemory`, answered with `VK_ERROR_UNKNOWN`
+      `driverError` and quarantine, and the second wait failing for memory or
+      with an unmapped result `outOfMemory` or `driverError`, never
+      `deviceLost`, no drain in any, and the call after a failed wait makes no
+      batch again. With no acquisition uncovered, each makes one native wait
+      and no batch and gives the drain. An acquisition a submission accepted
+      has waited for gets no batch, its present enqueued, failed to enqueue or
+      not attempted (RHQ4, RHQ5, RHQ6, RHQ9, RHW5, RHW7, RHW9, RHB17, RHB18,
+      RHI-D170, RHI-D173, RHI-D174). An acquire
       with `Duration.max` whose image comes
       only in its fourth slice grants the lease (RHW2, RHW7, RHQ5, RHI-D159).
       A loss marked just before a present last reads the mark leaves the
@@ -1134,7 +1154,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
-      RHI-D170, RHI-D171).
+      RHI-D170, RHI-D171, RHI-D173, RHI-D174).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

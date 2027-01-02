@@ -719,34 +719,52 @@ queue, so idle queues prove nothing about it unless a queue was made to wait
 for it
 ([RHI-D170](./decisions.md#rhi-d170-the-drain-waits-for-what-no-queue-waited-for)).
 On a lost device that is not quarantined, `waitIdle`, which has exclusive
-access (RHG3), **must** therefore first submit to queue zero, for every
-acquisition of an attached or a parked presenter, of any generation, leased or
-not, that no native submission was made to wait for, or only ones rejected,
-one batch that waits for its semaphore and does nothing else. Only then does
-it make its native wait, whose return covers them. These are the only
-submissions a lost device gets. They are the library's own, signal nothing,
-are no work of the program's, need no borrow, and use the record RHW9 reserved
-for that image's consuming submission, which parking keeps. Each ends in one
-of these ways:
+access (RHG3), **must** therefore sort every acquisition of an attached or a
+parked presenter, of any generation, leased or not, by the native submissions
+that were to wait for its semaphore, a lease's or a consuming one:
 
-- Accepted: it is never made again, and a later `waitIdle` submits only those
-  still left.
-- Refused for memory: it stays outstanding, and `waitIdle` returns
-  `outOfMemory`, the drain not established, and can be called again.
-- A device loss the driver reports, here, in the native wait or in any earlier
-  call, is a native loss, and the drain is established as
-  [RHQ6](./submission.md#_2-device-loss) has it once the native wait returns.
-- Any other failure leaves unknown whether a queue waits for the semaphore, and
-  a second wait for it is not allowed, so no proof can follow: the device
-  **must** be quarantined and `waitIdle` return `driverError`. So it **must**
-  where the native wait succeeds, no driver has reported the loss, and an
-  earlier submission that waits for an acquisition, a lease's or a consuming
-  one, had an unmapped native result (RHQ14).
+- _Covered:_ one counts as accepted (RHQ14), or itself reported device loss. A
+  native wait made after it covers it.
+- _Uncovered:_ none was made, or only ones that were rejected. A submission
+  that a failure to prepare its present fence stopped was not made.
+- _Unknown:_ one had an unmapped native result, and none counts as accepted.
+  Nothing tells whether a queue waits for the semaphore, no later result does, a native loss included,
+  and a second wait for it is not allowed.
 
-A `waitIdle` that itself marks the device lost after its native wait, by a
-counter ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), **must** do
-the same and wait again before the drain is established. A signal the window
-system never gives keeps the native wait from returning, and a program that
+An unmapped result of a submission that waits for the render-finished semaphore
+alone changes none of this, since the accepted frame before it covers the
+acquisition. `waitIdle` **must** then take these steps
+([RHI-D173](./decisions.md#rhi-d173-an-unknown-wait-stays-unknown)):
+
+1. For each uncovered acquisition, make one native submission to queue zero, of
+   one batch that waits for its semaphore, in every stage
+   (`VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT`), and does nothing else. Accepted,
+   or answered with a device loss, it leaves the acquisition covered, is never
+   made again, and the next one follows. Refused for memory, it leaves the
+   acquisition uncovered, and `waitIdle` **must** return `outOfMemory` at once,
+   the drain not established; it can be called again. With any other result the
+   device **must** be quarantined, and `waitIdle` return `driverError` at once.
+2. Make the native wait. If it fails for memory or with an unmapped result,
+   RHQ6 gives the result, and the drain is not established.
+3. If it succeeds or reports a device loss, the drain is established and
+   `waitIdle` returns `deviceLost`, unless an acquisition is unknown: then the
+   device **must** be quarantined and `waitIdle` return `driverError`, whatever
+   reported a loss before.
+
+Once the device is quarantined, a later call returns `deviceLost` and proves
+nothing (RHQ6). A `waitIdle` that finds the device live makes its native wait
+first. Where that wait reports a loss, or a counter read after it marks the
+device lost ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), it goes
+on with step 1, and with step 2 if it made a submission there; if there was
+none to make, the wait it has already made stands for step 2's. The steps, not
+the counter, then decide its result
+([RHI-D174](./decisions.md#rhi-d174-the-drain-s-steps-decide-waitidle-s-result)).
+
+These are the only submissions a lost device gets. They are the library's own,
+signal nothing, are no work of the program's, need no borrow, and use the
+record RHW9 reserved for that image's consuming submission, which parking
+keeps. A signal the window system never gives keeps the native wait from
+returning, and a program that
 cannot risk that quarantines the device instead.
 
 _On Vulkan_, a reattachment reserves its cleanup memory for the images it will

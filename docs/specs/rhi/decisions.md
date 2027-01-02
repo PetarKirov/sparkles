@@ -3422,7 +3422,8 @@ acquisition thread and parks the layer and the drawables.
 
 ### RHI-D170: The drain waits for what no queue waited for
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**State:** accepted (author, under the owner's delegation of 2027-01-02);
+the steps and their results are RHI-D173's and RHI-D174's ·
 **Revisit when** Vulkan lets a wait for the device cover an acquisition, or
 proves one by a fence given to the acquire.
 
@@ -3506,6 +3507,46 @@ deadline and the two last readings; the drain's leg; an image's return that
 waits for a ready borrow; a borrow that ended or belongs elsewhere; the calls
 without a borrow before the drain and under quarantine; and F1's fence reset
 without a borrow.
+
+### RHI-D173: An unknown wait stays unknown
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** Vulkan says what an unmapped result of a submission leaves of
+its waits.
+
+RHI-D170 quarantined a device whose frame had an unmapped result if the native
+wait succeeded, and took a native loss for the drain. The loss proves no more
+than the success. Vulkan gives a command that returns a device loss the in-use
+effect it would have had if it had succeeded, and a wait that succeeds covers
+what the queues were given. Whether the frame's wait ever reached a queue is
+what nobody knows, and no later command makes it appear. So either result of the
+native wait ends in quarantine.
+
+The same rule gives a submission that itself reports the loss a better standing:
+it counts as made, and the native wait after it covers it. `waitIdle` therefore
+goes on to the next acquisition after such an answer. Stopping there would leave
+the others outside the proof. A second reader proposed to stop at the first
+batch not accepted; that holds for a memory refusal and a quarantine alone.
+
+A failure to reset the present fence is no such case. The library knows that it
+made no submission, whatever the program was told, and the acquisition gets its
+batch.
+
+### RHI-D174: The drain's steps decide `waitIdle`'s result
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D170.
+
+Four requirements had a `waitIdle` return `deviceLost` when a counter
+contradicted its native wait, which on a device that is not quarantined
+announces a drain. RHW7 had the same call submit batches and wait again, and
+either can fail. A counter's verdict is now a loss mark and a failed
+observation, no more, and the result comes from the last step taken. A batch
+accepted in a call that failed later is not made again by the next.
+
+Where a presenter has nothing uncovered, the first native wait already covers
+all there is, and a second would add only a way to fail. A device with no
+presenter keeps its single wait, so nothing changes for it.
 
 ## Open questions
 

@@ -101,8 +101,9 @@ value an accepted submission signals on it, and its native wait's success
 is no more proof by itself: on Vulkan a successful `vkDeviceWaitIdle` counts as
 that observation only once each timeline's counter, read after it
 returns, is at least that timeline's last accepted value, each value read
-raising that timeline's maximum; if any counter is below it, the backend
-marks the device lost and `waitIdle` returns `deviceLost` (RHQ6, RHB18).
+raising that timeline's maximum; if any counter is below it, the backend marks
+the device lost, the wait is no observation, and RHQ6 decides what `waitIdle`
+returns (RHB18).
 On Vulkan a counter read above every value the backend has handed to the
 driver for its timeline is no observation either: it marks the device
 lost (RHB18). After the native read that reports an observation, a
@@ -250,7 +251,8 @@ observation in progress returns `deviceLost` as RHQ14's last rule says. A wait
 whose native success a counter read that succeeds contradicts is itself an
 observation of the loss: it marks the device lost and returns `deviceLost`
 (RHQ4, [RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), and so is a
-`waitIdle` whose native success a counter so contradicts.
+`waitIdle` whose native success a counter so contradicts, whose result RHQ6
+decides.
 
 **RHQ6: Loss is sticky, and the drain is proven.** After any call has
 observed the loss, every later call on that device **must** return
@@ -259,11 +261,12 @@ calls, the generation and capability queries, `quarantineDevice`, `releaseAfterD
 only once the driver reports that the device runs no more work for the
 program: that return _establishes the drain_, as each backend defines it
 ([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)), and on a
-Vulkan device with a presenter only with the batches
-[RHW7](./presentation.md#requirements) has `waitIdle` submit first. A
-`waitIdle` that marks the device lost after its native wait returned — a
+Vulkan device with a presenter, attached or parked, only by the steps
+[RHW7](./presentation.md#requirements) gives `waitIdle`, which then decide its
+result. Without one, a `waitIdle` that marks the device lost after its native
+wait returned — a
 counter below the last accepted value or above the greatest value handed
-to the driver, or a counter read reporting loss
+to the driver, or a counter read mapped to a loss (RHQ14)
 ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)) — returns
 `deviceLost` and so establishes the drain as RHB17 defines it. If the driver's
 wait fails for another reason, `waitIdle` **must** return that failure
@@ -273,7 +276,8 @@ established, the program **may** call `waitIdle` again,
 and nothing the device may still read or write **may** be freed. No timeout
 and no other return establishes the drain. Once the device is quarantined
 (RHQ15), `waitIdle` **must** return `deviceLost` without calling the driver
-and establish nothing.
+and establish nothing; the call that quarantines it itself returns
+`driverError`.
 
 _Rationale:_ This is the only point at which the program may assume the GPU
 no longer touches its memory. The drain has been observed only under
@@ -392,7 +396,7 @@ between a child's destroy and a call on that child.
 **RHQ9: Injected loss.** Test builds **must** be able to mark a device lost
 on demand, with the same observable effects as a real loss, and to make
 `waitIdle`'s native wait fail a chosen number of times, for memory or with an
-unmapped result (RHQ6). They **must** also be able to
+unmapped result, or report a loss (RHQ6). They **must** also be able to
 pause a waiter after the driver returns and a native callback before it
 publishes its status, so that a destroy, a failed drain and quarantine can
 be raced against each (RHQ16), and to withhold from the library, each until

@@ -71,12 +71,13 @@ point; a lower value **must** mark the device lost, and the wait returns
 lost **must** count as `waitIdle`'s observation only once every
 timeline's counter, read after it returns, is at least that timeline's
 last accepted value; a lower value **must** mark the device lost, and
-`waitIdle` returns `deviceLost`
-([RHQ6](./submission.md#_2-device-loss)). Every counter the backend reads,
+[RHQ6](./submission.md#_2-device-loss) decides what `waitIdle` returns, as for
+every loss a counter read of its own finds. Every counter the backend reads,
 for a wait's confirmation, for `waitIdle` or for `queryTimeline`, that is
 above the greatest value the backend has ever handed to the driver for
-that timeline, its initial value included, **must** also mark the device
-lost, and the call returns `deviceLost`. The backend **must** record that
+that timeline, its initial value included, **must** also mark the device lost,
+and the call, `waitIdle` apart, returns `deviceLost`. The backend **must**
+record that
 greatest value, sequentially consistent, and then issue a sequentially
 consistent fence before the native call that hands it to the driver, and
 a reader **must** read the counter, then issue an acquire fence, then
@@ -98,7 +99,7 @@ the maximum of attempted observations
 ([RHQ14](./submission.md#_1-queues-and-submissions)), so a value the bound
 rejects raises nothing. A counter read or a `vkWaitSemaphores` that fails
 **must** be mapped as RHQ14 maps a native result, and the call returns that
-result. A present fence has
+result, `waitIdle` what RHQ6 says if it is a loss. A present fence has
 no counter: its signal replaces only a wait for it in the presenter's
 release ([RHW9](./presentation.md#requirements)).
 
@@ -365,7 +366,8 @@ returning `VK_SUCCESS` or `VK_ERROR_DEVICE_LOST` on the lost device
 **must** be what establishes the drain
 ([RHQ6](./submission.md#_2-device-loss)). With a presenter on the device it
 covers an acquired image's semaphore only because
-[RHW7](./presentation.md#requirements) has queue zero wait for it first. On
+[RHW7](./presentation.md#requirements) has queue zero wait for it first, and
+establishes nothing where RHW7 cannot tell whether a queue does. On
 Metal, the drain **must** be
 established only once the last operation admitted to the queue is proved
 finished: a commit by its feedback, and an event signal or a drawable's wait
