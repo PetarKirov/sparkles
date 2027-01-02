@@ -498,7 +498,7 @@ jobs:
           LABEL: ${{ matrix.placement || format('platform-{0}', matrix.DC) }}
 
       - name: Test the shard's packages
-        run: ci test --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "$TIP"
+        run: ci test --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "${TIP:-none}"
         env:
           DC: ${{ matrix.compiler }}
           PLACEMENT: ${{ matrix.placement }}
@@ -597,7 +597,7 @@ jobs:
       - *actions-pull
 
       - name: Run tests under ASan
-        run: ci test --sanitize address --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "$TIP"
+        run: ci test --sanitize address --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "${TIP:-none}"
         env:
           DC: ldc2
           # Empty when no cache key matched, 'false' when a prefix did.

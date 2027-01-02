@@ -619,7 +619,7 @@ struct TestCommand
 
     @(Option(`history-tip`,
         description: "With --shard: the refs/perf/data commit to pack from, as the planning job "
-        ~ "read it. Default: the newest commit not later than HEAD's committer time."))
+        ~ "read it, or `none` when it read none. Default: the newest commit not later than HEAD's committer time."))
     string historyTip;
 
     @(Option(`F|fail-fast`, description: "Stop at the first failing package."))
