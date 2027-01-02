@@ -64,6 +64,25 @@ TextSummary measure(scope const(char)[] bytes) @safe pure nothrow @nogc
 {
     TextSummary summary;
     summary.bytes = bytes.length;
+    // ASCII first: a token is a byte, so one pass without decoding counts it all.
+    ubyte seen;
+    size_t feeds;
+    foreach (c; bytes)
+    {
+        seen |= c;
+        feeds += c == '\n';
+    }
+    if (seen < 0x80)
+    {
+        size_t last = bytes.length;
+        if (feeds)
+            while (bytes[last - 1] != '\n')
+                --last;
+        summary.scalars = summary.utf16 = bytes.length;
+        summary.lineFeeds = feeds;
+        summary.lastLineBytes = feeds ? bytes.length - last : bytes.length;
+        return summary;
+    }
     size_t lastFeed = size_t.max;
     for (size_t i; i < bytes.length;)
     {
@@ -91,6 +110,18 @@ unittest
     assert(s.scalars == 6, "the truncated E0 A0 is one replacement scalar");
     assert(s.utf16 == 7, "the emoji takes a surrogate pair");
     assert(s.lineFeeds == 1 && s.lastLineBytes == 7);
+}
+
+/// ASCII is counted without decoding, to the same measures.
+@("summary.measure.ascii")
+@safe pure nothrow @nogc
+unittest
+{
+    assert(measure("") == TextSummary.init);
+    assert(measure("ab") == TextSummary(2, 2, 2, 0, 2));
+    assert(measure("ab\ncd\nefg") == TextSummary(9, 9, 9, 2, 3));
+    assert(measure("ab\n") == TextSummary(3, 3, 3, 1, 0));
+    assert(measure("\n\x7F\0") == TextSummary(3, 3, 3, 1, 2));
 }
 
 /// Concatenation adds the measures and keeps the last line's length right.
