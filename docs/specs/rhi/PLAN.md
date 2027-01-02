@@ -559,14 +559,19 @@ The specification is a draft. Its gate requires:
       owner's delegation, answer them, with what a walk through every test changed
       since the forty-fourth round found besides
       (`rhi-review-04878c821-astra-47/`).
-- [ ] The forty-eighth independent round, of RHI-D267 to RHI-D269 and the changed
-      tests.
+- [x] The forty-eighth independent round, of RHI-D267 to RHI-D269 and the changed
+      tests, at `02e35d23d` (2027-01-02): R1, R4, R5 and R7 ready; R2 not, for the
+      index bound of an indirect record with a count of zero, and R2 and R3 not, for
+      a satisfied wait whose submission has not completed; no verdict on R6 and R8.
+      RHI-D270 and RHI-D271, which the author took under the owner's delegation,
+      answer them (`rhi-review-02e35d23d-astra-48/`).
+- [ ] The forty-ninth independent round, of RHI-D270 and RHI-D271.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4 and
-R5 are cleared, at `04878c821`. R2, R3 and R7 were cleared at `63350f74c`, and
-wait for the verdict on RHI-D259 to RHI-D269. R6
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4, R5
+and R7 are cleared, at `02e35d23d`. R2 and R3 were cleared at `63350f74c`, and
+wait for the verdict on RHI-D259 to RHI-D271. R6
 and R8 have no verdict, so neither is cleared to start. The open items above
 hold only the slices that
 verdict does not clear, and the traces have their two readings.
@@ -643,8 +648,9 @@ how a pass orders its own accesses and its segments follow each other, what
 every argument may be, and where a mesh draw's stages stand, and RHI-D259 to
 RHI-D266 what an empty command records, how a barrier and a region are judged,
 which size a workgroup has, how far a timeline goes, where a cube's view
-starts and what a retire queue refuses, and RHI-D267 and RHI-D268 what a count
-of zero asks of a range and which values a submission may wait for.
+starts and what a retire queue refuses, and RHI-D267, RHI-D268, RHI-D270 and
+RHI-D271 what a count of zero asks of a range, in a call and in a record, and
+which values a submission may wait for and how long they count.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
@@ -700,7 +706,7 @@ RHI-D155, RHI-D242, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and
 RHI-D255 to RHI-D257 which commands of a poisoned recording are checked and
 which errors are reported, and how often, RHI-D253, RHI-D254 and RHI-D258 what
 the tracker keeps apart and what orders it, RHI-D259 to RHI-D262, RHI-D264 and
-RHI-D266 to RHI-D269 what it enters for an empty and an indirect command and
+RHI-D266 to RHI-D271 what it enters for an empty and an indirect command and
 for a broken chain and how it judges a barrier, a region, a range and a
 submission's points, and RHI-D195 that an overflow
 buffer's are not. **Deliverable:** the tracker,
@@ -847,7 +853,8 @@ RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
 RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
 the parts every backend shares, and RHI-D235, RHI-D237 to RHI-D239, RHI-D241, RHI-D242,
 RHI-D244, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and RHI-D253 to
-RHI-D268 as for R2, RHI-D263 being most of all this slice's, and RHI-D252 and
+RHI-D268, RHI-D270 and RHI-D271 as for R2, RHI-D263 being most of all this
+slice's, and RHI-D252 and
 RHI-D257 as for R5. The backend reports mesh shading only where a device takes
 RHC6's counts. Where Apple's documents settle that it does not, no draw is
 made to find out. Elsewhere a run of its own, under validation, draws
