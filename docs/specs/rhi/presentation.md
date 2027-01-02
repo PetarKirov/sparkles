@@ -549,7 +549,10 @@ enqueued present goes back with its fence, by no call of the presenter's
 ([RHI-D213](./decisions.md#rhi-d213-the-point-is-looked-at-before-the-fence)).
 An acquire has all four, in steps 2 and 3 of RHW2's acquire; a present and a
 discard have the first three, polling the points and waiting for none, after
-their own consuming submission; a destruction has all four, every generation
+their own consuming submission and only for the acquisitions whose leases
+ended in an earlier call
+([RHI-D216](./decisions.md#rhi-d216-a-present-s-own-proofs-are-a-later-call-s));
+a destruction has all four, every generation
 counting as retired, and the consuming submissions of the leases it discards
 take their places in the
 first
@@ -572,10 +575,13 @@ finds or marks a loss; a loss found after that leaves `none`, and the lease
 has ended either way. Every discard, and every
 present whose submission was accepted, an
 enqueued one too, **must** then, its own outcomes decided and the device still
-live, take on the older steps that need no wait for a point: submit a rejected
-consuming submission again, poll the points of the accepted, return the images
-of those reached, where RHW6 allows it, and look at the two proofs of a
-generation that still grants. The first cleanup step refused
+live, take on the steps of those older acquisitions that need no wait for a
+point, by acquisition serial, a step that a successful retry makes possible
+included: submit a rejected consuming submission again, poll the points of the
+accepted, return the images of those reached, where RHW6 allows it, and look
+at the two proofs of a generation that still grants. The point and the fence
+of its own submissions **must** be left to a later call. The first cleanup
+step refused
 for memory, its own consuming submission included, ends that call's cleanup,
 and what
 becomes of an older step changes no outcome of the call. A present whose

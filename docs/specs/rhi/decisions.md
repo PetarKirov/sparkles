@@ -4365,6 +4365,18 @@ RHI-D213 settles.
 
 Nobody has read what RHI-D213 adds to P1, which the plan lists with round 35.
 
+### RHI-D216: A present's own proofs are a later call's
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+makes RHI-D180 exact · **Revisit with** RHI-D180 or RHI-D213.
+
+RHW9 gave a present and a discard the "older" work, and also three phases "for
+each acquisition". A fault met once by the first look at a fresh frame's point
+then came out of the present's cleanup in one implementation and of the next
+acquire in another. Older now means that the lease ended in an earlier call. A
+call that has just submitted can hardly find its own work done, so the look
+would cost a native call and prove nothing.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
