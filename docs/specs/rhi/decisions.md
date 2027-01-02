@@ -3178,7 +3178,8 @@ and then the surface. The cleanup is as outstanding as it was either way.
 
 ### RHI-D161: One check decides the handoff
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**State:** accepted (author, under the owner's delegation of 2027-01-02); a
+loss that ends the wait for a lock decides too (RHI-D163) ·
 **Revisit:** with RHI-D122 or RHI-D123.
 
 On Metal a loss reported while `present` runs met two rows of RHW9's table: a
@@ -3238,6 +3239,31 @@ ready first, and learns of a failure there before it destroys anything.
 
 On Metal nothing changes: there is nothing to make ready, and the row for a
 present given no borrow stays.
+
+### RHI-D163: A loss at a present's lock decides it
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D161.
+
+RHI-D161 lets the last reading of the loss mark decide, made once the locks are
+held, and RHI-D159 ends a wait for a lock when a loss is marked. A present whose
+submission is accepted and which then waits for the present queue's lock, held
+by another window's blocked FIFO present, met both: it had to leave without the
+lock and so without the reading that decides. Without the lock one could say
+"not attempted", with the mark "device lost".
+
+The reading that ends the wait is a reading of the same mark for the same
+question, so it decides in the same way: the point is returned and the
+presentation is device lost. "Not attempted" keeps two causes the program can
+tell apart from a loss, a borrow it did not make ready and a rejected
+submission. The other window's own call, whose present is under way, returns
+what that present returns.
+
+A loss can also follow a present that failed to enqueue, before the presenter's
+consuming submission is made. The table then named two obligations, and the
+last row's holds: a lost device gets no new submission. On Metal a present
+waits for no lock between its acceptance and its last reading, so nothing
+changes there.
 
 ## Open questions
 

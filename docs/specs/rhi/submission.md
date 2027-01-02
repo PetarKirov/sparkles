@@ -236,8 +236,9 @@ native call is the case this rules out.
 **RHQ5: Loss is a value.** `submit`, `waitTimeline`, `queryTimeline`,
 `waitIdle`, and the presenter's acquire and present **must** return
 `deviceLost` once the device is lost, except a `submit` admitted before the
-loss was observed, whose outcome RHQ16 decides, a presentation whose native
-present was already decided ([RHW9](./presentation.md#requirements)), and a
+loss was observed, whose outcome RHQ16 decides, a presentation whose borrow
+was not ready or whose native present was already decided
+([RHW9](./presentation.md#requirements)), and a
 presenter call RHW6 refuses off its owner thread, and **must** be `nothrow
 @nogc`.
 Admission **must** close at the first observation: a call that starts after
