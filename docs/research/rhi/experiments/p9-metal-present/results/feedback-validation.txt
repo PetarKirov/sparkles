@@ -1,0 +1,8 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+2027-01-02 03:32:56.299 p9[6121:22263201] Metal API Validation Enabled
+2027-01-02 03:32:56.300 p9[6121:22263201] Metal GPU Validation Enabled
+device: Apple M4 Max
+feedback: 5 commits completed, handler calls 5
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

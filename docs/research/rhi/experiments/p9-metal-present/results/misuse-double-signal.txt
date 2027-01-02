@@ -1,0 +1,8 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+2027-01-02 03:34:36.495 p9[11416:22273296] Metal API Validation Enabled
+device: Apple M4 Max
+misuse: double-signal
+  the submission: none, wrong pixels 0, device lost false
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

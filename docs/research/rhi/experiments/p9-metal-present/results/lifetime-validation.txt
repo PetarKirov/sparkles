@@ -1,0 +1,30 @@
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+2027-01-02 03:33:20.034 p9[6971:22265173] Metal API Validation Enabled
+2027-01-02 03:33:20.034 p9[6971:22265173] Metal GPU Validation Enabled
+device: Apple M4 Max
+lifetime: presented: its texture did not come back in 16 requests, until the submission ended
+lifetime: presented, its last reference released -132.3 ms the submission's end
+  from the completion: drawable deallocated -0.1 ms, texture alive, layer alive
+  wrong pixels 0, device lost false, presented handler called, presentedTime 0
+  after the set is removed and the window closed: drawable -0.1 ms, texture +321.7 ms, layer +321.7 ms
+lifetime: signalled: THE SAME TEXTURE came back at request 1, the submission still writing it
+lifetime: signalled, its last reference released -133.9 ms the submission's end
+  from the completion: drawable deallocated -133.7 ms, texture alive, layer alive
+  wrong pixels 0, device lost false, presented handler called, presentedTime 0
+  after the set is removed and the window closed: drawable -133.7 ms, texture +304.7 ms, layer +311.9 ms
+lifetime: committed: THE SAME TEXTURE came back at request 1, the submission still writing it
+lifetime: committed, its last reference released -131.3 ms the submission's end
+  from the completion: drawable deallocated -131.1 ms, texture alive, layer alive
+  wrong pixels 0, device lost false, presented handler called, presentedTime 0
+  after the set is removed and the window closed: drawable -131.1 ms, texture +305.5 ms, layer +309.5 ms
+lifetime: windowClosed, its last reference released -131.5 ms the submission's end
+  from the completion: drawable deallocated -131.1 ms, texture alive, layer alive
+  wrong pixels 0, device lost false, presented handler called, presentedTime 0
+  after the set is removed and the window closed: drawable -131.1 ms, texture +309.3 ms, layer +309.4 ms
+lifetime: leasedWindowClosed, its last reference released -124.2 ms the submission's end
+  from the completion: drawable deallocated -123.2 ms, texture alive, layer alive
+  wrong pixels 0, device lost false, presented handler called, presentedTime 0
+  after the set is removed and the window closed: drawable -123.2 ms, texture +304.4 ms, layer +304.5 ms
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+0 failed checks
+exit 0

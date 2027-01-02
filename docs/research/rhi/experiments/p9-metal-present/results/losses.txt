@@ -1,0 +1,86 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+device: Apple M4 Max
+loss: beforeSubmit, then the presenter is reattached
+  ok   a frame in flight
+  ok   two leases
+  ok   a request left with the helper
+  ok   the submission is uncertain: device lost, both outcomes
+  ok   the next acquire: device lost
+  ok   reattaching before the drain: device lost
+  ok   waitIdle drains it
+  ok   reattached after the drain
+  ok   10 frames in the same window on the new device, each right
+  ok   the lost device's answer was dropped
+    drain 80 ms after the loss was handled; drained to the next frame handed over 1.0 ms
+  ok   destruction releases
+loss: beforeSubmit, then the presenter is destroyed
+  ok   a frame in flight
+  ok   two leases
+  ok   a request left with the helper
+  ok   the submission is uncertain: device lost, both outcomes
+  ok   the next acquire: device lost
+  ok   destroyed before the drain: parked
+  ok   parked state stays before the drain
+  ok   waitIdle drains it
+  ok   parked state is released after the drain
+  ok   a new presenter takes the window
+  ok   10 frames in the same window on the new device, each right
+    drain 79 ms after the loss was handled; drained to the next frame handed over 1.1 ms
+  ok   destruction releases
+loss: whileRunning, then the presenter is reattached
+  ok   a frame in flight
+  ok   two leases
+  ok   a request left with the helper
+  ok   the submission was accepted before the loss: accepted, enqueued
+  ok   the next acquire: device lost
+  ok   reattaching before the drain: device lost
+  ok   waitIdle drains it
+  ok   reattached after the drain
+  ok   10 frames in the same window on the new device, each right
+  ok   the lost device's answer was dropped
+    drain 232 ms after the loss was handled; drained to the next frame handed over 0.9 ms
+  ok   destruction releases
+loss: whileRunning, then the presenter is destroyed
+  ok   a frame in flight
+  ok   two leases
+  ok   a request left with the helper
+  ok   the submission was accepted before the loss: accepted, enqueued
+  ok   the next acquire: device lost
+  ok   destroyed before the drain: parked
+  ok   parked state stays before the drain
+  ok   waitIdle drains it
+  ok   parked state is released after the drain
+  ok   a new presenter takes the window
+  ok   10 frames in the same window on the new device, each right
+    drain 222 ms after the loss was handled; drained to the next frame handed over 1.0 ms
+  ok   destruction releases
+loss: beforePresent, then the presenter is reattached
+  ok   a frame in flight
+  ok   two leases
+  ok   a request left with the helper
+  ok   the submission is uncertain: device lost, both outcomes
+  ok   the next acquire: device lost
+  ok   reattaching before the drain: device lost
+  ok   waitIdle drains it
+  ok   reattached after the drain
+  ok   10 frames in the same window on the new device, each right
+  ok   the lost device's answer was dropped
+    drain 80 ms after the loss was handled; drained to the next frame handed over 0.8 ms
+  ok   destruction releases
+loss: beforePresent, then the presenter is destroyed
+  ok   a frame in flight
+  ok   two leases
+  ok   a request left with the helper
+  ok   the submission is uncertain: device lost, both outcomes
+  ok   the next acquire: device lost
+  ok   destroyed before the drain: parked
+  ok   parked state stays before the drain
+  ok   waitIdle drains it
+  ok   parked state is released after the drain
+  ok   a new presenter takes the window
+  ok   10 frames in the same window on the new device, each right
+    drain 79 ms after the loss was handled; drained to the next frame handed over 1.0 ms
+  ok   destruction releases
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

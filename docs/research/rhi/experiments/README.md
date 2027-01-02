@@ -35,6 +35,7 @@ the glyph-run IR belong to their own efforts.
 | P6  | [Swapchain, presentation and device loss](./p6-present/) in this model             | The parts the blog post leaves out                                         |
 | P7  | [Range allocators](./p7-range-alloc/) for heaps, textures and descriptor slots     | Can Phobos-shaped allocators manage space they never touch, and fix P2?    |
 | P8  | [Counter-bound fences](./p8-counter-bound/) as a litmus test                       | Does RHB18's fenced bound ever lose a healthy device on Arm?               |
+| P9  | [A Metal 4 presenter](./p9-metal-present/) over `CAMetalLayer`                     | How much of the presentation contract survives on Metal (Q8)?              |
 
 P5 runs alongside the others from the start, because it is the longest task.
 After P1–P6 come the D-specific improvements over the faithful baseline: typed
@@ -228,6 +229,15 @@ upstreaming process.
   and 2,423 without either fence); the weakened bound failed in its first
   round there and passed on x86-64. The writer's fence was never needed in
   practice. `base.sync`'s platform needs a fence member for the RHI.
+- **P9: the presentation contract survives on Metal 4, without a swapchain.**
+  [The presenter](./p9-metal-present/) keeps the lease and the two outcomes.
+  A resize retires nothing and a discard submits nothing. A drawable that was
+  submitted but not presented must be kept until its submission is observed
+  complete: released early, the layer handed out its texture again while the
+  GPU still wrote it, and no validation layer said so. `nextDrawable` has no
+  timeout of its own choosing, so a helper thread makes the call. The Mac's screen was
+  locked throughout, so the pool's documented bound, pacing and anything on a
+  visible window are unanswered.
 
 <!-- References -->
 

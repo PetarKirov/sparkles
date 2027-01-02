@@ -1,0 +1,28 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+device: Apple M4 Max
+lifetime: presented: its texture did not come back in 15 requests, until the submission ended
+lifetime: presented, its last reference released -125.6 ms the submission's end
+  from the completion: drawable deallocated -0.1 ms, texture alive, layer alive
+  wrong pixels 0, device lost false, presented handler called, presentedTime 0
+  after the set is removed and the window closed: drawable -0.1 ms, texture +319.7 ms, layer +319.9 ms
+lifetime: signalled: THE SAME TEXTURE came back at request 1, the submission still writing it
+lifetime: signalled, its last reference released -133.2 ms the submission's end
+  from the completion: drawable deallocated -133.1 ms, texture alive, layer alive
+  wrong pixels 0, device lost false, presented handler called, presentedTime 0
+  after the set is removed and the window closed: drawable -133.1 ms, texture +304.9 ms, layer +314.8 ms
+lifetime: committed: THE SAME TEXTURE came back at request 1, the submission still writing it
+lifetime: committed, its last reference released -142.1 ms the submission's end
+  from the completion: drawable deallocated -142.0 ms, texture alive, layer alive
+  wrong pixels 0, device lost false, presented handler called, presentedTime 0
+  after the set is removed and the window closed: drawable -142.0 ms, texture +305.8 ms, layer +312.3 ms
+lifetime: windowClosed, its last reference released -139.6 ms the submission's end
+  from the completion: drawable deallocated +0.1 ms, texture alive, layer alive
+  wrong pixels 0, device lost false, presented handler called, presentedTime 0
+  after the set is removed and the window closed: drawable +0.1 ms, texture +310.2 ms, layer +310.3 ms
+lifetime: leasedWindowClosed, its last reference released -132.4 ms the submission's end
+  from the completion: drawable deallocated +0.1 ms, texture alive, layer alive
+  wrong pixels 0, device lost false, presented handler called, presentedTime 0
+  after the set is removed and the window closed: drawable +0.1 ms, texture +305.3 ms, layer +305.4 ms
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

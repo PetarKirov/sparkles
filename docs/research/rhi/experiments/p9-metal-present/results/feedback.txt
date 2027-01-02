@@ -1,0 +1,6 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+device: Apple M4 Max
+feedback: 5 commits completed, handler calls 5
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

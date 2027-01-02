@@ -1,0 +1,12 @@
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+device: Apple M4 Max
+order: a 40 ms job before each frame; times from the submit
+  present() call ms: n 12, min 0.01, median 0.01, p95 0.02, max 0.02
+  completion point observed ms: n 12, min 36.97, median 49.91, p95 53.47, max 53.47
+  event signalled behind signalDrawable observed ms: n 12, min 36.97, median 49.91, p95 53.47, max 53.47
+  presented handler ms: n 12, min 0.35, median 0.58, p95 6.09, max 6.09
+  presentedTime ms: none
+  frames whose event was observed before the presented handler ran: 0
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+0 failed checks
+exit 0

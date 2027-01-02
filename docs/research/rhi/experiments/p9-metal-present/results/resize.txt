@@ -1,0 +1,18 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+device: Apple M4 Max
+resize:
+  drawableSize before anyone sets it: CGSize(0, 0); the window is (640, 400) pixels
+  after the window grew to (800, 520) pixels: CGSize(0, 0)
+  set to 640 × 400, then the window shrank: CGSize(640, 400)
+  held across a resize: the old drawable is still 640 × 400, the next is 800 × 520 (5.63 ms)
+  ok   the old drawable draws right
+  ok   the new size draws right
+  drawableSize 0 × 0 reads back 800 × 520: a drawable in 0.71 ms
+  drawableSize 640 × 0 reads back 800 × 520: a drawable in 7.60 ms
+  drawableSize 1 × 1 reads back 1 × 1: a drawable in 9.50 ms
+  drawableSize 20000 × 20000 reads back 1 × 1: a drawable in 7.69 ms
+  60 frames, each at a size of its own, several in flight: nil 0, wrong 0
+  nextDrawable ms: n 60, min 0.76, median 8.26, p95 8.83, max 9.38
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+0 failed checks
+exit 0

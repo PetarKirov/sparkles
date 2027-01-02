@@ -1,0 +1,17 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+device: Apple M4 Max
+pacing: displaySyncEnabled true, maximumDrawableCount 3: 120 frames in 993 ms (121/s), nil 0, without a presentedTime 120
+  nextDrawable ms: n 120, min 2.57, median 7.67, p95 8.96, max 10.05
+  presentedTime interval ms: none
+pacing: displaySyncEnabled true, maximumDrawableCount 2: 120 frames in 993 ms (121/s), nil 0, without a presentedTime 120
+  nextDrawable ms: n 120, min 1.07, median 7.66, p95 8.93, max 9.19
+  presentedTime interval ms: none
+pacing: displaySyncEnabled false, maximumDrawableCount 3: 120 frames in 993 ms (121/s), nil 0, without a presentedTime 120
+  nextDrawable ms: n 120, min 1.15, median 7.63, p95 8.91, max 9.00
+  presentedTime interval ms: none
+pacing: displaySyncEnabled false, maximumDrawableCount 2: 120 frames in 993 ms (121/s), nil 0, without a presentedTime 120
+  nextDrawable ms: n 120, min 0.79, median 7.63, p95 8.92, max 10.22
+  presentedTime interval ms: none
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

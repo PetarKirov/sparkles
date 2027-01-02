@@ -1,0 +1,20 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+2027-01-02 03:33:36.361 p9[8444:22267519] Metal API Validation Enabled
+2027-01-02 03:33:36.361 p9[8444:22267519] Metal GPU Validation Enabled
+device: Apple M4 Max
+resize:
+  drawableSize before anyone sets it: CGSize(0, 0); the window is (640, 400) pixels
+  after the window grew to (800, 520) pixels: CGSize(0, 0)
+  set to 640 × 400, then the window shrank: CGSize(640, 400)
+  held across a resize: the old drawable is still 640 × 400, the next is 800 × 520 (5.94 ms)
+  ok   the old drawable draws right
+  ok   the new size draws right
+  drawableSize 0 × 0 reads back 800 × 520: a drawable in 0.69 ms
+  drawableSize 640 × 0 reads back 800 × 520: a drawable in 7.61 ms
+  drawableSize 1 × 1 reads back 1 × 1: a drawable in 9.26 ms
+  drawableSize 20000 × 20000 reads back 1 × 1: a drawable in 7.59 ms
+  60 frames, each at a size of its own, several in flight: nil 0, wrong 0
+  nextDrawable ms: n 60, min 0.68, median 7.08, p95 8.71, max 8.80
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

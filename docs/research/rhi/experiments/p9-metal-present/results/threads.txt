@@ -1,0 +1,45 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+2027-01-02 03:34:40.030 p9[11427:22273424] Metal API Validation Enabled
+device: Apple M4 Max
+threads: layer calls off the main thread
+  ok   a frame acquired and presented off the main thread
+  ok   a frame acquired and presented off the main thread
+  ok   a frame acquired and presented off the main thread
+  ok   a frame acquired and presented off the main thread
+  ok   a frame acquired and presented off the main thread
+== control: NSWindow off the main thread ==
+=================================================================
+Main Thread Checker: UI API called on a background thread: -[NSWindow backingScaleFactor]
+PID: 11427, TID: 22273436, Thread name: (none), Queue name: com.apple.root.default-qos.overcommit, QoS: 0
+Backtrace:
+5   p9                                  0x00000001000bf728 _D3raw7threadsFKS3rig7DesktopPS3nga3api6DeviceKSQBf5SceneZ17__lambda_L643_C30MFZv + 732
+6   p9                                  0x000000010011fdd8 thread_entryPoint + 104
+7   libsystem_pthread.dylib             0x000000019c7dcce4 _pthread_start + 136
+8   libsystem_pthread.dylib             0x000000019c7d7cd0 thread_start + 8
+=================================================================
+Main Thread Checker: UI API called on a background thread: -[NSWindow occlusionState]
+PID: 11427, TID: 22273436, Thread name: (none), Queue name: com.apple.root.default-qos.overcommit, QoS: 0
+Backtrace:
+5   p9                                  0x00000001000bf73c _D3raw7threadsFKS3rig7DesktopPS3nga3api6DeviceKSQBf5SceneZ17__lambda_L643_C30MFZv + 752
+6   p9                                  0x000000010011fdd8 thread_entryPoint + 104
+7   libsystem_pthread.dylib             0x000000019c7dcce4 _pthread_start + 136
+8   libsystem_pthread.dylib             0x000000019c7d7cd0 thread_start + 8
+=================================================================
+Main Thread Checker: UI API called on a background thread: -[NSWindow isMiniaturized]
+PID: 11427, TID: 22273436, Thread name: (none), Queue name: com.apple.root.default-qos.overcommit, QoS: 0
+Backtrace:
+5   p9                                  0x00000001000bf750 _D3raw7threadsFKS3rig7DesktopPS3nga3api6DeviceKSQBf5SceneZ17__lambda_L643_C30MFZv + 772
+6   p9                                  0x000000010011fdd8 thread_entryPoint + 104
+7   libsystem_pthread.dylib             0x000000019c7dcce4 _pthread_start + 136
+8   libsystem_pthread.dylib             0x000000019c7d7cd0 thread_start + 8
+=================================================================
+Main Thread Checker: UI API called on a background thread: -[NSWindow isVisible]
+PID: 11427, TID: 22273436, Thread name: (none), Queue name: com.apple.root.default-qos.overcommit, QoS: 0
+Backtrace:
+5   p9                                  0x00000001000bf764 _D3raw7threadsFKS3rig7DesktopPS3nga3api6DeviceKSQBf5SceneZ17__lambda_L643_C30MFZv + 792
+6   p9                                  0x000000010011fdd8 thread_entryPoint + 104
+7   libsystem_pthread.dylib             0x000000019c7dcce4 _pthread_start + 136
+8   libsystem_pthread.dylib             0x000000019c7d7cd0 thread_start + 8
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

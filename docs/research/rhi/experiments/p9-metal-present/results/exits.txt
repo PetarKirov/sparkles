@@ -1,0 +1,15 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+device: Apple M4 Max
+exits:
+  ok   20 discards, no submission
+  ok   20 accepted submissions never presented: each point reached, each frame right
+  ok   20 frames presented after them
+  ok   two leases
+  ok   both still written: an acquire of no wait times out
+    an acquire of 2000 ms: ok after 127 ms
+  ok   it waited for the submission that wrote one
+  ok   both frames right
+    timeouts 1, configurations 1
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

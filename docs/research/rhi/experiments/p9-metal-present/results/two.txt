@@ -1,0 +1,8 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+device: Apple M4 Max
+two: the residency sets differ: true
+  with all three of A's drawables held: B's nextDrawable took 0.13 ms, nil false
+  40 frames, A and B in turn on one queue: nil 0, wrong 0
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

@@ -1,0 +1,12 @@
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+device: Apple M4 Max
+run: 300 frames
+  ok   reattached
+  verified 291, wrong 0, paused 5, timeouts 0, losses recovered 1
+  acquired 295, enqueued 294, configurations 11, stale answers 0
+  acquire ms: n 295, min 1.00, median 7.68, p95 9.22, max 23.68
+  rebuild ms: n 1, min 5.53, median 5.53, p95 5.53, max 5.53
+  ok   the run
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+0 failed checks
+exit 0

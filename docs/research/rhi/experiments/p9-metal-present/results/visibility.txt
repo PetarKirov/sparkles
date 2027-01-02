@@ -1,0 +1,25 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+device: Apple M4 Max
+visibility: ordered front
+  window: visible true, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+  presented 8, nil 0, handlers called 8, with a presentedTime 0
+  nextDrawable ms: n 8, min 0.98, median 6.39, p95 7.67, max 7.67
+visibility: ordered out
+  window: visible false, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+  presented 8, nil 0, handlers called 8, with a presentedTime 0
+  nextDrawable ms: n 8, min 0.10, median 7.65, p95 7.70, max 7.70
+visibility: ordered front again
+  window: visible true, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+  presented 8, nil 0, handlers called 8, with a presentedTime 0
+  nextDrawable ms: n 8, min 0.08, median 7.58, p95 7.67, max 7.67
+visibility: miniaturized
+  window: visible false, occlusionState visible false, miniaturized true, wsi occluded false, scale 2
+  presented 8, nil 0, handlers called 8, with a presentedTime 0
+  nextDrawable ms: n 8, min 0.05, median 7.59, p95 7.74, max 7.74
+visibility: deminiaturized
+  window: visible true, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+  presented 8, nil 0, handlers called 8, with a presentedTime 0
+  nextDrawable ms: n 8, min 0.03, median 6.43, p95 8.16, max 8.16
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

@@ -1,0 +1,62 @@
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+2027-01-02 03:33:03.896 p9[6128:22263456] Metal API Validation Enabled
+2027-01-02 03:33:03.896 p9[6128:22263456] Metal GPU Validation Enabled
+device: Apple M4 Max
+== the window's layer
+  window: visible true, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+hold: maximumDrawableCount 3, allowsNextDrawableTimeout YES
+  nextDrawable #1 holding 0: drawable in 0.98 ms
+  nextDrawable #2 holding 1: drawable in 7.89 ms
+  nextDrawable #3 holding 2: drawable in 9.32 ms
+  nextDrawable #4 holding 3: drawable in 7.88 ms
+  nextDrawable #5 holding 4: drawable in 7.84 ms
+  nextDrawable #6 holding 5: drawable in 9.36 ms
+  nextDrawable #7 holding 6: drawable in 7.87 ms
+  nextDrawable #8 holding 7: drawable in 7.89 ms
+  held 8 drawables on 8 textures
+  after releasing one unpresented: drawable in 7.59 ms
+  50 × acquire and release, none presented: 50 drawables over 1 textures, worst 9.25 ms
+hold: maximumDrawableCount 2, allowsNextDrawableTimeout YES
+  nextDrawable #1 holding 0: drawable in 7.63 ms
+  nextDrawable #2 holding 1: drawable in 7.29 ms
+  nextDrawable #3 holding 2: drawable in 7.67 ms
+  nextDrawable #4 holding 3: drawable in 8.31 ms
+  nextDrawable #5 holding 4: drawable in 9.14 ms
+  nextDrawable #6 holding 5: drawable in 7.62 ms
+  nextDrawable #7 holding 6: drawable in 7.63 ms
+  held 7 drawables on 7 textures
+  after releasing one unpresented: drawable in 9.08 ms
+  50 × acquire and release, none presented: 50 drawables over 1 textures, worst 9.26 ms
+hold: allowsNextDrawableTimeout NO, a second thread calls nextDrawable
+  after 1500 ms with both held: returned
+  released one: the call returned after 8 ms in all
+== a layer in no window
+hold: maximumDrawableCount 3, allowsNextDrawableTimeout YES
+  nextDrawable #1 holding 0: drawable in 0.50 ms
+  nextDrawable #2 holding 1: drawable in 8.19 ms
+  nextDrawable #3 holding 2: drawable in 8.19 ms
+  nextDrawable #4 holding 3: drawable in 7.84 ms
+  nextDrawable #5 holding 4: drawable in 9.76 ms
+  nextDrawable #6 holding 5: drawable in 8.48 ms
+  nextDrawable #7 holding 6: drawable in 6.80 ms
+  nextDrawable #8 holding 7: drawable in 8.23 ms
+  held 8 drawables on 8 textures
+  after releasing one unpresented: drawable in 7.37 ms
+  50 × acquire and release, none presented: 50 drawables over 1 textures, worst 9.17 ms
+hold: maximumDrawableCount 2, allowsNextDrawableTimeout YES
+  nextDrawable #1 holding 0: drawable in 7.74 ms
+  nextDrawable #2 holding 1: drawable in 7.65 ms
+  nextDrawable #3 holding 2: drawable in 9.15 ms
+  nextDrawable #4 holding 3: drawable in 7.63 ms
+  nextDrawable #5 holding 4: drawable in 7.67 ms
+  nextDrawable #6 holding 5: drawable in 7.63 ms
+  nextDrawable #7 holding 6: drawable in 9.02 ms
+  held 7 drawables on 7 textures
+  after releasing one unpresented: drawable in 7.61 ms
+  50 × acquire and release, none presented: 50 drawables over 1 textures, worst 9.21 ms
+hold: allowsNextDrawableTimeout NO, a second thread calls nextDrawable
+  after 1500 ms with both held: returned
+  released one: the call returned after 9 ms in all
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+0 failed checks
+exit 0

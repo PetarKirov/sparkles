@@ -1,0 +1,27 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+2027-01-02 03:33:44.979 p9[8452:22267670] Metal API Validation Enabled
+2027-01-02 03:33:44.979 p9[8452:22267670] Metal GPU Validation Enabled
+device: Apple M4 Max
+visibility: ordered front
+  window: visible true, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+  presented 8, nil 0, handlers called 8, with a presentedTime 0
+  nextDrawable ms: n 8, min 0.03, median 6.84, p95 8.27, max 8.27
+visibility: ordered out
+  window: visible false, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+  presented 8, nil 0, handlers called 8, with a presentedTime 0
+  nextDrawable ms: n 8, min 0.11, median 6.09, p95 7.63, max 7.63
+visibility: ordered front again
+  window: visible true, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+  presented 8, nil 0, handlers called 8, with a presentedTime 0
+  nextDrawable ms: n 8, min 0.07, median 7.44, p95 7.60, max 7.60
+visibility: miniaturized
+  window: visible false, occlusionState visible false, miniaturized true, wsi occluded false, scale 2
+  presented 8, nil 0, handlers called 8, with a presentedTime 0
+  nextDrawable ms: n 8, min 0.04, median 6.10, p95 7.62, max 7.62
+visibility: deminiaturized
+  window: visible true, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+  presented 8, nil 0, handlers called 8, with a presentedTime 0
+  nextDrawable ms: n 8, min 0.03, median 6.14, p95 7.60, max 7.60
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+0 failed checks
+exit 0

@@ -1,0 +1,10 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+2027-01-02 03:33:32.572 p9[7678:22266424] Metal API Validation Enabled
+2027-01-02 03:33:32.572 p9[7678:22266424] Metal GPU Validation Enabled
+device: Apple M4 Max
+discards: waited for, drawn into, signalled: 20 rounds over 2 drawables, nil 0, worst nextDrawable 7.60 ms
+discards: drawn into, neither waited for nor signalled: 20 rounds over 2 drawables, nil 0, worst nextDrawable 7.68 ms
+discards: waited for only: 20 rounds over 2 drawables, nil 0, worst nextDrawable 8.92 ms
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

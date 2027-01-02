@@ -1,0 +1,8 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+device: Apple M4 Max
+discards: waited for, drawn into, signalled: 20 rounds over 2 drawables, nil 0, worst nextDrawable 8.87 ms
+discards: drawn into, neither waited for nor signalled: 20 rounds over 2 drawables, nil 0, worst nextDrawable 8.97 ms
+discards: waited for only: 20 rounds over 2 drawables, nil 0, worst nextDrawable 9.29 ms
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

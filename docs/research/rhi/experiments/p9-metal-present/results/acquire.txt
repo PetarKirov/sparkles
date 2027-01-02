@@ -1,0 +1,41 @@
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+device: Apple M4 Max
+acquire:
+  ok   a presenter
+  ok   a second presenter of the window is refused
+  ok   no area: paused, with no native call
+  ok   an extent the layer does not take is refused
+  ok   another thread is refused
+  ok   the first drawable
+  ok   the second
+  ok   the program's leases hold every drawable: timeout
+    after 0.012 ms of a 1000 ms timeout
+    timeout 0 ms, 20 acquires: timeouts 20, leases 0
+    elapsed ms: n 20, min 0.00, median 0.00, p95 0.00, max 0.00
+    timeout 1 ms, 20 acquires: timeouts 18, leases 2
+    elapsed ms: n 20, min 0.65, median 1.13, p95 1.14, max 1.14
+    timeout 2 ms, 20 acquires: timeouts 15, leases 5
+    elapsed ms: n 20, min 0.02, median 2.26, p95 2.28, max 2.28
+    timeout 4 ms, 20 acquires: timeouts 11, leases 9
+    elapsed ms: n 20, min 0.07, median 4.38, p95 4.53, max 4.53
+  ok   answers that came after a timeout were used by a later acquire
+    injected 600 ms stall, timeout 0 ms: timeout after 0.01 ms
+  ok   timeout, on time
+    injected 600 ms stall, timeout 5 ms: timeout after 5.65 ms
+  ok   timeout, on time
+    injected 600 ms stall, timeout 50 ms: timeout after 50.88 ms
+  ok   timeout, on time
+    injected 600 ms stall, timeout 5000 ms: ok after 543 ms
+  ok   the same request's answer is used
+  ok   a request left with the helper
+  ok   the answer of the old size is dropped, a new one leased
+  ok   another
+  ok   a new extent is a new generation
+  ok   a lease of the old generation is still presentable
+  ok   both draw right
+  ok   a request left with the helper
+  ok   destruction releases
+    destruction joined the stalled helper in 554 ms
+session: on console true, login done true, screen locked true; displays active 1, main asleep false, refresh 120 Hz
+0 failed checks
+exit 0

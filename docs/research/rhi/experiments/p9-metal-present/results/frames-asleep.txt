@@ -1,0 +1,13 @@
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+device: Apple M4 Max
+frames: 30
+  window: visible true, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+  presented 30, nil 0, wrong frames 0; handlers called 30, with a presentedTime 0
+  nextDrawable ms: n 30, min 0.62, median 7.58, p95 7.62, max 7.62
+  present to timeline point ms: n 30, min 0.51, median 0.77, p95 0.88, max 25.71
+  present to handler ms: n 30, min 0.17, median 0.26, p95 0.51, max 25.66
+  present to presentedTime ms: none
+  window: visible true, occlusionState visible false, miniaturized false, wsi occluded false, scale 2
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+0 failed checks
+exit 0

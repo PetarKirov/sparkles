@@ -1,0 +1,19 @@
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+2027-01-02 03:34:01.635 p9[9162:22269269] Metal API Validation Enabled
+2027-01-02 03:34:01.635 p9[9162:22269269] Metal GPU Validation Enabled
+device: Apple M4 Max
+pacing: displaySyncEnabled true, maximumDrawableCount 3: 120 frames in 1004 ms (120/s), nil 0, without a presentedTime 120
+  nextDrawable ms: n 120, min 0.01, median 7.59, p95 7.78, max 9.10
+  presentedTime interval ms: none
+pacing: displaySyncEnabled true, maximumDrawableCount 2: 120 frames in 993 ms (121/s), nil 0, without a presentedTime 120
+  nextDrawable ms: n 120, min 1.12, median 7.58, p95 7.70, max 8.72
+  presentedTime interval ms: none
+pacing: displaySyncEnabled false, maximumDrawableCount 3: 120 frames in 993 ms (121/s), nil 0, without a presentedTime 120
+  nextDrawable ms: n 120, min 1.31, median 7.59, p95 8.35, max 9.08
+  presentedTime interval ms: none
+pacing: displaySyncEnabled false, maximumDrawableCount 2: 120 frames in 993 ms (121/s), nil 0, without a presentedTime 120
+  nextDrawable ms: n 120, min 1.07, median 7.59, p95 7.74, max 8.68
+  presentedTime interval ms: none
+session: on console true, login done true, screen locked true; displays active 0, main asleep true, refresh 120 Hz
+0 failed checks
+exit 0
