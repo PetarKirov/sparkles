@@ -696,7 +696,12 @@ presenter **must** mark the device lost and quarantined at once, by one mark,
 and only a loss marked before that, never the failure's own, has the
 destruction park or retain as RHW7 says
 ([RHQ15](./submission.md#_2-device-loss),
-[RHI-D231](./decisions.md#rhi-d231-a-destruction-s-own-failure-marks-both-at-once)):
+[RHI-D231](./decisions.md#rhi-d231-a-destruction-s-own-failure-marks-both-at-once)).
+That mark **must** be one step that changes a live device alone: where another
+thread has marked a loss since the reading, it changes nothing and that loss
+decides
+([RHI-D289](./decisions.md#rhi-d289-the-quarantine-of-a-live-device-is-one-step)).
+Once the mark is made,
 the presenter's native state (RHW7) and the device's are retained for the rest
 of the process, but for a native release already
 begun (RHW7), and the window **must** stay alive as long. A step the window

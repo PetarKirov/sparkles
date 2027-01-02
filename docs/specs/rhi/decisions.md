@@ -5807,6 +5807,25 @@ the same one. A build that does notice and drops the command has a pass end with
 none begun, and `end` returns `invalidArgument`, the value the debug mode gives.
 That is one of the outcomes RHG1 allows.
 
+### RHI-D289: The quarantine of a live device is one step
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D231.
+
+RHI-D231 made lost and quarantined one mark where a destruction's own step
+fails, and RHI-D192 has a loss marked before it park the state. Between the
+reading that finds the device live and the mark there is time for another
+thread's loss. A call that read, and then marked whatever it found, would
+quarantine a device that the other thread has already seen lost and not
+quarantined: the capability record shows it, and the destruction answers
+"retained" for a window that the drain could have freed.
+
+So the mark is made only from live, in one step, and its failure is the answer
+that the loss came first. How long the gap is then no longer matters. RHI-D161
+and RHI-D163 let a reading decide a present, where nothing is marked. Here the
+mark itself decides. It takes no lock that a marker of a loss would have to wait
+for, nor one that could give a result (RHI-D230).
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

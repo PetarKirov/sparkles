@@ -387,7 +387,10 @@ directory, produced by the code committed beside it; all were recorded between
     fence does not count as held (RHW2); a presenter
     destroyed on a live device with a cleanup still refused for memory, or
     with a step that has an unmapped result, marks the device lost and
-    quarantined; no semaphore is waited for twice and no unarmed
+    quarantined, while with another thread's loss marked after the reading
+    that found the device live and before that mark it reports parked, and the
+    capability record says lost and not quarantined (RHW9, RHI-D289); no
+    semaphore is waited for twice and no unarmed
     fence is waited for. Each acquire result of RHW2 is injected —
     suboptimal, timeout, out of date, surface lost, out of memory and loss —
     with one consumer counted per acquisition; on a swapchain whose image
