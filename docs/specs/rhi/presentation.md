@@ -301,10 +301,14 @@ empty one otherwise, so no drawable's wait is queued without a commit. After
 releasing the
 lock it
 calls the drawable's `present`, never before the signal. A loss observed while
-those calls are made stops none of them: the submission is accepted. The
-library **must** read the loss mark once more before `present`, and if it is
-set it does not call `present`, the presentation is device lost, and the
-presenter keeps the drawable until the drain. An error in a later commit
+those calls are made stops none of them: the submission is accepted. The last
+reading of the loss mark, which RHW9 places before `present`, decides for the
+drawable: if a loss is found, the presenter keeps it until the drain, or for
+the rest of the process under quarantine; if none is, the presenter **must**
+call `present` and give up its own reference exactly once, when that call has
+returned, whatever loss or quarantine is observed meanwhile
+([RHI-D161](./decisions.md#rhi-d161-one-check-decides-the-handoff)). An error
+in a later commit
 feedback leaves the accepted point and the returned outcomes as they are and
 marks the device lost ([RHQ14](./submission.md#_1-queues-and-submissions)).
 
@@ -322,8 +326,15 @@ and, apart from it, the outcome of the presentation, one of these:
 | device lost               | the device was lost; an unmapped native result of the present gives it too, and marks the device lost | returned |
 
 An accepted submission's completion point **must** be returned whatever the
-presentation's outcome. It certifies the submission's commands, never that
-the frame was shown. Every exit **must** leave each acquisition with one owner
+presentation's outcome. It certifies the submission's commands, never that the
+frame was shown. Of an accepted submission one reading of the loss mark
+decides the presentation: the last before the native present, made once the
+borrow and every lock that call needs are held. If it finds a loss, the native
+present is not made and the presentation is device lost; if it finds none, the
+native present is made and its result is the outcome, whatever loss is
+observed meanwhile. Without the borrow there is no such reading, and the
+presentation is not attempted. Every exit **must** leave each acquisition with
+one owner
 until it is discharged, as its backend's table says, and a discard ends the
 lease: a command buffer recorded with its handles **must not** be submitted.
 Destroying a presenter **must** first discard every lease the program still
@@ -337,14 +348,14 @@ semaphore or fence, the frame's render-finished semaphore and the present
 fence — **must** have one owner until it is discharged, and every exit
 **must** discharge it as the table says:
 
-| Exit                                                                                                    | The work and the lease                                                                                     | The native obligation                                                                                                                                                                                  |
-| ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Submission rejected, a memory failure to prepare the present fence included                             | no point committed; the lease stays held and **may** be presented again                                    | the acquisition's semaphore stays pending, owned by the lease, and the retry waits for it                                                                                                              |
-| Lease discarded before a submission accepted                                                            | the lease ends; a command buffer recorded with its handles **must not** be submitted                       | the presenter consumes the acquisition by a submission of its own that waits for it and signals the presenter's timeline, and returns the image, without a native present, once that point is observed |
-| Accepted, display not borrowed                                                                          | the point is returned; presentation not attempted                                                          | the presenter consumes the render-finished semaphore by a submission of its own that signals the presenter's timeline, arms no present fence, and returns the image once that point is observed        |
-| Accepted, native present failed to enqueue                                                              | the point is returned; failed to enqueue                                                                   | as above: nothing was queued, so no present fence is waited for                                                                                                                                        |
-| Accepted, present enqueued but rejected                                                                 | the point is returned with the window system's outcome (out of date, surface lost)                         | the queued present waits for the semaphore; the image returns by its present fence, and the swapchain is rebuilt                                                                                       |
-| Submission uncertain, an unmapped failure to prepare the present fence included, or loss observed later | the lease is invalid; the submission's outcome is reported as known, and the presentation's is device lost | the presenter's native state is released after the drain (RHW7), or kept under quarantine; no wait for an unreachable point                                                                            |
+| Exit                                                                                                    | The work and the lease                                                                                                                                                                                                         | The native obligation                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Submission rejected, a memory failure to prepare the present fence included                             | no point committed; the lease stays held and **may** be presented again                                                                                                                                                        | the acquisition's semaphore stays pending, owned by the lease, and the retry waits for it                                                                                                              |
+| Lease discarded before a submission accepted                                                            | the lease ends; a command buffer recorded with its handles **must not** be submitted                                                                                                                                           | the presenter consumes the acquisition by a submission of its own that waits for it and signals the presenter's timeline, and returns the image, without a native present, once that point is observed |
+| Accepted, display not borrowed                                                                          | the point is returned; presentation not attempted                                                                                                                                                                              | the presenter consumes the render-finished semaphore by a submission of its own that signals the presenter's timeline, arms no present fence, and returns the image once that point is observed        |
+| Accepted, native present failed to enqueue                                                              | the point is returned; failed to enqueue                                                                                                                                                                                       | as above: nothing was queued, so no present fence is waited for                                                                                                                                        |
+| Accepted, present enqueued but rejected                                                                 | the point is returned with the window system's outcome (out of date, surface lost)                                                                                                                                             | the queued present waits for the semaphore; the image returns by its present fence, and the swapchain is rebuilt                                                                                       |
+| Submission uncertain, an unmapped failure to prepare the present fence included, or loss observed later | the lease is invalid; the submission's outcome is reported as known, and the presentation's is device lost where the submission is uncertain, and otherwise as the last reading of the loss mark or a failed borrow decided it | the presenter's native state is released after the drain (RHW7), or kept under quarantine; no wait for an unreachable point                                                                            |
 
 The presenter **must** return an image only once its present fence has
 signalled, or, where none was armed, once the point of the presenter's own
@@ -428,14 +439,14 @@ for them, and a paused acquire has no cleanup to skip. What an exit leaves is
 the drawable
 ([RHI-D123](./decisions.md#rhi-d123-a-drawable-is-kept-only-while-nobody-else-keeps-it)):
 
-| Exit                                         | The work and the lease                                                                                                                 | The drawable                                                                 |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Submission rejected                          | no point committed; the lease stays held and **may** be presented again                                                                | the lease's                                                                  |
-| Lease discarded before a submission accepted | the lease ends                                                                                                                         | released at once; nothing is submitted                                       |
-| Accepted, display not borrowed               | the point is returned; not attempted                                                                                                   | kept until the point is observed, then released                              |
-| Accepted and presented                       | the point is returned; enqueued                                                                                                        | released after `present`: the window system holds it                         |
-| Accepted, a loss seen before `present`       | the point is returned; device lost                                                                                                     | kept until the drain                                                         |
-| Submission uncertain, or loss observed later | the lease is invalid; the submission's outcome is reported as known, and the presentation's is device lost if `present` was not called | kept until the drain (RHW7), or for the rest of the process under quarantine |
+| Exit                                         | The work and the lease                                                                                                                                                                                                         | The drawable                                                                                                                                        |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Submission rejected                          | no point committed; the lease stays held and **may** be presented again                                                                                                                                                        | the lease's                                                                                                                                         |
+| Lease discarded before a submission accepted | the lease ends                                                                                                                                                                                                                 | released at once; nothing is submitted                                                                                                              |
+| Accepted, display not borrowed               | the point is returned; not attempted                                                                                                                                                                                           | kept until the point is observed, then released                                                                                                     |
+| Accepted and presented                       | the point is returned; enqueued                                                                                                                                                                                                | released after `present`, a loss or a quarantine meanwhile included: the window system holds it                                                     |
+| Accepted, a loss seen before `present`       | the point is returned; device lost                                                                                                                                                                                             | kept until the drain, or for the rest of the process under quarantine                                                                               |
+| Submission uncertain, or loss observed later | the lease is invalid; the submission's outcome is reported as known, and the presentation's is device lost where the submission is uncertain, and otherwise as the last reading of the loss mark or a failed borrow decided it | one that the presenter had not yet decided to release or to present is kept until the drain (RHW7), or for the rest of the process under quarantine |
 
 The presenter **must** release what it keeps inside its own calls, as soon as
 one of them observes the point, and **must not** keep a presented drawable: the

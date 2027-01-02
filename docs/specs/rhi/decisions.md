@@ -3174,6 +3174,33 @@ them go. So the surface wins over every `timeout`, whichever wait used the
 budget. RHI-D147's order stays above it: the thread, the loss of the device,
 and then the surface. The cleanup is as outstanding as it was either way.
 
+### RHI-D161: One check decides the handoff
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D122 or RHI-D123.
+
+On Metal a loss reported while `present` runs met two rows of RHW9's table: a
+presented drawable is released, and a loss observed later keeps it until the
+drain. With a quarantine set before the call returns, RHQ15 forbade the release
+outright. Apple's signal of a drawable does not present it, so the interval is
+real, and the library has to say whose the drawable is in it.
+
+The last reading of the loss mark decides, made once nothing else can stop the
+call. If it finds no loss, the presenter presents and gives up its reference
+once the call returns, whatever happens in between: the window system then
+holds the drawable, and keeping it would only starve a window whose frame is
+already out of the library's hands. If it finds a loss, nothing is presented
+and the drawable stays with the presenter. RHQ15 names the exception beside
+the one it has for a teardown already begun, and words it for a drawable that
+a discard, or a later call that observed its point, had already decided to
+release: a mark set during that release met the same two rules.
+
+The same question has the same answer on Vulkan, where the table gave the
+result of a native present and "device lost" alike to a loss marked while that
+call was blocked. Only the reported outcome differed there, since the native
+state waits for the drain in both. The rule therefore stands in RHW9's common
+part.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

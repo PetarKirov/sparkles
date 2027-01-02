@@ -236,7 +236,10 @@ native call is the case this rules out.
 **RHQ5: Loss is a value.** `submit`, `waitTimeline`, `queryTimeline`,
 `waitIdle`, and the presenter's acquire and present **must** return
 `deviceLost` once the device is lost, except a `submit` admitted before the
-loss was observed, whose outcome RHQ16 decides, and a presenter call RHW6 refuses off its owner thread, and **must** be `nothrow @nogc`.
+loss was observed, whose outcome RHQ16 decides, a presentation whose native
+present was already decided ([RHW9](./presentation.md#requirements)), and a
+presenter call RHW6 refuses off its owner thread, and **must** be `nothrow
+@nogc`.
 Admission **must** close at the first observation: a call that starts after
 any call has observed the loss **must** return `deviceLost`. A wait in
 progress when the loss is observed on another thread **must** return
@@ -278,17 +281,19 @@ requirement does not settle.
 
 **RHQ15: Quarantine.** A device whose drain cannot be established **must**
 stay quarantined: its native objects and the memory behind them **must
-not** be released for the rest of the process, except by a presenter's
-native release begun before the loss was observed (RHW7), while the destroy calls and
+not** be released for the rest of the process, except by a presenter's native
+release begun before the loss was observed (RHW7) and by its giving up a
+drawable it had decided to release or to present before then (RHW9), while the
+destroy calls and
 `destroyDevice` release only host-side state. A program **may** call
 `quarantineDevice` on a lost device whose drain is not established, giving
 up on the drain; the call only marks the device and runs nothing. A device
 is also marked lost and quarantined at once when a presenter's cleanup
 cannot be discharged at the presenter's destruction (RHW9), and admission
 closes as for any loss (RHQ5). From the mark on, whichever call made it,
-`waitIdle` **must** never establish the drain, no native object of the
-device is released but by a presenter's native release begun before the
-loss was observed (RHW7), and the retire queue abandons the releases it holds
+`waitIdle` **must** never establish the drain, no native object of the device
+is released but by those two exceptions, and the retire queue abandons the
+releases it holds
 instead of completing them (RHQ10, RHQ12), so that the device's children
 can be destroyed before it (RHG4). An abandonment that frees memory the
 library does not own, such as memory the program imported, does so on the

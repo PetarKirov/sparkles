@@ -447,8 +447,8 @@ when the cleanup memory is reserved, RHI-D137 that it starts initialized,
 RHI-D139 how an acquire recovers once no swapchain is current, RHI-D147 which
 result comes first, RHI-D148 what stands in for the window system when a
 present is captured, RHI-D156 that every swapchain is unclipped, RHI-D159 the
-slices a wait is made in, and RHI-D160 that a lost surface comes before a
-`timeout`.
+slices a wait is made in, RHI-D160 that a lost surface comes before a
+`timeout`, and RHI-D161 which reading of the loss mark decides a presentation.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an
@@ -489,7 +489,7 @@ of native
 calls, and for
 the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
-RHI-D145, RHI-D147, RHI-D148 and RHI-D151, and R5's tests of
+RHI-D145, RHI-D147, RHI-D148, RHI-D151 and RHI-D161, and R5's tests of
 the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and
