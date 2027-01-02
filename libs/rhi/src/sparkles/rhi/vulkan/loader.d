@@ -62,6 +62,8 @@ enum string[] deviceCommandNames = [
     "CreateCommandPool", "DestroyCommandPool", "ResetCommandPool",
     "AllocateCommandBuffers", "BeginCommandBuffer", "EndCommandBuffer",
     "CmdPipelineBarrier2", "CmdCopyMemoryKHR",
+    "CreateImageView", "DestroyImageView",
+    "CmdCopyMemoryToImageKHR", "CmdCopyImageToMemoryKHR", "CmdCopyImage2", "CmdBlitImage2",
 ];
 
 /// ditto

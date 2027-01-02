@@ -135,29 +135,21 @@ void outlives(ref Work w, Gate gate, void delegate() call, void delegate() destr
     }
 }
 
-/// A texture against `createRenderView`, which reports from inside.
+/// A texture against `createRenderView`, which reads it after its checks.
 @("rhi.vulkan.inUse.texture.createRenderView")
 @system unittest
 {
-    static struct Holder
-    {
-        TestHooks* hooks;
-
-        static void hear(void* context, scope const(char)[] message) nothrow @nogc
-            => (cast(Holder*) context).hooks.pass(Gate.textureCreating);
-    }
-
     auto w = Work.make();
     with (w)
     {
-        TextureDesc desc = { extent: Uint32x3(16, 16, 1) };
+        TextureDesc desc = { extent: Uint32x3(16, 16, 1), usage: TextureUsage.colorAttachment };
         auto heap = createTextureHeap(device, getTextureSizeAlign(device, desc).size);
         auto texture = createTexture(device, desc, heap, 0);
-        auto holder = new Holder(hooks);
-        auto old = f.sink.diagnostics;
-        setDiagnostics(device, Diagnostics(&Holder.hear, holder));
-        outlives(w, Gate.textureCreating, { assert(createRenderView(texture) is null); }, { destroyTexture(texture); });
-        setDiagnostics(device, old);
+        RenderView* view;
+        // The program's order is the view before its texture; a call that is
+        // still making one is what the texture waits for.
+        outlives(w, Gate.viewCreating, { view = createRenderView(texture); }, { destroyTexture(texture); });
+        destroyRenderView(view);
         destroyTextureHeap(heap);
         destroyAll();
         cast(void) waitIdle(device);
@@ -452,5 +444,90 @@ void keepsItsThread(ref Work w, string what, bool queues, void delegate() call)
         f.leaves = true;
         destroyDevice(f.device);
         assert(hooks.firstCall is null);
+    }
+}
+
+/// The objects a recorded command may name, one of each kind and two of those a
+/// command names twice.
+struct Objects
+{
+    TextureHeap heap;
+    Texture*[2] textures;
+
+    static Objects make(ref Work w)
+    {
+        Objects o;
+        TextureDesc desc = { extent: Uint32x3(16, 16, 1),
+            usage: TextureUsage.transferSource | TextureUsage.transferDestination };
+        const needs = getTextureSizeAlign(w.device, desc);
+        const stride = (needs.size + needs.alignment - 1) / needs.alignment * needs.alignment;
+        o.heap = createTextureHeap(w.device, 2 * stride);
+        foreach (i, ref t; o.textures)
+            t = createTexture(w.device, desc, o.heap, i * stride);
+        return o;
+    }
+
+    /// Destroys what is left, in the program's order.
+    void destroyAll()
+    {
+        foreach (t; textures)
+            destroyTexture(t);
+        destroyTextureHeap(heap);
+    }
+}
+
+/// A command, and how to destroy one object it names. `which` runs over those.
+struct Naming
+{
+    string what;
+    void delegate(CommandBuffer*, ref Objects) record;
+    void delegate(ref Objects) destroy;
+}
+
+/// Every command that names an object, once for each object it names.
+Naming[] namings()
+{
+    enum area = TextureRegion(extent: Uint32x3(4, 4, 1));
+    static Naming texture(string what, size_t i, void delegate(CommandBuffer*, ref Objects) record)
+        => Naming(what, record, (ref o) { destroyTexture(o.textures[i]); o.textures[i] = null; });
+
+    return [
+        texture("initializeTexture", 0, (c, ref o) => initializeTexture(c, o.textures[0])),
+        texture("copyMemoryToTexture", 0, (c, ref o)
+            => copyMemoryToTexture(c, o.textures[0], area, GpuRange(256, 64))),
+        texture("copyTextureToMemory", 0, (c, ref o)
+            => copyTextureToMemory(c, GpuRange(256, 64), o.textures[0], area)),
+        texture("copyTexture, destination", 0, (c, ref o)
+            => copyTexture(c, o.textures[0], area, o.textures[1], area)),
+        texture("copyTexture, source", 1, (c, ref o)
+            => copyTexture(c, o.textures[0], area, o.textures[1], area)),
+        texture("blitTexture, destination", 0, (c, ref o)
+            => blitTexture(c, o.textures[0], area, o.textures[1], area)),
+        texture("blitTexture, source", 1, (c, ref o)
+            => blitTexture(c, o.textures[0], area, o.textures[1], area)),
+    ];
+}
+
+/// Recording takes no lock, and is counted all the same: held between the count
+/// and the mark, each command finds the loss, records nothing and is waited for
+/// by the destruction of every object it names, not only the first (RHQ16).
+@("rhi.vulkan.inUse.recording")
+@system unittest
+{
+    foreach (naming; namings)
+    {
+        auto w = Work.make();
+        with (w)
+        {
+            auto o = Objects.make(w);
+            auto c = beginCommands(pool);
+            hooks.clearLog();
+            outlives(w, Gate.entering, { naming.record(c, o); }, { naming.destroy(o); });
+            assert(hooks.firstCall is null, naming.what ~ " reached the driver after the loss");
+            assert(endCommands(c) == GpuError.deviceLost);
+            o.destroyAll();
+            destroyAll();
+            cast(void) waitIdle(device);
+        }
     }
 }

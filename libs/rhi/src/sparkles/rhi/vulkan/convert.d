@@ -116,6 +116,15 @@ VkImageUsageFlags toVk(TextureUsage usage)
     return flags;
 }
 
+/// The aspects of a format.
+VkImageAspectFlags aspectsOf(Format format)
+{
+    const info = getTextureFormatInfo(format);
+    if (!info.depth && !info.stencil)
+        return VK_IMAGE_ASPECT_COLOR_BIT;
+    return (info.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (info.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+}
+
 /// The format features a storage use needs: a slot, not the shader, gives the
 /// format (RHB1).
 enum ulong storageFeatures = VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT

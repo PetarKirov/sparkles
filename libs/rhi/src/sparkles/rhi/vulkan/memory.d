@@ -378,8 +378,7 @@ private bool prepare(ref DeviceState d, ref const TextureDesc desc, ref ImageInf
         arrayLayers: desc.slices, samples: VK_SAMPLE_COUNT_1_BIT, tiling: VK_IMAGE_TILING_OPTIMAL,
         usage: toVk(desc.usage), sharingMode: d.sharing, queueFamilyIndexCount: d.familyCount,
         pQueueFamilyIndices: d.families.ptr, initialLayout: VK_IMAGE_LAYOUT_UNDEFINED));
-    if (cube)
-        info.image.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+    info.image.flags = shapeFlags(desc.type, info.image.usage);
     if (desc.mutableFormat)
     {
         uint count;
@@ -400,6 +399,16 @@ private bool prepare(ref DeviceState d, ref const TextureDesc desc, ref ImageInf
         }
     }
     return supported(d, info.image);
+}
+
+/// What an image of `type` must allow its views to be: a cube's faces, and a
+/// volume's slices where a pass may draw into them.
+VkImageCreateFlags shapeFlags(TextureType type, VkImageUsageFlags usage) @safe pure
+{
+    if (type == TextureType.cube || type == TextureType.cubeArray)
+        return VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+    enum uint attached = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    return type == TextureType.threeD && (usage & attached) ? VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT : 0;
 }
 
 /// Whether the device makes such an image, by its own limits for it.

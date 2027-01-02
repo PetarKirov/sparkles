@@ -12,6 +12,7 @@ module sparkles.rhi.vulkan.state;
 import sparkles.base.sync.mutex : Mutex;
 import sparkles.base.sync.platform : NativePlatform, Order;
 
+import sparkles.rhi.format : Format;
 import sparkles.rhi.host : countIn, Inside, Pinned, Uses;
 import sparkles.rhi.observation : Counter, LossMark, NativeResult;
 import sparkles.rhi.record : CommandRecord;
@@ -23,7 +24,7 @@ import sparkles.vulkan.result : resultName;
 import sparkles.vulkan.vulkan_c;
 
 version (RhiTestHooks)
-    import sparkles.rhi.vulkan.hooks : Act, Bind, brieflySleep, Gate, MarkReading, NativeQueue, TestHooks;
+    import sparkles.rhi.vulkan.hooks : Act, Bind, brieflySleep, Gate, MarkReading, NativeCommand, NativeQueue, TestHooks;
 
 package(sparkles.rhi) @system nothrow @nogc:
 
@@ -240,6 +241,23 @@ struct NativeTexture
     VkImage image;
 }
 
+/// A render view.
+struct RenderViewState
+{
+    DeviceState* device;
+    NativeView* native;
+    Format format; /// Its texture's.
+    Uint32x2 extent; /// Its level's.
+    Uses uses;
+}
+
+/// ditto
+struct NativeView
+{
+    NativePart part;
+    VkImageView view;
+}
+
 /// A command pool.
 struct PoolState
 {
@@ -303,6 +321,7 @@ const(TimelineState)* st(const(Timeline)* p) => cast(const(TimelineState)*) p;
 HeapState* st(GpuHeapOwner* p) => cast(HeapState*) p;
 TextureHeapState* st(TextureHeapOwner* p) => cast(TextureHeapState*) p;
 TextureState* st(Texture* p) => cast(TextureState*) p;
+RenderViewState* st(RenderView* p) => cast(RenderViewState*) p;
 PoolState* st(CommandPool* p) => cast(PoolState*) p;
 BufferState* st(CommandBuffer* p) => cast(BufferState*) p;
 
@@ -521,6 +540,10 @@ version (RhiTestHooks) private auto hooked(string name, Args...)(ref DeviceState
         d.hooks.binds.put(Bind(cast(ulong) args[1], args[2], args[3]));
     static if (name == "BeginCommandBuffer" || name == "CmdPipelineBarrier2" || name == "CmdCopyMemoryKHR")
         d.hooks.takeCommand(args);
+    else static if (name == "CmdCopyMemoryToImageKHR")
+        d.hooks.takeCommand!(NativeCommand.Kind.imageUpload)(args);
+    else static if (name == "CmdCopyImageToMemoryKHR")
+        d.hooks.takeCommand!(NativeCommand.Kind.imageReadback)(args);
 
     // A wait writes itself down with its timeouts (`waitTimeline`).
     static if (name == "AllocateMemory")

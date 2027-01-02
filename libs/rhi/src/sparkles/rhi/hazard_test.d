@@ -41,8 +41,10 @@ Command order(Stage before, Access beforeAccess, Stage after, Access afterAccess
 /// The accesses of one recorded command.
 Command[] commandsOf(ref const CommandRecord record) @safe pure nothrow
 {
-    final switch (record.kind)
+    switch (record.kind)
     {
+    default:
+        assert(0, "the traces of oracle 23 use memory alone");
     case CommandKind.barrier:
         return [order(record.before, record.beforeAccess, record.after, record.afterAccess)];
     case CommandKind.copyMemory:

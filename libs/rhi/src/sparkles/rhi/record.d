@@ -10,13 +10,18 @@ computed by `sparkles.rhi.stages`, the same way everywhere.
 module sparkles.rhi.record;
 
 import sparkles.rhi.stages : Access, Stage;
-import sparkles.rhi.types : GpuRange;
+import sparkles.rhi.types;
 
 /// Which command a record holds. Later commands add members, never shapes.
 enum CommandKind : ubyte
 {
     barrier,
     copyMemory,
+    initializeTexture,
+    copyMemoryToTexture,
+    copyTextureToMemory,
+    copyTexture,
+    blitTexture,
 }
 
 /// One recorded command.
@@ -29,6 +34,12 @@ struct CommandRecord
     Access afterAccess; /// ditto
     GpuRange source; /// The bytes a copy reads.
     GpuRange destination; /// The bytes it writes.
+    Texture* sourceTexture; /// The texture it reads.
+    Texture* destinationTexture; /// The texture it writes, or initializes.
+    TextureRegion sourceRegion; /// Of those.
+    TextureRegion destinationRegion; /// ditto
+    MemoryLayout layout; /// Of the memory a texture is copied with.
+    Filter filter; /// A blit's.
     /// One more than the index of the buffer's next record in its pool; zero
     /// ends the list.
     package(sparkles.rhi) uint next;

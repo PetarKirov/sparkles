@@ -1,17 +1,19 @@
 /**
-Command pools, and the commands of this stage: barriers and copies between GPU
-heaps ($(LINK2 ../../../../../docs/specs/rhi/commands.md, commands and
+Command pools, what every command goes through, and the commands that name only
+addresses: barriers and copies between GPU heaps
+($(LINK2 ../../../../../docs/specs/rhi/commands.md, commands and
 synchronization)).
 
 No recording call takes a lock or allocates (RHG3, RHG8). Each one passes
-`admit`, which counts it against the pool's reservation and drops it once the
-buffer is poisoned or the device lost.
+`admit`, or `naming` where it names an object: a command is dropped once the
+buffer is poisoned or the device lost, and is counted against the pool's
+reservation.
 */
 module sparkles.rhi.vulkan.commands;
 
 import sparkles.base.sync.platform : NativePlatform, Order;
 
-import sparkles.rhi.host : make, makeArray, Pinned, unmake, unmakeArray;
+import sparkles.rhi.host : make, makeArray, Pinned, unmake, unmakeArray, Uses;
 import sparkles.rhi.record : CommandKind, CommandRecord, CommandRecords;
 import sparkles.rhi.stages : Access, BarrierSide, effectiveScope, offeredStages, Stage;
 import sparkles.rhi.types;
@@ -240,13 +242,13 @@ GpuError endCommands(CommandBuffer* commands)
 
 /// Poisons a recording with what its next command failed of, unless it already
 /// is (RHC11).
-void poison(CommandBuffer* commands, GpuError error, string message)
+void poison(CommandBuffer* commands, GpuError error, string message, string detail = null)
 {
     auto buffer = st(commands);
     if (!takes(*buffer))
         return;
     buffer.poison = error;
-    buffer.pool.device.diagnostics.report(message);
+    buffer.pool.device.diagnostics.report(message, detail);
 }
 
 /// Whether `buffer` takes commands. One after its `end` is dropped and reported
@@ -266,10 +268,11 @@ private bool takes(ref BufferState buffer)
 }
 
 /// Whether the next command may be recorded; counts it if so.
-private bool admit(ref BufferState buffer)
+bool admit(ref BufferState buffer) => takes(buffer) && reserve(buffer);
+
+/// Counts a command that a buffer takes against its pool's reservation.
+bool reserve(ref BufferState buffer)
 {
-    if (!takes(buffer))
-        return false;
     if (buffer.pool.commandsLeft == 0)
     {
         poison(cast(CommandBuffer*) &buffer, GpuError.outOfMemory,
@@ -280,13 +283,55 @@ private bool admit(ref BufferState buffer)
     return true;
 }
 
-private void keep(ref BufferState buffer, ref const CommandRecord record)
+/// The objects a command names.
+struct Named(Objects...)
+{
+    private Objects objects;
+
+    void each(scope void delegate(ref Uses) nothrow @nogc visit) @system nothrow @nogc
+    {
+        foreach (object; objects)
+            visit(object.uses);
+    }
+}
+
+/**
+Records the command `call`, which names `objects`. Every command that names one
+starts here: it counts itself into each, and only then reads the loss mark, so
+that a destruction on a lost device waits for it (RHQ16). A buffer that takes no
+commands drops it before any object is read, since a program that failed earlier
+may hand over what its creation gave, null. `record` runs inside them all.
+*/
+void naming(string call, Objects...)(CommandBuffer* commands,
+    scope void delegate(ref BufferState) nothrow @nogc record, Objects objects)
+{
+    auto buffer = st(commands);
+    if (!takes(*buffer))
+        return;
+    foreach (object; objects)
+        if (object is null)
+            return poison(commands, GpuError.invalidArgument, call ~ ": a null handle");
+    const inside = enterAll(*buffer.pool.device, Named!Objects(objects));
+    if (!inside.lost)
+        record(*buffer);
+}
+
+/// Writes a command down for the tests and the debug mode, where they want it.
+/// Elsewhere the record is not even made: it is several times what a draw hands the
+/// driver.
+pragma(inline, true)
+void keep(ref BufferState buffer, scope CommandRecord delegate() nothrow @nogc record)
+{
+    if (buffer.pool.device.recordAccesses)
+        append(buffer, record);
+}
+
+pragma(inline, false)
+private void append(ref BufferState buffer, scope CommandRecord delegate() nothrow @nogc record)
 {
     auto pool = buffer.pool;
-    if (!pool.device.recordAccesses)
-        return;
     const index = pool.recordCount++;
-    pool.records[index] = record;
+    pool.records[index] = record();
     (buffer.lastRecord == 0 ? buffer.firstRecord : pool.records[buffer.lastRecord - 1].next) = index + 1;
     buffer.lastRecord = index + 1;
 }
@@ -303,9 +348,8 @@ void barrier(CommandBuffer* commands, Stage before, Access beforeAccess, Stage a
     auto buffer = st(commands);
     if (!admit(*buffer))
         return;
-    const CommandRecord record = { kind: CommandKind.barrier, before: before, beforeAccess: beforeAccess,
-        after: after, afterAccess: afterAccess };
-    keep(*buffer, record);
+    keep(*buffer, () => CommandRecord(kind: CommandKind.barrier, before: before, beforeAccess: beforeAccess,
+        after: after, afterAccess: afterAccess));
     const offered = buffer.pool.offered;
     const first = effectiveScope(before, beforeAccess, offered, BarrierSide.before);
     const second = effectiveScope(after, afterAccess, offered, BarrierSide.after);
@@ -327,8 +371,7 @@ void copyMemory(CommandBuffer* commands, GpuRange destination, GpuRange source)
         return cast(void) takes(*buffer);
     if (!admit(*buffer))
         return;
-    const CommandRecord record = { kind: CommandKind.copyMemory, source: source, destination: destination };
-    keep(*buffer, record);
+    keep(*buffer, () => CommandRecord(kind: CommandKind.copyMemory, source: source, destination: destination));
     enum uint bound = VK_ADDRESS_COMMAND_FULLY_BOUND_BIT_KHR;
     auto region = vkInfo(VkDeviceMemoryCopyKHR(srcFlags: bound, dstFlags: bound));
     region.srcRange.address = source.address;

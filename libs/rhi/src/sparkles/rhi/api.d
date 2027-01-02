@@ -24,6 +24,7 @@ static import sparkles.rhi.vulkan.device;
 static import sparkles.rhi.vulkan.later;
 static import sparkles.rhi.vulkan.memory;
 static import sparkles.rhi.vulkan.queue;
+static import sparkles.rhi.vulkan.textures;
 import sparkles.rhi.vulkan.later : command;
 import sparkles.rhi.vulkan.state : st;
 
@@ -32,6 +33,7 @@ private alias device_ = sparkles.rhi.vulkan.device;
 private alias later = sparkles.rhi.vulkan.later;
 private alias memory = sparkles.rhi.vulkan.memory;
 private alias queue_ = sparkles.rhi.vulkan.queue;
+private alias textures = sparkles.rhi.vulkan.textures;
 
 @system nothrow:
 pragma(inline, true):
@@ -161,10 +163,10 @@ void destroyTexture(Texture* texture) => memory.destroyTexture(texture);
 
 /// One slice of one level of `texture`, to attach.
 RenderView* createRenderView(Texture* texture, in RenderViewDesc desc = RenderViewDesc.init)
-    => later.createRenderView(texture, desc);
+    => textures.createRenderView(texture, desc);
 
-/// ditto
-void destroyRenderView(RenderView* view) => later.destroyNothing(view);
+/// Destroys a view that no recording or submission still uses.
+void destroyRenderView(RenderView* view) => textures.destroyRenderView(view);
 
 // ---------------------------------------------------------------------------
 // Descriptors
@@ -261,25 +263,30 @@ void barrier(CommandBuffer* commands, Stage before, Access beforeAccess, Stage a
 void copyMemory(CommandBuffer* commands, GpuRange destination, GpuRange source)
     => commands_.copyMemory(commands, destination, source);
 
-/// Copies a texture's region from memory (RHC7).
+/// Copies a texture's region from memory (RHC7). A region that is empty or leaves
+/// its texture poisons the recording with `invalidArgument`, here and below.
 void copyMemoryToTexture(CommandBuffer* commands, Texture* destination, in TextureRegion region, GpuRange source,
-    MemoryLayout layout = MemoryLayout.init) => command!"copyMemoryToTexture"(commands);
+    MemoryLayout layout = MemoryLayout.init)
+    => textures.copyMemoryToTexture(commands, destination, region, source, layout);
 
 /// Copies a texture's region to memory.
 void copyTextureToMemory(CommandBuffer* commands, GpuRange destination, Texture* source, in TextureRegion region,
-    MemoryLayout layout = MemoryLayout.init) => command!"copyTextureToMemory"(commands);
+    MemoryLayout layout = MemoryLayout.init)
+    => textures.copyTextureToMemory(commands, destination, source, region, layout);
 
 /// Copies one region to another of the same extent and format.
 void copyTexture(CommandBuffer* commands, Texture* destination, in TextureRegion destinationRegion, Texture* source,
-    in TextureRegion sourceRegion) => command!"copyTexture"(commands);
+    in TextureRegion sourceRegion)
+    => textures.copyTexture(commands, destination, destinationRegion, source, sourceRegion);
 
 /// Scales one region into another (RHG11).
 void blitTexture(CommandBuffer* commands, Texture* destination, in TextureRegion destinationRegion, Texture* source,
-    in TextureRegion sourceRegion, Filter filter = Filter.linear) => command!"blitTexture"(commands);
+    in TextureRegion sourceRegion, Filter filter = Filter.linear)
+    => textures.blitTexture(commands, destination, destinationRegion, source, sourceRegion, filter);
 
 /// Prepares a texture for its first use, or its first after an alias; its
 /// contents become undefined (RHM8).
-void initializeTexture(CommandBuffer* commands, Texture* texture) => command!"initializeTexture"(commands);
+void initializeTexture(CommandBuffer* commands, Texture* texture) => textures.initializeTexture(commands, texture);
 
 /// Selects the heap whose slots shaders index, until the buffer ends.
 void setTextureDescriptorHeap(CommandBuffer* commands, TextureDescriptorHeap* heap)

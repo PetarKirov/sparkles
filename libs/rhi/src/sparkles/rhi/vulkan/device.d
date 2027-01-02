@@ -24,7 +24,7 @@ import sparkles.rhi.vulkan.flags : VK_FORMAT_FEATURE_2_BLIT_DST_BIT, VK_FORMAT_F
     VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT, VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT,
     VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT;
 import sparkles.rhi.vulkan.loader : GlobalCommands, InstanceCommands;
-import sparkles.rhi.vulkan.memory : heapMemoryTypes, probeTextures, rankMemoryTypes, supported;
+import sparkles.rhi.vulkan.memory : heapMemoryTypes, probeTextures, rankMemoryTypes, shapeFlags, supported;
 import sparkles.rhi.vulkan.queue : resize, statusOf, waitIdle;
 import sparkles.rhi.vulkan.state;
 import sparkles.rhi.observation : NativeResult;
@@ -767,7 +767,7 @@ private FormatUse usesOf(ref DeviceState d, Format format, TextureType type) @no
         if ((features & needed) != needed)
             return;
         const cube = type == TextureType.cube || type == TextureType.cubeArray;
-        const info = vkInfo(VkImageCreateInfo(flags: cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0,
+        const info = vkInfo(VkImageCreateInfo(flags: shapeFlags(type, usage),
             imageType: toVk(type), format: toVk(format), extent: VkExtent3D(4, type == TextureType.oneD ? 1 : 4, 1),
             mipLevels: 1, arrayLayers: cube ? 6 : 1, samples: VK_SAMPLE_COUNT_1_BIT, usage: usage));
         if (supported(d, info))

@@ -920,7 +920,7 @@ static foreach (gpu; EnumMembers!Gpu)
     expect(createTexture(f.device, desc, TextureHeap.init, 0), "createTexture", "invalidArgument");
     expect(createTexture(f.device, desc, heap, 1), "createTexture", "invalidArgument");
     expect(createTexture(f.device, TextureDesc(extent: Uint32x3(0, 1, 1)), heap, 0), "createTexture", "unsupported");
-    expect(createRenderView(texture), "createRenderView", "unsupported");
+    expect(createRenderView(texture), "createRenderView", "invalidArgument");
     expect(createTextureDescriptorHeap(f.device, 1), "createTextureDescriptorHeap", "unsupported");
     expect(createComputePso(f.device, ComputePsoDesc.init), "createComputePso", "unsupported");
     foreach (failure; [VK_ERROR_OUT_OF_HOST_MEMORY, VK_ERROR_UNKNOWN])

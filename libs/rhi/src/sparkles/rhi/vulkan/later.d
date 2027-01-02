@@ -11,27 +11,13 @@ import std.typecons : Nullable;
 import sparkles.rhi.stages : Stage;
 import sparkles.rhi.types;
 import sparkles.rhi.vulkan.commands : poison;
-import sparkles.rhi.vulkan.state : enter, lostNull, refused, st;
+import sparkles.rhi.vulkan.state : refused, st;
 
 package(sparkles.rhi) @system nothrow @nogc:
 
 private enum string why = " is not implemented yet";
 
-/// Creations: null, with a diagnostic. A view's texture is in use meanwhile
-/// (RHQ16), which the body to come needs too.
-RenderView* createRenderView(Texture* texture, ref const RenderViewDesc)
-{
-    if (texture is null)
-        return null;
-    auto state = st(texture);
-    auto d = state.device;
-    const inside = enter(*d, state.uses);
-    if (inside.lost)
-        return lostNull!RenderView(*d, "createRenderView");
-    return refuse!RenderView(cast(Device*) d, "createRenderView");
-}
-
-/// ditto
+/// Creations: null, with a diagnostic.
 TextureDescriptorHeap* createTextureDescriptorHeap(Device* d, uint) => refuse!TextureDescriptorHeap(d, "createTextureDescriptorHeap");
 
 /// ditto

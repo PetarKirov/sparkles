@@ -414,8 +414,10 @@ Job jobOf(Device* device, ref const CapturedSubmit taken, Timeline*[] timelines)
         Command[] commands;
         foreach (ref command; st(device).hooks.commands.all)
             if (command.buffer is buffer)
-                final switch (command.kind)
+                switch (command.kind)
                 {
+                default:
+                    assert(0, "the traces of oracle 23 use memory alone");
                 case NativeCommand.Kind.begin:
                     commands = null;
                     break;

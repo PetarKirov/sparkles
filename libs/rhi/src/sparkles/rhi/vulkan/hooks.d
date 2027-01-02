@@ -31,6 +31,7 @@ enum Gate : ubyte
     waitReturned, /// A native wait has returned; nothing is concluded from it.
     counterRead, /// A counter was read; nothing is concluded from it.
     textureCreating, /// A texture is about to be made in its heap.
+    viewCreating, /// A view is about to be made of its texture.
 }
 
 /// The readings of the loss mark a test can act at.
@@ -110,6 +111,9 @@ struct NativeCommand
         begin, /// The recording starts anew.
         barrier,
         copyMemory,
+        imageBarrier,
+        imageUpload,
+        imageReadback,
     }
 
     VkCommandBuffer buffer;
@@ -117,6 +121,10 @@ struct NativeCommand
     ulong sourceStages, sourceAccesses, destinationStages, destinationAccesses; /// Of a barrier.
     GpuRange source, destination; /// Of a copy.
     uint flags; /// Of the begin, or of the barrier's dependency.
+    VkImage image; /// An image command's.
+    VkImageLayout oldLayout, newLayout; /// An image barrier's.
+    VkImageSubresourceRange range; /// ditto
+    VkDeviceMemoryImageCopyKHR region; /// A copy's between memory and an image.
 }
 
 /// The queue families that share what is made.
@@ -520,7 +528,16 @@ package(sparkles.rhi):
     /// ditto
     void takeCommand(VkCommandBuffer buffer, const(VkDependencyInfo)* info)
     {
-        assert(info.bufferMemoryBarrierCount == 0 && info.imageMemoryBarrierCount == 0);
+        assert(info.bufferMemoryBarrierCount == 0);
+        foreach (ref b; info.pImageMemoryBarriers[0 .. info.imageMemoryBarrierCount])
+        {
+            assert(b.srcQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED && b.dstQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED);
+            NativeCommand command = { buffer: buffer, kind: NativeCommand.Kind.imageBarrier,
+                sourceStages: b.srcStageMask, sourceAccesses: b.srcAccessMask, destinationStages: b.dstStageMask,
+                destinationAccesses: b.dstAccessMask, flags: info.dependencyFlags, image: cast(VkImage) b.image,
+                oldLayout: b.oldLayout, newLayout: b.newLayout, range: b.subresourceRange };
+            commands.put(command);
+        }
         foreach (ref b; info.pMemoryBarriers[0 .. info.memoryBarrierCount])
             commands.put(NativeCommand(buffer, NativeCommand.Kind.barrier, b.srcStageMask, b.srcAccessMask,
                 b.dstStageMask, b.dstAccessMask, flags: info.dependencyFlags));
@@ -534,6 +551,18 @@ package(sparkles.rhi):
             NativeCommand command = { buffer: buffer, kind: NativeCommand.Kind.copyMemory,
                 source: GpuRange(region.srcRange.address, region.srcRange.size),
                 destination: GpuRange(region.dstRange.address, region.dstRange.size) };
+            commands.put(command);
+        }
+    }
+
+    /// ditto: a copy from memory to an image, or to memory from one. Which one the
+    /// driver's command says, not its arguments, so the kind is the caller's.
+    void takeCommand(NativeCommand.Kind kind)(VkCommandBuffer buffer, const(VkCopyDeviceMemoryImageInfoKHR)* info)
+    {
+        foreach (ref region; info.pRegions[0 .. info.regionCount])
+        {
+            NativeCommand command = { buffer: buffer, kind: kind, image: cast(VkImage) info.image, region: region };
+            command.region.pNext = null;
             commands.put(command);
         }
     }
