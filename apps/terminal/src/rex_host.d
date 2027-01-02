@@ -15,11 +15,11 @@ import sparkles.base.sync : AutoResetEvent, Mutex, WaitStatus;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.scope_ : checkCancellation, Scope;
 import sparkles.rex : RexApcKind, RexApcParser, RexApcPart, RexApcPartKind,
-    RexBlockClosedPayload, RexBootstrapRequest, RexBootstrapResult, RexClient, RexControl,
-    RexDataConnectReply, RexDataConnectRequest, RexDataStream, RexEndpoint, RexError, RexErrorKind,
-    RexEvent, RexLoop, RexSessionAttachRequest, RexSessionDestroyedPayload, RexSessionInfo,
-    RexSessionView, RexSessionViewChangedPayload, SnapshotBuffer, parseAttach,
-    parseBootstrap, RexTask, rexTerminalSubprotocol;
+    RexBlockClosedPayload, RexBootstrapRequest, RexClient, RexControl, RexDataConnectReply,
+    RexDataConnectRequest, RexDataStream, RexEndpoint, RexError, RexErrorKind, RexEvent,
+    RexEventDroppedPayload, RexEventOrder, RexEventScope, RexLoop, RexSessionDestroyedPayload,
+    RexSessionInfo, RexSessionView, RexSessionViewChangedPayload, RexSessionViewRequest,
+    SnapshotBuffer, RexTask, rexTerminalSubprotocol, scopeOf;
 import sparkles.rex.loop : inScope;
 import sparkles.rex.json : decodeWire;
 import sparkles.wired : WireName, WireOptional, WireSkip;
@@ -51,7 +51,10 @@ enum RexUpdateKind : ubyte
     theme,
     exit,
     blockClosed,
+    sessionGone, /// the attached session no longer exists; nothing is attached
+    notice,      /// a command failed; the connection goes on
 }
+
 /// One update for the frame loop.
 struct RexUpdate
 {
@@ -62,7 +65,7 @@ struct RexUpdate
     RexSessionInfo[] sessions;
     RexSessionView view;
     RexEvent event;
-    RexBootstrapResult bootstrap;
+    string sessionId; // of `sessionGone`
     RexChunkKind chunkKind;
     ubyte[] bytes;
     ushort cols, rows;
@@ -568,7 +571,9 @@ class RexController
     private string sessionId;
     private string reconnectToken;
     private RexSessionView view;
-    private ulong viewRevision;
+    private bool[string] viewBlocks; // the ids in `view`
+    private RexEventOrder order;
+    private MonoTime viewRetry = MonoTime.max; // when a view that did not come is asked for again
     private string clientId;
 
     this(RexEndpoint endpoint, string hostId, string label = null,
@@ -801,7 +806,12 @@ class RexController
             }
             processResizes();
             processCommands();
-            auto events = control.nextEvents(nextDataRetry);
+            if (viewRetry <= MonoTime.currTime)
+            {
+                viewRetry = MonoTime.max;
+                refreshView();
+            }
+            auto events = control.nextEvents(nextDataRetry < viewRetry ? nextDataRetry : viewRetry);
             if (events.hasError)
             {
                 const kind = events.error.kind;
@@ -812,8 +822,11 @@ class RexController
                     push(RexUpdate(RexUpdateKind.failed, null, events.error.toString));
                 return;
             }
+            // Each is checked when it is its turn: what was fetched for one event may
+            // include the next ones.
             foreach (e; events.value)
-                handleEvent(e);
+                if (order.admit(e))
+                    handleEvent(e);
         }
     }
 
@@ -826,7 +839,8 @@ class RexController
         {
             bool isBroken;
             drainBridges((RexPaneBridge b, RexBridgeInput item) {
-                if (isBroken)
+                // What was typed into a pane of another session has nowhere to go.
+                if (isBroken || b.blockId !in viewBlocks)
                     return;
                 auto sent = item.paste
                     ? control.post("block.event", RexPasteRequest(sessionId, b.blockId,
@@ -859,59 +873,82 @@ class RexController
         RexBootstrapRequest args;
         args.eventScope = "all";
         args.preferredSessionId = preferredSession.length ? preferredSession : null;
-        auto reply = ctl.value.request("session.bootstrap", args);
-        if (reply.hasError)
-        {
-            push(RexUpdate(RexUpdateKind.failed, null, reply.error.toString));
-            ctl.value.close();
-            return null;
-        }
-        auto boot = parseBootstrap(reply.value.payload);
+        auto boot = ctl.value.bootstrap(args);
         if (boot.hasError)
         {
             push(RexUpdate(RexUpdateKind.failed, null, boot.error.toString));
             ctl.value.close();
             return null;
         }
-        clientId = boot.value.clientId;
+        // Nothing that was known on the last connection holds on this one.
+        const before = sessionId;
+        forgetSession();
+        order.reset();
+        order.listed(boot.value.seq);
+        const result = &boot.value.value;
+        clientId = result.clientId;
         auto u = RexUpdate(RexUpdateKind.bootstrap);
-        u.bootstrap = boot.value;
-        u.clientId = boot.value.clientId;
-        u.sessions = boot.value.sessions;
-        if (boot.value.hasSelected)
+        u.clientId = result.clientId;
+        u.sessions = boot.value.value.sessions;
+        if (result.attached.length)
+            adopt(result.attached[0].session.sessionId, boot.value.value.attached[0].view, boot.value.seq);
+        else if (result.sessions.length)
         {
-            sessionId = boot.value.selected.session.sessionId;
-            view = boot.value.selected.view;
-            viewRevision = view.revision;
-            u.view = view;
+            auto attached = ctl.value.attach(result.sessions[0].sessionId);
+            if (attached.hasValue)
+                adopt(result.sessions[0].sessionId, attached.value.value.view, attached.value.seq);
+            else
+                push(RexUpdate(RexUpdateKind.notice, null, attached.error.toString));
         }
-        else if (boot.value.attached.length)
-        {
-            sessionId = boot.value.attached[0].session.sessionId;
-            view = boot.value.attached[0].view;
-            viewRevision = view.revision;
-            u.view = view;
-        }
-        else if (boot.value.sessions.length)
-        {
-            sessionId = boot.value.sessions[0].sessionId;
-            auto attach = ctl.value.request("session.attach",
-                RexSessionAttachRequest(sessionId));
-            if (attach.hasValue)
-            {
-                auto attached = parseAttach(attach.value.payload);
-                if (attached.hasValue && attached.value.view.sessionId.length)
-                {
-                    view = attached.value.view;
-                    viewRevision = view.revision;
-                    u.view = view;
-                }
-            }
-        }
-        if (sessionId.length)
-            preferredSession = sessionId;
+        u.view = view;
         push(u);
+        if (before.length && sessionId.length == 0)
+            push(RexUpdate(RexUpdateKind.sessionGone, sessionId: before));
+        else if (before.length && before != sessionId)
+            push(RexUpdate(RexUpdateKind.notice, null, "the session no longer exists; this is another one"));
         return ctl.value;
+    }
+
+    // Makes `newView` the attached session's. Whether it is news; the caller pushes it.
+    private bool adopt(string session, RexSessionView newView, ulong seq) @system
+    {
+        if (session.length == 0)
+            return false;
+        if (session != sessionId)
+        {
+            forgetSession();
+            sessionId = preferredSession = session;
+        }
+        if (!order.viewed(session, seq, newView.revision))
+            return false;
+        if (newView.sessionId.length == 0)
+            newView.sessionId = session;
+        view = newView;
+        viewBlocks = null;
+        foreach (block; view.blocks)
+            viewBlocks[block.blockId] = true;
+        return true;
+    }
+
+    private void forgetSession() @system
+    {
+        if (sessionId.length)
+            order.forget(sessionId);
+        sessionId = null;
+        view = RexSessionView.init;
+        viewBlocks = null;
+        viewRetry = MonoTime.max;
+    }
+
+    // The server destroyed the attached session.
+    private void loseSession() @system
+    {
+        auto u = RexUpdate(RexUpdateKind.sessionGone);
+        u.sessionId = sessionId;
+        forgetSession();
+        preferredSession = null;
+        stopDataStreams();
+        push(u);
     }
 
     private RexPaneBridge[] allBridges() @system
@@ -1055,20 +1092,20 @@ class RexController
                 {
                     RexNewSessionRequest req;
                     req.initialWindows = [RexWindowSpec.init];
-                    auto r = control.request("session.create", req);
-                    if (r.hasValue)
+                    auto made = control.request("session.create", req);
+                    if (made.hasError)
                     {
-                        auto reply = decodeWire!RexSessionCreateReply(r.value.payload);
-                        if (reply.hasValue && reply.value.sessionId.length)
-                        {
-                            sessionId = reply.value.sessionId;
-                            preferredSession = sessionId;
-                            request("session.attach", RexSessionAttachRequest(sessionId));
-                            viewRevision = 0;
-                            refreshView();
-                            requestSessionList();
-                        }
+                        refused("the session was not made", made.error);
+                        break;
                     }
+                    auto reply = decodeWire!RexSessionCreateReply(made.value.payload);
+                    if (reply.hasError || reply.value.sessionId.length == 0)
+                    {
+                        refused("the server did not name the new session", reply.hasError ? reply.error : RexError.init);
+                        break;
+                    }
+                    switchTo(reply.value.sessionId);
+                    requestSessionList();
                     break;
                 }
                 case RexCmdKind.listSessions:
@@ -1077,25 +1114,8 @@ class RexController
                     break;
                 }
                 case RexCmdKind.attachSession:
-                {
-                    auto r = control.request("session.attach", RexSessionAttachRequest(cmd.sessionId));
-                    if (r.hasValue)
-                    {
-                        auto attached = parseAttach(r.value.payload);
-                        if (attached.hasValue && attached.value.view.sessionId.length)
-                        {
-                            sessionId = cmd.sessionId;
-                            preferredSession = sessionId;
-                            view = attached.value.view;
-                            viewRevision = view.revision;
-                            auto u = RexUpdate(RexUpdateKind.view);
-                            u.view = view;
-                            push(u);
-                            syncDataStreams();
-                        }
-                    }
+                    switchTo(cmd.sessionId);
                     break;
-                }
             }
         }
     }
@@ -1107,14 +1127,50 @@ class RexController
             trace(i"rex: $(method) failed: $(r.error.toString)");
     }
 
+    private void refused(string what, RexError why) @system
+    {
+        push(RexUpdate(RexUpdateKind.notice, null, why == RexError.init ? what : what ~ ": " ~ why.toString));
+    }
+
+    // Shows another session. The one that is shown stays when that fails.
+    private void switchTo(string session) @system
+    {
+        if (session == sessionId)
+            return refreshView();
+        auto attached = control.attach(session);
+        if (attached.hasError)
+            return refused("the session was not opened", attached.error);
+        // A client that stays attached would keep the blocks it owns there.
+        if (sessionId.length)
+            request("session.detach", RexSessionViewRequest(sessionId));
+        if (!adopt(session, attached.value.value.view, attached.value.seq))
+            return;
+        pushView();
+    }
+
+    private void pushView() @system
+    {
+        auto u = RexUpdate(RexUpdateKind.view);
+        u.view = view;
+        push(u);
+        syncDataStreams();
+    }
+
     private void requestSessionList()
     {
         auto list = control.sessionList();
         if (list.hasError)
             return;
+        order.listed(list.value.seq);
         auto u = RexUpdate(RexUpdateKind.sessions);
-        u.sessions = list.value;
+        u.sessions = list.value.value;
         push(u);
+        // The list stands for the event that would have told.
+        foreach (ref s; u.sessions)
+            if (s.sessionId == sessionId)
+                return;
+        if (sessionId.length)
+            loseSession();
     }
 
     private void handleEvent(RexEvent e)
@@ -1125,7 +1181,18 @@ class RexController
         if (e.name == "session_view_changed" && e.sessionId == sessionId)
         {
             auto p = decodeWire!RexSessionViewChangedPayload(e.payload);
-            if (p.hasValue && p.value.revision > viewRevision)
+            if (p.hasValue && order.needsView(sessionId, p.value.revision))
+                refreshView();
+        }
+        else if (e.name == "event_dropped")
+        {
+            auto p = decodeWire!RexEventDroppedPayload(e.payload);
+            if (!p.hasValue)
+                return;
+            const what = scopeOf(p.value.eventType);
+            if (what == RexEventScope.list || what == RexEventScope.listAndView)
+                requestSessionList();
+            if (what != RexEventScope.list && p.value.sessionId == sessionId)
                 refreshView();
         }
         else if (e.name == "block_closed")
@@ -1140,11 +1207,8 @@ class RexController
         else if (e.name == "session_destroyed")
         {
             auto p = decodeWire!RexSessionDestroyedPayload(e.payload);
-            if (p.hasValue && p.value.sessionId == sessionId)
-            {
-                sessionId = null;
-                preferredSession = null;
-            }
+            if (p.hasValue && sessionId.length && p.value.sessionId == sessionId)
+                loseSession();
         }
     }
 
@@ -1152,18 +1216,19 @@ class RexController
     {
         if (sessionId.length == 0)
             return;
-        auto vr = control.sessionView(sessionId);
-        if (vr.hasError)
+        auto now = control.sessionView(sessionId);
+        if (now.hasError)
+        {
+            // The change that it was asked for is still to be shown. A server that
+            // refuses knows the session no more and says so in an event.
+            if (now.error.kind != RexErrorKind.api && !control.hasEnded)
+                viewRetry = MonoTime.currTime + retryDelayMs.msecs;
+            warning(i"rex: the view was not read: $(now.error.toString)");
             return;
-        auto v = vr.value;
-        if (v.revision <= viewRevision)
-            return;
-        viewRevision = v.revision;
-        view = v;
-        auto u = RexUpdate(RexUpdateKind.view);
-        u.view = v;
-        push(u);
-        syncDataStreams();
+        }
+        viewRetry = MonoTime.max;
+        if (adopt(sessionId, now.value.value, now.value.seq))
+            pushView();
     }
 
     // When a block without a stream gets another one. A stream that is there says
@@ -1307,7 +1372,7 @@ class RexController
     import sparkles.input.events : Key, KeyEvent;
     import sparkles.terminal_view.component : TerminalView;
 
-    auto server = new MockRexServer(false);
+    auto server = new MockRexServer(true);
     scope (exit) server.stop();
     auto ep = RexEndpoint.parse(server.endpoint);
     assert(ep.hasValue);
@@ -1589,7 +1654,7 @@ version (unittest)
     import std.algorithm.searching : canFind, count;
     import std.algorithm.sorting : sort;
 
-    auto server = new MockRexServer(false);
+    auto server = new MockRexServer(true);
     server.withholdInputReplies = true;
     scope (exit) server.stop();
     auto ctrl = connected(server);
@@ -1620,7 +1685,7 @@ version (unittest)
     import std.array : array, replicate;
     import std.conv : text;
 
-    auto server = new MockRexServer(true), other = new MockRexServer(false);
+    auto server = new MockRexServer(true), other = new MockRexServer(true);
     scope (exit) { server.stop(); other.stop(); }
     auto ctrl = connected(server, RexUpdateKind.snapshot);
     scope (exit) ctrl.stop();
@@ -1636,7 +1701,7 @@ version (unittest)
         && cast(const(char)[]) u.bytes == "still here"), 2.seconds), "the pane's own connection went on");
     auto second = connected(other);
     scope (exit) second.stop();
-    second.sendInput("block:9", cast(const(ubyte)[]) "k");
+    second.sendInput("block:1", cast(const(ubyte)[]) "k");
     assert(comes(() => other.requestRecords.canFind!(r => r.canFind(`"text":"k"`)), 2.seconds),
         "the other server got its key");
 

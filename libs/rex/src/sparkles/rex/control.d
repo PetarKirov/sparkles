@@ -16,6 +16,7 @@ import std.json : JSONType, JSONValue;
 import std.string : replace;
 import std.typecons : Nullable;
 
+import sparkles.base.expected : err;
 import sparkles.base.sync : AutoResetEvent, ManualResetEvent, WaitStatus;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.scope_ : checkCancellation, Scope;
@@ -104,6 +105,28 @@ struct RexEvent
     /// Whether the event belongs to a session.
     bool hasSession() const
         => sessionId.length != 0;
+}
+
+/// A decoded response, and the last event that was queued before its request
+/// (`RexEventOrder`).
+struct RexSequenced(T)
+{
+    ulong seq; ///
+    T value;   ///
+}
+
+/// The payload of an `event_dropped` event: the server left out an event that was too
+/// large, and what it changed has to be fetched.
+struct RexEventDroppedPayload
+{
+    @WireName("event_type") @mayBeAbsent
+    string eventType;
+    @WireName("session_id") @mayBeAbsent
+    string sessionId;
+    @WireName("block_id") @mayBeAbsent
+    string blockId;
+    @WireName("block_event_name") @mayBeAbsent
+    string blockEventName;
 }
 
 /// The payload of a `session_view_changed` event.
@@ -877,24 +900,32 @@ class RexControl
         return rexFail!void(why.kind, why.message);
     }
 
+    /// Lists the sessions and attaches to those that `args` names.
+    RexResult!(RexSequenced!RexBootstrapResult) bootstrap(RexBootstrapRequest args) @system
+        => sequenced!parseBootstrap(request("session.bootstrap", args));
+
+    /// Attaches to a session.
+    RexResult!(RexSequenced!RexAttachResult) attach(string sessionId) @system
+        => sequenced!parseAttach(request("session.attach", RexSessionAttachRequest(sessionId)));
+
     /// Requests the server's session list.
-    RexResult!(RexSessionInfo[]) sessionList() @system
-    {
-        auto r = request("session.list", RexSessionListRequest());
-        if (r.hasError)
-            return rexFail!(RexSessionInfo[])(r.error.kind, r.error.message,
-                r.error.code, r.error.status);
-        return parseSessionList(r.value.payload);
-    }
+    RexResult!(RexSequenced!(RexSessionInfo[])) sessionList() @system
+        => sequenced!parseSessionList(request("session.list", RexSessionListRequest()));
 
     /// Requests one session's view.
-    RexResult!RexSessionView sessionView(string sessionId) @system
+    RexResult!(RexSequenced!RexSessionView) sessionView(string sessionId) @system
+        => sequenced!parseView(request("session.view", RexSessionViewRequest(sessionId)));
+
+    // A response that does not decode has no sequence either.
+    private static auto sequenced(alias parse)(RexResult!RexReply reply) @system
     {
-        auto r = request("session.view", RexSessionViewRequest(sessionId));
-        if (r.hasError)
-            return rexFail!RexSessionView(r.error.kind, r.error.message,
-                r.error.code, r.error.status);
-        return parseView(r.value.payload);
+        alias T = typeof(parse(JSONValue.init).value);
+        if (reply.hasError)
+            return err!(RexSequenced!T)(reply.error);
+        auto parsed = parse(reply.value.payload);
+        if (parsed.hasError)
+            return err!(RexSequenced!T)(parsed.error);
+        return RexResult!(RexSequenced!T)(RexSequenced!T(reply.value.seq, parsed.value));
     }
 
     /**

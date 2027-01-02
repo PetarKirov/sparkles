@@ -55,8 +55,8 @@ import sparkles.ui.style : Slot;
 import workspace : dividerAt, dividerClamp, Direction, maxPanesPerTab, maxTabs, PaneSpec,
     Placement, Refusal, restored, saved, SavedWorkspace, Tab, Workspace;
 import sparkles.rex : parseRexColor, parseRexPaletteEntry, RexBlockClosedPayload, RexBlockEventPayload, RexColor, RexEvent,
-    RexLayer, RexLayerBlock, RexLayoutNode, RexPwdChangedPayload, RexSessionDestroyedPayload,
-    RexSessionInfo, RexSessionView, RexSplit, RexTitleChangedPayload, RexWindow;
+    RexLayer, RexLayerBlock, RexLayoutNode, RexPwdChangedPayload, RexSessionInfo,
+    RexSessionView, RexSplit, RexTitleChangedPayload, RexWindow;
 import sparkles.rex.json : decodeWire;
 import rex_host : RexController, RexPaneBridge, RexUpdate, RexUpdateKind;
 import rex_catalog : RexCatalog, RexCatalogSpec, RexCatalogUpdate, RexCatalogUpdateKind;
@@ -1170,13 +1170,6 @@ struct WorkspaceHost
                 }
             return;
         }
-        if (e.name == "session_destroyed")
-        {
-            auto p = decodeWire!RexSessionDestroyedPayload(e.payload);
-            if (p.hasValue && p.value.sessionId == rexSessionId)
-                detachRex();
-            return;
-        }
         string blockId;
         string name = e.name;
         auto payload = e.payload;
@@ -1240,6 +1233,18 @@ struct WorkspaceHost
                 warning(i"rex: $(where) block $(u.blockId): $(u.message)");
                 notice = u.message;
                 surfaces.toast(u.message);
+                break;
+            case RexUpdateKind.notice:
+                warning(i"rex: $(where): $(u.message)");
+                notice = u.message;
+                surfaces.toast(u.message);
+                break;
+            case RexUpdateKind.sessionGone:
+                if (rexSessionId.length && u.sessionId != rexSessionId)
+                    break;
+                warning(i"rex: $(where): the session ended");
+                surfaces.toast("the Rex session ended");
+                detachRex();
                 break;
             case RexUpdateKind.failed:
                 if (u.blockId.length)
@@ -5167,11 +5172,9 @@ version (unittest)
     const second = sampleRemoteView();
     h.applyRexView(second);
     assert(h.ws.focused != localId);
-    import std.json : JSONValue;
-    RexEvent destroyed;
-    destroyed.name = "session_destroyed";
-    destroyed.payload = decodeWire!JSONValue(`{"session_id":"session:1"}`).value;
-    h.applyRexEvent(destroyed);
+    h.applyRexUpdate(RexUpdate(RexUpdateKind.sessionGone, sessionId: "another"));
+    assert(h.ws.focused != localId, "not the one that is shown");
+    h.applyRexUpdate(RexUpdate(RexUpdateKind.sessionGone, sessionId: "session:1"));
     assert(h.ws.focused == localId && h.pool.byId(localId) is tv);
     assert(tv.s.child == pid && !tv.s.childExited);
     assert(tv.screenText().canFind("LOCAL-READY"));

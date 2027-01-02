@@ -268,7 +268,7 @@ private bool eventually(scope bool delegate() @system holds, Duration atMost = 1
         {
             auto view = control.sessionView(session.id);
             assert(view.hasValue, view.error.toString);
-            assert(view.value.blocks.length == 1 && view.value.blocks[0].isTerminal);
+            assert(view.value.value.blocks.length == 1 && view.value.value.blocks[0].isTerminal);
             // The command that asks is attached itself.
             auto clients = server.call("session.list_clients", JSONValue(["session_id": session.id]));
             assert(!clients.toString.canFind(control.welcome.clientId), clients.toString);

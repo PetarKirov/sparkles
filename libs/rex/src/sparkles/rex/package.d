@@ -15,5 +15,6 @@ public import sparkles.rex.endpoint;
 public import sparkles.rex.errors;
 public import sparkles.rex.json;
 public import sparkles.rex.loop;
+public import sparkles.rex.order;
 public import sparkles.rex.socket : rexControlSubprotocol, rexTerminalSubprotocol;
 public import sparkles.rex.view;

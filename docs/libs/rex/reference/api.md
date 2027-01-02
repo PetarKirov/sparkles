@@ -55,10 +55,35 @@ task.cancel(); // from any thread; returns at once
 | `RexControl.connect(client, endpoint, ...)`                                                                                               | Opens `/api/control` with `rex.control.v1`, sends HELLO and accepts WELCOME                                                                                                              |
 | `RexControl.request(method, args)`                                                                                                        | Sends a typed request and waits for its reply. Other fibers can send theirs meanwhile                                                                                                    |
 | `RexControl.post(method, args)`                                                                                                           | Sends a request in order and does not wait for its reply; waits only while `rexMaxPosted` (64) are unanswered. That for `timeoutMs` ends the connection. `onRefused` learns of a refusal |
-| `RexControl.sessionList()`, `sessionView(id)`                                                                                             | Shared typed `session.list` and `session.view` requests and replies                                                                                                                      |
+| `RexControl.bootstrap(args)`, `attach(id)`, `sessionList()`, `sessionView(id)`                                                            | Shared typed requests. Each returns a `RexSequenced!T`: the decoded `value`, and the `seq` of the last event that it includes                                                            |
 | `RexControl.nextEvents(until)`, `hasEnded`, `close()`                                                                                     | Waits for events until a time; tells whether the connection has ended; says goodbye and closes                                                                                           |
 | `RexWelcome`, `RexReply`, `RexEvent`, `RexHelloOptions`                                                                                   | Parsed control protocol values; variable payloads are owned `JSONValue`s                                                                                                                 |
 | `RexSessionViewChangedPayload`, `RexBlockClosedPayload`, `RexSessionDestroyedPayload`, `RexSessionCreatedPayload`, `RexBlockEventPayload` | Typed event payloads decoded by `sparkles:wired`                                                                                                                                         |
+
+## Order of events and responses — `sparkles.rex.order`
+
+A response includes the events up to its `seq`, but only as far as it reports them.
+`RexEventOrder` keeps this for one connection:
+
+| Symbol                           | Meaning                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------- |
+| `listed(seq)`                    | A session list was applied                                                            |
+| `viewed(session, seq, revision)` | A view has come. Returns whether it is news; an older or equal revision is not        |
+| `needsView(session, revision)`   | Whether a change to `revision` calls for the view                                     |
+| `admit(event)`                   | Whether to apply an event now. Ask for each event in order, just before it is applied |
+| `holds`, `forget`, `sessions`    | The sessions whose views are known                                                    |
+| `reset()`                        | For a new connection, which counts from 1 again                                       |
+| `scopeOf(name)`, `RexEventScope` | Which response can include an event: a list, a view, both or none                     |
+
+```d
+RexEventOrder order; // one for each connection
+auto boot = control.bootstrap(args);
+order.listed(boot.value.seq);
+// … apply the sessions and views, with `order.viewed` for each view …
+foreach (e; control.nextEvents.value)
+    if (order.admit(e))
+        handle(e); // may request a view, which answers the events behind this one
+```
 
 ## Terminal data stream — `sparkles.rex.data`
 
