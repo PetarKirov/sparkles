@@ -5128,6 +5128,64 @@ made there, over the flat sequence of its commands.
   makes while it is written. It is one error for the submission, since a chain
   broken once has no reading of what follows.
 
+### RHI-D256: Every object is of the call's device
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** objects can be shared between devices.
+
+Nothing said that a pass's view, a PSO or a texture must be of the recording's
+device. It is a precondition of every call, like a live handle, and not a new
+refusal: a comparison for each object of each command buys nothing for a program
+with one device. The debug mode compares, and reports one error a call. Where a
+build refuses already, in `submit` and for a texture's heap, that stays. A GPU
+range names no object: RHM4 judges its address by the heaps of the device.
+
+### RHI-D257: What every argument may be
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a slice finds an argument these rules do not reach.
+
+Three rounds found a case the pages had not decided and the prototypes' code
+had. A listing of every function of the library's interface at `0694704b8`, with
+each class of value each argument can have, found the rest. General rules
+in RHG1 answer most, and take what the code of R2 does where it does something
+sensible; where neither it nor a driver guards against a mistake, the debug mode
+reports it and no build pays for it.
+
+- A null handle had no rule: destroying it does nothing, a command that names
+  it poisons, and any other call fails.
+- A device, a pool or a command buffer that is null had none either, and is a
+  precondition.
+- An index past the end, a level or a slot an object has not and an offset off
+  its alignment had no value in a creation or a descriptor's write, and are
+  `invalidArgument`.
+- A heap or a capacity past the driver's largest had none, and is
+  `outOfMemory`.
+- A format that only this device cannot read was not told from one that no
+  texture allows: the first is `unsupported`.
+- A count of zero was settled for an indirect draw alone, and now for every
+  count.
+- A breach that no build refuses had no promise: a build may run it or refuse
+  it, as R2 does for an empty region and a wrong timestamp stage.
+- A zero pitch, stride, level count and slice count have the meaning the code
+  gives them.
+- A draw's indices past their range, an indirect range too short or off its
+  alignment, and a wrong stride were rules without a report.
+- Counts of workgroups and records had no limit: the least that Vulkan 1.4 and
+  its mesh shading extension promise is now every device's. Apple names none.
+- A copy's texture without the usage for it had no rule.
+- A shader that reads slots with no heap set had none.
+- A negative timeout polls.
+- A timestamp of a buffer never accepted, or past the pool's slots, reads as
+  absent, and one of work still running is not to be read.
+- A release without a completion is refused, and a retire queue is empty when it
+  is destroyed.
+- A live lease's handle in a plain `submit`, or in another lease's present, was
+  forbidden and not reported; a further view of a lease's texture is null, which
+  leaves the lease one view to end.
+- A depth clear is saturated without losing its fraction, which RHG12's "in the
+  same way" left open.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

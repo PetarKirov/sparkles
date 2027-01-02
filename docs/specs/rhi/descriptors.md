@@ -74,8 +74,12 @@ write, and a copy **must** carry them with the descriptor. A shader
 storage, or reading or writing as storage one last written as sampled, is a
 programmer error even when the texture has both usages, and a backend need
 keep only the view of the slot's kind. A sampled write **must** name a view
-of a texture with sampled usage, and a storage write one with storage
-usage. A failed write leaves the kind with the previous contents (RHD3). Destroying a texture, or initializing
+of a texture with sampled usage, and a storage write one with storage usage,
+of an aspect and, where it names one, a compatible format that the texture
+allows. A storage slot holds one mip level, and a cube's view whole cubes. A
+count of levels or slices of zero takes what remains from the base, one level
+in a storage slot. A failed write leaves the kind with the previous contents
+(RHD3). Destroying a texture, or initializing
 a texture over its placement (RHM9), **must** be treated as invalidating
 every slot that holds one of its views: each such slot **must** be written
 again before any later submission reads it.
@@ -92,7 +96,8 @@ buffer index, until another heap of the same kind is set or the command
 buffer ends.
 
 **RHD7: Indices past a heap.** A shader that reads a slot at or past its
-heap's capacity, or a slot never written, commits a programmer error. The
+heap's capacity, or a slot never written, or any slot while no heap of its
+kind is set, commits a programmer error. The
 debug mode **must** report it when the slot index reaches the GPU through a
 declared access ([RHV4](./debug.md#_2-what-the-debug-mode-checks)).
 

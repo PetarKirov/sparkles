@@ -173,19 +173,28 @@ reader is pending leaves every snapshot the library could take unchanged.
 **RHV4: Programmer errors.** Besides hazards, the debug mode **must**
 report: a barrier inside a render pass (RHS2), or a command recorded where
 RHC10 forbids it or after its buffer's `end`, a second `end`, an `end` with a
-render pass open (RHC10), and a `submit`
-of a buffer of another device or queue, not ended, named twice or accepted
-already, but for an overflow buffer's state (RHG1, RHC11); a
-draw or dispatch with no PSO ever bound in its command
+render pass open (RHC10), and a `submit` to a queue the device has not, with a
+timeline of another device, or of a buffer of another device or queue, not
+ended, named twice or accepted
+already, but for an overflow buffer's state (RHG1, RHC11); a null handle that
+a command or a `submit` names, but for a pass's attachment, which is RHC3's;
+objects of another device that one call names,
+one error however many, unless `submit` refuses them for it or an ended lease
+comes first (RHG1, RHW2); a draw or dispatch with no PSO ever bound in its
+command
 buffer, a dispatch after a render pass with no `bindPso` since, and a draw
 in a render pass that relies on a PSO bound before that pass began, a
 `drawMesh` with a vertex PSO bound, on a device with mesh shading, and any other
 draw with a mesh PSO bound, and a draw whose PSO has other targets than the pass
 (RHC4); a render pass that RHC3 refuses, one error however many of its rules
 it breaks, beside the one for its place; a submission whose suspended passes
-break RHC5's chain, one error for the submission;
-a GPU range that spans two heaps (RHM4), overlapping copy ranges or ranges of
-unequal size, a copy
+break RHC5's chain, one error for the submission; a GPU range that lies in no
+live heap of the device or spans two (RHM4), is off its argument's alignment,
+or is too short for the draw's indices or the records it holds, one error a
+range; an indirect stride RHC6 does not allow, and a direct count
+or number past RHC6's limits; a texture copied or blitted from or to without
+the usage for it, overlapping copy ranges or ranges of unequal size, a memory
+offset off its multiple, a copy
 row pitch that is not a whole number of texel blocks, is shorter than a row of
 the region or exceeds 2^31 − 1 bytes, a slice pitch that is not a whole
 multiple of the row pitch or is shorter than a slice of the region's rows, a
@@ -199,7 +208,8 @@ at no stage, at several, or at one its device or its command buffer's queue does
 or inside a render pass at a stage other than the vertex and fragment stages,
 a stage being one error however many of these rules it breaks, a second
 timestamp in one slot of a recording, or one in a slot its pool lacks (RHC8);
-through an exact declaration, a descriptor index at or past its heap's capacity, a slot
+through an exact declaration, a slot read with no heap of its kind set, a
+descriptor index at or past its heap's capacity, a slot
 never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
 use of a slot that does not match the
 kind of its last write (RHD8); a slot or memory written by the CPU while an accepted submission
@@ -218,8 +228,9 @@ queue holds at one of its points, or a presenter that keeps it; a timeline
 named only by a wait is named like any other, and the error is one report
 however many of them hold (RHC1, RHG4, RHG7, RHQ16); an
 object destroyed before an object made
-from it, on a live and on a lost device (RHG4); a misaligned root, or a null
-root for a PSO that reads one (RHP11);
+from it, on a live and on a lost device (RHG4); for a PSO that reads a root,
+one that is null, misaligned or in no live heap of the device, one error a
+root (RHP11);
 a shader write an exact declaration places over the index data or
 indirect arguments of its own command (commands section 2), the same with a
 conservative declaration being a possible hazard (RHV8); a barrier naming a
@@ -234,9 +245,11 @@ or submitted in a command buffer recorded before the lease ended, one report
 at that `submit`, after the thread check and the loss and before every other
 check, none of which is made of a command that names such a handle or enters a
 recording already poisoned or one whose lease has ended, while any other
-command that poisons a recording is checked in full (RHW2, RHC11); a lease
-presented or
-discarded after its end, or to another presenter than its own (RHW2); a
+command that poisons a recording is checked in full (RHW2, RHC11); a live
+lease's handle in a command buffer given to a `submit`, or to the present of
+another lease, one report at that call (RHW2); a lease presented or discarded
+that was never granted, after its end, or to another presenter than its own
+(RHW2); a
 presenter call from a thread other than its connection's owner thread (RHW6);
 a presenter reattached while its device is live (RHW7); a presenter created
 for a window that still has a presenter,

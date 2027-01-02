@@ -86,8 +86,9 @@ it, and Vulkan bounds the difference between pending values.
 **RHQ4: Waiting and observing.** `waitTimeline(point, timeout)` **must**
 return `none` once the point is reached, `timeout` if the timeout elapses
 first, and, before either, `deviceLost` once a loss has been observed (RHQ5),
-even for a point reached earlier. A timeout of zero **must**
-poll; the largest value **must** wait without limit. `queryTimeline` **must**
+even for a point reached earlier. A timeout of zero, or a negative one,
+**must** poll; the largest value **must** wait without limit. `queryTimeline`
+**must**
 return the timeline's current value, or `deviceLost` in the same case, without
 waiting. A `none` from
 the wait, or a queried value at least the point's, is an _observation_ of
@@ -497,7 +498,9 @@ pools, the timelines it waits for and signals, and their wrappers
 retired only after that call has returned, even when its point is
 observed earlier (RHQ16). Retiring **must**
 either queue every release of one call or none, and a call the queue cannot
-hold **must** return `false` and leave the releases the caller's. A collection
+hold, or with a release that has no completion, **must** return `false` and
+leave the releases the caller's. A queue **must** hold none when it is
+destroyed. A collection
 **must** query each timeline at most once, take the releases it finds due
 out of the queue before running any, run them in the order they were
 retired, outside any lock of the queue, and keep every other release queued

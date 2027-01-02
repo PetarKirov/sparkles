@@ -218,12 +218,20 @@ the attachments.
 **RHC6: Addresses in commands.** Indexed draws **must** take their indices,
 and indirect draws and dispatches their arguments, as GPU ranges. A range
 **must** satisfy [RHM4](./memory.md#_1-gpu-heaps) and the alignment of its
-argument type. Indirect arguments **must** use the layouts of Vulkan's
+argument type, and a draw's index range **must** hold every index it takes.
+Indirect
+arguments **must** use the layouts of Vulkan's
 `VkDrawIndirectCommand`, `VkDrawIndexedIndirectCommand` and
 `VkDispatchIndirectCommand` on every path. An indirect command's stride
-**must** be a multiple of 4 and at least its record's size, its range
-**must** hold `count` records at that stride, and a count of zero **must**
-record nothing. A count above one needs the `multiDrawIndirect` feature on
+**must** be a multiple of 4 and at least its record's size, which a stride of
+zero stands for, its range **must** hold `count` records at that stride, and a
+count of zero **must** record nothing. Whether the CPU or the GPU writes the
+counts, an indirect draw **must** have at most 65,535 records, a dispatch and
+a `drawMesh` at most 65,535 workgroups in each dimension, and a `drawMesh` at
+most 2^22 in all. A draw's vertex and instance numbers, its first vertex,
+vertex offset or first instance added, **must** lie within 0 to 2^32 − 1. A
+count above one needs the
+`multiDrawIndirect` feature on
 the Vulkan paths, which their predicates require (RHB1, RHB16); Metal
 issues one native draw per record. The portable shader interface has no
 draw index: a shader tells the records of one call apart by their first
@@ -237,13 +245,15 @@ each with byte offsets and pitches, and a copy and a scaled blit from one
 texture region to another, with nearest or linear filtering. Which formats a
 copy and a blit pair, what region each takes, in which units, and what becomes
 of any other are [RHG10 and RHG11](./SPEC.md#_5-the-portable-profile). The
-source and destination of one copy **must not** overlap. A copy from memory to
+source and destination of one copy **must not** overlap, and a texture
+**must** have the usage of its side. A copy from memory to
 memory whose two ranges differ in size **must** poison the command buffer with
 `invalidArgument` (RHC11). A row pitch **must**
 be a whole number of the
 format's texel blocks and hold a row of the region's blocks, and a slice
-pitch a whole multiple of the row pitch that holds a slice of its rows; a
-pitch that is not is a programmer error, which **must** poison the command
+pitch a whole multiple of the row pitch that holds a slice of its rows, and a
+pitch of zero stands for the smallest of these; any other pitch is a
+programmer error, which **must** poison the command
 buffer with `invalidArgument` and which the backend **must not** repack. The
 row pitch **must** be at most 2^31 − 1 bytes, the row pitch in
 texels and the slice pitch in rows **must** fit in 32 bits, the slice pitch
@@ -279,9 +289,10 @@ error of the first buffer it names that has one, an overflow buffer's
 driver. A command that would need more **must** fail with `outOfMemory`, one
 whose formats or filter [RHG11](./SPEC.md#_5-the-portable-profile) does not
 allow, whose pitches or sizes RHC7 does not, whose render pass RHC3 does not,
-that begins a render pass inside another or ends one outside any (RHC10), or
-that writes a timestamp slot twice or one its pool lacks (RHC8) with
-`invalidArgument`, a timestamp on a queue that has none, whatever its slot, or
+that begins a render pass inside another or ends one outside any (RHC10), that
+writes a timestamp slot twice or one its pool lacks (RHC8), or that names a
+null handle (RHG1) with `invalidArgument`, a timestamp on a queue that has
+none, whatever its slot, or
 a `drawMesh` on a device without mesh shading, with `unsupported`, and a
 failed native call, that of `end` included, gives the
 value [RHQ14](./submission.md#_1-queues-and-submissions) maps its result to. A
@@ -327,8 +338,11 @@ stage or a set of several included, is a programmer error the debug mode
 only the vertex and fragment stages **may** be selected, and any other
 there is a programmer error the debug mode **must** report too (RHV4). A timestamp slot **must** read back
 as absent, never as a time, when the driver did not write it in the
-submission being read, wrote it as zero, or wrote it in an earlier use of
-the slot. The capability record **must** report the number of valid bits
+submission being read, wrote it as zero, or wrote it in an earlier use of the
+slot, and so **must** one the pool does not have, one of a command buffer
+never accepted, and any on a lost device. The program **must** read a slot
+only once its submission has been observed complete. The capability record
+**must** report the number of valid bits
 for each queue, and a timestamp **must** be written only on a queue whose
 count is not zero: on any other it **must** poison the command buffer with
 `unsupported`, whatever its stage and its slot. On a queue that has timestamps, a slot **must** be written at most once in

@@ -122,8 +122,9 @@ and
 a new extent starts another (RHW5).
 
 The timeout is one budget for the waits the whole call requests, each asking
-for at most what the earlier ones left. With zero the acquire **must not**
-wait: it grants a lease if an image is ready and returns `timeout` otherwise.
+for at most what the earlier ones left. With zero, or a negative one, the
+acquire **must not** wait: it grants a lease if an image is ready and returns
+`timeout` otherwise.
 The longest timeout (`Duration.max`) waits without limit and **must not**
 return `timeout` because a sum or a conversion wrapped (RHI-D93, RHI-D99). The
 budget bounds what the call asks to wait, not the time it takes: a wait
@@ -133,7 +134,9 @@ give, the acquire **must** return `timeout` at once.
 
 A lease's handles **must** be usable as a colour target, and as a copy source
 if the presenter was created to allow that, which fails with `unsupported`
-where the window system does not; no other use is promised. A lease's texture
+where the window system does not; they have no other usage, a further render
+view of the texture is null, and the program destroys neither. A lease's
+texture
 starts initialized, its contents unspecified: the program records no
 `initializeTexture` for it, which
 [RHM8](./memory.md#_2-texture-heaps-and-placement) requires for every other
@@ -144,14 +147,17 @@ none of them. Commands that use one lease are ordered by the program's
 barriers as on any texture, a pass that writes it before a copy that reads it
 among them ([RHI-D137](./decisions.md#rhi-d137-a-lease-starts-initialized)).
 The handles **must** be
-used only by the submission that presents
-that lease, and by nothing recorded for a later one. Recording or submitting a
+used only by the submission that presents that lease, and by nothing recorded
+for a later one: a `submit`, or another lease's present, of a command buffer
+that holds a live lease's handle is a programmer error the debug mode **must**
+report. Recording or submitting a
 handle of a lease that ended on a live device is a programmer error the debug
 mode **must** report when it sees that use, in the order given below, even
 when a later acquire returns the same image; a copy of a handle the program
 merely keeps is no use. A lease **may** be discarded unpresented, as RHW9
-says. A present or a discard given a lease that has ended, or another
-presenter's, **must** do nothing in any build and return `invalidArgument`;
+says. A present or a discard given a lease that has ended, was never granted,
+or is another presenter's, **must** do nothing in any build and return
+`invalidArgument`;
 the debug mode reports it once, after the checks of steps 1 and 2 below and
 before any of a present's command buffers
 ([RHI-D187](./decisions.md#rhi-d187-what-the-presenter-s-table-of-states-left-open)).

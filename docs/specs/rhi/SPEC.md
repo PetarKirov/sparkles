@@ -198,9 +198,11 @@ state
 ([RHI-D241](./decisions.md#rhi-d241-a-creation-with-several-faults-may-name-any)).
 
 Every build **must** refuse two kinds of programmer error. One is a wrong
-argument of a submission: a completion point or a wait RHQ3 does not allow, or
-a command buffer of another device or queue, not ended, named twice or
-accepted already, which is `invalidArgument`, rejected. The other is a command
+argument of a submission: a queue the device has not, a null handle, a
+completion point or a wait RHQ3 does not allow or on another device's
+timeline, or a command buffer of another device or queue, not ended, named
+twice or accepted already, which is `invalidArgument`, rejected. The other is
+a command
 buffer used out of its state, on a live device: a command recorded after its
 `end` is dropped and reported to the callback, unless one of its leases has
 ended ([RHW2](./presentation.md#requirements)), a second `end` returns
@@ -208,8 +210,51 @@ ended ([RHW2](./presentation.md#requirements)), a second `end` returns
 open poisons ([RHC10](./commands.md#_1-recording)). An overflow buffer
 ([RHC11](./commands.md#_1-recording)) has no such state: it **may** be ended,
 recorded into and named again at any time, and only its device and queue are
-checked. The requirements name a few more where they stand. A handle
-of a destroyed object is never among them.
+checked. The requirements name a few more where they stand. A handle of a
+destroyed object is never among them.
+
+What no other requirement settles of a call and its arguments, here and in the
+presenter's calls, follows these rules
+([RHI-D257](./decisions.md#rhi-d257-what-every-argument-may-be)):
+
+- _Preconditions._ What a call is made on, a device, a pool, a command buffer
+  or a presenter, **must not** be null. A handle **must** name an object that
+  still exists, a command buffer one begun since its pool's last reset, but for
+  a lease's, which [RHW2](./presentation.md#requirements) settles. Every object
+  a call names **must** be of the call's device: the one passed, or that of the
+  object the call is made on. A value **must** be one its type names. Nothing is
+  promised of a call that breaks one of these, or any other rule whose breach no
+  requirement gives a result: a build **may** run it, or refuse it with
+  `invalidArgument`, a command's recording then poisoned. The debug mode
+  **must** report one error for a call that names objects of another device,
+  however many, beside the call's other errors
+  ([RHI-D256](./decisions.md#rhi-d256-every-object-is-of-the-call-s-device)).
+  It need not notice the handle of a destroyed object, whose address a newer one
+  may have.
+- _Null._ A null handle, or an empty heap, is what a failed creation gives.
+  Destroying one does nothing. A command that names one is a programmer error
+  and **must** poison its command buffer with `invalidArgument`, but for a
+  setter outside a render pass, which has no effect at all
+  ([RHC3](./commands.md#_1-recording)). Any other call that names one **must** do
+  nothing and fail, with `invalidArgument`, null or `false`.
+- _Zero._ To ask for nothing is no error: a count of zero in a draw, a dispatch,
+  a copy of slots or a reservation, or a memory copy between two empty ranges,
+  which records nothing. Such a command is checked like any other, except that
+  an empty range **may** lie anywhere; it makes no access, and a backend whose
+  native call takes no zero leaves the call out. A heap, a descriptor heap, a texture's extent, levels
+  and slices, and a texture region **must not** be empty. Zero general queues
+  are one.
+- _Past an end or a limit._ A call outside a recording **must** fail with
+  `invalidArgument` for what the API or the objects it names rule out, an index
+  or a range past its end among it, with `unsupported` for what only this device
+  lacks, and with `outOfMemory` for a size or a count it has no room for,
+  however large. Where it returns a handle, its message **may** name either of
+  the first two. Such a failure is told to the diagnostic callback and, but for a
+  `submit`'s, is no error of [RHV4](./debug.md#_2-what-the-debug-mode-checks). A command's argument
+  past an end or a limit is a programmer error, which the debug mode **must**
+  report. No check **may** let a sum or a product wrap.
+- _Not finite._ A floating-point value that is not finite gives an unspecified
+  result where no requirement says more.
 
 Creating an object, a device included, whose native call fails for neither
 memory nor a device loss **must** fail with `driverError`, or with null where
