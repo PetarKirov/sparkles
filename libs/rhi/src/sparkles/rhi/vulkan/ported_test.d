@@ -301,6 +301,77 @@ static foreach (gpu; EnumMembers!Gpu)
 }
 
 // ---------------------------------------------------------------------------
+// Pointers
+
+/// A pointer to a struct that wraps a triple steps by its 12 bytes (RHP3,
+/// RHI-D238), and one to words by 4.
+static foreach (gpu; EnumMembers!Gpu)
+    @("rhi.vulkan.ported.steps." ~ __traits(identifier, gpu))
+    @system unittest
+    {
+        import sparkles.rhi.vulkan.shaders_test : StepsRoot, Triple;
+
+        auto k = Kit.make(gpu);
+        auto pso = k.pso(ComputePsoDesc(ShaderStage(binary!"steps.comp", "stepMain", Uint32x3(1, 1, 1))));
+        enum from = 1024, count = 8;
+        foreach (i, ref v; cast(float[]) k.upload.cpu[from .. from + count * Triple.sizeof])
+            v = i;
+        foreach (uint index; 0 .. count)
+        {
+            StepsRoot root = { index: index };
+            root.words.address = root.triples.address = k.upload.address + from;
+            root.output.address = k.back.address;
+            root.word.address = k.back.address + 12;
+            *cast(StepsRoot*) k.upload.cpu = root;
+            k.run((c) {
+                bindPso(c, pso);
+                dispatch(c, k.upload.address, Uint32x3(1, 1, 1));
+                barrier(c, Stage.compute, Access.shaderWrite, Stage.host, Access.hostRead);
+            });
+            const got = cast(const(float)[]) k.back.cpu[0 .. 16];
+            assert(got == [index * 3, index * 3 + 1, index * 3 + 2, index], text(index, ": ", got));
+        }
+    }
+
+/// Words at indices from 2^31 up, by the module compiled for them, where a heap
+/// holds so many: 8 GiB (RHP11). `rhi.shaders.indices` checks the arithmetic of
+/// both modules everywhere.
+static foreach (gpu; EnumMembers!Gpu)
+    @("rhi.vulkan.ported.largeIndices." ~ __traits(identifier, gpu))
+    @system unittest
+    {
+        import sparkles.rhi.vulkan.shaders_test : StepsRoot;
+        import sparkles.test_runner.skip : skipTest;
+
+        auto k = Kit.make(gpu);
+        enum uint first = 0x8000_0000;
+        enum ulong bytes = (ulong(first) + 2) * 4;
+        if (!k.f.caps.largeIndices || k.f.caps.maxHeapSize < bytes)
+            skipTest(text("needs a heap of ", bytes, " bytes, and the largest is ", k.f.caps.maxHeapSize));
+        auto heap = createGpuHeap(k.device, bytes, MemoryType.gpuOnly);
+        if (!heap)
+            skipTest("no room for 8 GiB now");
+        k.atEnd({ destroyGpuHeap(heap); });
+        auto pso = k.pso(ComputePsoDesc(ShaderStage(binary!"steps_large.comp", "largeMain", Uint32x3(1, 1, 1))));
+        foreach (uint index; [0, 1, 0x7fff_ffff, first, first + 1])
+        {
+            StepsRoot root = { index: index };
+            root.words.address = heap.address;
+            root.word.address = k.back.address;
+            *cast(StepsRoot*) k.upload.cpu = root;
+            *cast(uint*) &k.upload.cpu[256] = ~index;
+            k.run((c) {
+                copyMemory(c, heap.range(index * 4UL, 4), k.upload.range(256, 4));
+                barrier(c, Stage.transfer, Access.transferWrite, Stage.compute, Access.shaderRead);
+                bindPso(c, pso);
+                dispatch(c, k.upload.address, Uint32x3(1, 1, 1));
+                barrier(c, Stage.compute, Access.shaderWrite, Stage.host, Access.hostRead);
+            });
+            assert((cast(const(uint)[]) k.back.cpu[0 .. 4])[0] == ~index, text(index));
+        }
+    }
+
+// ---------------------------------------------------------------------------
 // Render passes
 
 enum segments = 3, width = segments * 8, height = 8;

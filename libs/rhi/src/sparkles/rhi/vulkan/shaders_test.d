@@ -121,6 +121,23 @@ struct AtomicsRoot
     uint padding;
 }
 
+/// Three floats, which a pointer steps by 12 bytes (RHI-D238).
+struct Triple
+{
+    float[3] values;
+}
+
+/// What `steps` reads at an index, and where it puts it.
+struct StepsRoot
+{
+    GpuPointer!uint words;
+    GpuPointer!Triple triples;
+    GpuPointer!float output;
+    GpuPointer!uint word;
+    uint index;
+    uint padding;
+}
+
 /// The corpus's, for all of its shaders.
 struct CorpusRoot
 {
@@ -135,7 +152,8 @@ struct CorpusRoot
 }
 
 /// Every root.
-alias Roots = AliasSeq!(RootData, RootDataGenerate, ShaderAbiRoot, SceneRoot, SlotsRoot, AtomicsRoot, CorpusRoot);
+alias Roots = AliasSeq!(RootData, RootDataGenerate, ShaderAbiRoot, SceneRoot, SlotsRoot, AtomicsRoot, StepsRoot,
+    CorpusRoot);
 
 static foreach (Root; Roots)
     mixin assertWire!Root;
@@ -170,6 +188,8 @@ immutable Module[] modules = [
     Module("scene_whole.frag", "scene", "wholeNumbers", "fragment"),
     Module("slots.comp", "slots", "computeMain", "compute", Uint32x3(1, 1, 1)),
     Module("atomics.comp", "atomics", "computeMain", "compute", Uint32x3(64, 1, 1)),
+    Module("steps.comp", "steps", "stepMain", "compute", Uint32x3(1, 1, 1)),
+    Module("steps_large.comp", "steps", "largeMain", "compute", Uint32x3(1, 1, 1)),
     Module("corpus_fill.comp", "corpus", "fillMain", "compute", Uint32x3(64, 1, 1)),
     Module("corpus_copy.comp", "corpus", "copyMain", "compute", Uint32x3(64, 1, 1)),
     Module("corpus_mark.comp", "corpus", "markMain", "compute", Uint32x3(64, 1, 1)),
@@ -329,6 +349,7 @@ private struct Declared
     bool[uint] readOnly;
     const(uint)[][] variables; /// Type, result, storage class.
     const(uint)[][] chains; /// The pointer arithmetic: type, result, base, element.
+    bool[uint] signExtended; /// What was widened as a signed number.
     const(uint)[][] atomics; /// Type, result, pointer, scope, semantics.
 
     this(const(ubyte)[] code)
@@ -343,6 +364,7 @@ private struct Declared
             case 43: constants[o[1]] = o[2]; break;
             case 59, 4418: variables ~= o; break; // OpVariable, OpUntypedVariableKHR
             case 67, 70: chains ~= o; break; // OpPtrAccessChain, OpInBoundsPtrAccessChain
+            case 114: signExtended[o[1]] = true; break; // OpSConvert
             case 229: .. case 242: atomics ~= o; break;
             case 71:
                 if (o[1] == 6) strides[o[0]] = o[2];
@@ -417,6 +439,25 @@ private string layoutError(T)(ref Declared m, uint id, ref bool[uint] done)
         return type[0] == (__traits(isFloating, T) ? 22 : 21) && type[1] == T.sizeof * 8 ? null : T.stringof ~ " differs";
 }
 
+/// Whether the pointer arithmetic of a module adds `index` times the stride, for
+/// each pointer it steps: an element operand of 32 bits is a signed one, and so
+/// is one widened as such (RHP11). `index` is one a shader computed.
+private bool steps(ref Declared m, uint index)
+{
+    foreach (c; m.chains)
+    {
+        const type = m.types[m.typeOf[c[3]]];
+        if (type[0] != 21 || type[1] < 32)
+            return false;
+        const ulong stride = m.strides[c[0]];
+        const narrow = type[1] == 32 || c[3] in m.signExtended;
+        const long element = narrow ? long(cast(int) index) : long(index);
+        if (c[3] !in m.constants && element * stride != index * stride)
+            return false;
+    }
+    return true;
+}
+
 /// Why `code` is no module of the heap path's interface, or one whose root is
 /// not laid out as `Root`; `void` is the root of a module that reads none.
 private string auditError(Root)(const(ubyte)[] code)
@@ -463,15 +504,8 @@ private string auditError(Root)(const(ubyte)[] code)
             return "an atomic of another scope or order";
     // An index is a 32-bit unsigned one, and the element operand a signed one:
     // the portable range is where both agree with 64-bit arithmetic (RHM7).
-    foreach (c; m.chains)
-    {
-        const type = m.types[m.typeOf[c[3]]];
-        const stride = m.strides[c[0]];
-        static long element(uint index, uint width) => width == 32 ? cast(int) index : index;
-        if (type[0] != 21 || type[1] < 32
-                || element(0x7fff_ffff, type[1]) * stride != 0x7fff_ffffUL * stride)
-            return "an index that does not reach the largest portable one";
-    }
+    if (!m.steps(0x7fff_ffff))
+        return "an index that does not reach the largest portable one";
     static if (is(Root == void))
         return root == 0 ? null : "a root nobody reads";
     else
@@ -493,12 +527,28 @@ private string auditError(Root)(const(ubyte)[] code)
             ["solid.vert", "void"], ["solid.frag", "void"], ["mesh.task", "void"], ["mesh.mesh", "void"],
             ["mesh.frag", "void"], ["scene.vert", "SceneRoot"], ["scene.frag", "void"], ["scene_two.frag", "void"],
             ["scene_whole.frag", "void"], ["slots.comp", "SlotsRoot"], ["atomics.comp", "AtomicsRoot"],
+            ["steps.comp", "StepsRoot"], ["steps_large.comp", "StepsRoot"],
             ["corpus_fill.comp", "CorpusRoot"], ["corpus_copy.comp", "CorpusRoot"],
             ["corpus_mark.comp", "CorpusRoot"], ["corpus_take.comp", "CorpusRoot"],
             ["corpus_sample.comp", "CorpusRoot"], ["corpus_mark.vert", "CorpusRoot"], ["corpus_full.vert", "void"],
             ["corpus_color.frag", "CorpusRoot"]))
         assert(auditError!(mixin(test[1]))(binary!(test[0])) is null,
             test[0] ~ ": " ~ auditError!(mixin(test[1]))(binary!(test[0])));
+}
+
+/// Past the portable range only the module compiled for it steps as the CPU
+/// does (RHP11).
+@("rhi.shaders.indices")
+@system unittest
+{
+    auto portable = Declared(binary!"steps.comp"), large = Declared(binary!"steps_large.comp");
+    assert(portable.chains.length != 0 && large.chains.length != 0);
+    foreach (index; [0u, 1, 0x7fff_ffff])
+        assert(portable.steps(index) && large.steps(index));
+    foreach (index; [0x8000_0000, 0xffff_ffff])
+        assert(!portable.steps(index) && large.steps(index));
+    large.signExtended[large.chains[$ - 1][3]] = true;
+    assert(!large.steps(0x8000_0000), "widened with its sign, it is no better");
 }
 
 /// The audit sees what it is for.

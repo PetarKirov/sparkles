@@ -8,6 +8,7 @@ module sparkles.rhi.vulkan.passes_test;
 version (unittest):
 
 import std.algorithm.iteration : filter, map;
+import std.algorithm.searching : any;
 import std.algorithm.comparison : equal;
 import std.array : array;
 import std.conv : text;
@@ -711,4 +712,89 @@ static foreach (gpu; EnumMembers!Gpu)
     assert(all[8].arguments == IndirectRange(arguments, 2) && all[9].arguments.count == 1);
     assert(all[10].groups == Uint32x3(1, 2, 3) && all[12].groups == Uint32x3(4, 5, 6));
     assert(all[13].arguments.arguments == arguments);
+}
+
+/// What is wrong with the root of a command: RHP11's rules, computed from the
+/// records and a list of what is live, apart from any driver.
+enum RootFault : ubyte
+{
+    none,
+    missing, /// Null, under a PSO that reads one.
+    misaligned,
+    outside, /// In no live heap.
+}
+
+/// The fault of each draw's and dispatch's root, in order.
+private RootFault[] rootFaults(CommandBuffer* c, uint alignment, scope const GpuRange[] live) @system
+{
+    const(Pso)*[2] bound; // by bind point
+    RootFault[] faults;
+    foreach (ref r; recordsOf(c))
+        with (CommandKind) switch (r.kind)
+        {
+            case bindPso:
+                bound[st(cast(Pso*) r.pso).bindPoint == VK_PIPELINE_BIND_POINT_COMPUTE] = r.pso;
+                break;
+            case draw: case drawIndexed: case drawIndirect: case drawIndexedIndirect: case drawMesh:
+            case dispatch: case dispatchIndirect:
+                const pso = bound[r.kind == dispatch || r.kind == dispatchIndirect];
+                const reads = st(cast(Pso*) pso).readsRoot;
+                faults ~= r.root == 0 ? (reads ? RootFault.missing : RootFault.none)
+                    : r.root % alignment ? RootFault.misaligned
+                    : live.any!(h => r.root - h.address < h.size) ? RootFault.none : RootFault.outside;
+                break;
+            default:
+        }
+    return faults;
+}
+
+/// Roots at a heap's base plus 4, and null after a valid one, are found in the
+/// records and never reach a driver; the null root a PSO may have is pushed as
+/// null, not left to the draw before (RHP11, oracle 26).
+@("rhi.vulkan.passes.roots")
+@system unittest
+{
+    static foreach (gpu; [Gpu.discrete, Gpu.lavapipe])
+    {{
+        auto hooks = capturing;
+        auto k = Kit.make(gpu, hooks);
+        const live = [k.local.range(0, 4096)];
+        const base = live[0].address, alignment = k.f.caps.rootAlignment;
+        assert(alignment >= 16 && base % alignment == 0);
+        auto reads = k.pso(ComputePsoDesc(ShaderStage(binary!"root_data.comp", "computeMain")));
+        auto rooted = solid;
+        rooted.readsRoot = true;
+        auto reads2 = k.pso(rooted);
+        auto none = k.pso(solid);
+        auto view = k.view(k.raw(image(16, 8)));
+        auto c = beginCommands(k.pool);
+        enum one = Uint32x3(1, 1, 1);
+
+        bindPso(c, reads);
+        dispatch(c, base, one);
+        dispatch(c, base + 4, one);
+        dispatch(c, 0, one);
+        dispatch(c, base + alignment, one);
+        dispatch(c, base + live[0].size, one);
+        beginRenderPass(c, RenderPassDesc([ColorAttachment(view)]));
+        bindPso(c, reads2);
+        draw(c, base, DrawDesc(3));
+        draw(c, 0, DrawDesc(3));
+        draw(c, base + 4, DrawDesc(3));
+        bindPso(c, none);
+        hooks.commands.length = 0;
+        draw(c, base, DrawDesc(3));
+        draw(c, 0, DrawDesc(3));
+        ulong[] pushed;
+        foreach (ref n; hooks.commands.all)
+            if (n.name == "PushDataEXT")
+                pushed ~= n.memory.address;
+        assert(pushed == [base, 0], "the null root is pushed, and not the draw's before");
+        endRenderPass(c);
+        dispatch(c, 0, one); // the compute PSO still reads one
+        assert(endCommands(c) == GpuError.none, "an error of the program's, which the debug mode reports");
+        with (RootFault)
+            assert(rootFaults(c, alignment, live) == [none, misaligned, missing, none, outside,
+                none, missing, misaligned, none, none, missing]);
+    }}
 }

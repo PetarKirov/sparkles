@@ -72,6 +72,21 @@ struct AtomicsRoot
     uint padding;
 };
 
+struct Triple
+{
+    float values[3];
+};
+
+struct StepsRoot
+{
+    uint* words;
+    Triple* triples;
+    float* output;
+    uint* word;
+    uint index;
+    uint padding;
+};
+
 struct CorpusRoot
 {
     uint* source;
