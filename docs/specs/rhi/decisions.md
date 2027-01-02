@@ -5389,6 +5389,28 @@ Vulkan promises nothing of the work, so there is nothing to replay. The
 submission leaves no accesses behind either, and a hazard with a later one is
 found once the chain is whole.
 
+### RHI-D270: A record of no work keeps its bounds
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** every supported device has `robustBufferAccess2`.
+
+A direct draw with a count of zero is dropped before the driver sees it, so its
+first index does not matter (RHI-D267). A record is read by the GPU, and the
+library does not know what it holds. Vulkan asks of each that the sum of its
+first index and its count, in bytes, fits the bound range unless
+`robustBufferAccess2` is enabled, a count of zero of indices or instances
+included
+([the rule](https://docs.vulkan.org/refpages/latest/refpages/source/VkDrawIndexedIndirectCommand.html#VUID-VkDrawIndexedIndirectCommand-robustBufferAccess2-08798)).
+The backends do not require that feature, and the library can neither bind past
+the heap nor read the record to leave it out. So the program keeps the bound. A
+program that culls by writing zeros writes them for the first index too.
+
+The other records were read for the same kind of rule. Each dimension of a
+[dispatch's](https://docs.vulkan.org/refpages/latest/refpages/source/VkDispatchIndirectCommand.html)
+has its limit, whatever the other two are. A draw without indices has none but
+for a first instance, which needs a feature the backends require, and `drawMesh`
+has no indirect form.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

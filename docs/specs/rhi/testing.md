@@ -277,7 +277,13 @@ directory, produced by the code committed beside it; all were recorded between
    16-bit indices in a range of six bytes is clean with a first index of 0 and
    flagged with 1, and with 2^32 − 1; an indirect one over the same range, its
    record in `gpuOnly` memory written by a dispatch with either first index,
-   is clean both times, in the model. An indexed indirect draw of one record
+   is clean both times, in the model. So is a draw of two such records over
+   those six bytes, the first taking all three indices and the second with a
+   first index, a count of indices and one of instances of (7, 0, 1) or (0, 4,
+   0): the debug mode reports nothing, and the model of the commands
+   classifies the record as the program's error, as it does a dispatch's
+   record of (0, 65,536, 1); with (3, 0, 1) and (0, 3, 0) in the second the
+   draw is correct (RHC6, RHI-D270). An indexed indirect draw of one record
    has an argument range of 19 bytes flagged and of 20 clean. A stride of 12
    for a 16-byte record, a range one byte short for two records, an argument
    range off 4, 65,536 records, a dispatch of

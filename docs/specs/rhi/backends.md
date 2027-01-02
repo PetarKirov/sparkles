@@ -69,6 +69,12 @@ barrier's `transfer` stage **must** lower to
 `VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT`, which covers blits and clears as well
 as copies.
 
+_Rationale:_ An indirect indexed draw **may** be given an index range of no
+bytes when its records name no index, and then has to run, since the GPU reads
+the records. Vulkan binds a range of no bytes only with `nullDescriptor`, so
+without it the backend binds a small aligned range of its own, set aside
+before recording.
+
 **RHB18: A wait's success on Vulkan.** Vulkan does not say whether a host wait
 is one of the pending operations whose distance from the counter
 `maxTimelineSemaphoreValueDifference` bounds. For a point farther than that

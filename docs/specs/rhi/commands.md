@@ -255,7 +255,14 @@ alignment and its length. The index range of a direct draw **must** hold
 of its instances is zero, whatever `firstIndex` is, and a range of arguments
 `(count − 1) × stride` bytes and one record, or none where `count` is zero,
 which is decided before one is taken from it
-([RHI-D267](./decisions.md#rhi-d267-what-a-count-of-zero-asks-of-a-range)). An
+([RHI-D267](./decisions.md#rhi-d267-what-a-count-of-zero-asks-of-a-range)). A
+record has no such exception. In every record of an indirect indexed draw
+`firstIndex + indexCount`, added without wrapping, times the index's width
+**must** lie within the index range, and in every record of an indirect
+dispatch each dimension within its limit, whatever the record's other fields
+are, a count of zero among them. That too is the program's to keep, and the
+debug mode does not report it
+([RHI-D270](./decisions.md#rhi-d270-a-record-of-no-work-keeps-its-bounds)). An
 indirect indexed draw with a record
 reads, for section 2 and the replay (RHV3), the whole index range it is given,
 whatever its records take, and every indirect command the bytes of its records
