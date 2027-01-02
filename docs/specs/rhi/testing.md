@@ -1087,12 +1087,15 @@ directory, produced by the code committed beside it; all were recorded between
     the later barrier, after widening and after mapping, is the native stages
     that stand for `transfer` (RHB19) and no other, read before a native call
     is made or left out, since RHB12 lets the host's part need none, and a
-    call that is made carries that mask; the same program with `compute` and
-    `shaderRead` beside the later barrier's host destination, and a dispatch
-    after it that reads X, needs a native call, which carries that source and
-    no other; a mutant backend whose
+    call that is made carries that mask; the same program with a copy writing
+    Y, in other memory, between the two barriers, `transferWrite` as the later
+    barrier's source access, `compute` and `shaderRead` beside its host
+    destination, and a dispatch after it that reads X and Y: both reads are
+    ordered and give what was written, and the later barrier's source is
+    checked in the same way, the native mask where a call is made; a mutant
+    backend whose
     first barrier leaves `host` out loses the host's visibility of X, so the
-    check can fail (RHB12, RHS3, RHI-D84, RHI-D152). On a
+    check can fail (RHB12, RHS3, RHI-D84, RHI-D152, RHI-D157). On a
     device that does not offer `mesh`: a compute write W, a barrier from
     `compute` and `shaderWrite` to `mesh` and `transfer` with no
     destination access, a barrier from `mesh` and `compute` with no source

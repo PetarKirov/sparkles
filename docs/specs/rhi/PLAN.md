@@ -470,8 +470,9 @@ MoltenVK and pre-1.4 drivers until Q3.
 
 **Obligations:** RHB10–RHB14, RHB19–RHB20, RHP10, RHB15, RHB17, RHG9–RHG14 and RHS7
 for Metal, and RHW1–RHW9 with their Metal parts. **Prerequisites:** R2 and R3;
-RHI-D132 settles the one queue, RHI-D140, RHI-D146 and RHI-D152 which waits
-need a barrier, how the commits divide and what the tests may ask of native
+RHI-D132 settles the one queue, RHI-D140, RHI-D146, RHI-D152 and RHI-D157
+which waits need a barrier, how the commits divide and what the tests may ask
+of native
 calls, and for
 the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,

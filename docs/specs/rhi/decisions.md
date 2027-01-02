@@ -3017,7 +3017,7 @@ the failure or the lease's end keeps its uses.
 ### RHI-D152: Two more native calls a test may not ask for
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit:** with RHI-D146.
+its second program replaced by RHI-D157 · **Revisit:** with RHI-D146.
 
 RHI-D146 read every oracle that compares native calls against its requirement
 and missed two. Oracle 25 has a later barrier whose only destination is the
@@ -3103,6 +3103,20 @@ swapchain the library creates has
 off. A driver that never clips passes any test of the pixels, so P1 reads the
 flag in the creation structure. `sparkles:vulkan-wsi` keeps the choice for its
 other clients and takes the library's in both places it creates one.
+
+### RHI-D157: A device destination forces no native call either
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D152.
+
+RHI-D152 gave oracle 25 a second program meant to force a native call, by
+naming a device stage in the later barrier. It had no work between its two
+barriers, so the first, which orders everything before it against everything
+after it, already covered the read, and RHB12 lets a backend leave out a
+barrier that adds nothing. The second program is now held to the same check as
+the first: the source the backend computes, and the native mask only where a
+call is made. A copy between the barriers, whose result the last dispatch
+reads, gives the later one a dependency the first cannot carry.
 
 ## Open questions
 
