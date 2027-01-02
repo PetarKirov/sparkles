@@ -304,12 +304,14 @@ directory, produced by the code committed beside it; all were recorded between
     path, from a truncated binary, and with a stated workgroup size that
     differs from the module's: a binary of another container, a truncated one,
     and a module declaring one of the capabilities its path forbids, each in
-    turn, must give null (RHP1). The report says that the module was built for
-    the other path, but for a heap-path module that declares
-    `DescriptorHeapEXT` and `SampledImageArrayNonUniformIndexing`, where it
-    names the feature the device does not enable (RHI-D236). Null too must be
-    given for a stated workgroup size that differs from the one the binary
-    records (RHP4), and a raster PSO with no fragment stage fails with
+    turn, must give null (RHP1). The report names a capability the module
+    declares and its path forbids, the selected path and, on the heap path, the
+    feature left off: for a module built for the other path, for a heap-path
+    module with `RuntimeDescriptorArray` added and nothing else changed, for one
+    with `DescriptorHeapEXT` and `SampledImageArrayNonUniformIndexing`, and for
+    one that declares two forbidden ones, where it names either (RHI-D240). Null
+    too must be given for a stated workgroup size that differs from the one the
+    binary records (RHP4), and a raster PSO with no fragment stage fails with
     `invalidArgument` (RHP5); nothing may crash. A Metal workgroup mismatch,
     which the binary does not record, is out of reach. Covers RHP1, RHP2, RHP4,
     RHP5 and RHP9.
@@ -1945,9 +1947,10 @@ directory, produced by the code committed beside it; all were recorded between
     target, and the stored component, read back, lies in RHG12's interval,
     computed in 64-bit floats from the values the shader received and the
     destination uploaded as codes or read back (RHI-D239). The four rows below,
-    the destination given as 8-bit codes, or in units of 1/256 for float, run with each factor on one side and zero on the
-    other, added, and with one on both sides under each operation; the alpha is
-    blended and compared by itself:
+    the destination given as 8-bit codes, or in units of 1/256 for float, run
+    with each factor on one side and zero on the other, added, and with one on
+    both sides under each operation; the alpha is blended and compared by
+    itself:
 
     | Source | Its alpha | Destination | Its alpha | Constant colour | Constant alpha |
     | ------ | --------- | ----------- | --------- | --------------- | -------------- |

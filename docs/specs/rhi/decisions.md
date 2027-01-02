@@ -4726,7 +4726,8 @@ a shader writes such a value instead.
 ### RHI-D236: The capabilities each Vulkan path forbids
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit when** a heap-path shader needs one of them.
+what RHP1 reports changed by RHI-D240 · **Revisit when** a heap-path shader needs
+one of them.
 
 RHP1 refuses a module that declares a capability the other path requires and
 this one forbids, and RHP2 forbade none by name. R2 refuses three on the heap
@@ -4814,6 +4815,19 @@ any two factors, 420 ordered pairs for a colour, and of any two operations, 20,
 are disjoint in at least one row, in each of 8-bit normalized, sRGB and 16-bit
 float, and so are those of the alpha wherever two alpha factors differ.
 Source-over alone reaches four values of an 8-bit target and twelve of sRGB.
+
+### RHI-D240: A refused module is described by what it declares
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D236.
+
+RHI-D236 had RHP1 say that a module with a forbidden capability and without
+`DescriptorHeapEXT` was built for the other path. Round 40 added
+`RuntimeDescriptorArray` to a buffer-only heap module, which still validates and
+cannot run on the emulated path, and the report would be false. The library
+sees what a module declares and not where it came from. The report therefore
+names the capability, the path and, on the heap path, the disabled feature, all
+of which it knows, and lets the reader conclude the rest.
 
 ## Open questions
 

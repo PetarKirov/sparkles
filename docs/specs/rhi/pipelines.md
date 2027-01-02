@@ -35,10 +35,10 @@ archive for Metal. Creating a PSO from a binary whose container format is not
 the backend's, or that is truncated or malformed as a container, **must**
 fail and return null. A SPIR-V module that declares a capability its path
 forbids (RHP2, RHP9) **must** be rejected the same way, and the report to the
-diagnostic callback **must** give the reason. A heap-path module that declares
-`DescriptorHeapEXT` as well asks for a feature the device does not enable;
-every other such module, on either path, was built for the other path. Any
-other mismatch with the path's interface, and any other capability whose
+diagnostic callback **must** name a forbidden capability the module declares
+and the selected path, and on the heap path the feature the device leaves off
+for it. Any other mismatch with the path's interface, and any other capability
+whose
 feature the device does not enable, is a programmer error.
 
 _Rationale:_ Nothing in a stage description says which interface it was
