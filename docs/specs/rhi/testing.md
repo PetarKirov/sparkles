@@ -1019,8 +1019,9 @@ directory, produced by the code committed beside it; all were recorded between
       the two frames name their fences alone. That call is an acquire, and in
       runs of their own a present of a lease acquired before the second
       present, whose frame signals another timeline, a discard of such a
-      lease, and the presenter's destruction, the fences let through only once
-      the first looks have missed them. So it is, with an acquire, in a run on
+      lease, and the presenter's destruction, each fence let through only once the
+      first look at it has missed it: a destruction waits for the two in turn, so
+      holding the first until both were missed would stall it. So it is, with an acquire, in a run on
       a device with two queues or in the model, where the program does not ask
       that timeline but observes the point of a join on another queue and
       another timeline that waited for the second frame's (RHQ2), and destroys
@@ -1638,9 +1639,11 @@ directory, produced by the code committed beside it; all were recorded between
     GPU-generated root matches the CPU's packing. Roots at a heap's base
     plus 4 and null after a valid root are checked against a CPU oracle
     before any GPU run. A struct behind a pointer with padding it does not
-    declare, a pointer to an array, and two structs of one name from two modules
-    each fail to compile; a struct that wraps a triple, stepped by 1, is read 12
-    bytes on (RHI-D238). The compiled address arithmetic of each module, read
+    declare, a pointer to an array, and two structs of one name from two modules,
+    each met directly and through a second pointer, fail to compile, while a
+    struct that holds a pointer to itself and one named twice compile; two
+    elements of a struct that holds three floats and nothing else, read through
+    a pointer, lie 12 bytes apart on both APIs (RHI-D238). The compiled address arithmetic of each module, read
     from its disassembly, is checked against a CPU model at the indices
     `0x7fffffff`, `0x80000000` and `0xffffffff`, without dereferencing an
     invalid address: a portable module must compute the first exactly, and

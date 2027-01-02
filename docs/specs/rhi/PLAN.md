@@ -26,7 +26,8 @@ The specification is a draft. Its gate requires:
       requirements, or names the changes. On 2027-01-02 the owner delegated this
       acceptance to the independent reviewer's verdict (RHI-D116), so the item
       stays open until that verdict is given. It was given by name for R1 to
-      R5 and R7 at `d4c4701ba` (2027-01-02), and R6 and R8 have none.
+      R5 and R7 at `d4c4701ba` (2027-01-02), again for R1, R4 and R5 at
+      `a8db2a591`, and R6 and R8 have none.
 - [x] A first cold read of the abstract and introduction, per
       [Writing Specification Prose](../../guidelines/spec-prose.md#test-the-opening-with-a-cold-read),
       and a first adversarial review; their findings are addressed.
@@ -247,9 +248,11 @@ The specification is a draft. Its gate requires:
       agree (RHI-D232), and R5 was cleared there. What RHI-D229 added to those
       cases, a second frame on the destroyed timeline among them, was read at
       `d4c4701ba` by both (`rhi-review-d4c4701ba-astra-39/`,
-      `rhi-review-d4c4701ba-traces/`), who agree (RHI-D234). The item stays
-      open for three runs alone, which RHI-D233 adds: a present, a discard and
-      a destruction after that timeline is gone.
+      `rhi-review-d4c4701ba-traces/`), who agree (RHI-D234). What RHI-D233
+      added, a present, a discard and a destruction after that timeline is gone,
+      was read at `a8db2a591` by astra alone (`rhi-review-a8db2a591-astra-40/`),
+      who agrees with the page (RHI-D243). The item stays open for a second
+      reading of those three runs.
       Oracle 33, which stands
       for
       P1
@@ -494,19 +497,25 @@ The specification is a draft. Its gate requires:
       took under the owner's delegation, answers the notes with changes to
       tests and wording only, and RHI-D234 records the readings of the traces
       (`rhi-review-d4c4701ba-astra-39/`).
-- [ ] The fortieth independent round, a short one that confirms the RHI-D235 to
-      RHI-D238 amendment for R2 and R7. Building R2 and reviewing its code
-      (`rhi-review-2f1b41421-r2b-code-a/`, `rhi-review-2f1b41421-r2b-code-b/`)
-      asked for it, and the author took the decisions under the owner's
-      delegation.
+- [x] The fortieth independent round, of the RHI-D235 to RHI-D238 amendment,
+      which building R2 and reviewing its code asked for, at `a8db2a591`
+      (2027-01-02): R1, R4 and R5 ready; R2, R3 and R7 not, for a blend bound
+      without a value at ordinary inputs, a report that claimed a module's
+      origin, a creation with two required values and a report nobody could
+      classify; no verdict on R6 and R8. The decisions RHI-D239 to RHI-D242,
+      which the author took under the owner's delegation, answer the findings,
+      and RHI-D243 records the reading of three traces
+      (`rhi-review-a8db2a591-astra-40/`).
+- [ ] The forty-first independent round, of the RHI-D239 to RHI-D243 amendment,
+      for R2, R3 and R7.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1 to R5
-and R7 are cleared, at `d4c4701ba`. RHI-D233 and RHI-D234, after it, change
-tests and wording only. RHI-D235 to RHI-D238 amend what R2 and R7 must do, and
-add one error to those R3's debug mode reports; the fortieth round is to confirm
-them. R6 and R8 have no verdict, so neither is cleared to start. The open items
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4
+and R5 are cleared, at `a8db2a591`. R2, R3 and R7 were cleared at `d4c4701ba`,
+and not as RHI-D235 to RHI-D238 amended them; the forty-first round is to judge
+them as RHI-D239 to RHI-D242 amend them again. R6 and R8 have no verdict, so
+neither is cleared to start. The open items
 above hold only the slices that verdict does not clear, and the traces a slice
 relies on still need their two readings.
 
@@ -574,7 +583,7 @@ error, RHI-D113 that its stage is a lower bound and never `host`, RHI-D143
 what its tests can hold and probe, RHI-D150 and RHI-D189 which value each
 failure gives, RHI-D195 what a pool past its reservation hands out, RHI-D202
 when a far timeline value is refused early, RHI-D151 that a dropped command
-uses nothing, and RHI-D235 to RHI-D238 how far a blend may be off and what
+uses nothing, and RHI-D235 to RHI-D242 how far a blend may be off and what
 R2's code asked of clears, shader capabilities, refusals and pointees.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
@@ -627,8 +636,8 @@ the slice is being built and has had no review.
 **Obligations:** RHV1–RHV9, and the debug-mode halves of RHD7, RHM4, RHM9,
 RHC4, RHS2 and RHG4. **Prerequisites:** R2; RHI-D142 settles what the history
 keeps until a submission's outcome is known, RHI-D143 how a `submit` is held,
-RHI-D155 which commands of a poisoned recording are checked, and RHI-D195 that
-an overflow buffer's are not. **Deliverable:** the tracker,
+RHI-D155 and RHI-D242 which commands of a poisoned recording are checked and
+which refusals are reported, and RHI-D195 that an overflow buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
 programmer error, captured before the native call and never run (RHI-D127), is
@@ -767,7 +776,8 @@ the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
 RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
 RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
-the parts every backend shares, and RHI-D235, RHI-D237 and RHI-D238 as for R2.
+the parts every backend shares, and RHI-D235, RHI-D237 to RHI-D239, RHI-D241
+and RHI-D242 as for R2.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and
 shader validation, the corpus

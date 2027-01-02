@@ -4859,6 +4859,23 @@ a mesh stage. It poisons with `unsupported` and the callback is told, and the
 debug mode adds nothing. RHC10 had called it a command recorded in a wrong place
 and now leaves it to RHC8.
 
+### RHI-D243: One reading at a8db2a591
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a second reader classifies the three runs.
+
+Astra classified at `a8db2a591` the three runs of P1 that RHI-D233 added and
+RHI-D234 left unread, a present, a discard and a destruction of the presenter
+after its frames' timeline is gone, and finds each legal and clean, as the page
+does. It had seen the page's results in the diff. A second reader is still
+missing, so the plan keeps its item open.
+
+The destruction's fences were held until both had been missed, and a
+destruction that waits for them in turn never looks at the second before the
+first is let through. P1 now lets each through after its own first miss. Oracle
+26 names the types that must compile beside those that must not, since a check
+that refuses a struct with a pointer to itself would pass it.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
