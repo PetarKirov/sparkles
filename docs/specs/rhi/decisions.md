@@ -4561,6 +4561,23 @@ two older cases refused a legal lock, which RHI-D225 settles.
 Nobody has read what RHI-D225 and RHI-D226 change in P1, which the plan lists
 with round 38.
 
+### RHI-D228: A Metal request is the owner's, its call the thread's
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D120 or RHI-D225.
+
+Oracle 33 refused any `nextDrawable` call made after an acquire had timed out,
+while RHW2 leaves an outstanding request and its answer to a later acquire. The
+acquisition thread can be slow to begin, so the one call a request gets **may**
+start after the acquire has returned. The oracle now counts what the acquires
+ask for, and asks of the thread one call for each request and none of its own.
+
+The rest of the oracle was read for the same race, between the owner, the
+thread and the window system. A lease no longer depends on how soon the thread
+runs, a loss ends the requests from the reading that finds it, and only the
+presenter's own references to a drawable are counted, since the layer and the
+screen keep theirs as long as they like.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

@@ -418,9 +418,9 @@ directory, produced by the code committed beside it; all were recorded between
     are recorded and without submitting them; T6 submitted them.
 22. **Present-mode refusal** (planned). A presenter asked for a present mode
     the surface does not list, read from the surface's own query, must fail
-    with `unsupported` and leave no swapchain (RHW8). On Metal, mailbox is
-    refused so, and 1 and 4 drawables with `invalidArgument`, the layer left
-    with no device (RHW1).
+    with `unsupported` and leave no swapchain (RHW8). On Metal, over a layer
+    whose device nobody has set, mailbox is refused so, and 1 and 4 drawables
+    with `invalidArgument`, the layer left with no device (RHW1).
 
 23. **Trace models** (planned). Small programs, each with a correct twin,
     run first through a CPU model of events and permitted outcomes that
@@ -1914,20 +1914,31 @@ directory, produced by the code committed beside it; all were recorded between
     configure the layer sets its `pixelFormat` to `bgra8Unorm`, whatever it
     was before (RHW2, RHI-D191); one refused earlier, for a layer in use, a
     live device of its own or a size without area, configures nothing (RHW1,
-    RHW3, RHW7, RHI-D193).
+    RHW3, RHW7, RHI-D193). A _request_ counts from the moment an acquire asks
+    the acquisition thread for it until its answer, whenever the thread makes
+    the call. In every run the thread makes one `nextDrawable` call for each
+    request and none of itself, and each write of a property the presenter
+    owns falls outside every request. An acquire expected to grant a lease is
+    given `Duration.max`, since a slow thread may use up any other budget
+    (RHG3, RHW2, RHI-D228).
     - _Acquisition, over a stand-in layer._ `nil` once, then a drawable:
-      leased within the budget. `nil` at once and for ever: an acquire of 100
-      ms returns `timeout`, with no more calls than pauses of 1, 2, 4, 8 and
-      then 16 ms allow, each asked for by the acquire, and none made once it
-      has returned. With a maximum of two, one drawable held as if on screen
+      leased within the same acquire. `nil` at once and for ever: an acquire
+      of 100
+      ms returns `timeout`, having made no more requests than pauses of 1, 2,
+      4, 8 and then 16 ms allow, and no request is made after its return until
+      another acquire asks. In a second run the thread is held before one of
+      its calls until the acquire has returned: it then makes that one call,
+      and no other. With a maximum of two, one drawable held as if
+      on screen
       and the other's submission accepted but not presented for want of the
       display, an acquire makes requests answered by `nil` until that
       submission's point is reached during its wait, then releases the
       drawable and leases it, within the same call (RHI-D133). A loss marked
       by another thread while an acquire of `Duration.max` waits, in three
       runs: for a held-back answer, which stays held back while the acquire
-      returns, and for a pause and for a point, with no request outstanding.
-      Each returns `deviceLost` at once, and no request follows. An answer
+      returns, and for a pause and for a point, the mark falling while no
+      request is outstanding. Each returns `deviceLost` at once, and makes no
+      request after the reading that found the loss. An answer
       held back 600 ms: budgets of 0, 5 and
       50 ms time out with one request outstanding, and `Duration.max` leases
       the same request's answer, without an unpinned wait. An answer for an
@@ -1941,14 +1952,17 @@ directory, produced by the code committed beside it; all were recorded between
       property, times out, and later sets the size; on a layer that
       answers `nil` at once at the old size and would give a drawable at the
       new one, an acquire of the new size, made with no request outstanding,
-      sets the size after no answer, and one made while a request of the old
-      size is outstanding sets it after exactly one, a drawable or `nil`; each
-      then leases within its budget; a lease of the old
+      sets the size after no answer, and one made while the answer to a
+      request of the old size is held back sets it after that answer, a
+      drawable or `nil`, and after no other; each then leases; a lease of the
+      old
       extent is presented after one of the new; 0 × 0 is `paused` with no
-      native call, and a size the layer does not take is `invalidArgument`
+      native call of the acquire's, and a size the layer does not take is
+      `invalidArgument`
       (RHW2, RHI-D121).
     - _Exits._ Each row of RHW9's Metal table, the rejected submission
-      included, with the drawables' references counted; a loss injected before
+      included, with the presenter's references to the drawables counted; a
+      loss injected before
       the loss mark is first read, between each pair of the calls of RHW4 and
       before the mark is last read: wait, commits and signal are all made or
       none is, in that order, `present` last or not at all. On both sides of
@@ -1991,9 +2005,10 @@ directory, produced by the code committed beside it; all were recorded between
       with the rest, the layer included, under quarantine, where the record
       shows no native release at all (RHQ15, RHI-D141). No drawable, set or
       layer is released early. On a live device, destroyed with a ready borrow
-      and a request outstanding, a free answer is released at once and a used
-      one after its
-      submission is observed. The same thread serves the presenter
+      and a request outstanding, every submission but the used answer's
+      observed complete before, a free answer is released without a wait for
+      any point, once the answer is there, and a used one after its submission
+      is observed. The same thread serves the presenter
       through every reattachment, a failed one included, and each destruction,
       and nothing else, joins it (RHW5, RHW7, RHB17, RHI-D133).
     - _Destruction on a live device_, with a ready borrow and leases of two
