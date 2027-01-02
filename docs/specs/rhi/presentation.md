@@ -105,10 +105,11 @@ barriers as on any texture, a pass that writes it before a copy that reads it
 among them ([RHI-D137](./decisions.md#rhi-d137-a-lease-starts-initialized)).
 The handles **must** be
 used only by the submission that presents
-that lease, and by nothing recorded for a later one. Recording or submitting a handle
-of an ended lease is a programmer error the debug mode **must** report when
-it sees that use, even when a later acquire returns the same image; a copy of
-a handle the program merely keeps is no use. A lease **may** be discarded
+that lease, and by nothing recorded for a later one. Recording or submitting a
+handle of a lease that ended on a live device is a programmer error the debug
+mode **must** report when it sees that use, in the order given below, even
+when a later acquire returns the same image; a copy of a handle the program
+merely keeps is no use. A lease **may** be discarded
 unpresented, as RHW9 says.
 
 A lease ends when a submission that presents it is accepted, when it is
@@ -121,8 +122,8 @@ recording's on everything else it names. From the lease's end such a command
 buffer is good only for ending, if it is still open, and for discarding with
 its pool. A pass still open in it counts as closed, a command recorded into it
 afterwards **must** be dropped, and ending it **must** return what any `end`
-returns: `deviceLost` on a lost device
-([RHQ6](./submission.md#_2-device-loss)), otherwise the error saved by a
+returns: `deviceLost` once a loss has been observed
+([RHQ6](./submission.md#_2-device-loss)), otherwise the value saved by a
 command that failed ([RHC11](./commands.md#_1-recording)), otherwise success.
 None of these **may** make a native call on the command buffer, which Vulkan
 makes invalid when the lease's view is destroyed
@@ -132,10 +133,25 @@ Only its pool's reset or destruction touches it again. On Metal, whose
 allocator serves one open command buffer at a time, that call **must** first
 finish the native encoding left open, and only then reuse or release the
 allocator.
-The debug mode **must**
-report one ended-lease error at a `submit` of it, by the lease's serial, even
-when a later lease has the same image
-([RHI-D130](./decisions.md#rhi-d130-the-end-of-a-lease-ends-its-recordings-holds)).
+A call that uses a lease, or such a command buffer, **must** be judged in this
+order
+([RHI-D151](./decisions.md#rhi-d151-one-order-of-checks-after-a-lease-ends)):
+
+1. A presenter call from the wrong thread is refused (RHW6).
+2. A call that begins after a loss has been observed gets no ended-lease
+   report, since the loss may have ended the lease before the program could
+   know of it: `end`, `submit` and a present return `deviceLost` (RHQ6), and a
+   recording call is dropped.
+3. On a live device, the debug mode reports one ended-lease error at a command
+   that names a handle of an ended lease, and one at a `submit` of a command
+   buffer recorded with one, by the lease's serial, even when a later lease
+   has the same image
+   ([RHI-D130](./decisions.md#rhi-d130-the-end-of-a-lease-ends-its-recordings-holds)).
+4. Every other command recorded into such a command buffer is dropped before
+   any check of its place, its bindings, its arguments or the pool's
+   reservation. It makes no report, saves no failure and uses nothing it names
+   (RHG7); what the commands recorded before the lease's end name stays in
+   use, but for the lease's handles.
 
 _On Vulkan_, an image is _held_ from its native
 acquisition until it is presented or released to the swapchain, and a result

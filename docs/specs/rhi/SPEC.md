@@ -319,8 +319,10 @@ discharged marks its device lost and quarantined
 ([RHQ15](./submission.md#_2-device-loss)).
 
 **RHG7: Last use.** An object, a range of a heap or a descriptor slot is in
-use by every command buffer that names it in a recorded command, from
-recording until the command buffer is discarded
+use by every command buffer that names it in a recorded command, which a
+dropped one ([RHC11](./commands.md#_1-recording),
+[RHW2](./presentation.md#requirements)) is not, from recording until the
+command buffer is discarded
 ([RHC1](./commands.md#_1-recording)) or its accepted submission is observed
 complete; the handles of a lease are the exception, in use by a recording not
 yet accepted only until the lease ends

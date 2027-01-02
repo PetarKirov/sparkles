@@ -2987,6 +2987,33 @@ refused free, and the zero size of a texture the device cannot make. So is
 result it does not know. Everywhere else such a result is `deviceLost`, but
 from `waitIdle` that value means that the device has drained.
 
+### RHI-D151: One order of checks after a lease ends
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D130 or RHI-D145.
+
+RHI-D145 meant a program in the middle of a frame when its lease ends to go on
+without an error, and RHW2 said only that its commands are dropped. A debug
+mode that checked before it dropped would report a draw in the program's open
+pass as outside one, since the pass counts as closed; one that dropped first
+would not. And a loss that another thread observes ends a lease the program has
+every reason to think it holds, so its next present would be called a
+programmer error for what it could not know, while RHQ8 lets every call be made
+after a loss.
+
+RHW2 now has one order: the thread, the loss, the use of an ended lease, and
+then the drop, before any other check. An ended lease is thus reported only on
+a live device, where the program ended it itself, and explicit uses of it are
+still reported there.
+
+A dropped command is not recorded. RHG7 gives a use to what a recorded command
+names, so a dropped one uses nothing, and a texture that only such a command
+names can be destroyed before the pool's reset. That settles RHC11's poisoned
+buffer too, and RHG7 says it for both. A draw after a `beginRenderPass` that
+ran out of reservation is there the same case as the draw above, so the debug
+mode makes no check of what a poisoned buffer drops. What was recorded before
+the failure or the lease's end keeps its uses.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

@@ -325,8 +325,9 @@ RHI-D92 what the bound's litmus test must show, and
 RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
 inside a render pass at a stage other than vertex or fragment, is a programmer
 error, RHI-D113 that its stage is a lower bound and never `host`, RHI-D143
-what its tests can hold and probe, and RHI-D150 which value each failure
-gives. **Deliverable:** `sparkles:rhi` with the
+what its tests can hold and probe, RHI-D150 which value each failure gives,
+and RHI-D151 that a dropped command uses nothing. **Deliverable:**
+`sparkles:rhi` with the
 Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
@@ -414,6 +415,7 @@ timeout, compared with the room left on the clock and converted without
 wrapping, RHI-D109 what P1 bounds and only records, RHI-D110 each failure to
 prepare the present fence, RHI-D114 what a lease allows once its generation
 has retired, RHI-D130, RHI-D138 and RHI-D145 what its end does to recordings,
+RHI-D151 in which order a call is judged after it,
 RHI-D131
 when the cleanup memory is reserved, RHI-D137 that it starts initialized,
 RHI-D139 how an acquire recovers once no swapchain is current, RHI-D147 which
@@ -457,7 +459,7 @@ RHI-D132 settles the one queue, RHI-D140 and RHI-D146 which waits need a
 barrier, how the commits divide and what the tests may ask of them, and for
 the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
-RHI-D145, RHI-D147 and RHI-D148, and R5's tests of
+RHI-D145, RHI-D147, RHI-D148 and RHI-D151, and R5's tests of
 the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and

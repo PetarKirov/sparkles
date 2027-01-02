@@ -211,8 +211,12 @@ filter [RHG11](./SPEC.md#_5-the-portable-profile) does not allow with
 `invalidArgument`, and a failed native call, that of `end` included, gives the
 value [RHQ14](./submission.md#_1-queues-and-submissions) maps its result to. A
 failure **must** poison its command
-buffer: the command and every later one are dropped, `end` returns the first
-failure's value, and `submit` rejects the buffer with that value (RHQ14). An
+buffer: the command and every later one are dropped, that is, not recorded, so
+they use nothing
+([RHG7](./SPEC.md#_4-requirements-that-span-the-topics)) and the debug mode
+checks them for an ended lease's handle alone
+([RHW2](./presentation.md#requirements)); `end` returns the first failure's
+value, and `submit` rejects the buffer with that value (RHQ14). An
 `end` or a `submit` that begins after a loss has been observed returns
 `deviceLost` instead ([RHQ6](./submission.md#_2-device-loss)); the outcome of
 a `submit` admitted before is RHQ16's. A poisoned buffer
