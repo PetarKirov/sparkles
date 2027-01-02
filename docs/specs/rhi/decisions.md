@@ -2820,6 +2820,33 @@ submission that touches mapped memory adds a report of incomplete coverage.
 They run with it on, as the corpora do, and a trace that expects such a report
 says so.
 
+### RHI-D144: Two readings at f69af2362
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the fixtures named open here.
+
+Astra and a Claude model classified at `f69af2362` what RHI-D136 had left
+unread, each before seeing the other's answers and neither blind, as there.
+No variant's legality was in dispute, between them or with the page. What they
+settled, and what the answers to that round rewrote since:
+
+| Trace                       | Two agreeing readings                                                                                                                       | Rewritten since, unread                                               |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| S3                          | the host barrier after the read                                                                                                             | none                                                                  |
+| L1                          | every case, with the setup both readings assumed and the page now states: an upload ordered by barriers, so a third report in each negative | none                                                                  |
+| L3, its end                 | the one report of each negative, and the clean twins                                                                                        | none; the page names the second queue and the hold both readings took |
+| F1                          | a cancellation before the call, and one during or after it                                                                                  | none                                                                  |
+| P1, waits                   | the cap of each call, and the exact remainder                                                                                               | none                                                                  |
+| P1, leases                  | each answer to an old lease, a lost surface among them                                                                                      | the first use of a lease (RHI-D137)                                   |
+| P1, destruction             | the order of a kept recording's report and holds                                                                                            | what makes it clean (RHI-D137), and its open twin (RHI-D138)          |
+| P1, the reservation         | the first failure, and who owns what after the second                                                                                       | the acquires after the second, and after a failed creation (RHI-D139) |
+| P1, the lock and extensions | how the mixed pair is made                                                                                                                  | none                                                                  |
+
+The third report is the one point on which the two first differed: astra had
+named the readers alone and called them a minimum, and with a setup that an
+earlier wait already ordered the upload would indeed not be reported. Both agree
+on the setup as it is written now.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

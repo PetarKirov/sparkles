@@ -151,10 +151,16 @@ The specification is a draft. Its gate requires:
       at `3f83c2ff7` (`rhi-review-3f83c2ff7-astra-19/`,
       `rhi-review-3f83c2ff7-traces/`), and the author counts the pair as two
       readings (RHI-D136), neither blind. What they agreed on needs no more.
-      The item stays open for what was rewritten after them: L1, the reports
-      at the end of L3, F1's cancellation before the present call, and P1's
-      recorded caps, lost surface as an answer, kept recording, two-step
-      reservation and mixed pair. Oracle 33, which stands for P1 and F1 on
+      What was rewritten after them was read at `f69af2362` by astra and a
+      Claude model again (`rhi-review-f69af2362-astra-20/`,
+      `rhi-review-f69af2362-traces/`), which adds two agreeing readings for
+      L1, the reports at the end of L3, F1's cancellation, and P1's recorded
+      caps, lost surface as an answer, first failed reservation and mixed pair
+      (RHI-D144): every trace R2, R3 and R4 rely on now has its two. The item
+      stays open for what the answers to that round rewrote, all of it P1's
+      and so R5's: the first use of a lease, a kept recording with its open
+      twin, and the recovery after a creation that failed (RHI-D137 to
+      RHI-D139). Oracle 33, which stands for P1 and F1 on
       Metal and is no trace of oracle 23, needs no second reading, though both
       read it. Oracle 23 requires two readers of a trace before a slice relies
       on it.
@@ -230,8 +236,18 @@ The specification is a draft. Its gate requires:
       the author took under the owner's delegation, answer the findings, and
       RHI-D136 the readings of the traces
       (`rhi-review-3f83c2ff7-astra-19/`).
-- [ ] The twentieth independent round, of the RHI-D126 to RHI-D136 amendment,
-      with a verdict for each slice by name but R1.
+- [x] The twentieth independent round, of the RHI-D126 to RHI-D136 amendment,
+      at `f69af2362` (2027-01-02), by astra, with a verdict for each slice by
+      name and four blocking findings: R1, R2, R3 and R4 ready; R5 not ready,
+      for the first use of a lease and the recovery with no current swapchain;
+      R7 not ready, for the first use of a lease, the barrier for a wait and a
+      late drawable under quarantine; no verdict on R6 and R8. The decisions
+      RHI-D137 to RHI-D143, which the author took under the owner's delegation,
+      answer the findings, and RHI-D144 the readings of the traces
+      (`rhi-review-f69af2362-astra-20/`).
+- [ ] The twenty-first independent round, of the RHI-D137 to RHI-D144
+      amendment, with a verdict for R5 and for R7, and whether those of R1 to
+      R4 stand, whose tests and debug mode it clarified.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
