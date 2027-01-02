@@ -1683,8 +1683,17 @@ directory, produced by the code committed beside it; all were recorded between
     barrier to `indexInput` and then one from `mesh` to the reader, which with
     `vertex` for `mesh` is ordered (RHI-D258). On one
     queue, a write in one submission and a read in the next ordered by a
-    barrier at the start of the second: clean; the same across two queues:
-    a hazard (RHS5, RHI-D68). A transfer writes a texture, a barrier makes it
+    barrier at the start of the second: clean; the same across two queues: a
+    hazard (RHS5, RHI-D68). Queue 0 writes X, and a submission on queue 1
+    waits for that one's point and has a barrier from `allCommands` to `host`
+    and `hostRead`; the host observes queue 1's point and reads X: clean, as
+    it is with the barrier in queue 1's next submission and that one's point
+    observed, and with one from `transfer` and no access kind, though X was
+    written by a dispatch. Each of these is one hazard: queue 1 waits for
+    nothing, the host observes the writer's point alone, the barrier's own
+    submission is not the one observed but the one before it, and the barrier
+    names no stage in `before`, or only `host` (RHS3, RHS5, RHI-D274). A
+    transfer writes a texture, a barrier makes it
     visible to `colorRead` alone in `colorOutput`, and a pass without a draw
     loads and stores it: one hazard, the transfer's write with the store; with
     `colorWrite` named too, clean; and a pass that clears and stores it is clean

@@ -528,11 +528,18 @@ alone; one after the pass makes the store's `colorWrite` visible.
 in the same way
 ([RHI-D254](./decisions.md#rhi-d254-a-pass-orders-its-own-attachment-accesses)).
 
-**RHS3: Results for the CPU.** For the CPU to read data a submission wrote,
-the submission **must** end the writes with `barrier(…, Stage.host,
-Access.hostRead)`, and the CPU **must** observe a point that certifies the submission
+**RHS3: Results for the CPU.** For the CPU to read data a submission wrote, a
+`barrier(…, Stage.host, Access.hostRead)` **must** follow the writes, and the
+CPU **must** observe a point that certifies the submission of that barrier
 ([RHQ4](./submission.md#_1-queues-and-submissions)), by a wait or a query,
-before reading. An observation **must** be the only way the CPU
+before reading. On the writer's queue the barrier makes the writes visible as
+RHS1 says, by itself or at the end of a chain. It **may** be on another queue
+instead, after a wait that covers the writer's submission (RHS5): the wait has
+ordered the writes before every stage there and made them visible to the
+device, so the barrier need not name their stage or kind, only some effective
+stage other than `host` in `before`
+([RHI-D274](./decisions.md#rhi-d274-a-barrier-after-a-wait-serves-the-host)).
+An observation **must** be the only way the CPU
 learns of GPU completion.
 
 **RHS4: The CPU against work in flight.** The CPU **must not** make an

@@ -5468,6 +5468,28 @@ program code, a report to the diagnostic callback included, and no other lock.
 That is why a presenter's wait for it needs no deadline, unlike one for a lock
 that a native call may hold up. The caller is pinned for it as for the others.
 
+### RHI-D274: A barrier after a wait serves the host
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHS3 or RHS5.
+
+One queue writes, another waits for it and has a barrier to the host, and the CPU
+observes the second's point and reads. RHS3 asked the writer's own submission for
+the barrier, while RHS1 and RHS5 carry the write to this one.
+
+Vulkan carries it too. A semaphore's signal covers
+[all memory access performed by the device](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-semaphores-signaling),
+so the write is available to the device's domain from then on. The wait orders it
+before every later command of its queue, and a barrier whose first scope holds one
+of those stages chains with the wait. A barrier to `HOST_READ` makes
+[what is available in the device's domain](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-dependencies-available-and-visible)
+available to the host's, whichever queue wrote it, so its own source access
+adds nothing. With no stage before it, or with the host's alone, which a wait does
+not reach, it chains with nothing.
+
+What the CPU observes is the point of the barrier's submission. The writer's
+point says only that the write is over. Metal has one queue and no such case.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
