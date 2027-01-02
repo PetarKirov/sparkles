@@ -5763,6 +5763,26 @@ both backends one set of results. What the device itself does for a presenter
 stays in the core: the queue it reserves, the drain's batches (RHW7) and the
 lease's place in the debug mode.
 
+### RHI-D287: An Android window takes its presenter with it
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program on Android has to keep a presenter across a new
+window.
+
+A lost surface is followed by a new one made from the window's handles, which
+RHW5 takes from the creation. On Android that window is an `ANativeWindow` that
+belongs to the activity's surface. When the surface goes, so does the window, and
+the activity is given another. A surface made from the old one fails at best, and
+once nobody holds a reference to it the handle points at freed memory.
+
+Two ways could bring the new window in. A reattachment that carries it would have
+to work on a live device, which RHW7 refuses, and to give the presenter another
+claim, format and generation: that is a destruction and a creation under another
+name. So it is those two calls. The device and all else on it stay, and a program
+that gets surface lost there has its activity's own callbacks to tell it when the
+next window is there. On every other window system the window outlives its
+surface, and nothing changes.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

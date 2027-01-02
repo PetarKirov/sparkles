@@ -1602,8 +1602,14 @@ directory, produced by the code committed beside it; all were recorded between
       until the window is free; the same answer to a rebuild for a new extent,
       while an older lease is held, returns surface lost, that lease can then
       only be discarded, and the acquires after it go on as after a lost
-      surface (RHW5, RHI-D185); a memory failure of a rebuild's first query
-      leaves the old swapchain granting leases of its generation at its own
+      surface (RHW5, RHI-D185); with the stand-in's window one of Android, and
+      its surface lost while two leases are held as above, the acquires go on
+      returning surface lost once
+      the swapchains and the surface are released, and no surface is made; the
+      presenter's destruction then reports released, and one made on the same
+      device for another window grants a lease (RHW5, RHI-D287); a memory
+      failure of a rebuild's first query leaves the old swapchain granting
+      leases of its generation at its own
       extent;
       the twins present A with a
       submission that is rejected once and then retried, and discard A; in

@@ -245,7 +245,8 @@ a rule it refers to, ends an acquire early.
    and refusals are step 2's.
 4. _What is left._ A reading of the loss mark, whatever steps 2 and 3 had to
    do. Then the first of these that holds is the result: surface lost, for a
-   surface known to be lost and not yet released
+   surface known to be lost and not yet released or, on Android, released too
+   (RHW5)
    ([RHI-D160](./decisions.md#rhi-d160-a-lost-surface-comes-before-a-timeout));
    the `outOfMemory` or `timeout` that ended the cleanup; `timeout`, where
    swapchains are left and a creation has named each of them (RHW5).
@@ -792,6 +793,16 @@ acquire chooses anew (step 5 of RHW2's acquire;
 A rebuild that finds the window in use by another owner's swapchain (RHW1)
 **must** treat its surface as lost, the device staying live
 ([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device)).
+
+On Android a presenter **must not** make a surface in a rebuild. The system
+there takes the native window away with its surface and gives the activity
+another, so the handles of the creation name none any more. Once the surface
+is lost, each acquire makes what cleanup and releases are due and returns
+surface lost, and the program **must** destroy the presenter and **may**
+create one for the new window, on the same device. Where the window went while
+the device was lost, it **must** destroy the presenter too and not reattach
+it, since a reattachment is for the same window (RHW7)
+([RHI-D287](./decisions.md#rhi-d287-an-android-window-takes-its-presenter-with-it)).
 
 The library never sleeps in place of an acquire that returns surface lost or
 `unsupported`, so the program **must** pace its retries itself, by the
