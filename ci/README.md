@@ -167,7 +167,7 @@ dub test :ci -- -i 'derivation_pin' -v
 
 | GitHub Actions job                  | CircleCI job                         | Notes                                                                                                  |
 | ----------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `test` (ubuntu × ldc2/dmd)          | `test-linux-ldc2`, `test-linux-dmd`  | Matrix over the `dc` parameter                                                                         |
+| `test` (ubuntu × ldc2/dmd)          | `test-linux-{ldc2,dmd,coverage}`     | One job per placement                                                                                  |
 | `test` (macos × ldc2)               | `test-macos`                         | Separate job — different executor                                                                      |
 | `extracted-tests`                   | `extracted-tests`                    |                                                                                                        |
 | `sanitize`                          | `sanitize-tests`                     | Linux LDC only: ASan; own `asan-dub` cache key                                                         |
