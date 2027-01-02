@@ -2624,6 +2624,22 @@ bound are measured and not judged, since the contract promises neither
 (RHI-D124, [Q9](#q9-present-mode-and-pacing)). The two seconds are chosen here,
 twice the longest time Apple gives one request.
 
+### RHI-D135: A subsumed access needs no report
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHV3.
+
+RHV3 asked for a report of every unordered pair and also let an access leave
+the history once a later write over its bytes is ordered after it. Then a
+reader on a third queue races both, and the history can name only the second.
+The promise is narrowed rather than the history kept: nothing is missed, since
+whatever races the subsumed access and comes later races the write that
+subsumed it, over the same bytes, and a fix of that pair, a wait for the
+later write, orders the earlier one too. For that the covering write has to be
+certain: an exact one, of a submission that was not rejected. Keeping both
+would make the history
+grow with every overwrite, which is what subsumption is for (RHI-D107).
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

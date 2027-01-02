@@ -97,18 +97,25 @@ address, declared spans, stages and provenance, never reading that data on
 the CPU nor scanning the memory it reaches. It **must** also enter the
 submission's effects into its history before the native call, so that a
 submission another thread makes after observing the point finds them, and
-withdraw them if the submission is rejected. It **must**
-report every conflicting pair that no chain of barriers and waits orders,
-grouped into one diagnostic per pair of commands. It **must** also check
+withdraw them if the submission is rejected, which puts back every entry they
+had subsumed. It **must** report every
+conflicting pair that no chain of barriers and waits orders, grouped into one
+diagnostic per pair of commands, but for a pair whose earlier access was
+subsumed, as defined below, before the later one was replayed: the write that
+subsumed it conflicts with the later access over the same bytes, and that pair
+is reported
+([RHI-D135](./decisions.md#rhi-d135-a-subsumed-access-needs-no-report)). It
+**must** also check
 the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
 The history of a range belongs to its heap's bytes. Destroying a texture
 **must** drop its handle and what is tracked per subresource, its
 initialization included, and **must** keep its accesses and their orderings,
 as accesses to the bytes of its placement, so that a texture placed there
 later is checked against them. An entry **must** stay until it is _subsumed_ —
-a later write over all its bytes is ordered after it with its own write, if it
-is one, visible to that write, so that whatever is ordered after the later
-write is ordered after the entry too — or until the heap is destroyed, which
+a later write over all its bytes, exact (RHV8) and of a submission not
+rejected, is ordered after it with its own write, if it is one, visible to
+that write, so that whatever is ordered after the later write is ordered after
+the entry too — or until the heap is destroyed, which
 **must** drop every entry of it. A long streaming run that does neither may
 exhaust the debug capacity, which RHV8 reports as incomplete coverage.
 

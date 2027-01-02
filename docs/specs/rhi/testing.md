@@ -864,7 +864,17 @@ directory, produced by the code committed beside it; all were recorded between
     is reported; textures at one offset of two heaps do not collide; a
     fragment read after a barrier to the vertex stage is a hazard. P3's
     `Tracker` gets all four wrong; the library's tracker must get them right,
-    and agree with an independent graph model on random traces (RHV3). A
+    and agree with an independent graph model on random traces (RHV3): the
+    model keeps every access, lists each conflicting pair nothing orders,
+    drops those whose earlier access is subsumed and compares the rest
+    exactly; it also checks, without dropping any, that each later access with
+    an unordered conflict over some byte has a report over that byte. One
+    trace by hand: on queue 0, A writes X and B, after a barrier from A's
+    write to its own, overwrites all of it; C on queue 1, which waits for
+    nothing, reads X: one hazard, B with C, and none required for A; with B
+    writing half of X, A with C is reported too, and with B not ordered after
+    A, all three pairs are. With B rejected after its replay, or declared
+    conservatively, A with C is reported as a hazard (RHV3, RHI-D135). A
     compute write, a barrier to the vertex stage and a draw whose PSO has a
     vertex and a fragment shader, with the read declared for the vertex
     stage alone and then for the fragment stage alone: clean, then one
