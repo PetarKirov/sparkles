@@ -117,13 +117,21 @@ the presenter's destruction, or when its device is lost. Its end **must** end
 the hold that every command buffer not yet accepted has on the lease's handles
 ([RHG7](./SPEC.md#_4-requirements-that-span-the-topics)), and no other hold:
 an accepted submission's stays until it is observed complete, and so does the
-recording's on everything else it names. Such a command buffer **may** still
-be ended, and then only discarded with its pool. Ending one whose lease ended
-while it was open ends it in the library alone and succeeds: it **must** make
-no native call on the command buffer, which Vulkan makes invalid when the
-lease's view is destroyed, and which only its pool's reset or destruction then
-touches
-([RHI-D138](./decisions.md#rhi-d138-no-native-end-for-an-ended-lease-s-recording)).
+recording's on everything else it names. From the lease's end such a command
+buffer is good only for ending, if it is still open, and for discarding with
+its pool. A pass still open in it counts as closed, a command recorded into it
+afterwards **must** be dropped, and ending it **must** return what any `end`
+returns: `deviceLost` on a lost device
+([RHQ6](./submission.md#_2-device-loss)), otherwise the error saved by a
+command that failed ([RHC11](./commands.md#_1-recording)), otherwise success.
+None of these **may** make a native call on the command buffer, which Vulkan
+makes invalid when the lease's view is destroyed
+([RHI-D138](./decisions.md#rhi-d138-no-native-end-for-an-ended-lease-s-recording),
+[RHI-D145](./decisions.md#rhi-d145-an-ended-lease-s-recording-ends-like-any-other)).
+Only its pool's reset or destruction touches it again. On Metal, whose
+allocator serves one open command buffer at a time, that call **must** first
+finish the native encoding left open, and only then reuse or release the
+allocator.
 The debug mode **must**
 report one ended-lease error at a `submit` of it, by the lease's serial, even
 when a later lease has the same image

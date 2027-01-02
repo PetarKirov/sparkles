@@ -398,7 +398,8 @@ time, a fiber's included, and RHI-D93 and RHI-D99 the acquire's longest
 timeout, compared with the room left on the clock and converted without
 wrapping, RHI-D109 what P1 bounds and only records, RHI-D110 each failure to
 prepare the present fence, RHI-D114 what a lease allows once its generation
-has retired, RHI-D130 and RHI-D138 what its end does to recordings, RHI-D131
+has retired, RHI-D130, RHI-D138 and RHI-D145 what its end does to recordings,
+RHI-D131
 when the cleanup memory is reserved, RHI-D137 that it starts initialized, and
 RHI-D139 how an acquire recovers once no swapchain is current.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
@@ -437,8 +438,8 @@ MoltenVK and pre-1.4 drivers until Q3.
 for Metal, and RHW1–RHW9 with their Metal parts. **Prerequisites:** R2 and R3;
 RHI-D132 settles the one queue, RHI-D140 which waits need a barrier and how
 the commits divide, and for the presenter RHI-D119 to RHI-D125,
-which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138 and
-RHI-D141, and R5's tests of
+which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141
+and RHI-D145, and R5's tests of
 the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and

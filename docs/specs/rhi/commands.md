@@ -30,8 +30,9 @@ corpus](../../glossary.md#hazard-corpus) is their acceptance suite.
 one queue, and its command buffers **must** be submitted only to that queue.
 A command buffer **must** be recorded from its pool by one thread at a time
 ([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)). A command buffer
-**must** be accepted at most once (RHQ14); a rejected one **may** be
-submitted again or discarded. Resetting a pool **must** discard every
+**must** be accepted at most once (RHQ14); a rejected one **may** be submitted
+again, unless it is poisoned (RHC11), or discarded. Resetting a pool **must**
+discard every
 command buffer recorded from it, submitted or not, and **must** happen only
 after every accepted submission of its command buffers has been observed
 complete ([RHQ4](./submission.md#_1-queues-and-submissions)) and the
@@ -206,9 +207,11 @@ native counts and still breaks the copy.
 **RHC11: Failures while recording.** Recording **must not** allocate beyond
 what the pool reserved when it was created, or by `reservePool`. A command
 that would need more, or that fails in any other way, **must** poison its
-command buffer: the command and every later one are dropped, `end` returns
-the error, and `submit` rejects the buffer with that error
-([RHQ14](./submission.md#_1-queues-and-submissions)). A poisoned buffer
+command buffer: the command and every later one are dropped, `end` returns the
+error, and `submit` rejects the buffer with that error
+([RHQ14](./submission.md#_1-queues-and-submissions)); once a loss has been
+observed both return `deviceLost` instead
+([RHQ6](./submission.md#_2-device-loss)). A poisoned buffer
 **may** only be discarded by resetting its pool.
 
 _Rationale:_ A draw skipped after a failure leaves the frame wrong with no

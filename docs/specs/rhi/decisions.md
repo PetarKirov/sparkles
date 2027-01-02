@@ -2710,7 +2710,8 @@ may be gone by then, and a command buffer that is not pending becomes
 [invalid](https://docs.vulkan.org/spec/latest/chapters/cmdbuffers.html#commandbuffers-lifecycle)
 when an object it uses is destroyed, while
 [`vkEndCommandBuffer`](https://docs.vulkan.org/refpages/latest/refpages/source/vkEndCommandBuffer.html)
-requires one that is recording. The native call is left out on every backend:
+requires one that is recording. What ending it returns is RHI-D145's. The
+native call is left out on every backend:
 nothing could run the result, and freeing or resetting is all Vulkan allows an
 invalid command buffer. Keeping the views until the pool is reset would bring
 back the wait RHI-D130 removed.
@@ -2846,6 +2847,27 @@ The third report is the one point on which the two first differed: astra had
 named the readers alone and called them a minimum, and with a setup that an
 earlier wait already ordered the upload would indeed not be reported. Both agree
 on the setup as it is written now.
+
+### RHI-D145: An ended lease's recording ends like any other
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D138.
+
+RHI-D138 had `end` succeed whenever the lease ended while the recording was
+open. Two legal programs met that promise and another rule at once: one whose
+earlier command had exhausted the pool's reservation, which RHC11 reports at
+`end` and nowhere before it, and one whose lease ended because the device was
+lost, for which RHQ6 knows no exception. Only the native call is special, so
+RHI-D138 now says that alone and the result is that of any `end`: the loss
+first, then the saved error, then success.
+
+The same reason covers what is recorded between the lease's end and `end`. A
+draw that names nothing of the lease would still be a native call on an invalid
+command buffer, so it is dropped, and is no error: the program may be in the
+middle of a frame when its window goes. On Metal the native encoding is then
+still open when the pool is reset, and
+[an allocator serves one open command buffer](https://developer.apple.com/documentation/metal/mtl4commandbuffer/begincommandbuffer%28allocator%3A%29)
+until it is ended, so the pool ends it.
 
 ## Open questions
 
