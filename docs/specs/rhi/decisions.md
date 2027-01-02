@@ -4139,6 +4139,21 @@ programmer error, since the program cannot see the record, and the debug mode,
 which reports errors, stays silent. The drivers at hand report `UINT64_MAX`,
 which no value comes near.
 
+### RHI-D203: Two readings at 4551ab8f7
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `4551ab8f7` the variants of P1 that
+RHI-D197 had left unread, and agree with each other and the page on every
+verdict it prints. Astra wrote its predictions down before it saw the other
+reading. Both met the two readings of the extent, and the missing boundary
+between two releases, beside the printed cases, which RHI-D198 and RHI-D200
+settle.
+
+Nobody has read what RHI-D198 to RHI-D201 add to P1, which the plan lists with
+round 32.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

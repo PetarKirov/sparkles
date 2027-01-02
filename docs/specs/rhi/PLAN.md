@@ -200,15 +200,19 @@ The specification is a draft. Its gate requires:
       ended and foreign leases, calls on a live device and the format and
       image count, was read at `c2e7b7e13` by both
       (`rhi-review-c2e7b7e13-astra-30/`, `rhi-review-c2e7b7e13-traces/`), who
-      agree (RHI-D197). The item stays open, for P1 and so for R5, for what
-      RHI-D192 to RHI-D194 and RHI-D196 add: a loss or a quarantine by another
-      thread while a presenter is made or rebuilt, and between two steps of a
-      cleanup; a creation and a reattachment at a size without area; the
-      format after a generation without a lease and after a reattachment; a
-      rebuild answered with each class of failure; a predicate missing on the
-      surface the presenter has, for queue zero and in a reattachment; a
-      reattachment's first reservation; and a lease of the device lost before.
-      Oracle 33, which stands for
+      agree (RHI-D197). What RHI-D192 to RHI-D194 and RHI-D196 added, eight
+      groups of P1 about a loss while a presenter is made or between two steps
+      of a cleanup, a size without area, the format, failed rebuilds, missing
+      predicates, a reattachment's first reservation and a lease of the device
+      lost before, was read at `4551ab8f7` by both
+      (`rhi-review-4551ab8f7-astra-31/`, `rhi-review-4551ab8f7-traces/`), who
+      agree (RHI-D203). The item stays open, for P1 and so for R5, for what
+      RHI-D198 to RHI-D201 add: a passed size the surface's own extent
+      replaces; the old swapchain's grant after a failed rebuild; a loss
+      between two retired generations' releases and inside the first; a
+      discard whose submission the driver has when the loss is marked; and a
+      reattachment whose first reservation fails on a lost new device. Oracle
+      33, which stands for
       P1
       and F1 on
       Metal and is no trace of oracle 23, needs no second reading, though both
@@ -385,9 +389,18 @@ The specification is a draft. Its gate requires:
       RHI-D196, which the author took under the owner's delegation, answer the
       findings, and RHI-D197 records the readings of the traces
       (`rhi-review-c2e7b7e13-astra-30/`).
-- [ ] The thirty-first independent round, of the RHI-D192 to RHI-D197
-      amendment, with a verdict for R2, R3 and R5, a confirmation that R1, R4
-      and R7 stay ready, and a reading of the variants of P1 named above.
+- [x] The thirty-first independent round, of the RHI-D192 to RHI-D197
+      amendment, at `4551ab8f7` (2027-01-02): R1 to R4 and R7 ready; R5 not,
+      for the extent a creation judges, for when a failed rebuild is tried
+      again, and for what a loss during a retirement leaves; no verdict on R6
+      and R8. The decisions RHI-D198 to RHI-D201, which the author took under
+      the owner's delegation, answer the findings, RHI-D202 answers the second
+      review of R2's code (`rhi-review-d18302b22-r2a-code/`), and RHI-D203
+      records the readings of the traces (`rhi-review-4551ab8f7-astra-31/`).
+- [ ] The thirty-second independent round, of the RHI-D198 to RHI-D203
+      amendment, with a verdict for R5, a confirmation that R1 to R4 and R7
+      stay ready, R2 on RHI-D202 too, and a reading of the variants of P1 named
+      above.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
@@ -457,8 +470,9 @@ RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
 inside a render pass at a stage other than vertex or fragment, is a programmer
 error, RHI-D113 that its stage is a lower bound and never `host`, RHI-D143
 what its tests can hold and probe, RHI-D150 and RHI-D189 which value each
-failure gives, RHI-D195 what a pool past its reservation hands out, and
-RHI-D151 that a dropped command uses nothing. **Deliverable:**
+failure gives, RHI-D195 what a pool past its reservation hands out, RHI-D202
+when a far timeline value is refused early, and RHI-D151 that a dropped
+command uses nothing. **Deliverable:**
 `sparkles:rhi` with the
 Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
@@ -569,8 +583,9 @@ do the presenter's cleanup, in which order, and what they return when it
 fails, RHI-D185 and RHI-D186 what a failure while a presenter is made or
 rebuilt gives, RHI-D187 what a call gives that no state of the presenter
 allows, RHI-D191 and RHI-D194 which format and how many images a creation asks
-for, RHI-D192 what a loss between two steps of a call does and who releases
-what, and RHI-D193 the size a presenter is made at.
+for, RHI-D192 and RHI-D200 what a loss between two steps of a call does and
+who releases what, RHI-D193 and RHI-D198 the size a presenter is made at, and
+RHI-D199 when a failed rebuild is tried again.
 RHI-D170, with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
