@@ -4431,6 +4431,20 @@ as a table, RHI-D209's two conditions its first rows.
   at the cleanup's lock alone (RHW2). The native acquire goes on for as long as
   the timeout lasts.
 
+### RHI-D220: Two readings at 06c1dbb0b
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `06c1dbb0b` the variants of P1 that
+RHI-D215 had left unread, and agree with each other and the page on every
+verdict it prints. Both had seen the page's results in the diff first. Both
+asked about a present's own proofs and about the semaphores an acquire lacks,
+which RHI-D216 and RHI-D217 settle.
+
+Nobody has read what RHI-D216 to RHI-D219 add to P1, which the plan lists with
+round 36.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

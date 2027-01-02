@@ -223,11 +223,16 @@ The specification is a draft. Its gate requires:
       native object left, two faults in the checks of one generation, and the
       extent's read failing, or a loss marked inside it, on a swapchain that
       fits, was read at `67551788f` by both (`rhi-review-67551788f-astra-34/`,
-      `rhi-review-67551788f-traces/`), who agree (RHI-D215). The item stays
-      open, for P1 and so for R5, for what RHI-D213 adds: one frame whose
-      point and fence both fail, and the point withheld while the fence fails,
-      each on a retired swapchain and on one that still grants, and both
-      proofs withheld on the latter. Oracle 33, which stands for
+      `rhi-review-67551788f-traces/`), who agree (RHI-D215). What RHI-D213
+      added, one group of P1 about the two proofs of one frame, on a retired
+      swapchain and on one that still grants, was read at `06c1dbb0b` by both
+      (`rhi-review-06c1dbb0b-astra-35/`, `rhi-review-06c1dbb0b-traces/`), who
+      agree (RHI-D220). The item stays open, for P1 and so for R5, for what
+      RHI-D216 to RHI-D219 add: a fault met once after a present and after a
+      discard; a presenter that runs out of semaphores and fences; a retired
+      swapchain's fence withheld, with another that can grant and without; and
+      a surface lost between two looks at one fence. Oracle 33, which stands
+      for
       P1
       and F1 on
       Metal and is no trace of oracle 23, needs no second reading, though both
@@ -435,7 +440,15 @@ The specification is a draft. Its gate requires:
       The decisions RHI-D213 and RHI-D214, which the author took under the
       owner's delegation, answer the finding and the notes, and RHI-D215
       records the readings of the traces (`rhi-review-67551788f-astra-34/`).
-- [ ] The thirty-fifth independent round, of the RHI-D213 to RHI-D215
+- [x] The thirty-fifth independent round, of the RHI-D213 to RHI-D215
+      amendment, at `06c1dbb0b` (2027-01-02): R1 to R4 and R7 ready; R5 not,
+      for whether a present looks at its own proofs, for an acquire that finds
+      no free semaphore and fence, and for a wait for a retired swapchain while
+      another can grant; no verdict on R6 and R8. The decisions RHI-D216 to
+      RHI-D219, which the author took under the owner's delegation, answer the
+      findings and the notes, and RHI-D220 records the readings of the traces
+      (`rhi-review-06c1dbb0b-astra-35/`).
+- [ ] The thirty-sixth independent round, of the RHI-D216 to RHI-D220
       amendment, with a verdict for R5, a confirmation that R1 to R4 and R7
       stay ready, and a reading of the variants of P1 named above.
 
@@ -624,8 +637,10 @@ for, RHI-D192 and RHI-D200 what a loss between two steps of a call does and
 who releases what, RHI-D193 and RHI-D198 the size a presenter is made at, and
 RHI-D199 when a failed rebuild is tried again, RHI-D204 to RHI-D206 and
 RHI-D209 the steps of an acquire, its read of the extent, the order of its
-releases and the choice of its waits, RHI-D213 the order of a frame's two
-proofs, and RHI-D210 what a destruction does with the window.
+releases and the choice of its waits, RHI-D213 and RHI-D216 the order of a
+frame's two proofs and the call that looks at them, RHI-D217 the semaphores
+and fence an acquire makes, RHI-D218 what it waits for while a swapchain can
+grant, and RHI-D210 what a destruction does with the window.
 RHI-D170, with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
