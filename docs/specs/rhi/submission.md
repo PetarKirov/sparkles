@@ -167,7 +167,10 @@ feedback) **must** mark the device lost. A native result that is neither
 success, a memory failure nor device loss — `VK_ERROR_UNKNOWN`,
 `VK_ERROR_VALIDATION_FAILED`, or any result the backend does not map —
 **must** mark the device lost and be reported as `deviceLost`, uncertain,
-subject to that same rule.
+subject to that same rule. So **must** one met in a native call the library
+makes to prepare the submission, such as the reset of its present fence
+([RHW9](./presentation.md#requirements)): the native submission is then not
+made, and the point is uncertain all the same.
 
 Once any observation has reported a submission's point reached, that
 submission **must** count as accepted, even if its outcome is not yet
@@ -347,10 +350,11 @@ after the callback has run or the native object has been released; under
 quarantine (RHQ15) that state lives for the rest of the process. A `submit`
 in progress when the loss is observed **must** publish one outcome (RHQ14)
 before a destroy of its queue or of a timeline it signals proceeds, and
-each admitted wait **must** return exactly once. A call that fails for one
-of the reasons RHQ14 lists as rejected — an invalid argument, a poisoned
-buffer, or a failure while making its reservations — returns that error and
-is rejected, since no point was consumed. A call past every reservation
+each admitted wait **must** return exactly once. A call that fails for one of
+the reasons RHQ14 lists as rejected — an invalid argument, a poisoned buffer,
+or a memory failure while making its reservations or preparing its present
+fence — returns that error and is rejected, since no point was consumed. A
+call past every reservation
 **must** either enter the native submission and take the outcome RHQ14
 gives the driver's result — a native memory failure stays a rejection even
 when another thread has observed the loss meanwhile, since the driver left
@@ -370,9 +374,10 @@ on demand, with the same observable effects as a real loss, and to make
 `waitIdle` fail a chosen number of times. They **must** also be able to
 pause a waiter after the driver returns and a native callback before it
 publishes its status, so that a destroy, a failed drain and quarantine can
-be raced against each (RHQ16). They **must** also record the timeout
-argument of every native wait the library makes that takes one, so that
-a test can check its conversion (RHW2, RHI-D99).
+be raced against each (RHQ16). They **must** also record the timeout argument
+of every native wait the library makes that takes one, and beside it the
+remaining timeout it was converted from, so that a test can check the
+conversion (RHW2, RHI-D99, RHI-D109).
 
 _Rationale:_ No software driver loses a device, and a real GPU hang on a
 workstation resets the display too. Without injection the loss path is

@@ -272,7 +272,8 @@ rewritten but not read until it is (RHM9).
 
 ### RHI-D21: Presentation reports every exit and owns its cleanup
 
-**State:** accepted (owner, 2026-12-19) · **Revisit:** Q8.
+**State:** accepted (owner, 2026-12-19); its exits completed by RHI-D110 for
+a present fence that cannot be prepared · **Revisit:** Q8.
 
 The presentation outcome adds "not attempted" and "failed to enqueue", and
 an accepted submission's point is always returned. The presenter owns each
@@ -469,7 +470,8 @@ lock serves the program's render threads, not several presenter threads.
 
 ### RHI-D37: Presenter calls run on the connection's owner thread
 
-**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8, or a window
+**State:** accepted (owner, 2026-12-20); the timeout bounds the wait an
+acquire requests, not its duration (RHI-D109) · **Revisit:** Q8, or a window
 system whose connection is free-threaded on every platform.
 
 The display borrow is the window system's: Wayland and AppKit confine it to
@@ -1114,8 +1116,9 @@ lock, whichever is later, the present lasts more than twice the unblocked
 95th percentile of a call; and counted (owner, 2026-12-24): a `submit`
 is overlapped only if the present took its lock first, and a run needs
 95 of its 100 calls overlapped; limited (owner, 2026-12-29) to the
-blocked run and the wrong-lock mock, the isolated control having no
-present to overlap · **Revisit:** Q9.
+blocked run and the wrong-lock mock, the isolated control having no present to
+overlap; its rule on elapsed time applied to P1's blocked acquire by RHI-D109
+· **Revisit:** Q9.
 
 A present that holds the wrong lock for 50 ticks with a refresh of 16 lets
 a one-tick submit that starts at tick 49 pass in 2 ticks, so a long present
@@ -1786,7 +1789,8 @@ both claimed. This narrows RHI-D94.
 
 ### RHI-D99: No timeout conversion wraps
 
-**State:** accepted (owner, 2026-12-31) · **Revisit when**
+**State:** accepted (owner, 2026-12-31); what P1's case of about 584 years
+shows corrected by RHI-D109 · **Revisit when**
 `sparkles.base.sync`'s deadline form saturates on its own.
 
 RHI-D93's rule was right, but P1 tried only `Duration.max`, which a wrong
@@ -2081,6 +2085,44 @@ cases. A use by pending or recorded work is an error on a live device only,
 since a loss lifts it (RHG4, RHQ8); destroying a parent before its child is
 one on both (RHI-D25). The cases are two entries, each with a lost-device
 twin in oracle 9.
+
+### RHI-D109: P1 checks the waits requested, not the delay
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D76 and RHI-D99.
+
+P1 required window 2's present to be delayed by at most the timeout window
+1's acquire was given, and RHW6 promised it. RHW2 promises less: the budget
+bounds the waits the call requests, a driver may round one up, and nothing
+bounds when the owner thread next runs. P1 now checks what the library
+controls, the waits requested and that no lock is held across the native
+acquire, and records the delay, as RHI-D76 does for the contended retry.
+
+P1's timeout of about 584 years was to prove that the native conversion
+saturates. It passes the largest native value by 9,999,985 ns, and the lock
+is held 50 ms, so the remainder ends 40,000,015 ns below that value: a
+correct conversion does not saturate there, and one that did would ask for
+more than the budget leaves. The case keeps its purpose for the lock and
+checks the exact remainder. Saturation is checked at the conversion, with
+remainders that still overflow, under both caps of the acquire
+(VUID-vkAcquireNextImageKHR-surface-07783) and beside remainders that fit.
+
+### RHI-D110: An unmapped failure to prepare a present fence loses the device
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** Q8.
+
+RHW9 rejected a submission for any failure to reset its present fence, the
+lease held. Vulkan lists three failures of `vkResetFences`: out of device
+memory, `VK_ERROR_UNKNOWN` and `VK_ERROR_VALIDATION_FAILED`
+([refpage](https://docs.vulkan.org/refpages/latest/refpages/source/vkResetFences.html)).
+RHQ14 makes the last two a loss, reported as uncertain, and a loss ends the
+lease, so one failure had two outcomes. Only the memory failure rejects,
+which leaves the lease for a retry. An unmapped one marks the device lost,
+with the one outcome RHQ14 already gives unmapped results, uncertain, though
+nothing was submitted: a fourth outcome, rejected with a loss, would need
+callers to handle a case whose remedy is the same new device. F1 crosses the
+results with cancellation.
 
 ### RHI-D112: The range-allocator protocol has one table of prototypes
 

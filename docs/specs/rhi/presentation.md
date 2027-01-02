@@ -125,14 +125,14 @@ semaphore or fence, the frame's render-finished semaphore and the present
 fence — **must** have one owner until it is discharged, and every exit
 **must** discharge it as the table says:
 
-| Exit                                         | The work and the lease                                                                                     | The native obligation                                                                                                                                                                                  |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Submission rejected                          | no point committed; the lease stays held and **may** be presented again                                    | the acquisition's semaphore stays pending, owned by the lease, and the retry waits for it                                                                                                              |
-| Lease discarded before a submission accepted | the lease ends; a command buffer recorded with its handles **must not** be submitted                       | the presenter consumes the acquisition by a submission of its own that waits for it and signals the presenter's timeline, and returns the image, without a native present, once that point is observed |
-| Accepted, display not borrowed               | the point is returned; presentation not attempted                                                          | the presenter consumes the render-finished semaphore by a submission of its own that signals the presenter's timeline, arms no present fence, and returns the image once that point is observed        |
-| Accepted, native present failed to enqueue   | the point is returned; failed to enqueue                                                                   | as above: nothing was queued, so no present fence is waited for                                                                                                                                        |
-| Accepted, present enqueued but rejected      | the point is returned with the window system's outcome (out of date, surface lost)                         | the queued present waits for the semaphore; the image returns by its present fence, and the swapchain is rebuilt                                                                                       |
-| Submission uncertain, or loss observed later | the lease is invalid; the submission's outcome is reported as known, and the presentation's is device lost | the presenter's native state is released after the drain (RHW7), or kept under quarantine; no wait for an unreachable point                                                                            |
+| Exit                                                                                                    | The work and the lease                                                                                     | The native obligation                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Submission rejected, a memory failure to prepare the present fence included                             | no point committed; the lease stays held and **may** be presented again                                    | the acquisition's semaphore stays pending, owned by the lease, and the retry waits for it                                                                                                              |
+| Lease discarded before a submission accepted                                                            | the lease ends; a command buffer recorded with its handles **must not** be submitted                       | the presenter consumes the acquisition by a submission of its own that waits for it and signals the presenter's timeline, and returns the image, without a native present, once that point is observed |
+| Accepted, display not borrowed                                                                          | the point is returned; presentation not attempted                                                          | the presenter consumes the render-finished semaphore by a submission of its own that signals the presenter's timeline, arms no present fence, and returns the image once that point is observed        |
+| Accepted, native present failed to enqueue                                                              | the point is returned; failed to enqueue                                                                   | as above: nothing was queued, so no present fence is waited for                                                                                                                                        |
+| Accepted, present enqueued but rejected                                                                 | the point is returned with the window system's outcome (out of date, surface lost)                         | the queued present waits for the semaphore; the image returns by its present fence, and the swapchain is rebuilt                                                                                       |
+| Submission uncertain, an unmapped failure to prepare the present fence included, or loss observed later | the lease is invalid; the submission's outcome is reported as known, and the presentation's is device lost | the presenter's native state is released after the drain (RHW7), or kept under quarantine; no wait for an unreachable point                                                                            |
 
 The presenter **must** return an image only once its present fence has
 signalled, or, where none was armed, once the point of the presenter's own
@@ -150,9 +150,14 @@ RHW7 require. It certifies nothing about the contents of any memory, and
 is no observation
 ([RHQ4](./submission.md#_1-queues-and-submissions)).
 The presenter **must** prepare the present fence — reset it, unarmed —
-before the submission is accepted: a failure to prepare it **must** reject
-the submission with that error, the lease held and nothing submitted, as in
-the table's first row, and a reset is never counted as arming the fence.
+before the submission is accepted, and a reset is never counted as arming the
+fence. A memory failure there **must** reject the submission with that error,
+the lease held and nothing submitted, as in the table's first row. Any other
+failure, an unmapped native result such as `VK_ERROR_UNKNOWN`, **must** mark
+the device lost, as RHQ14 maps such a result: no native submission is made,
+the submission is uncertain, the presentation is device lost, the lease is
+invalid and no fence is armed, as in the table's last row
+([RHI-D110](./decisions.md#rhi-d110-an-unmapped-failure-to-prepare-a-present-fence-loses-the-device)).
 A failure of the presenter's own cleanup **must** be reported to the
 diagnostic callback, and the presenter **must** retry only the step that
 failed, never one that succeeded: a consuming submission that was rejected
@@ -230,9 +235,13 @@ from another thread **must** be refused with `invalidArgument` before any
 native call or submission, a check made before any other, a lost
 device's `deviceLost` included. Each call **must** hold the borrow only
 while it calls into the
-window system. An acquire holds it for its native acquire, which requests
-no longer a wait than the acquire's timeout leaves (RHW2), so the program bounds how long the other
-windows' events wait by the timeout it passes; a present holds it for its
+window system. An acquire holds it for its native acquire, which requests no
+longer a wait than the acquire's timeout leaves (RHW2). The timeout bounds
+that request and not how long the other windows' events wait, since a driver
+may round the wait up and the thread may be descheduled before it serves them;
+P1 records that delay and gives no verdict on it
+([RHI-D109](./decisions.md#rhi-d109-p1-checks-the-waits-requested-not-the-delay)).
+A present holds it for its
 native present, which takes no timeout and may block under FIFO, so a
 hidden window's present can stall the connection's other windows, which P1
 measures ([Q9](./decisions.md#q9-present-mode-and-pacing)). The windows of
