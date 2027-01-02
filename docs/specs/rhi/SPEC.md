@@ -263,7 +263,9 @@ presenter's calls, follows these rules
   or a range past its end among it, with `unsupported` for what only this device
   lacks, and with `outOfMemory` for a size or a count it has no room for,
   however large. Where it returns a handle, its message **may** name either of
-  the first two. Such a failure is told to the diagnostic callback and, but for a
+  the first two. Such a failure, which a zero size from `getTextureSizeAlign`
+  is not ([RHM7](./memory.md#_2-texture-heaps-and-placement)), is told to the
+  diagnostic callback and, but for a
   `submit`'s, is no error of
   [RHV4](./debug.md#_2-what-the-debug-mode-checks). A command's argument
   past an end or a limit is a programmer error, which the debug mode

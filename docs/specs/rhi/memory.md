@@ -95,7 +95,10 @@ itself, and **must** return null for any other offset. A texture heap **must** b
 made of memory that every texture description the device accepts can be
 bound to; a description whose native memory requirements exclude it
 **must** be refused, by `getTextureSizeAlign` with a size and an alignment of
-zero and by `createTexture` with null, and never placed.
+zero and by `createTexture` with null, and never placed. The zeros that
+`getTextureSizeAlign` returns for a description the device refuses, for this
+or any other reason, are an answer and no failure: a program calls it to ask,
+and it **must** report nothing.
 
 **RHM8: First use of a texture.** A texture's contents are undefined after
 creation. Before any command reads it, writes any part of it or attaches it to
