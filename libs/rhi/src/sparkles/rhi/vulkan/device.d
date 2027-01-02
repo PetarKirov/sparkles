@@ -11,6 +11,8 @@ module sparkles.rhi.vulkan.device;
 
 import core.stdc.string : strcmp, strlen;
 
+import std.array : staticArray;
+
 import sparkles.base.sync.platform : NativePlatform, Order;
 
 import sparkles.rhi.format : Format, formatCount, getTextureFormatInfo;
@@ -235,6 +237,7 @@ private struct Candidate
     ulong maxBufferSize;
     ulong maxAllocationSize;
     HeapShape[2] descriptorShapes;
+    WorkgroupLimits[3] workgroups;
     string[32] missing;
     uint missingCount;
 
@@ -528,6 +531,7 @@ private void identify(ref DeviceState d, VkPhysicalDevice physical, Extra extra,
     auto vulkan13 = vkInfo!VkPhysicalDeviceVulkan13Properties();
     auto vulkan11 = vkInfo!VkPhysicalDeviceVulkan11Properties();
     auto heaps = vkInfo!VkPhysicalDeviceDescriptorHeapPropertiesEXT();
+    auto mesh = vkInfo!VkPhysicalDeviceMeshShaderPropertiesEXT();
     auto properties = vkInfo!VkPhysicalDeviceProperties2();
     d.instanceCommands.getPhysicalDeviceProperties2(physical, &properties);
     c.properties = properties.properties;
@@ -536,6 +540,7 @@ private void identify(ref DeviceState d, VkPhysicalDevice physical, Extra extra,
         vulkan12.pNext = &vulkan13;
         vulkan11.pNext = &vulkan12;
         vulkan13.pNext = &heaps; // zeros where the extension is absent
+        heaps.pNext = &mesh; // ditto
         properties.pNext = &vulkan11;
         d.instanceCommands.getPhysicalDeviceProperties2(physical, &properties);
         c.maxTimelineStep = vulkan12.maxTimelineSemaphoreValueDifference;
@@ -543,6 +548,12 @@ private void identify(ref DeviceState d, VkPhysicalDevice physical, Extra extra,
         c.maxAllocationSize = vulkan11.maxMemoryAllocationSize;
         c.descriptorShapes = [shapeOf(heaps, samplers: false), shapeOf(heaps, samplers: true)];
     }
+    static WorkgroupLimits limits(ref const uint[3] size, uint invocations)
+        => WorkgroupLimits(Uint32x3(size[0], size[1], size[2]), invocations);
+    c.workgroups = [limits(c.properties.limits.maxComputeWorkGroupSize,
+        c.properties.limits.maxComputeWorkGroupInvocations),
+        limits(mesh.maxTaskWorkGroupSize, mesh.maxTaskWorkGroupInvocations),
+        limits(mesh.maxMeshWorkGroupSize, mesh.maxMeshWorkGroupInvocations)];
     d.instanceCommands.getPhysicalDeviceMemoryProperties(physical, &c.memory);
     version (RhiTestHooks)
         if (extra.hooks !is null && extra.hooks.adjust !is null)
@@ -627,6 +638,7 @@ private GpuError openDevice(ref DeviceState d, ref const DeviceDesc desc, Extra 
     d.maxAllocations = c.properties.limits.maxMemoryAllocationCount;
     d.maxAttachment = Uint32x2(c.properties.limits.maxFramebufferWidth, c.properties.limits.maxFramebufferHeight);
     d.descriptorShapes = c.descriptorShapes;
+    d.workgroups = c.workgroups;
 
     // The flat index runs over the kinds in their order (RHQ1).
     const uint[3] wanted = [desc.generalQueues == 0 ? 1 : desc.generalQueues, desc.computeQueues, desc.copyQueues];
@@ -729,7 +741,11 @@ private void fillCaps(ref DeviceState d, ref const Candidate c) @nogc
         if (q.timestampValidBits != 0 && limits.timestampPeriod != 0)
             caps.timestampPeriodNs = limits.timestampPeriod;
     }
-    caps.rootAlignment = 16; // every heap's own alignment is a multiple
+    // A root is read as a uniform or a storage block (RHP11).
+    caps.rootAlignment = 16;
+    foreach (least; [limits.minUniformBufferOffsetAlignment, limits.minStorageBufferOffsetAlignment].staticArray)
+        if (least > caps.rootAlignment)
+            caps.rootAlignment = cast(uint) least;
     caps.maxTimelineStep = c.maxTimelineStep;
     caps.maxTexture2D = limits.maxImageDimension2D;
     enum uint always = (1 << 24) - 1; // what every device draws

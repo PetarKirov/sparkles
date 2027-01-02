@@ -69,6 +69,7 @@ struct DeviceState
     shared uint allocations; /// Native memory allocations not yet freed.
     uint maxAllocations; /// How many of them the driver allows.
     Uint32x2 maxAttachment; /// The largest texture a pass may draw into.
+    WorkgroupLimits[3] workgroups; /// Of the compute, the task and the mesh stage.
 
     /// Guards the two lists below, and each timeline's `waits`. Taken by
     /// `registry` alone, which asks for the pin RHG3 wants.
@@ -94,6 +95,18 @@ nothrow @nogc:
     /// How a resource shared by every queue family says so (RHB4).
     VkSharingMode sharing() const
         => familyCount > 1 ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+}
+
+/// What a stage's workgroup may be at most (RHP4).
+struct WorkgroupLimits
+{
+    Uint32x3 size;
+    uint invocations;
+
+    /// Whether one of `size` is no more, none of its sides being zero.
+    bool holds(Uint32x3 size) const @safe pure nothrow @nogc
+        => size.x <= this.size.x && size.y <= this.size.y && size.z <= this.size.z
+            && ulong(size.x) * size.y <= invocations / size.z;
 }
 
 /// A lock of the library, held until destroyed.
@@ -273,6 +286,31 @@ struct DescriptorHeapState
     Uses uses;
 }
 
+/// A PSO.
+struct PsoState
+{
+    DeviceState* device;
+    NativePso* native;
+    VkPipelineBindPoint bindPoint;
+    bool readsRoot; /// As its description says (RHP11); the debug mode checks roots by it.
+    Uses uses;
+}
+
+/// ditto
+struct NativePso
+{
+    NativePart part;
+    VkPipeline pipeline;
+}
+
+/// A depth and stencil state, which has no native half.
+struct DepthStencilObject
+{
+    DeviceState* device;
+    DepthStencilDesc desc;
+    Uses uses;
+}
+
 /// A command pool.
 struct PoolState
 {
@@ -337,6 +375,8 @@ HeapState* st(GpuHeapOwner* p) => cast(HeapState*) p;
 TextureHeapState* st(TextureHeapOwner* p) => cast(TextureHeapState*) p;
 TextureState* st(Texture* p) => cast(TextureState*) p;
 RenderViewState* st(RenderView* p) => cast(RenderViewState*) p;
+PsoState* st(Pso* p) => cast(PsoState*) p;
+DepthStencilObject* st(DepthStencilState* p) => cast(DepthStencilObject*) p;
 DescriptorHeapState* st(TextureDescriptorHeap* p) => cast(DescriptorHeapState*) p;
 DescriptorHeapState* st(SamplerDescriptorHeap* p) => cast(DescriptorHeapState*) p;
 PoolState* st(CommandPool* p) => cast(PoolState*) p;

@@ -489,7 +489,13 @@ struct ShaderStage
 {
     const(ubyte)[] code; /// Empty leaves an optional stage out.
     const(char)[] entryPoint = "main";
-    Uint32x3 workgroupSize; /// What the shader was compiled with; zero if unstated (RHP4).
+    /// What a compute, a task or a mesh shader was compiled with (RHP4). Three zeros
+    /// leave it unstated, and the binary's is taken, which every Vulkan path reads
+    /// and Metal cannot: a program for both states it. One that is not the binary's
+    /// is refused, one with a zero among others too, and so is a binary whose size
+    /// is a specialization constant, stated or not. A vertex or fragment stage has
+    /// none, and it is ignored there.
+    Uint32x3 workgroupSize;
 }
 
 /// Which primitives a draw's vertices make (RHP5).

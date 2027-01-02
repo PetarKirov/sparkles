@@ -11,6 +11,7 @@ public import sparkles.rhi.format;
 public import sparkles.rhi.retire : Release, RetireQueueT;
 public import sparkles.rhi.stages : Access, QueueKind, Stage;
 public import sparkles.rhi.types;
+public import sparkles.rhi.wire;
 
 /// The retire queue of a device: set `clock.device`, then `reserve`.
 alias RetireQueue = RetireQueueT!DeviceClock;

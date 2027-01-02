@@ -27,6 +27,9 @@ configuration "unittest" {
     dependency "sparkles:test-runner" path="../.."
     // The fibers of oracle 23's F2. Test-only: never a library dependency.
     dependency "sparkles:event-horizon" path="../.."
+    // The tests' shaders, committed beside their Slang; `shaders_test.d` compiles
+    // them again where `slangc` is installed.
+    stringImportPaths "test/shaders"
     // The hooks of RHQ9: injected loss, held calls, captured submissions.
     versions "RhiTestHooks"
     dflags "-checkaction=context" "-allinst"

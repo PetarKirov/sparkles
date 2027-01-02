@@ -35,6 +35,7 @@ package(sparkles.rhi) enum : ulong
     VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT = 0x100000000UL,
     VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT = 0x00008000UL,
     VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT = 0x00004000UL,
+    VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT = 0x1000000000UL,
     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT = 0x00010000UL,
     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT = 0x00001000UL,
     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT = 0x00000400UL,
@@ -64,3 +65,5 @@ version (LDC)
 // here instantiates it.
 version (DigitalMars)
     private immutable keepBitmap = &RTInfoImpl!([48, 6]);
+    private immutable keepStageBitmap = &RTInfoImpl!([48, 58]);
+    private immutable keepMappingBitmap = &RTInfoImpl!([96, 450]);

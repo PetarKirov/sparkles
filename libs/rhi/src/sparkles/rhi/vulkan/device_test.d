@@ -924,7 +924,8 @@ static foreach (gpu; EnumMembers!Gpu)
     expect(createTextureDescriptorHeap(f.device, 0), "createTextureDescriptorHeap", "invalidArgument");
     expect(createSamplerDescriptorHeap(f.device, 0), "createSamplerDescriptorHeap", "invalidArgument");
     expect(createSamplerDescriptorHeap(f.device, uint.max), "createSamplerDescriptorHeap", "outOfMemory");
-    expect(createComputePso(f.device, ComputePsoDesc.init), "createComputePso", "unsupported");
+    expect(createComputePso(f.device, ComputePsoDesc.init), "createComputePso", "invalidArgument");
+    expect(createRasterPso(f.device, RasterPsoDesc.init), "createRasterPso", "invalidArgument");
     foreach (failure; [VK_ERROR_OUT_OF_HOST_MEMORY, VK_ERROR_UNKNOWN])
     {
         const value = failure == VK_ERROR_UNKNOWN ? "driverError" : "outOfMemory";
@@ -945,6 +946,8 @@ static foreach (gpu; EnumMembers!Gpu)
     expect(createCommandPool(f.device), "createCommandPool", "deviceLost");
     expect(createTexture(f.device, desc, heap, 0), "createTexture", "deviceLost");
     expect(createRenderView(texture), "createRenderView", "deviceLost");
+    expect(createComputePso(f.device, ComputePsoDesc.init), "createComputePso", "deviceLost");
+    expect(createRasterPso(f.device, RasterPsoDesc.init), "createRasterPso", "deviceLost");
     expect(createTextureDescriptorHeap(f.device, 1), "createTextureDescriptorHeap", "deviceLost");
     expect(createSamplerDescriptorHeap(f.device, 1), "createSamplerDescriptorHeap", "deviceLost");
     destroyTexture(texture);

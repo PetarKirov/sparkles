@@ -24,6 +24,7 @@ static import sparkles.rhi.vulkan.descriptors;
 static import sparkles.rhi.vulkan.device;
 static import sparkles.rhi.vulkan.later;
 static import sparkles.rhi.vulkan.memory;
+static import sparkles.rhi.vulkan.pipelines;
 static import sparkles.rhi.vulkan.queue;
 static import sparkles.rhi.vulkan.textures;
 import sparkles.rhi.vulkan.later : command;
@@ -34,6 +35,7 @@ private alias descriptors = sparkles.rhi.vulkan.descriptors;
 private alias device_ = sparkles.rhi.vulkan.device;
 private alias later = sparkles.rhi.vulkan.later;
 private alias memory = sparkles.rhi.vulkan.memory;
+private alias pipelines = sparkles.rhi.vulkan.pipelines;
 private alias queue_ = sparkles.rhi.vulkan.queue;
 private alias textures = sparkles.rhi.vulkan.textures;
 
@@ -219,21 +221,33 @@ GpuError copySamplers(SamplerDescriptorHeap* destination, uint destinationSlot,
 // ---------------------------------------------------------------------------
 // Pipelines
 
-/// A raster PSO; null when it is refused.
-Pso* createRasterPso(Device* device, in RasterPsoDesc desc) => later.createRasterPso(device, desc);
+/**
+A raster PSO; null when it is refused. The binaries are SPIR-V for descriptor
+heaps, whose root is the block at set 0 and binding 0 (RHP2), and are not read
+after the call. Refused are a binary that is no whole module, one without the
+entry point, one that declares a capability of descriptor arrays, which the path
+leaves off, a workgroup size that is not the module's, that the module leaves to
+a specialization constant or that the device does not run (RHP1, RHP4,
+`ShaderStage.workgroupSize`), a format that lacks the use (RHG9),
+and mesh shaders and a depth-bias clamp where the capability record has none. A
+module built for emulated descriptor heaps that declares no such capability is not
+told apart, and goes to the driver.
+*/
+Pso* createRasterPso(Device* device, in RasterPsoDesc desc) => pipelines.createRasterPso(device, desc);
 
 /// A compute PSO; null when it is refused.
-Pso* createComputePso(Device* device, in ComputePsoDesc desc) => later.createComputePso(device, desc);
+Pso* createComputePso(Device* device, in ComputePsoDesc desc) => pipelines.createComputePso(device, desc);
 
-/// ditto
-void destroyPso(Pso* pso) => later.destroyNothing(pso);
+/// Destroys a PSO that no recording or submission still uses.
+void destroyPso(Pso* pso) => pipelines.destroyPso(pso);
 
-/// Depth and stencil state, made once and set while recording (RHP7).
+/// Depth and stencil state, made once and set while recording; null on failure
+/// (RHP7).
 DepthStencilState* createDepthStencilState(Device* device, in DepthStencilDesc desc)
-    => later.createDepthStencilState(device, desc);
+    => pipelines.createDepthStencilState(device, desc);
 
 /// ditto
-void destroyDepthStencilState(DepthStencilState* state) => later.destroyNothing(state);
+void destroyDepthStencilState(DepthStencilState* state) => pipelines.destroyDepthStencilState(state);
 
 // ---------------------------------------------------------------------------
 // Recording

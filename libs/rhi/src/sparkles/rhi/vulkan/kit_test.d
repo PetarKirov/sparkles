@@ -123,6 +123,19 @@ struct Kit
         return v;
     }
 
+    /// A PSO that ends with the test.
+    Pso* pso(ComputePsoDesc desc) => keep(createComputePso(device, desc));
+
+    /// ditto
+    Pso* pso(RasterPsoDesc desc) => keep(createRasterPso(device, desc));
+
+    private Pso* keep(Pso* made)
+    {
+        assert(made !is null, f.sink.last.idup);
+        atEnd({ destroyPso(made); });
+        return made;
+    }
+
     /// Uploads `bytes` to the whole of a level's slice.
     void fill(Texture* texture, TextureRegion region, const(void)[] bytes, MemoryLayout layout = MemoryLayout.init)
     {

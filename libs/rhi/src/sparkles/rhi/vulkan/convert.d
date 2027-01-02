@@ -5,7 +5,8 @@ module sparkles.rhi.vulkan.convert;
 
 import sparkles.rhi.format : Format, formatCount, getTextureFormatInfo;
 import sparkles.rhi.stages : Access, BarrierScope, Stage;
-import sparkles.rhi.types : AddressMode, CompareOp, Filter, TextureType, TextureUsage;
+import sparkles.rhi.types : AddressMode, BlendFactor, BlendOp, CompareOp, CullMode, Filter, StencilOp, TextureType,
+    TextureUsage;
 import sparkles.rhi.vulkan.flags : VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
     VK_ACCESS_2_HOST_READ_BIT, VK_ACCESS_2_INDEX_READ_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
@@ -155,6 +156,101 @@ VkCompareOp toVk(CompareOp op)
         return VK_COMPARE_OP_GREATER_OR_EQUAL;
     case CompareOp.always:
         return VK_COMPARE_OP_ALWAYS;
+    }
+}
+
+/// The side that culling a winding removes, where the front is
+/// counter-clockwise.
+VkCullModeFlags toVk(CullMode cull)
+{
+    final switch (cull)
+    {
+    case CullMode.none:
+        return VK_CULL_MODE_NONE;
+    case CullMode.clockwise:
+        return VK_CULL_MODE_BACK_BIT;
+    case CullMode.counterClockwise:
+        return VK_CULL_MODE_FRONT_BIT;
+    }
+}
+
+/// What a blend multiplies by.
+VkBlendFactor toVk(BlendFactor factor)
+{
+    final switch (factor)
+    {
+    case BlendFactor.zero:
+        return VK_BLEND_FACTOR_ZERO;
+    case BlendFactor.one:
+        return VK_BLEND_FACTOR_ONE;
+    case BlendFactor.sourceColor:
+        return VK_BLEND_FACTOR_SRC_COLOR;
+    case BlendFactor.oneMinusSourceColor:
+        return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
+    case BlendFactor.destinationColor:
+        return VK_BLEND_FACTOR_DST_COLOR;
+    case BlendFactor.oneMinusDestinationColor:
+        return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
+    case BlendFactor.sourceAlpha:
+        return VK_BLEND_FACTOR_SRC_ALPHA;
+    case BlendFactor.oneMinusSourceAlpha:
+        return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    case BlendFactor.destinationAlpha:
+        return VK_BLEND_FACTOR_DST_ALPHA;
+    case BlendFactor.oneMinusDestinationAlpha:
+        return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+    case BlendFactor.sourceAlphaSaturate:
+        return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+    case BlendFactor.constantColor:
+        return VK_BLEND_FACTOR_CONSTANT_COLOR;
+    case BlendFactor.oneMinusConstantColor:
+        return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+    case BlendFactor.constantAlpha:
+        return VK_BLEND_FACTOR_CONSTANT_ALPHA;
+    case BlendFactor.oneMinusConstantAlpha:
+        return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+    }
+}
+
+/// How a blend joins its products.
+VkBlendOp toVk(BlendOp op)
+{
+    final switch (op)
+    {
+    case BlendOp.add:
+        return VK_BLEND_OP_ADD;
+    case BlendOp.subtract:
+        return VK_BLEND_OP_SUBTRACT;
+    case BlendOp.reverseSubtract:
+        return VK_BLEND_OP_REVERSE_SUBTRACT;
+    case BlendOp.minimum:
+        return VK_BLEND_OP_MIN;
+    case BlendOp.maximum:
+        return VK_BLEND_OP_MAX;
+    }
+}
+
+/// What a stencil test does to the stored value.
+VkStencilOp toVk(StencilOp op)
+{
+    final switch (op)
+    {
+    case StencilOp.keep:
+        return VK_STENCIL_OP_KEEP;
+    case StencilOp.zero:
+        return VK_STENCIL_OP_ZERO;
+    case StencilOp.replace:
+        return VK_STENCIL_OP_REPLACE;
+    case StencilOp.incrementClamp:
+        return VK_STENCIL_OP_INCREMENT_AND_CLAMP;
+    case StencilOp.decrementClamp:
+        return VK_STENCIL_OP_DECREMENT_AND_CLAMP;
+    case StencilOp.invert:
+        return VK_STENCIL_OP_INVERT;
+    case StencilOp.incrementWrap:
+        return VK_STENCIL_OP_INCREMENT_AND_WRAP;
+    case StencilOp.decrementWrap:
+        return VK_STENCIL_OP_DECREMENT_AND_WRAP;
     }
 }
 

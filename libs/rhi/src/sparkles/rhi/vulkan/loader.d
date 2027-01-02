@@ -64,6 +64,7 @@ enum string[] deviceCommandNames = [
     "CmdPipelineBarrier2", "CmdCopyMemoryKHR",
     "WriteResourceDescriptorsEXT", "WriteSamplerDescriptorsEXT", "CmdBindResourceHeapEXT", "CmdBindSamplerHeapEXT",
     "CreateImageView", "DestroyImageView",
+    "CreateComputePipelines", "CreateGraphicsPipelines", "DestroyPipeline",
     "CmdCopyMemoryToImageKHR", "CmdCopyImageToMemoryKHR", "CmdCopyImage2", "CmdBlitImage2",
 ];
 
