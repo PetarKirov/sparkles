@@ -45,13 +45,16 @@ that still has a presenter, attached, detached, parked or retained (RHW7),
 **must** fail with `invalidArgument` before any native call, and the debug
 mode reports it. A device **must** never own a window.
 
-A window here is the native one, known by an identity of `sparkles:wsi`'s that
-is never given out twice. On Android it is one native window from its arrival
-to its withdrawal (RHW5): the window that `sparkles:wsi` keeps for the process
-has one after another, each with an identity of its own, which its handles
-**must** carry. On every other window system the native window lives as long
-as `sparkles:wsi`'s and the two are one
-([RHI-D292](./decisions.md#rhi-d292-a-claim-is-on-the-native-window)).
+A window here is the native one, which lives as long as `sparkles:wsi`'s and
+is known by the identity in its handles, which `sparkles:wsi` never gives out
+twice ([RHI-D292](./decisions.md#rhi-d292-a-claim-is-on-the-native-window)).
+An Android window is not such a one and is
+[RHW10's](#presentation-on-android). A creation that is given one, in a build
+without RHW10, **must** return `unsupported`, as for a window the device
+cannot present to, after RHW6's checks and before every other, with no native
+call and no claim, and name the window system to the diagnostic callback; it
+is no programmer error
+([RHI-D295](./decisions.md#rhi-d295-android-is-a-slice-of-its-own)).
 
 An _attempt_ is a creation or a reattachment (RHW7), each from its first
 native creation on, or, on Vulkan, a whole rebuild, its reservations included
@@ -262,8 +265,7 @@ a rule it refers to, ends an acquire early.
    and refusals are step 2's.
 4. _What is left._ A reading of the loss mark, whatever steps 2 and 3 had to
    do. Then the first of these that holds is the result: surface lost, for a
-   surface known to be lost and not yet released or, on Android, released too
-   (RHW5)
+   surface known to be lost and not yet released
    ([RHI-D160](./decisions.md#rhi-d160-a-lost-surface-comes-before-a-timeout));
    the `outOfMemory` or `timeout` that ended the cleanup; `timeout`, where
    swapchains are left and a creation has named each of them (RHW5).
@@ -814,32 +816,7 @@ acquire chooses anew (step 5 of RHW2's acquire;
 [RHI-D199](./decisions.md#rhi-d199-a-rebuild-is-retried-while-it-is-needed)).
 A rebuild that finds the window in use by another owner's swapchain (RHW1)
 **must** treat its surface as lost, the device staying live
-([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device)).
-
-On Android a presenter **must not** make a surface in a rebuild. Once Vulkan
-has reported the surface lost, or the window is in use as above, each acquire
-that reaches step 4 makes what cleanup and releases are due and returns
-surface lost, also after the surface is released; one for a size without area
-is `paused` as ever. Only another presenter draws again
-([RHI-D287](./decisions.md#rhi-d287-an-android-window-takes-its-presenter-with-it)).
-
-The system also _withdraws_ an Android window, by a callback on a thread of
-its own, whether Vulkan reports anything or not, and allows no drawing into
-the window once that callback has returned. So the withdrawal is an event that
-the program has to answer, and no result of a presenter's call stands for it.
-The program **must** make no acquire, present or reattachment with the
-window's presenter once it has been told, have those in progress return before
-it acknowledges the withdrawal, and then destroy the presenter, whatever state
-its surface or its device is in, its recordings ordered as RHW2 says. The
-withdrawal ends no lease, and the destruction does. That **may** come after
-the acknowledgement, since it draws nothing. The next window's presenter is
-created from that window's own handles, on the same device if it is live. What
-this asks of `sparkles:wsi`: an event of its own for the withdrawal, which
-names the window and is not only a size of zero; no handles of a withdrawn
-window; an acknowledgement by the program, for which the callback waits; and a
-reference to the native window kept until that acknowledgement, so that a
-callback whose own time runs out first returns without taking it for one
-([RHI-D291](./decisions.md#rhi-d291-a-withdrawn-window-is-told-by-the-system)).
+([RHI-D185](./decisions.md#rhi-d185-a-busy-window-costs-no-device))..
 
 The library never sleeps in place of an acquire that returns surface lost or
 `unsupported`, so the program **must** pace its retries itself, by the
@@ -865,9 +842,9 @@ been observed complete, or the drain is established.
 system's connection — creation, acquire, present, reattachment and destruction
 — **must** take the borrow of that connection as
 a parameter when the window system requires one. Wayland and AppKit require
-one; X11, Win32 and Android do not, and no presenter call there takes one, so
+one; X11 and Win32 do not, and no presenter call there takes one, so
 that a destruction on a live device there is always RHW9's. A _connection_ is
-Wayland's display or X11's connection, and on Win32, AppKit and Android the
+Wayland's display or X11's connection, and on Win32 and AppKit the
 owner thread of the windows
 ([RHI-D175](./decisions.md#rhi-d175-a-parked-release-names-its-connection)).
 The borrow is the window system's: on a connection whose window system
@@ -996,10 +973,7 @@ and the program presents to a new window.
 A presenter's destruction **must** release its host-side state in every case,
 and **must** do with its native state, and with its claim on the window (RHW1),
 what this table says, and report it, so that the program knows which windows to
-keep: a window whose claim is not free **must** stay alive. On Android that
-asks nothing of the program: the surface keeps a reference to the native
-window until it is destroyed, the system withdraws the window all the same,
-and the next one has no claim on it. To _park_ both is
+keep: a window whose claim is not free **must** stay alive. To _park_ both is
 to leave them with the device, and an attached presenter's claim is parked or
 retained also where no native object is left
 ([RHI-D210](./decisions.md#rhi-d210-the-claim-on-the-window-is-parked-too)).
@@ -1172,3 +1146,49 @@ number **must** be refused with `invalidArgument`, since the layer throws an
 exception at one. The Vulkan presenter ignores that number: its count follows
 the surface
 ([RHI-D124](./decisions.md#rhi-d124-a-metal-layer-offers-fifo-and-immediate)).
+
+## Presentation on Android
+
+**RHW10: An Android window.** Android takes a window back from the program that
+draws into it, which no other window system here does. What a presenter of one
+owes is this section, and none of it is a part of RHW1 to RHW9, whose readiness
+says nothing of it. A build without it refuses such a window as RHW1 says. The
+section is a draft until its slice
+([R9](./PLAN.md#r9-presentation-on-android)) is cleared: the slice lists what is
+open in it, and settles that by a prototype first
+([RHI-D295](./decisions.md#rhi-d295-android-is-a-slice-of-its-own)).
+
+A presenter's calls there take no borrow, and its connection is the owner thread
+of the windows (RHW6, RHI-D175). The window that `sparkles:wsi` keeps for the
+process has one native window after another, each from its arrival to its
+withdrawal, and each **must** have an identity of its own, which its handles
+carry. That native window is the one RHW1 counts presenters by and RHW7's claim
+is on
+([RHI-D292](./decisions.md#rhi-d292-a-claim-is-on-the-native-window)). A claim
+that is not free asks nothing of the program: the surface keeps a reference to
+the native window until it is destroyed, the system withdraws the window all the
+same, and the next one has no claim on it.
+
+A presenter **must not** make a surface in a rebuild. Once Vulkan
+has reported the surface lost, or the window is in use (RHW5), each acquire
+that reaches step 4 of RHW2's makes what cleanup and releases are due and returns
+surface lost, also after the surface is released; one for a size without area
+is `paused` as ever. Only another presenter draws again
+([RHI-D287](./decisions.md#rhi-d287-an-android-window-takes-its-presenter-with-it)).
+
+The system also _withdraws_ the window, by a callback on a thread of
+its own, whether Vulkan reports anything or not, and allows no drawing into
+the window once that callback has returned. So the withdrawal is an event that
+the program has to answer, and no result of a presenter's call stands for it.
+The program **must** make no acquire, present or reattachment with the
+window's presenter once it has been told, have those in progress return before
+it acknowledges the withdrawal, and then destroy the presenter, whatever state
+its surface or its device is in, its recordings ordered as RHW2 says. The
+withdrawal ends no lease, and the destruction does. The next window's presenter is
+created from that window's own handles, on the same device if it is live. What
+this asks of `sparkles:wsi`: an event of its own for the withdrawal, which
+names the window and is not only a size of zero; no handles of a withdrawn
+window; an acknowledgement by the program, for which the callback waits; and a
+reference to the native window kept until that acknowledgement, so that a
+callback whose own time runs out first returns without taking it for one
+([RHI-D291](./decisions.md#rhi-d291-a-withdrawn-window-is-told-by-the-system)).

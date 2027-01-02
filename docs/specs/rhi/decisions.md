@@ -5765,9 +5765,10 @@ lease's place in the debug mode.
 
 ### RHI-D287: An Android window takes its presenter with it
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit when** a program on Android has to keep a presenter across a new
-window.
+**State:** accepted (author, under the owner's delegation of 2027-01-02);
+R9's, which is not cleared, and what a reattachment does to the loss is open
+there (RHI-D295) · **Revisit when** a program on Android has to keep a
+presenter across a new window.
 
 A lost surface is followed by a new one made from the window's handles, which
 RHW5 takes from the creation. On Android that window is an `ANativeWindow` that
@@ -5873,9 +5874,10 @@ tells the replay of the CPU's write.
 
 ### RHI-D291: A withdrawn window is told by the system
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit with** RHI-D287, or when `sparkles:wsi` can end the calls of an
-application that does not answer.
+**State:** accepted (author, under the owner's delegation of 2027-01-02);
+R9's, which is not cleared, and which calls have to end before the
+acknowledgement is open there (RHI-D295) · **Revisit with** RHI-D287, or when
+`sparkles:wsi` can end the calls of an application that does not answer.
 
 RHI-D287 let a lost surface tell the program that its Android window was gone.
 An activity sent to the background loses its window with no Vulkan call in
@@ -5895,13 +5897,15 @@ returns in the end without an answer. The program has then broken the system's
 rule, and the reference keeps its calls from touching freed memory.
 
 Nothing ends a lease by itself. A callback that did would end it under another
-thread's recording, which RHI-D288 has the program order. The destruction does it,
-at the program's own time, and its cleanup may take longer than a callback has.
+thread's recording, which RHI-D288 has the program order. The destruction does
+it, and its cleanup may take longer than a callback has. Whether it may run
+after the callback, when it still makes calls that touch the window, is open.
 
 ### RHI-D292: A claim is on the native window
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit with** RHI-D210 or RHI-D287.
+**State:** accepted (author, under the owner's delegation of 2027-01-02); what
+it says of Android is R9's, which is not cleared (RHI-D295) · **Revisit with**
+RHI-D210 or RHI-D287.
 
 A window has one presenter, and a claim that is parked or retained keeps others
 out. `sparkles:wsi` names its window once for the process, and on Android gives
@@ -5973,6 +5977,32 @@ saying it, as incomplete coverage should.
 
 It is one for the submission, and not the pipeline's. That one is said once and
 then spent, while what the CPU does in the meantime differs at each submission.
+
+### RHI-D295: Android is a slice of its own
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** R9's prototype has run.
+
+Android takes a native window back, and its contract says that nothing touches the
+window once the callback has returned. Which of Vulkan's calls do, whether a
+callback can wait for all of them, and what happens when it cannot, is not in the
+documents. Two rounds of review found the text wrong there, and more text would be a
+guess. The task this specification answers is Linux with Vulkan and macOS with Metal.
+
+So R5's scope is narrowed: RHW1 to RHW9 are about window systems where a native
+window lives as long as the program keeps it, and Android's is RHW10, with oracle
+34, RHI-D287, RHI-D291 and the Android part of RHI-D292. Its slice, R9, has a gate of
+its own (RHI-D116). Android was not cleared. The verdict on R5 at `88024b0e6`
+was given before any round had looked at a withdrawn window, and neither it
+nor a later one on R5 is a verdict on Android.
+
+Until R9 is built a presenter for an Android window is refused with `unsupported`.
+RHW1 has that for a window the device cannot present to, and a program that can go on
+without a presenter already handles it. `invalidArgument` would call a correct program
+wrong. Nothing native is made and nothing is claimed, so the same window stays free for
+whoever presents to it. That is the cost: `sparkles:ui-vulkan` keeps its own
+presentation on Android until R9 is delivered, and with it what it needs of
+`sparkles:vulkan-wsi` there.
 
 ## Open questions
 

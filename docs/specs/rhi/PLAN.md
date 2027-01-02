@@ -737,8 +737,9 @@ barrier to the host on a queue that waited, which writes subsume an access, a
 declared pointer into no heap and a CPU access too early, RHI-D278 to RHI-D283
 what a pass ends and when, which bytes a copy accesses, a replaced texture,
 how long the lock pins, when a read ends a read and what every command
-accesses, RHI-D284 what a pointer past its heap contributes, RHI-D290 which
-bytes the replay may read, and RHI-D195 that
+accesses, RHI-D284 what a pointer past its heap contributes, RHI-D290 and
+RHI-D293 which bytes the replay may read, RHI-D294 when the host's report is
+due, and RHI-D195 that
 an
 overflow
 buffer's are not. **Deliverable:** the tracker,
@@ -759,7 +760,8 @@ thread, a window's second presenter, presenter state left at a device's
 destruction, and `releaseParkedPresenters` as a quiesced operation.
 **Status:** stage A, the tracker with the pipeline access declarations and the
 reports, is built on the branch `feat/rhi-debug` at `15487bf85` and in review,
-with RHI-D273 to RHI-D284 and RHI-D290 to follow; the programmer-error corpus
+with RHI-D273 to RHI-D284, RHI-D290, RHI-D293 and RHI-D294 to follow; the
+programmer-error corpus
 and the
 overhead benchmark come after it. Not merged.
 
@@ -821,9 +823,9 @@ while a swapchain can
 grant, RHI-D210 what a destruction does with the window, and RHI-D230,
 RHI-D231 and RHI-D289 what the lock over the device's lists and a
 destruction's own failure decide, RHI-D285 what a presenter makes beside its
-swapchain, RHI-D286 its package, RHI-D287 and RHI-D291 what follows a lost
-surface and a withdrawn window on Android, RHI-D292 what a claim is on, and
-RHI-D288 who orders a lease's end with its recordings. RHI-D170,
+swapchain, RHI-D286 its package, RHI-D288 who orders a lease's end with its
+recordings, RHI-D292 what a claim is on, and RHI-D295 that an Android window
+is refused. RHI-D170,
 with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
@@ -842,19 +844,15 @@ and the cancellation never ends: it finishes with the stop still requested, or
 returns an error with the poll still owned. Every backend of `sparkles:wsi`
 gives out, on its owner thread and with no window needed, the value that names
 its connection (RHI-D175): on Wayland and AppKit the borrow, on AppKit a new
-pair of calls with nothing to prepare, which R7 uses too, and on X11, Win32
-and Android a token, where today the only name is the display handle read from
+pair of calls with nothing to prepare, which R7 uses too, and on X11 and Win32
+a token, where today the only name is the display handle read from
 a window that is ready. `sparkles:vulkan-wsi`'s
 `presentFrame` and `rebuild` call the two around each native call, and return
 the second's error in place of an image already acquired or a present already
 made; they take the ready borrow and leave both calls to their caller. Its
 swapchain helper also gives its errors as strings, or as an empty list, where
 RHW1's table needs the native result, and creates clipped swapchains.
-For Android, `sparkles:wsi` reports a withdrawn native window as an event of
-its own, waits for the program's acknowledgement and not for the event to be
-read, keeps its reference until then, and gives each native window an identity
-of its own in its handles, where today one serves the process (RHI-D291,
-RHI-D292). **Deliverable:** `sparkles:rhi-present` (RHI-D286), the presenter
+**Deliverable:** `sparkles:rhi-present` (RHI-D286), the presenter
 on Vulkan.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
@@ -871,17 +869,20 @@ record completes the leg, and the reserved queue's case runs in a mock
 ([testing](./testing.md#where-each-check-can-run), RHI-D111); a
 present fence a loss signalled replaces only its own wait, and no native
 release precedes RHW5's observations or the drain (RHW9).
-**Excludes:** the Metal presenter (R7), devices without swapchain present
-fences (Q3). **Status:** stage A, the presenter, is built on the branch
-`feat/rhi-present` at `c697398fb` and in review, with RHI-D285 to RHI-D289,
-RHI-D291 and RHI-D292 to follow; the debug mode's checks come with R3. Not
+**Excludes:** the Metal presenter (R7), presentation on Android (R9), on which
+no verdict on this slice is one, devices without swapchain present fences
+(Q3). **Status:** stage A, the presenter, is built on the branch
+`feat/rhi-present` at `c697398fb` and in review, with RHI-D285, RHI-D286,
+RHI-D288, RHI-D289, RHI-D292 and RHI-D295 to follow; the debug
+mode's checks come with R3. Not
 merged.
 
 ### R6: The emulated Vulkan path
 
 **Obligations:** RHB3–RHB9, RHB16, RHP9, and RHB15, RHB17, RHB18, RHG9–RHG14
 and RHS7 for the emulated path.
-**Prerequisites:** R2; Q3 decides whether it also serves older devices.
+**Prerequisites:** R2; Q3 decides whether it also serves older devices, and
+presenting on those that run Android would need R9 too.
 **Acceptance:** the functional tests, the corpus and the painter replay pass
 on KosmicKrisp and on lavapipe forced onto the emulated path, and
 so do the concurrent descriptor copies (oracle 24), oracle 31's rewrite of a
@@ -959,7 +960,56 @@ reference canvas in one application, and moves to the redesigned UI backend
 seam when that design settles. **Acceptance:** the application's recorded
 frames stay within RHB15's tolerance against the canvas, and its CPU time
 per frame on the GPU-facing half is no worse than the canvas's on RADV.
-**Excludes:** the seam redesign itself.
+**Excludes:** the seam redesign itself, and the application's Android build,
+which needs R9 first and keeps `sparkles:ui-vulkan`'s presentation until then.
+
+### R9: Presentation on Android
+
+**Obligations:** RHW10. **Prerequisites:** R5, and R3 for the debug mode's
+checks, as there; RHI-D287, RHI-D291 and the Android part of RHI-D292, each as
+a draft, and RHI-D295. **Not cleared:** no round has found it ready, and
+nothing of it **may** be built before its own verdict, but for the prototype
+that is its first step. What is open, as the input to that step and no rule
+yet:
+
+- _The end of every native call_ (B-50, `rhi-review-e07f940f5-astra-53/`). The
+  system's callback forbids touching the window once it has returned, and giving
+  an image back or destroying a surface may touch it, on a live device too. Either
+  the acknowledgement certifies that every call that can touch the window is over,
+  the cleanup included, or those calls are shown to be harmless later.
+- _What is parked_ by a loss before that. Its release comes after a drain, which can
+  be after the callback. It is released before the acknowledgement, or shown to be
+  harmless after it, or never released.
+- _A present that the driver holds_, as FIFO can, on the owner thread, which then
+  cannot hear of the withdrawal, and _a callback that runs out of time_ with such a
+  call in progress. Admission has to close at the withdrawal, for a creation from
+  handles the program kept as well, and a timeout is no acknowledgement. Whether the
+  platform offers a way to end the call, or only a failure that ends the program, is
+  to be found out.
+- _A loss of the surface, then of the device_ (B-51). Proposed: the loss belongs to
+  the attachment; a successful reattachment to the same window, still current,
+  clears it, and a failed one leaves the presenter detached; a withdrawal forbids
+  the reattachment. Its test runs both orders.
+- _Arrivals out of order._ The next native window can arrive before the last one's
+  withdrawal, and that late notice is neither dropped nor taken for the new
+  window's, so events and acknowledgements name the arrival. The window system's
+  specification, which now empties its queue of events instead, changes with it. A
+  native window that the system lends again while an old surface holds it can take
+  no second surface.
+- _What `sparkles:wsi` offers:_ a withdrawal as an event of its own that names the
+  window, where today it is a size of zero; no handles of a withdrawn window; an
+  acknowledgement by the program, where today it takes the event's being read, or
+  two seconds, for one; its reference kept until then; and an identity for each
+  native window, where today one serves the process.
+
+**First step:** a prototype on the Android emulator, and on a device where
+there is one, that records the callback's return against every native call on
+the window, with a lease held, a present held, a loss before the cleanup, and
+a parked state. Its results settle the points above, in RHW10 and oracle 34,
+and then a round decides. **Acceptance:** oracle 34 passes, and an activity
+that goes to the background and returns, and one that is relaunched, draw
+again on the emulator and on a device. **Excludes:** devices below R2's, and
+the emulated path's (R6, Q3).
 
 ### Later
 
