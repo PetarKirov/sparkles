@@ -30,6 +30,26 @@ struct Command
     Access access, afterAccess;
     uint texture; /// Which texture of a trace the bytes are, from one; zero is memory.
     bool initializes; /// Whether the access is that texture's initialization.
+    Part part; /// Of that texture.
+    InPass inPass; /// Whether a render pass makes it to one of its attachments (RHS2).
+}
+
+/// What is accessed of a texture, all of it where nothing is said: levels of
+/// layers, each with every aspect and every depth (RHI-D253).
+struct Part
+{
+    uint firstLevel;
+    uint levels = uint.max;
+    uint firstLayer;
+    uint layers = uint.max;
+}
+
+/// An attachment's access: the first of its pass, or a later one.
+enum InPass : ubyte
+{
+    no,
+    first,
+    later,
 }
 
 /// An access made by `stage`.
@@ -79,6 +99,7 @@ struct Model
     {
         size_t job;
         Command what;
+        size_t pass; /// The render pass whose attachment access it is, from one.
         Stage reached; /// Later stages of its queue it is ordered before.
         Stage carried; /// Of those, the ones reached from a barrier that named its stage and kind.
         Access[11] visible; /// To which kinds, by stage.
@@ -89,6 +110,7 @@ struct Model
     private bool[size_t][] covered; /// By job: those its waits, or earlier ones of its queue, cover.
     private Made[] accesses;
     private bool[size_t] certified; /// Jobs the host has observed.
+    private size_t passes; /// How many render passes there were.
     Stage[uint] offered; /// By queue, where not a general one's.
 
     /// The jobs a reached `point` covers (RHQ4, RHS5).
@@ -127,6 +149,7 @@ struct Model
         const self = jobs.length - 1;
 
         size_t hazards;
+        size_t pass; // the one begun last; a submission leaves none open
         foreach (ref command; job.commands)
         {
             if (command.isBarrier)
@@ -134,9 +157,15 @@ struct Model
                 applyBarrier(self, command);
                 continue;
             }
+            if (command.inPass == InPass.first || command.inPass && !pass)
+                pass = ++passes;
+            const of = command.inPass ? pass : 0;
             foreach (ref earlier; accesses)
-                hazards += !agree(earlier, command, self);
-            accesses ~= Made(self, command);
+                // A pass orders its attachment accesses, each one's writes visible
+                // to the next, and nothing else it does (RHS2).
+                if (!of || earlier.pass != of)
+                    hazards += !agree(earlier, command, self);
+            accesses ~= Made(self, command, of);
         }
         return hazards;
     }
@@ -172,7 +201,7 @@ struct Model
     /// Whether `later`, of job `self`, may follow `earlier` (RHS1's table).
     private bool agree(ref const Made earlier, ref const Command later, size_t self) const
     {
-        if (!overlap(earlier.what.range, later.range) || !(writes(earlier.what) || writes(later)))
+        if (!overlap(earlier.what, later) || !(writes(earlier.what) || writes(later)))
             return true;
         if (earlier.job in covered[self])
             return true;
@@ -218,6 +247,19 @@ struct Model
 private @safe pure nothrow @nogc
 {
     bool overlap(GpuRange a, GpuRange b) => a.address < b.address + b.size && b.address < a.address + a.size;
+
+    /// Whether two accesses share a byte or a subresource. Different textures do
+    /// wherever their bytes overlap (RHM9).
+    bool overlap(ref const Command a, ref const Command b)
+    {
+        static bool meet(ulong first, ulong count, ulong other, ulong others)
+            => first < other + others && other < first + count;
+
+        return a.texture && a.texture == b.texture
+            ? meet(a.part.firstLevel, a.part.levels, b.part.firstLevel, b.part.levels)
+                && meet(a.part.firstLayer, a.part.layers, b.part.firstLayer, b.part.layers)
+            : overlap(a.range, b.range);
+    }
 
     enum Access writeKinds = Access.transferWrite | Access.shaderWrite | Access.colorWrite | Access.depthStencilWrite;
 
@@ -309,6 +351,63 @@ size_t hazards(Job[] jobs...) @safe pure nothrow
 
     assert(run(Access.colorRead) == 1);
     assert(run(Access.colorWrite) == 0 && run(Access.colorRead | Access.colorWrite) == 0);
+}
+
+/// A texture's accesses conflict by mip level and array layer, and those of two
+/// textures by their bytes (RHI-D253).
+@("rhi.hazard.subresources")
+@safe pure nothrow unittest
+{
+    static Command write(Part part, uint texture = 1, GpuRange range = X)
+    {
+        auto command = touch(range, Stage.transfer, Access.transferWrite);
+        command.texture = texture;
+        command.part = part;
+        return command;
+    }
+
+    static size_t run(Command first, Command second) => hazards(Job(0, Point(0, 1), null, [first, second]));
+
+    enum all = Part.init, level1 = Part(1, 1, 0, 2), layer1 = Part(0, 2, 1, 1);
+    assert(run(write(all), write(all)) == 1 && run(write(all), write(Part(3, 1, 5, 1))) == 1);
+    assert(run(write(level1), write(layer1)) == 1, "level 1 of layer 1");
+    assert(run(write(level1), write(Part(0, 1, 0, 2))) == 0 && run(write(layer1), write(Part(0, 2, 0, 1))) == 0);
+    assert(run(write(Part(0, 1, 1, 1)), write(Part(1, 1, 0, 1))) == 0);
+    // Of two textures the parts say nothing.
+    assert(run(write(level1), write(Part(0, 1, 0, 2), 2)) == 1);
+    assert(run(write(all), write(all, 2, elsewhere)) == 0);
+}
+
+/// Oracle 25's passes: one orders its own attachment accesses and nothing else
+/// (RHS2).
+@("rhi.hazard.passes")
+@safe pure nothrow unittest
+{
+    static Command at(InPass inPass, Access access)
+    {
+        auto command = touch(X, Stage.colorOutput, access);
+        command.inPass = inPass;
+        return command;
+    }
+
+    enum Access r = Access.colorRead, w = Access.colorWrite;
+    Command[] loads() => [at(InPass.first, r), at(InPass.later, w)];
+    Command[] clears() => [at(InPass.first, w), at(InPass.later, w), at(InPass.later, w)];
+    static size_t run(Command[] commands) => hazards(Job(0, Point(0, 1), null, commands));
+    static Command before(Access access)
+        => order(Stage.transfer, Access.transferWrite, Stage.colorOutput, access);
+
+    assert(run(loads) == 0 && run(clears) == 0);
+    assert(run(copyTo(X) ~ before(r) ~ loads) == 1, "the store does not see the copy");
+    assert(run(copyTo(X) ~ before(w) ~ loads) == 1, "nor here the load");
+    assert(run(copyTo(X) ~ before(r | w) ~ loads) == 0);
+    assert(run(copyTo(X) ~ before(w) ~ clears) == 0);
+    // Two passes are not one, and a storage write is no attachment's.
+    assert(run(clears ~ clears) == 9);
+    auto stored = touch(elsewhere, Stage.fragment, Access.shaderWrite);
+    assert(run([at(InPass.first, w), stored, at(InPass.later, w), stored, at(InPass.later, w)]) == 1);
+    // What one submission leaves open no other goes on with.
+    assert(hazards(Job(0, Point(0, 1), null, clears), Job(0, Point(0, 2), null, [at(InPass.later, w)])) == 3);
 }
 
 /// S3: what orders work of several queues, and what only seems to.

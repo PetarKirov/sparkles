@@ -17,7 +17,7 @@ version (unittest):
 import std.algorithm.iteration : filter, map;
 import std.algorithm.sorting : sort;
 import std.algorithm.comparison : equal;
-import std.algorithm.searching : endsWith;
+import std.algorithm.searching : canFind, endsWith, startsWith;
 import std.array : array;
 import std.conv : text;
 import std.range : iota;
@@ -462,6 +462,110 @@ immutable Trace[] traces = [
         Twin("another first"), Twin("another first, split"), Twin("another last"), Twin("another last, split"),
         Twin("after a pass"), Twin("after a pass, chained"), Twin("to the host"), Twin("to the host and on")]),
 
+    // Oracle 25's passes (RHS2): what a pass does to its attachment is ordered
+    // within it, and by RHS1 against all the rest.
+    Trace("passes", (ref t, twin) {
+        enum T = Stage.transfer, O = Stage.colorOutput;
+        enum tw = Access.transferWrite, r = Access.colorRead, w = Access.colorWrite;
+        auto at = Places.of(t);
+        const seed = t.seed | 0xff00_0000;
+        auto upload = t.words(count, MemoryType.cpuVisible);
+        upload.cpu[] = seed;
+        auto target = Target.make(t);
+        const bool loads = twin == "load" || twin == "load, read alone" || twin == "load, write alone";
+        const bool stores = twin == "a storage write" || twin == "two storage writes";
+        const bool segments = twin == "segments";
+        CommandBuffer*[] buffers;
+        auto c = t.begin();
+        initializeTexture(c, target.texture);
+        barrier(c, T, tw, T, tw);
+        copyMemoryToTexture(c, target.texture, Target.region, upload.range);
+        barrier(c, T, tw, O, twin == "load" ? r | w : twin == "load, read alone" ? r : w);
+        void mark()
+        {
+            bindPso(c, t.programs.markVertices);
+            draw(c, t.root(CorpusRoot(destination: at.x.pointer, seed: seed),
+                touch(at.x[0 .. 3].range, Stage.none, Access.shaderWrite)), DrawDesc(3));
+        }
+
+        target.pass(c, {
+            if (stores)
+                mark();
+            if (twin == "two storage writes")
+                mark();
+        }, loads ? LoadOp.load : LoadOp.clear, suspends: segments);
+        if (segments)
+        {
+            t.end(c);
+            buffers ~= c;
+            c = t.begin(empty: true);
+            target.pass(c, {}, LoadOp.clear, resumes: true);
+        }
+        if (twin != "no barrier after")
+            barrier(c, O, w, T, Access.transferRead);
+        copyTextureToMemory(c, at.y.range, target.texture, Target.region);
+        barrier(c, T, tw, Stage.host, Access.hostRead);
+        t.end(c);
+        t.submit(buffers ~ c);
+        t.finish();
+        t.expect(at.y, i => loads ? seed : 0xff00_0000);
+    // Without the one the store, and without the other the load, sees neither the
+    // initialization nor the copy.
+    }, [Twin("load"), Twin("load, read alone", Findings(hazards: 2)),
+        Twin("load, write alone", Findings(hazards: 2)), Twin("clear"), Twin("segments"), Twin("a storage write"),
+        Twin("two storage writes", race),
+        // The read sees neither those nor the clear and the store.
+        Twin("no barrier after", Findings(hazards: 4))]),
+
+    // And its subresources: a mip level of an array layer, all of its depths one
+    // (RHI-D253).
+    Trace("subresources", (ref t, twin) {
+        enum T = Stage.transfer, O = Stage.colorOutput, tw = Access.transferWrite, w = Access.colorWrite;
+        enum uint width = 16;
+        const bool layers = twin.startsWith("layers"), levels = twin.startsWith("levels");
+        const bool copies = twin.canFind("copies"), ordered = twin.endsWith("barrier");
+        TextureDesc desc = { type: layers ? TextureType.twoDArray : TextureType.threeD,
+            extent: Uint32x3(width, width, layers ? 1 : 2), slices: layers ? 2 : 1, mipLevels: 2,
+            usage: TextureUsage.colorAttachment | TextureUsage.transferSource | TextureUsage.transferDestination };
+        auto texture = t.texture(desc, t.textureHeap(getTextureSizeAlign(t.k.device, desc).size));
+        // The second is of level 1, of layer 1 or of depth 1 of the same level.
+        TextureRegion[2] regions = [whole(width, width),
+            levels ? whole(width / 2, width / 2, 1) : whole(width, width, 0, layers)];
+        regions[1].offset.z = !levels && !layers;
+        RenderView*[2] views = [t.view(texture), t.view(texture, levels ? RenderViewDesc(1, 0) : RenderViewDesc(0, 1))];
+        const uint[2] texels = [width * width, levels ? width * width / 4 : width * width];
+        auto read = t.words(2 * width * width, MemoryType.readback);
+        auto upload = t.words(2 * width * width, MemoryType.cpuVisible);
+        upload.cpu[0 .. $ / 2] = 0xff00_0000;
+        upload.cpu[$ / 2 .. $] = 0xffff_ffff;
+        t.submit((c) {
+            initializeTexture(c, texture);
+            barrier(c, T, tw, T | O, tw | w);
+            foreach (i; 0 .. 2)
+            {
+                if (i && ordered)
+                    barrier(c, T | O, tw | w, T | O, tw | w);
+                if (copies)
+                {
+                    copyMemoryToTexture(c, texture, regions[i], upload[i * $ / 2 .. i * $ / 2 + texels[i]].range);
+                    continue;
+                }
+                const ColorAttachment[1] colors = [{ view: views[i], load: LoadOp.clear, clear: [i, i, i, 1] }];
+                beginRenderPass(c, RenderPassDesc(colors: colors[]));
+                endRenderPass(c);
+            }
+            barrier(c, T | O, tw | w, T, Access.transferRead);
+            foreach (i; 0 .. 2)
+                copyTextureToMemory(c, read[i * $ / 2 .. i * $ / 2 + texels[i]].range, texture, regions[i]);
+            barrier(c, T, tw, Stage.host, Access.hostRead);
+        });
+        t.finish();
+        foreach (i; 0 .. 2)
+            t.expect(read[i * $ / 2 .. i * $ / 2 + texels[i]], _ => i ? 0xffff_ffff : 0xff00_0000);
+    }, [Twin("depths", Findings(hazards: 4)), Twin("depths, barrier"), Twin("depths, copies", race),
+        Twin("depths, copies, barrier"), Twin("levels"), Twin("levels, copies"), Twin("layers"),
+        Twin("layers, copies")]),
+
     // An old texture is read late on another queue, and a new one initialized
     // over part of its bytes.
     Trace("L2", (ref t, twin) {
@@ -596,16 +700,17 @@ struct Target
     static Target make(ref Track t)
     {
         TextureDesc desc = { extent: Uint32x3(width, width, 1),
-            usage: TextureUsage.colorAttachment | TextureUsage.transferSource };
+            usage: TextureUsage.colorAttachment | TextureUsage.transferSource | TextureUsage.transferDestination };
         auto texture = t.texture(desc, t.textureHeap(getTextureSizeAlign(t.k.device, desc).size));
         return Target(texture, t.view(texture));
     }
 
-    /// Clears it and draws.
-    void pass(CommandBuffer* c, scope void delegate() draws) const
+    /// Clears it, or loads it, and draws.
+    void pass(CommandBuffer* c, scope void delegate() draws, LoadOp load = LoadOp.clear, bool resumes = false,
+        bool suspends = false) const
     {
-        ColorAttachment[1] colors = [ColorAttachment(cast(RenderView*) view, LoadOp.clear)];
-        RenderPassDesc desc = { colors: colors[] };
+        ColorAttachment[1] colors = [ColorAttachment(cast(RenderView*) view, load)];
+        RenderPassDesc desc = { colors: colors[], resumes: resumes, suspends: suspends };
         beginRenderPass(c, desc);
         draws();
         endRenderPass(c);

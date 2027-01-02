@@ -596,9 +596,12 @@ void checkWaits(const(Step)[] steps, size_t setup, string[] extra, string where)
             const host = scenario.name == "hostWrite" || scenario.name == "readback"
                 || scenario.name == "descriptorReuse";
             const expected = variant == 0 ? Findings.init : name == "noInit" ? Findings(uninitialized: 1)
-                // The old pass against each access of the new texture, and the
-                // two initializations.
-                : name == "noBarrier" ? Findings(hazards: 4)
+                // Each access of a pass is one to its target: a clear or a load, a
+                // draw's and a store. Here the old pass against each access of the
+                // new texture, and the two initializations.
+                : name == "noBarrier" ? Findings(hazards: 3 * 3 + 1)
+                : scenario.name == "renderRender" ? Findings(hazards: 3 * 3)
+                : scenario.name == "renderSample" || scenario.name == "renderCopy" ? Findings(hazards: 3)
                 : host ? Findings(hostHazards: 1) : Findings(hazards: 1);
             const where = text(scenario.name, ", ", name, ": ");
             assert(g.t.verdict == expected, text(where, g.t.verdict));

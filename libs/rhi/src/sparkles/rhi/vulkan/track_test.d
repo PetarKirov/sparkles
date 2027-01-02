@@ -17,10 +17,11 @@ version (unittest):
 import std.conv : text;
 
 import sparkles.rhi;
-import sparkles.rhi.hazard_test : Command, commandsOf, Job, order, Point, touch;
-import sparkles.rhi.record : CommandKind, CommandRecord;
+import sparkles.rhi.hazard_test : Command, Job, order, Point, touch;
+import sparkles.rhi.record : CommandKind, CommandRecord, RenderPassRecord;
 import sparkles.rhi.stages : offeredStages, QueueKind;
 import sparkles.rhi.trace_test : Findings, judge, Judge, Step;
+import sparkles.rhi.vulkan.accesses_test : accessesOf, Moment;
 import sparkles.rhi.vulkan.commands : recordsOf;
 import sparkles.rhi.vulkan.fixture_test : Gpu;
 import sparkles.rhi.vulkan.hooks : NativeCommand, semaphoreOf, TestHooks;
@@ -43,6 +44,8 @@ struct Words
         cpu is null ? null : cpu[from .. to]);
 
     uint count() const => cast(uint)(range.size / 4);
+
+    alias opDollar = count;
 }
 
 /// The corpus's shaders.
@@ -91,9 +94,10 @@ struct Track
     private Command[][ulong] declared; // by root: what its shaders reach
     private Stage[Pso*] stagesOf;
     private Command[][CommandBuffer*] recorded;
+
     private Command[Texture*] textures; // each one's bytes and number
     private Texture*[RenderView*] viewed;
-    private TextureDescriptorHeap* slots;
+    TextureDescriptorHeap* slots; /// Set in every buffer that is not begun empty.
     private Texture*[8] slotted;
     private uint textureCount;
 
@@ -227,10 +231,10 @@ struct Track
         return made;
     }
 
-    /// A view of all of it.
-    RenderView* view(Texture* texture)
+    /// A view of one of its slices.
+    RenderView* view(Texture* texture, RenderViewDesc desc = RenderViewDesc.init)
     {
-        auto made = createRenderView(texture);
+        auto made = createRenderView(texture, desc);
         assert(made, k.f.sink.last.idup);
         viewed[made] = texture;
         return made;
@@ -296,11 +300,14 @@ struct Track
 
     // --- Recording and submitting ---------------------------------------------
 
-    CommandBuffer* begin(uint queue = 0)
+    /// A buffer with the track's slots set, or one with nothing in it, which may
+    /// resume a pass.
+    CommandBuffer* begin(uint queue = 0, bool empty = false)
     {
         auto c = beginCommands(pools[queue]);
         assert(c !is null);
-        setTextureDescriptorHeap(c, slots);
+        if (!empty)
+            setTextureDescriptorHeap(c, slots);
         return c;
     }
 
@@ -310,18 +317,24 @@ struct Track
         const error = endCommands(c);
         assert(error == GpuError.none, k.f.sink.last.idup);
         Command[] commands;
-        Stage bound;
+        Bound bound;
         foreach (ref record; recordsOf(c))
-            commands ~= accessesOf(record, bound);
+            commands ~= reachedBy(record, bound);
         recorded[c] = commands;
     }
 
-    private Command[] accessesOf(ref const CommandRecord r, ref Stage bound)
+    /// What holds where a command is recorded.
+    private static struct Bound
     {
-        Command[] of(const Texture* texture, Stage stage, Access access)
-            => [this.of(cast(Texture*) texture, stage, access)];
+        Stage stages; // of the PSO
+        const(RenderPassRecord)* pass; // the one open
+    }
 
-        Command memory(GpuRange range, Access access) => touch(range, Stage.transfer, access);
+    private Command[] reachedBy(ref const CommandRecord r, ref Bound bound)
+    {
+        Command[] attachments(Moment moment)
+            => accessesOf(*bound.pass, moment, (view) => textures[viewed[cast(RenderView*) view]]);
+
         // What a shader reaches, each by the stage named, or by every one bound.
         Command[] shaders()
         {
@@ -329,7 +342,7 @@ struct Track
             foreach (reach; declared.get(r.root, null))
             {
                 if (reach.stage == Stage.none)
-                    reach.stage = bound;
+                    reach.stage = bound.stages;
                 all ~= reach;
             }
             return all;
@@ -337,44 +350,36 @@ struct Track
 
         final switch (r.kind) with (CommandKind)
         {
-        case barrier, copyMemory:
-            return commandsOf(r);
-        case initializeTexture:
-            auto made = of(r.destinationTexture, Stage.transfer, Access.transferWrite);
-            made[0].initializes = true;
-            return made;
-        case copyMemoryToTexture:
-            return memory(r.source, Access.transferRead)
-                ~ of(r.destinationTexture, Stage.transfer, Access.transferWrite);
-        case copyTextureToMemory:
-            return of(r.sourceTexture, Stage.transfer, Access.transferRead)
-                ~ memory(r.destination, Access.transferWrite);
-        case copyTexture, blitTexture:
-            return of(r.sourceTexture, Stage.transfer, Access.transferRead)
-                ~ of(r.destinationTexture, Stage.transfer, Access.transferWrite);
+        case barrier, copyMemory, initializeTexture, copyMemoryToTexture, copyTextureToMemory, copyTexture,
+                blitTexture:
+            return accessesOf(r, (texture) => textures[cast(Texture*) texture]);
         case beginRenderPass:
-            Command[] all;
-            foreach (ref color; r.pass.colors[0 .. r.pass.colorCount])
-                all ~= of(viewed[cast(RenderView*) color.view], Stage.colorOutput,
-                    color.load == LoadOp.load ? Access.colorRead | Access.colorWrite : Access.colorWrite);
-            assert(r.pass.depthStencil.view is null, "no trace uses depth");
-            return all;
+            bound.pass = &r.pass;
+            return attachments(Moment.begin);
+        case endRenderPass:
+            return attachments(Moment.end);
         case bindPso:
-            bound = stagesOf[cast(Pso*) r.pso];
+            bound.stages = stagesOf[cast(Pso*) r.pso];
             return null;
         case drawIndexed:
-            return touch(r.indices, Stage.indexInput, Access.indexRead) ~ shaders();
-        case drawIndirect, dispatchIndirect:
+            return touch(r.indices, Stage.indexInput, Access.indexRead) ~ shaders() ~ attachments(Moment.draw);
+        case drawIndirect:
+            return touch(r.arguments.arguments, Stage.indirect, Access.indirectRead) ~ shaders()
+                ~ attachments(Moment.draw);
+        case dispatchIndirect:
             return touch(r.arguments.arguments, Stage.indirect, Access.indirectRead) ~ shaders();
         case drawIndexedIndirect:
             return [touch(r.indices, Stage.indexInput, Access.indexRead),
-                touch(r.arguments.arguments, Stage.indirect, Access.indirectRead)] ~ shaders();
-        case draw, dispatch:
+                touch(r.arguments.arguments, Stage.indirect, Access.indirectRead)] ~ shaders()
+                ~ attachments(Moment.draw);
+        case draw:
+            return shaders() ~ attachments(Moment.draw);
+        case dispatch:
             return shaders();
         case drawMesh:
             assert(0, "no trace uses meshes");
-        case setTextureDescriptorHeap, setSamplerDescriptorHeap, endRenderPass, setViewport, setScissor,
-                setDepthStencil, setBlendConstants, writeTimestamp:
+        case setTextureDescriptorHeap, setSamplerDescriptorHeap, setViewport, setScissor, setDepthStencil,
+                setBlendConstants, writeTimestamp:
             return null;
         }
     }
@@ -489,6 +494,7 @@ struct Track
             assert(resetCommandPool(pool) == GpuError.none);
         rootsUsed = 0;
         recorded = null;
+
         seed += 2;
     }
 
