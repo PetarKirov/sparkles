@@ -187,6 +187,34 @@ unittest
     }
 }
 
+@("ownership.outstandingAtEveryParent")
+@system
+unittest
+{
+    // A retired extent of one parent holds back the other's reset as well.
+    TestClock clock;
+    auto x = Bits(0, 2), y = Bits(2, 2);
+    alias F = FallbackAllocator!(Bits*, Bits*);
+    auto r = Timed!F(F(&x, &y), &clock);
+    const e = r.allocate(1);
+    assert(x.isLive(e) && r.deallocate(e, 1) && !x.deallocateAll() && !y.deallocateAll());
+    clock.value = 1;
+    assert(r.collect() == Collected(1, 0) && x.deallocateAll() && y.deallocateAll());
+}
+
+@("ownership.segregatorWhoseRulesDisagree")
+@system
+unittest
+{
+    // The size names one parent and the space the other: refused by both, for
+    // an extent that is live there.
+    auto small = Bits(0, 4), large = Bits(4, 12);
+    auto s = Segregator!(2, Bits*, Bits*)(&small, &large);
+    const a = small.allocate(3), b = large.allocate(1);
+    assert(a && b && !s.deallocate(a) && !s.deallocate(b) && !s.isLive(a) && !s.isLive(b));
+    assert(small.isLive(a) && large.isLive(b));
+}
+
 @("ownership.refusedResetChangesNothing")
 @system
 unittest

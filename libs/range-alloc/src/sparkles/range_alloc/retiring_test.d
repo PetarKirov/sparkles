@@ -142,6 +142,32 @@ unittest
     assert(bits.allocate(1) == a && r.collect() == Collected.init && bits.isLive(a));
 }
 
+@("retiring.aParentThatRefusesAtOnce")
+@safe pure nothrow @nogc
+unittest
+{
+    // The point is reached and the parent refuses what it called live: the
+    // free returns `false`, counts as dropped, and is not offered again.
+    static struct Refusing
+    {
+        enum ulong alignment = 1;
+        int asked;
+        Extent!Slots allocate(ulong n) => Extent!Slots(0, n);
+        bool isLive(Extent!Slots e) => true;
+        bool freesInAnyOrder() => true;
+        bool deallocate(Extent!Slots e)
+        {
+            ++asked;
+            return false;
+        }
+    }
+
+    auto r = Retiring!(Refusing, TestClock)(Refusing(), TestClock(5));
+    const e = r.allocate(1);
+    assert(!r.deallocate(e, 3) && r.dropped == 1 && r.pending == 0 && r.outstanding == 0);
+    assert(r.collect() == Collected.init && (() @trusted => r.parent.asked)() == 1);
+}
+
 @("retiring.aParentThatThrows")
 @system
 unittest
