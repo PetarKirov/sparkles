@@ -1925,8 +1925,16 @@ directory, produced by the code committed beside it; all were recorded between
     `r32Uint` to `rgba8Unorm` among them, leaves `end` returning
     `invalidArgument` and the submission rejected (RHC11). _Conversion:_
     values halfway between two of a format's, 0, 1 and values outside 0–1,
-    written and blended, in linear and sRGB targets, within RHG12. Each row
-    of RHG9 is also created, used and compared with the capability record.
+    written and blended, in linear and sRGB targets, within RHG12. Each factor
+    and operation is blended into a normalized, an sRGB and a 16-bit float
+    target, with sources and alphas just below 1, near 0 and about 1/2, and
+    compared with RHG12's bound, computed in 64-bit floats; a source of
+    2.2 × 10^−5 and an alpha of 0.999997 over a destination of 1 are one case
+    (RHI-D235). Clears of `r32Uint`, and of each 8- and 16-bit integer format
+    the device can clear, signed and unsigned, to a value above the range and
+    to one below give the nearest end of it, and a clear of `r32Uint` to 2^24
+    is exact. Each row of RHG9 is also created, used and compared with the
+    capability record.
 
 33. **The Metal presenter** (planned). P1 and F1's present half name Vulkan's
     swapchain, semaphores, fences and extensions; this is their counterpart

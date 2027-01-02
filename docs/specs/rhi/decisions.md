@@ -2038,11 +2038,11 @@ each thing kept from them was checked against both:
   covers no blit and no clear; RHB2 names the whole transfer stage.
 
 The tolerances are Vulkan's for conversion. For blending and filtering no
-source gives a bound a test could use, so one value further is chosen. R2's
-and R7's runs of oracle 32 check both backends against values a CPU computes,
-not against each other. A multisampled texture, a view in another format, a
-copy of a depth-stencil texture and a format outside the table stay out of
-the profile until a consumer asks.
+source gives a bound a test could use, so one value further is chosen, which
+RHI-D235 replaces for blending. R2's and R7's runs of oracle 32 check both
+backends against values a CPU computes, not against each other. A multisampled
+texture, a view in another format, a copy of a depth-stencil texture and a
+format outside the table stay out of the profile until a consumer asks.
 
 ### RHI-D106: Metal splits a copy whose pitch is too wide
 
@@ -4684,6 +4684,42 @@ did not make, which RHI-D233 adds.
 Nobody has read three of those: a present, a discard and a destruction of the
 presenter after its frames' timeline is gone. They have the page's one answer
 for every later look, and the plan keeps the item open for them.
+
+### RHI-D235: A blend's bound follows from its operands
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a device breaks the bound, or R7 measures Apple's blending.
+
+RHI-D105 let a blended result be one value further apart. R2's tests found a
+16-bit float blend on RADV 8132 values away: a source of 2.2 × 10^−5 with an
+alpha of 0.999997 over a destination of 1 gave 5.10 × 10^−4 for
+2.55 × 10^−5. That is legal. Vulkan computes a blend with a precision no lower
+than the destination's, so the alpha may be rounded to 16 bits first, and one
+minus it then keeps only the rounding. The distance counted in values of the
+result says nothing where the result is nearly zero.
+
+RHG12 therefore bounds the error by what the operands can lose, which a test
+computes for any factor and operation. The same bound holds for normalized and
+sRGB targets, where one value further does not. With every operand and product
+rounded to nearest in the format, source-over on 8 bits stays within that, and
+other factors reach four values. In sRGB, whose steps near black are a
+thirtieth of those near white, source-over reaches 14 values and other factors
+more than 40.
+
+A simulation drew operands for every pair of factors and the three operations,
+rounded each operand either way and each operation to nearest in the format,
+and compared the result with the bound: 16-bit and 11-bit floats came to 0.998
+and 0.99 of it, sRGB to 0.97 and 8-bit normalized to 0.77. Two steps for the
+arithmetic were too few only where both factors are one minus something, by
+3.5 %, so those have three. Arithmetic that is kept to a float format and
+rounds toward zero can pass the bound, by 45 % in its last step alone. Vulkan
+does not forbid it, and the contract does.
+
+Vulkan does not saturate an integer clear value: it casts an unsigned one to
+fewer bits and leaves a signed one out of range undefined. The library
+saturates it, so every path gives one result. The clear value of an attachment
+is four floats for every format, so a whole number above 2^24 may not be exact;
+a shader writes such a value instead.
 
 ## Open questions
 

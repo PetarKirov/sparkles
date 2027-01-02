@@ -560,12 +560,46 @@ in so:
 
 Sampling an sRGB texture **must** decode colour to linear before filtering, a
 blit **must** read its source as sampling does, and blending on an sRGB target
-**must** happen in linear values. A blended
-or linearly filtered result **may** be one value further apart, for the
-arithmetic before the conversion; a test of a linear filter uses positions
-whose weights are multiples of 1/16, the coarsest step Vulkan allows, and a
-test of a nearest blit positions at least 1/8 of a texel from a boundary.
-Copies convert nothing.
+**must** happen in linear values. A linearly filtered result **may** be one
+value further apart, for the arithmetic before the conversion; a test of a
+linear filter uses positions whose weights are multiples of 1/16, the coarsest
+step Vulkan allows, and a test of a nearest blit positions at least 1/8 of a
+texel from a boundary. Copies convert nothing.
+
+A clear value for an integer format **must** be saturated by the library to
+the range of the format's components, before the driver sees it. It is given
+as a float, so a whole number is exact up to 2^24.
+
+A blend has a bound of its own in place of the table's last column, since an
+implementation **may** round the blend's operands, each to one of the two
+nearest values of the destination's format, before it computes. Let `S` and
+`D` be the source and destination components, `F` and `G` their factors and `R`
+the exact result, all of them linear values, and clamped to 0–1 unless the
+format is float. Let `step(x)` be the distance between the two values of the
+format about the magnitude of `x`; where that is a value itself, the distance to
+the next one up, or down from the last. The stored component **must** differ
+from `R` by at most the bound, which includes the conversion:
+
+```text
+bound = E + n * step(M + E)
+E     = (|S| + step(S)) * e(F) + |F| * step(S) + |D| * e(G)
+M     = max(|S * F|, |D * G|, |R|)
+```
+
+- `e` of a factor is 0 for zero, for one and for a factor made of the
+  destination alone; `step(x)` for `x` and for one minus `x`, `x` being the
+  source colour, the source alpha or a blend constant; and the source alpha's
+  step for the saturated source alpha of a colour.
+- `n` is 2, or 3 where both factors are one minus something or the saturated
+  source alpha.
+- The steps are those of the component being written. On an sRGB target a
+  colour's are the distances between decoded values, and an alpha used as its
+  factor keeps alpha's steps.
+
+The minimum and the maximum take no factor, and their bound is `step(S)`.
+Blending by the source alpha `a` and one minus it, all values positive, gives
+`(S + D) * step(a) + a * step(S) + 2 * step(R)`, but for terms of a smaller
+order.
 
 _Sources:_ Vulkan's [floating-point to normalized
 conversion](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html#fundamentals-fpfixedconv),
@@ -573,8 +607,13 @@ conversion](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html#funda
 conversion](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html#fundamentals-fp-conversion)
 and
 [blending](https://docs.vulkan.org/spec/latest/chapters/framebuffer.html#framebuffer-blending).
-Its rules are looser than a test needs for blending and filtering, and Apple
-publishes no bound there, so the one value further is chosen here.
+Vulkan computes a blend at no less than the destination's precision and bounds
+neither its error nor a filter's as a test needs, and Apple publishes no bound
+for either, so both bounds are chosen here
+([RHI-D235](./decisions.md#rhi-d235-a-blend-s-bound-follows-from-its-operands)).
+Vulkan
+[casts](https://docs.vulkan.org/refpages/latest/refpages/source/VkClearColorValue.html)
+an integer clear value to fewer bits and saturates none.
 
 **RHG13: Raster conventions.** On every path:
 
