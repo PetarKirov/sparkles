@@ -367,7 +367,16 @@ directory, produced by the code committed beside it; all were recorded between
     with `DescriptorHeapEXT` and `SampledImageArrayNonUniformIndexing`, and for
     one that declares two forbidden ones, where it names either (RHI-D240). Null
     too must be given for a stated workgroup size that differs from the one the
-    binary records (RHP4), and a raster PSO with no fragment stage fails with
+    binary records, for one whose width alone is stated, for a module whose
+    size is a specialization constant, stated and not, and, with
+    `unsupported`, for one whose workgroup is wider than the device takes,
+    each of a compute, a mesh and a task stage in turn where the device has
+    them; unstated, the size is the binary's. On Metal every stage with
+    workgroups left unstated in turn, the others stated, gives null with
+    `invalidArgument`, and a PSO of each with its size stated, unequal ones
+    for the task and the mesh stage, writes one element for each invocation of
+    one workgroup, as many as stated (RHP4, RHI-D263). A raster PSO with no
+    fragment stage fails with
     `invalidArgument` (RHP5), each description otherwise without fault. One with a
     mesh stage on a device that lacks mesh shading and no fragment stage gives
     either that value or `unsupported` (RHG1, RHI-D241); nothing may crash. A Metal workgroup mismatch,

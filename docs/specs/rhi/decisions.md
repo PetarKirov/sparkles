@@ -5271,6 +5271,21 @@ slices pair by pair let a blit read a slice that another pair of it writes.
 A command whose regions are wrong is one error, like a pass that RHC3 refuses:
 one bad number breaks several of these rules at once.
 
+### RHI-D263: Each stage with workgroups has its size
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a Metal library is found to record the size.
+
+RHP4 spoke of a compute PSO. A mesh and a task shader run in workgroups too, and
+Metal's mesh draw takes the size of each
+([its parameters](https://developer.apple.com/documentation/metal/mtl4rendercommandencoder/drawmeshthreadgroups%28threadgroupspergrid%3Athreadsperobjectthreadgroup%3Athreadspermeshthreadgroup%3A%29)).
+The rule now holds for every such stage.
+
+A size left at zero had no meaning where the binary carries none. Any guess runs
+another number of invocations than the shader was written for, so the creation
+fails. A program that means to run on Metal therefore states every size, and
+Vulkan checks it against the module.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

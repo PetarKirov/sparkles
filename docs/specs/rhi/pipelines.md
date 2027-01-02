@@ -145,15 +145,29 @@ progress. Data one dispatch publishes for another **must** cross a barrier
 within a submission (RHS1), or the barriers or waits RHS5 names between
 submissions; an observation orders no device work.
 
-**RHP4: Workgroup size.** A compute PSO's workgroup size **must** equal the
-size the shader was compiled with. Where the binary records it, the backend
-**must** take it from the binary and reject a different stated size, returning
-null as RHP1 does; where
-the binary does not record it (Metal), the stated size is authoritative and
-a mismatch is a programmer error the debug mode cannot see.
+**RHP4: Workgroup size.** A compute, a mesh and a task stage each has a
+workgroup size, stated beside its binary, which **must** equal the size the
+shader was compiled with. This holds for each of them apart; a vertex or a
+fragment stage, and one left out, has none, and what is stated there is
+ignored. A size whose three components are zero is unstated and asks for the
+binary's.
+
+Where the binary records the size so that the backend can read it, the backend
+**must** take it from the binary and reject a different stated one. Where the
+binary does not record it (Metal), the stated size is authoritative, a
+mismatch is a programmer error the debug mode cannot see, and an unstated one
+**must** be refused. A Vulkan module that records it in a form the backend
+does not evaluate, as a specialization constant, **must** be refused, whatever
+is stated, and so **must** a stated size with one or two components of zero on
+every path. Each of these creations returns null with `invalidArgument`, and
+one whose size, stated or the binary's, is past the device's limits null with
+`unsupported`
+([RHI-D263](./decisions.md#rhi-d263-each-stage-with-workgroups-has-its-size)).
 
 _Rationale:_ Vulkan ignores the stated size and Metal uses only the stated
-size, so a wrong value is harmless on one and silently wrong on the other.
+size, so a wrong value is harmless on one and silently wrong on the other. An
+unstated one that Metal took for 1×1×1 would run one lane of a shader written
+for eight.
 
 ## 2. Pipeline state
 
