@@ -3119,6 +3119,22 @@ the first: the source the backend computes, and the native mask only where a
 call is made. A copy between the barriers, whose result the last dispatch
 reads, gives the later one a dependency the first cannot carry.
 
+### RHI-D158: Two readings at e703b4e78
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a fixture of oracle 23 is rewritten in substance.
+
+Astra and a Claude model classified at `e703b4e78` the three controls that
+RHI-D154 had left unread, each before seeing the other's answers and neither
+blind. They agree with each other and with the page: the draw in the closed
+pass and the texture of the dropped copy are clean, and the present after an
+observed loss returns `deviceLost` with no report and no native call. With
+them every variant of oracle 23 has two agreeing readings.
+
+Their notes made inputs definite, such as where the PSO is bound and that the
+texture has no live view. RHI-D156 adds a check of P1's creation structures.
+Neither changes a verdict, so neither needs a new reading.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

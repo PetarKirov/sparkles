@@ -140,7 +140,7 @@ The specification is a draft. Its gate requires:
       to count as the second reading; the fixtures RHI-D87 to RHI-D101 add
       have no second classification. The later fixtures are the
       next item's.
-- [ ] Two readers classify each fixture of oracle 23 that is newer than that
+- [x] Two readers classify each fixture of oracle 23 that is newer than that
       amendment, and agree. The eighteenth round's reader, astra, a GPT-6.3
       model and so the first that is not a Claude model, classified every
       trace at `3af473450` (RHI-D115). With the returning reader's tables of
@@ -168,10 +168,12 @@ The specification is a draft. Its gate requires:
       a discard, a copy as a lease's first access, and the results on a lost
       device, were read at `9eb523bc0` by the same two
       (`rhi-review-9eb523bc0-astra-22/`, `rhi-review-9eb523bc0-traces/`), who
-      agree again (RHI-D154). The item stays open for P1's three controls of
-      RHI-D151 alone, and so for R5: a draw in a pass left open when the lease
-      ended, a loss observed just before the present, and a texture that only
-      a dropped copy names. Oracle 33, which stands for P1
+      agree again (RHI-D154). P1's three controls of RHI-D151, a draw in a
+      pass left open when the lease ended, a loss observed just before the
+      present, and a texture that only a dropped copy names, were read at
+      `e703b4e78` by both (`rhi-review-e703b4e78-astra-23/`,
+      `rhi-review-e703b4e78-traces/`), who agree (RHI-D158), so every variant
+      has its two readings. Oracle 33, which stands for P1
       and F1 on
       Metal and is no trace of oracle 23, needs no second reading, though both
       read it. Oracle 23 requires two readers of a trace before a slice relies
@@ -274,9 +276,17 @@ The specification is a draft. Its gate requires:
       R8. The decisions RHI-D150 to RHI-D153, which the author took under the
       owner's delegation, answer the findings, and RHI-D154 the readings of the
       traces (`rhi-review-9eb523bc0-astra-22/`).
-- [ ] The twenty-third independent round, of the RHI-D150 to RHI-D154
-      amendment, with a verdict for R2, for R5 and for R7, and a reading of
-      P1's three new controls.
+- [x] The twenty-third independent round, of the RHI-D150 to RHI-D154
+      amendment, at `e703b4e78` (2027-01-02), by astra, with three blocking
+      findings, each in what the round before had added: R1, R2 and R4 ready;
+      R3 not ready, for the programmer error that poisons a recording; R5 not
+      ready, for a clipped swapchain without copies; R7 not ready, for a test
+      that asked for a redundant native barrier; no verdict on R6 and R8. The
+      decisions RHI-D155 to RHI-D157, which the author took under the owner's
+      delegation, answer the findings, and RHI-D158 the readings of the traces
+      (`rhi-review-e703b4e78-astra-23/`).
+- [ ] The twenty-fourth independent round, of the RHI-D155 to RHI-D158
+      amendment, with a verdict for R3, for R5 and for R7.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
@@ -389,8 +399,9 @@ RHB15's tolerance on both drivers, against the reference canvas.
 
 **Obligations:** RHV1–RHV9, and the debug-mode halves of RHD7, RHM4, RHM9,
 RHC4, RHS2 and RHG4. **Prerequisites:** R2; RHI-D142 settles what the history
-keeps until a submission's outcome is known, and RHI-D143 how a `submit` is
-held. **Deliverable:** the tracker,
+keeps until a submission's outcome is known, RHI-D143 how a `submit` is held,
+and RHI-D155 which commands of a poisoned recording are checked.
+**Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
 programmer error, captured before the native call and never run (RHI-D127), is
