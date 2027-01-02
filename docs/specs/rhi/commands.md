@@ -456,13 +456,19 @@ with the next barrier's `before` stages and every stage logically earlier
 than one of them. A write is made visible to a later access when
 some barrier of the chain names the write's stage and kind in `before` and
 `beforeAccess`, and that barrier or a later one of the chain names the
-access's stage and kind in `after` and `afterAccess`. Each access kind **must** be valid only in the
-stages of the table in [the stage and access table](#_3-stages-and-access-kinds),
-and a barrier naming another pair is a programmer error. Every rule here
-reads a barrier's `before` and `after` stages as its effective stages, and
-its `beforeAccess` and `afterAccess` as its effective access kinds
-([section 3](#_3-stages-and-access-kinds)), taken before any widening to
-logically earlier or later stages and before any intersection of a chain.
+access's stage and kind in `after` and `afterAccess`.
+
+Each access kind that a barrier names on a side **must** be valid, by [the
+stage and access table](#_3-stages-and-access-kinds), in at least one of the
+stages it names on that side, `allCommands` standing for every stage but
+`host`. A barrier with a kind valid in none of them is a programmer error, one
+however many it has. This is judged on the barrier as it is given, and a stage
+that the device or the queue does not offer counts. Every other rule here
+reads a barrier's `before` and `after` stages as its effective stages, and its
+`beforeAccess` and `afterAccess` as its effective access kinds ([section
+3](#_3-stages-and-access-kinds)), taken before any widening to logically
+earlier or later stages and before any intersection of a chain
+([RHI-D261](./decisions.md#rhi-d261-a-barrier-is-judged-as-it-is-given)).
 
 _Rationale:_ A compute write made visible to the vertex stage is not visible
 to a fragment read in Vulkan, though the barrier's execution scope covers
@@ -592,7 +598,9 @@ emitting an access kind with no stage that allows it is invalid natively
 (Vulkan's valid usage, such as 03909). A barrier from `compute` and `shaderWrite`
 to `mesh` and `shaderRead` on a device without mesh shading, or to
 `fragment` and `shaderRead` on a compute-only queue, is therefore legal,
-and orders and makes visible nothing on its destination side. The backend
+and orders and makes visible nothing on its destination side. What is dropped
+so is no error, and what RHS1 calls one is judged before anything is dropped.
+The backend
 and the debug mode (RHV3) **must** compute the effective stages and access
 kinds the same way, before widening and intersection (RHS1).
 

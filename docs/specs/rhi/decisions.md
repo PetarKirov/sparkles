@@ -5233,6 +5233,18 @@ program says the draw may take, and the exact bytes are not known. A program
 that writes an unused part of it meanwhile passes a shorter range, or orders the
 write.
 
+### RHI-D261: A barrier is judged as it is given
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHS1.
+
+A barrier that names `shaderRead` at `transfer` is a mistake, and one that names
+it at `fragment` on a compute-only queue is legal and orders nothing there
+(RHI-D78). Once the stages a queue lacks are taken away, the access kinds of
+both are the same: none. Every rule read the barrier after that, the one that
+finds the mistake too, so it could not. That one rule now reads what the program
+wrote, and every other what is left.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

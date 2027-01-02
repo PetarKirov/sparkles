@@ -237,8 +237,9 @@ one that is null, misaligned or in no live heap of the device, one error a
 root (RHP11);
 a shader write an exact declaration places over the index data or
 indirect arguments of its own command (commands section 2), the same with a
-conservative declaration being a possible hazard (RHV8); a barrier naming a
-stage and access pair RHS1 does not allow;
+conservative declaration being a possible hazard (RHV8); a barrier naming on a
+side an access kind valid in none of the stages it names there, whether or not
+the queue offers them (RHS1);
 a signal of another queue's timeline, a value that does not increase, a value
 signalled or waited for farther than `maxTimelineStep` from the timeline's
 current value or

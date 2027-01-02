@@ -513,8 +513,14 @@ directory, produced by the code committed beside it; all were recorded between
       execution order without visibility: a hazard at the read; repeat as
       read then write with empty access kinds, and as two writes. Write–read
       and write–write need visibility, read–write only execution order
-      (RHS1). Removing a stage while keeping an access kind that stage does
-      not allow is a separate case, an API error (RHS1, RHV4).
+      (RHS1). Removing a stage while keeping an access kind that no stage left
+      allows is a separate case, an API error (RHS1, RHV4). Three barriers
+      from `compute` and `shaderWrite` stand side by side: to `transfer` and
+      `shaderRead`, one API error on every queue; to `transfer` with no access
+      kind, clean; and to `fragment` and `shaderRead` on a compute-only queue,
+      clean, though both it and the first end with the same effective access
+      kinds, none (RHI-D261). So is one to `host` and `hostRead`, and one to
+      `allCommands` and `hostRead` is an error.
     - **S2:** a dispatch writes a root, indices and indirect arguments, a
       barrier makes them visible to the shader, index and indirect stages,
       and a draw consumes them: clean, with one incomplete-coverage report
