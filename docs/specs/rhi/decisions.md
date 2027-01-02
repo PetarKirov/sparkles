@@ -4745,8 +4745,9 @@ emulated heaps was wrong, so RHP1 now has a reason for each case.
 ### RHI-D237: Three refusals R2 had to choose a value for
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit when** a depth-only pass, such as a shadow map or a depth prepass,
-asks for a PSO without a fragment stage.
+its reports settled by RHI-D242 · **Revisit when** a depth-only
+pass, such as a shadow map or a depth prepass, asks for a PSO without a fragment
+stage.
 
 - **No fragment stage.** RHP5 takes one fragment stage and did not say what
   leaving it out gives. Creation fails with `invalidArgument`. Vulkan and Metal
@@ -4843,6 +4844,20 @@ either way. RHG1 therefore allows any value that applies, for every creation. A
 test of one value gives a description with that fault alone. Presenters are
 apart, since their values tell a program what to do next and RHW1, RHW2 and
 RHW7 order them already. So is a lost device, where RHQ6 decides.
+
+### RHI-D242: The one report is for a programmer error
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D155 or RHI-D237.
+
+RHC11 gave every command refused for its arguments one report of the debug mode,
+and RHV8 knows an API error only for what RHV4 lists. Two refusals were missing
+there. A row pitch shorter than a row, or a slice pitch shorter than a slice, is
+a programmer error like the other pitches, so RHV4 lists both. A timestamp on a
+queue without valid bits is not: a program may find the lack by asking, as with
+a mesh stage. It poisons with `unsupported` and the callback is told, and the
+debug mode adds nothing. RHC10 had called it a command recorded in a wrong place
+and now leaves it to RHC8.
 
 ## Open questions
 

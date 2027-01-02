@@ -1847,8 +1847,13 @@ directory, produced by the code committed beside it; all were recorded between
     `invalidArgument` (RHC7, RHC11, RHI-D189), and so do a pitch of each
     kind oracle 30 lists and a second timestamp in one slot; a timestamp on a
     queue whose valid bits the test hides gives `unsupported` (RHC8,
-    RHI-D237). Each check comes before the reservation: in a pool with no room
-    left the value is the same.
+    RHI-D237), told to the callback and no API error of the debug mode, its twin
+    on a queue with valid bits being clean (RHV8, RHI-D242). Each check comes
+    before the reservation: after a valid command, for the repeated timestamp its
+    first write, has taken the last command slot of a real recording, the value
+    is the same and no native call is made. An overflow buffer checks none of
+    it. A slot written before a reset whose native begin fails is free again
+    afterwards.
 30. **Profile conformance** (planned). One field of a resumed pass changed
     at a time (render area, load operation, clear value); a texture description whose memory
     requirements exclude the texture heap's memory; and each feature RHB1 and
@@ -1867,15 +1872,16 @@ directory, produced by the code committed beside it; all were recorded between
     created (RHB1, RHB16, RHP5). An indirect draw of count two, whose
     records the shader tells apart by first instance, runs on every path
     and draws both records (RHC5, RHC6, RHM7, RHB1, RHB3, RHB16,
-    RHI-D63). Copy pitches that are not a whole number of texel blocks, a
-    slice pitch that is not a multiple of the row pitch, pitches that do
-    not narrow to 32 bits, a row pitch of 2^31 bytes on a 1×2 RGBA8 copy,
+    RHI-D63). Copy pitches that are not a whole number of texel blocks, a row
+    pitch of 4 on a 2×2 RGBA8 copy, a slice pitch that is not a multiple of the
+    row pitch, one of 8 on the same copy with rows of 8, pitches that do not
+    narrow to 32 bits, a row pitch of 2^31 bytes on a 1×2 RGBA8 copy,
     whose 2^29 texels narrow, and a copy whose last byte, computed in 64
     bits, lies past its range, each leave `end` returning `invalidArgument` with
     no native copy recorded, and are reported in the model, the pitch of 5
-    among them as a case of its own; a row pitch of 2^31 − 4 bytes passes the
-    checks, and the legal twins read back equal on every path
-    (RHC7, RHV4, RHI-D65). Row pitches one block below, at and one block above
+    among them as a case of its own, each decided before Metal splits a copy; a
+    row pitch of 2^31 − 4 bytes passes the checks, and the legal twins read back
+    equal on every path (RHC7, RHV4, RHI-D65). Row pitches one block below, at and one block above
     Metal's native limit for the format, each on a region of three rows, for
     `rgba8Unorm` and a compressed format where the device has one, upload and
     read back equal on every path; on Metal the recorded native copies show,

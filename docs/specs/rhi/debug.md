@@ -177,8 +177,9 @@ buffer, a dispatch after a render pass with no `bindPso` since, and a draw
 in a render pass that relies on a PSO bound before that pass began (RHC4);
 a GPU range that spans two heaps (RHM4), overlapping copy ranges or ranges of
 unequal size, a copy
-row pitch that is not a whole number of texel blocks or exceeds 2^31 − 1
-bytes, a slice pitch that is not a whole multiple of the row pitch, a
+row pitch that is not a whole number of texel blocks, is shorter than a row of
+the region or exceeds 2^31 − 1 bytes, a slice pitch that is not a whole
+multiple of the row pitch or is shorter than a slice of the region's rows, a
 pitch that does not narrow to 32 bits, and a copy whose last byte lies past
 its memory range (RHC7); a copy or a blit whose formats, aspects or filter the
 profile does not pair, whose region leaves its mip level, is empty or breaks

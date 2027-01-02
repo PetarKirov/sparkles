@@ -126,8 +126,10 @@ information to match but for those flags.
 **RHC10: Where each command may be recorded.** The commands **must** be
 legal only where this table allows, inside or outside a render pass and in
 a command buffer whose pool's queue (RHC1) is of a kind the table names
-([RHQ1](./submission.md#_1-queues-and-submissions)), and any other place is
-a programmer error the debug mode **must** report. A render pass **must**
+([RHQ1](./submission.md#_1-queues-and-submissions)), and any other place is a
+programmer error the debug mode **must** report, but for a timestamp on a
+queue without valid bits, which is a lack of support (RHC8). A render pass
+**must**
 be begun only on a general queue:
 
 | Commands                                                                                                                          | Render pass | Queues                                                                                                     |
@@ -234,7 +236,10 @@ they use nothing ([RHG7](./SPEC.md#_4-requirements-that-span-the-topics));
 that value (RHQ14). These checks of a command's arguments come before any
 space is reserved. The debug mode checks the command that poisons a recording
 like any
-other, so one whose arguments are refused gets its one report there, and a
+other, so one refused for an error RHV4 lists gets its one report there, while
+one refused for a lack of support, a timestamp on a queue without valid bits
+among them, gets none and is an ordinary failure, told to the diagnostic
+callback alone, and a
 command
 that enters a recording already poisoned for an ended lease's handle alone
 ([RHW2](./presentation.md#requirements)). Ending a recording already poisoned
