@@ -290,7 +290,7 @@ hash of an input gives its store path, so none has to wait for the evaluation.
 evaluated development shell to the jobs that need it: its environment and the
 store paths that names, as a run artifact. Those jobs **must** enter the
 shell from it without evaluating the flake, and **must** evaluate the flake when
-the artifact is missing or one of its paths cannot be fetched. The environment
+the artifact is missing or incomplete, or one of its paths cannot be fetched. The environment
 **may** be kept between runs under the shell's own store hash, which covers
 everything it is made of.
 

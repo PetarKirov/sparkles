@@ -280,7 +280,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/devshell
-          key: devshell-env-v1-${{ steps.bootstrap.outputs.devshell }}
+          key: devshell-env-v2-${{ steps.bootstrap.outputs.devshell }}
 
       # Not fatal, nor is the upload: without the artifact each job evaluates the
       # flake itself, only slower.
@@ -291,6 +291,7 @@ jobs:
         run: ci/devshell-handoff.sh ci "$RUNNER_TEMP/devshell"
 
       - name: Hand the shell to the jobs after this one
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: devshell-ci-${{ runner.os }}-${{ runner.arch }}

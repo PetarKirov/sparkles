@@ -57,7 +57,12 @@ printf "Resolved devShell flake ref: '%s'\n" "${flake_ref:-<none>}"
 # `print-dev-env` directly propagates the real exit code.
 
 handoff=''
-if [ -n "$devshell" ] && [ -s "${CI_DEVSHELL_ENV:-}/env.sh" ] && [ -s "$CI_DEVSHELL_ENV/paths" ]; then
+whole() { # whether directory $1 holds all a handoff wrote
+  [ -s "$1/sums" ] && (cd "$1" && cksum env.sh direnv paths 2>/dev/null | cmp -s - sums)
+}
+if [ -n "$devshell" ] && [ -d "${CI_DEVSHELL_ENV:-}" ] && ! whole "$CI_DEVSHELL_ENV"; then
+  ci_notice 'The evaluated devShell is incomplete; evaluating the flake instead'
+elif [ -n "$devshell" ] && [ -d "${CI_DEVSHELL_ENV:-}" ]; then
   ci_group 'Fetching the devShell the bootstrap job evaluated'
   if xargs nix-store --option max-substitution-jobs 64 --realise < "$CI_DEVSHELL_ENV/paths" >/dev/null; then
     handoff=$(cd "$CI_DEVSHELL_ENV" && pwd)

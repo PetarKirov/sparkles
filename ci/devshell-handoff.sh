@@ -13,6 +13,7 @@
 #   env.sh  what `nix print-dev-env` printed, its shellHook included
 #   direnv  the direnv to activate it with
 #   paths   every store path the two name
+#   sums    the checksums of the three, so a part of them is not taken for all
 #
 # With the R2 credentials the paths' closures are copied to the cache and
 # rooted there, flake inputs included, which no build pushes. Without them, a job
@@ -42,6 +43,8 @@ xargs nix-store --check-validity --print-invalid < "$dir/candidates" | sort -u >
 comm -23 "$dir/candidates" "$dir/invalid" > "$dir/paths"
 rm "$dir/candidates" "$dir/invalid"
 printf 'The %s shell names %s store paths.\n' "$shell" "$(wc -l < "$dir/paths" | tr -d ' ')"
+
+(cd "$dir" && cksum env.sh direnv paths) > "$dir/sums"
 
 xargs "$here/gc-root.sh" "devshell-$shell" < "$dir/paths"
 
