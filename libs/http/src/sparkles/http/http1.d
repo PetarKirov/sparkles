@@ -105,6 +105,63 @@ struct Pending
     }
 }
 
+// Writing into the output of an engine, or into a `Measure`.
+
+private @safe pure nothrow @nogc
+{
+    struct Measure
+    {
+        size_t length;
+
+    @safe pure nothrow @nogc:
+        bool put(scope const(ubyte)[] bytes)
+        {
+            length += bytes.length;
+            return true;
+        }
+    }
+
+    bool put(Sink)(ref Sink to, scope const(char)[] text) => to.put(cast(const(ubyte)[]) text);
+
+    bool putNumber(Sink)(ref Sink to, ulong value, uint radix)
+    {
+        char[20] digits;
+        size_t at = digits.length;
+        do
+            digits[--at] = "0123456789abcdef"[cast(size_t)(value % radix)];
+        while ((value /= radix) != 0);
+        return put(to, digits[at .. $]);
+    }
+
+    bool putField(Sink)(ref Sink to, scope const(char)[] name, scope const(char)[] value)
+        => put(to, name) && put(to, ": ") && put(to, value) && put(to, "\r\n");
+
+    bool putFields(Sink)(ref Sink to, scope ref const Fields fields)
+    {
+        foreach (i; 0 .. fields.length)
+        {
+            const field = fields[i];
+            if (!putField(to, field.name, field.value))
+                return false;
+        }
+        return true;
+    }
+
+    // H1S2.
+    bool putFraming(Sink)(ref Sink to, BodySize size)
+    {
+        final switch (size._kind)
+        {
+            case BodySize.Kind.none:
+                return true;
+            case BodySize.Kind.known:
+                return put(to, "Content-Length: ") && putNumber(to, size._length, 10) && put(to, "\r\n");
+            case BodySize.Kind.unknown:
+                return putField(to, "Transfer-Encoding", "chunked");
+        }
+    }
+}
+
 /// ditto
 struct Http1(Role role_)
 {
@@ -751,20 +808,12 @@ struct Http1(Role role_)
     static if (isClient)
     {
         /**
-        Sends the head of a request. The connection has to be idle.
-
-        Params:
-            line = the first line, and what the request asks of the connection
-            origin = where the request goes; `Host` comes from here
-            size = the length of the body
-            fields = the program's fields
-            more = fields that a driver adds behind them, or null
+        What $(LREF request) would say about a request of these limits, without a
+        connection: a driver asks before it looks for one.
         */
-        HttpResult!void request(in RequestLine line, in Origin origin, BodySize size, ref const Fields fields,
-            scope const(Fields)* more = null)
+        static HttpResult!void checkRequest(in Limits limits, in RequestLine line, in Origin origin, BodySize size,
+            ref const Fields fields, scope const(Fields)* more = null)
         {
-            if (!isIdle || _lent)
-                return callerErr!void("the connection is busy or closed");
             const isConnect = line.method == "CONNECT";
             if (!isToken(line.method))
                 return callerErr!void("the method is empty or has a byte that methods cannot have");
@@ -784,43 +833,79 @@ struct Http1(Role role_)
                 || line.form != TargetForm.path || !isProtocol(line.upgrade) || line.upgrade.length > _offer.length))
                 return callerErr!void("only a GET without a body can offer one protocol");
 
-            beginExchange();
+            Measure head;
+            cast(void) putRequestHead(head, line, origin, size, fields, more);
+            const count = fields.length + (more is null ? 0 : more.length);
+            const isLarge = head.length + 32 * count > limits.headBytes;
+            if (isLarge || count > limits.headFields)
+                return httpErr!void(HttpError(HttpErrorKind.limit, HttpPhase.request, Processed.no,
+                    isLarge ? HttpLimit.headBytes : HttpLimit.headFields,
+                    rule: "the head of the request is too large"));
+            return httpOk();
+        }
+
+        private static bool sendsExpect(in RequestLine line, BodySize size)
+            => line.expectsContinue && size != BodySize.none && size != BodySize.of(0);
+
+        private static bool putRequestHead(Sink)(ref Sink to, in RequestLine line, in Origin origin, BodySize size,
+            ref const Fields fields, scope const(Fields)* more)
+        {
+            import sparkles.http.url : nameOf;
+
             Origin.AuthorityText room;
-            bool fits = put(line.method) && put(" ");
+            bool fits = .put(to, line.method) && .put(to, " ");
             final switch (line.form)
             {
                 case TargetForm.absolute:
-                    import sparkles.http.url : nameOf;
-
-                    fits = fits && put(nameOf(origin.scheme)) && put("://") && put(origin.authority(room))
-                        && put(line.target);
+                    fits = fits && .put(to, nameOf(origin.scheme)) && .put(to, "://")
+                        && .put(to, origin.authority(room)) && .put(to, line.target);
                     break;
                 case TargetForm.path:
-                    fits = fits && put(line.target);
+                    fits = fits && .put(to, line.target);
                     break;
                 case TargetForm.tunnel:
-                    fits = fits && put(origin.authority(room, alwaysPort: true));
+                    fits = fits && .put(to, origin.authority(room, alwaysPort: true));
                     break;
             }
-            fits = fits && put(" HTTP/1.1\r\n") && putField("Host", origin.authority(room, alwaysPort: isConnect))
-                && putFields(fields) && (more is null || putFields(*more));
+            fits = fits && .put(to, " HTTP/1.1\r\n")
+                && .putField(to, "Host", origin.authority(room, alwaysPort: line.form == TargetForm.tunnel))
+                && .putFields(to, fields) && (more is null || .putFields(to, *more));
             const sendsLength = line.method == "POST" || line.method == "PUT" || line.method == "PATCH";
-            fits = fits && putFraming(size == BodySize.none && sendsLength ? BodySize.of(0) : size);
-            const expects = line.expectsContinue && size != BodySize.none && size != BodySize.of(0);
-            if (expects)
-                fits = fits && putField("Expect", "100-continue");
+            fits = fits && .putFraming(to, size == BodySize.none && sendsLength ? BodySize.of(0) : size);
+            if (sendsExpect(line, size))
+                fits = fits && .putField(to, "Expect", "100-continue");
             if (line.upgrade !is null)
-                fits = fits && putField("Connection", "Upgrade") && putField("Upgrade", line.upgrade);
+                fits = fits && .putField(to, "Connection", "Upgrade") && .putField(to, "Upgrade", line.upgrade);
             else if (line.closes)
-                fits = fits && putField("Connection", "close");
-            if (!(fits && put("\r\n")))
-                return dropHead!void(0);
-            const count = fields.length + (more is null ? 0 : more.length);
-            if (_out.length + 32 * count > _limits.headBytes || count > _limits.headFields)
-                return dropHead!void(0, HttpError(HttpErrorKind.limit, HttpPhase.request, Processed.no,
-                    _out.length + 32 * count > _limits.headBytes ? HttpLimit.headBytes : HttpLimit.headFields,
-                    rule: "the head of the request is too large"));
+                fits = fits && .putField(to, "Connection", "close");
+            return fits && .put(to, "\r\n");
+        }
 
+        /**
+        Sends the head of a request. The connection has to be idle.
+
+        Params:
+            line = the first line, and what the request asks of the connection
+            origin = where the request goes; `Host` comes from here
+            size = the length of the body
+            fields = the program's fields
+            more = fields that a driver adds behind them, or null
+        */
+        HttpResult!void request(in RequestLine line, in Origin origin, BodySize size, ref const Fields fields,
+            scope const(Fields)* more = null)
+        {
+            if (!isIdle || _lent)
+                return callerErr!void("the connection is busy or closed");
+            const wrong = checkRequest(_limits, line, origin, size, fields, more);
+            if (wrong.hasError)
+                return wrong;
+
+            beginExchange();
+            if (!putRequestHead(_out, line, origin, size, fields, more))
+                return dropHead!void(0);
+
+            const isConnect = line.method == "CONNECT";
+            const expects = sendsExpect(line, size);
             _request = RequestKind(line.method == "HEAD", isConnect);
             _weClose = line.closes;
             _continued = !expects;
@@ -983,44 +1068,14 @@ struct Http1(Role role_)
 
     // ── the rest ────────────────────────────────────────────────────────────
 
-    private bool put(scope const(char)[] text) => _out.put(cast(const(ubyte)[]) text);
+    private bool put(scope const(char)[] text) => .put(_out, text);
+    private bool putNumber(ulong value, uint radix = 10) => .putNumber(_out, value, radix);
 
-    private bool putNumber(ulong value, uint radix = 10)
+    static if (!isClient)
     {
-        char[20] digits;
-        size_t at = digits.length;
-        do
-            digits[--at] = "0123456789abcdef"[cast(size_t)(value % radix)];
-        while ((value /= radix) != 0);
-        return put(digits[at .. $]);
-    }
-
-    private bool putField(scope const(char)[] name, scope const(char)[] value)
-        => put(name) && put(": ") && put(value) && put("\r\n");
-
-    private bool putFields(scope ref const Fields fields)
-    {
-        foreach (i; 0 .. fields.length)
-        {
-            const field = fields[i];
-            if (!putField(field.name, field.value))
-                return false;
-        }
-        return true;
-    }
-
-    // H1S2.
-    private bool putFraming(BodySize size)
-    {
-        final switch (size._kind)
-        {
-            case BodySize.Kind.none:
-                return true;
-            case BodySize.Kind.known:
-                return put("Content-Length: ") && putNumber(size._length) && put("\r\n");
-            case BodySize.Kind.unknown:
-                return putField("Transfer-Encoding", "chunked");
-        }
+        private bool putField(scope const(char)[] name, scope const(char)[] value) => .putField(_out, name, value);
+        private bool putFields(scope ref const Fields fields) => .putFields(_out, fields);
+        private bool putFraming(BodySize size) => .putFraming(_out, size);
     }
 
     private HttpResult!T dropHead(T)(size_t mark,
