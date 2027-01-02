@@ -4126,14 +4126,16 @@ Vulkan holds the value of every signal and every wait of a submission within
 every outstanding wait and signal (VUID-VkSubmitInfo2-semaphore-03883 and
 03884). Two things followed that RHQ3 did not say. A wait for a point long
 reached is held to the limit too, and is refused like a far signal. And a
-backend has to know which waits are still outstanding, which it learns only by
-observing them: a record of every wait would grow without limit, and one of
+backend has to know which waits are still outstanding, which each is until its
+submission completes (RHI-D271), and learns it only by observing them: a
+record of every wait would grow without limit, and one of
 fixed size keeps the lowest value of a group until the whole group has been
 observed complete. It is never too high, so nothing past the limit reaches the
 driver, but it can be too low and refuse a legal value.
 
 RHQ3 allows that strictly past half the step, measured from the lowest value
-waited for since the host last knew of no pending wait, so a program that
+waited for since the host last knew every submission that waits for the
+timeline to be complete, so a program that
 keeps within half the step is never refused. The review of R2's code measured
 such refusals
 at 60 % of a lowered limit (`rhi-review-d18302b22-r2a-code/`, G-4). It is no
@@ -5410,6 +5412,22 @@ The other records were read for the same kind of rule. Each dimension of a
 has its limit, whatever the other two are. A draw without indices has none but
 for a first instance, which needs a feature the backends require, and `drawMesh`
 has no indirect form.
+
+### RHI-D271: A wait counts until its submission completes
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHQ3.
+
+RHQ3 held a new value within `maxTimelineStep` of what an accepted submission
+"still waits for". A wait for a value already reached is satisfied as it is
+made, so to one reader it bounded nothing, and to another it did while its
+submission was held back. Vulkan counts every outstanding wait, and a counter
+past the value does not show that the queue has come to the wait. What does is
+the completion of the submission that waits, so its value counts until then.
+
+Complete is what the submission's own completion point says, whether or not the
+program has observed it. A backend that has not looked may still refuse early
+under RHI-D202, and a debug mode that reports an error looks first.
 
 ## Open questions
 

@@ -251,8 +251,9 @@ completion and each wait, however many of these rules it breaks: a signal of
 another queue's timeline, one of a value that does not increase or passes 2^63
 − 1, a wait for a value above every one that an accepted submission signals
 and that the counter has reached, and a signal or a wait farther than
-`maxTimelineStep` from the timeline's current value, from a value an accepted
-submission signals or waits for and has not finished with, or from another
+`maxTimelineStep` from the timeline's current value, from a value that an
+accepted submission which has not completed signals or waits for, satisfied or
+not, or from another
 point of the same `submit`, where both are in error; on a live device, a
 handle of an
 ended lease recorded,

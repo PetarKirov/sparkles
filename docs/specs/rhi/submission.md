@@ -65,8 +65,9 @@ The backend **must** signal a queue's timelines in submission order, so that
 a reached value `n` certifies that every submission that signalled a value
 up to `n` has completed. A pending value, and one a submission waits for,
 reached or not, **must not** differ from the timeline's current value, or from
-any value the submission itself or an accepted one still waits for or signals,
-by more than the capability `maxTimelineStep`: where two points of one
+any value the submission itself or an accepted one that has not completed
+waits for or signals, by more than the capability `maxTimelineStep`: where two
+points of one
 submission do, each of them breaks this rule. A timeline's initial value and
 every value a submission signals **must** be at most `2^63 − 1`: the creation
 of a timeline above it returns null with `invalidArgument`, a signal above it
@@ -75,14 +76,18 @@ timeline that has reached it signals nothing more and is replaced
 ([RHI-D264](./decisions.md#rhi-d264-the-largest-value-of-a-timeline)). A
 submission **may** wait for any value up to the greatest that an accepted
 submission (RHQ14) signals on the timeline or that its counter has reached,
-one that no submission signals among them, and for none above. Such a wait
-ends once the counter is at or past the value, and orders what
+one that no submission signals among them, and for none above. Such a wait is
+satisfied once the counter is at or past the value, and orders what
 [RHS5](./commands.md#_2-synchronization) says of the value it names, not of
-the one that ended it
-([RHI-D268](./decisions.md#rhi-d268-the-points-of-one-submission)). While a
-wait for a timeline may be pending, a backend **may** also
+the one that satisfied it
+([RHI-D268](./decisions.md#rhi-d268-the-points-of-one-submission)). Satisfied
+or not, the value of an accepted wait counts for the distances above until the
+submission that waits has completed
+([RHI-D271](./decisions.md#rhi-d271-a-wait-counts-until-its-submission-completes)).
+While a submission that waits for a timeline may be unfinished, a backend
+**may** also
 refuse with `invalidArgument` a value more than half of `maxTimelineStep` past
-the lowest value waited for since the host last observed every such wait
+the lowest value waited for since the host last observed every such submission
 complete; that is no programmer error, and the diagnostic callback alone is
 told
 ([RHI-D202](./decisions.md#rhi-d202-a-far-value-may-be-refused-early)).

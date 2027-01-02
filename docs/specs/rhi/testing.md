@@ -1793,14 +1793,16 @@ directory, produced by the code committed beside it; all were recorded between
     signals value 1 while another queue tries to signal 2 on the same
     timeline: the debug mode reports it at the second submission. Values that
     do not increase, values one past `maxTimelineStep` from the current
-    value, from a value still pending or from a value still waited for, a wait
-    for a reached point one past `maxTimelineStep` behind the current value,
+    value, from a value still pending or from one that an unfinished
+    submission waits for, a wait for a reached point one past
+    `maxTimelineStep` behind the current value,
     and waits for a value above the greatest that an accepted submission
     signals and that the counter has reached are each reported, and refused
     with `invalidArgument` without the debug
     mode too; values
     exactly `maxTimelineStep` away and a wait for the initial value, each with
-    no older wait outstanding or not yet observed complete, and every other
+    no older submission that waits for the timeline unfinished or not yet
+    observed complete, and every other
     distance legal, are not (RHQ3, RHV4). The distances are checked with
     `maxTimelineStep` lowered to
     2^31 − 1, since the owned drivers report `UINT64_MAX` and no value of RHQ3
@@ -1822,15 +1824,21 @@ directory, produced by the code committed beside it; all were recorded between
     wait for 1 and for 2 are accepted, while one that waits for 3 is refused
     and is one error. A host wait for 1 returns `none` once the counter is at 2.
     On another queue, a reader of what the held submission writes is clean
-    after the wait for 2 and a hazard after the wait for 1, which covers
-    nothing (RHQ3, RHS5, RHI-D268). In this case and in those that follow, a
+    after a wait for 2 and a hazard after a wait for 1, which covers nothing,
+    each in a run of its own and with no earlier wait on the reader's queue,
+    the hazard captured (RHQ3, RHS5, RHI-D268). In this case and in those that
+    follow, a
     submission's completion is on a timeline of its own, unless the case has
     it signal the one under test. With L
     for that lowered step, each in a run of its own: at the current value L +
     1 a wait for 0 is refused and reported, and one
     for 1 accepted; at 2, a wait for 1 is refused and reported, as one error,
     while an accepted signal of L + 2 is held back, and a signal of L + 2, as
-    one, while a submission that waits for 1 is; at 2, with a submission that
+    one, while a submission on another queue that waits for 1, its wait
+    satisfied before it was made, is unfinished; the same signal with that
+    submission complete and not observed is accepted or refused, with no
+    error, and with it observed complete is accepted (RHI-D271); at 2, with a
+    submission that
     waited for 1
     complete but not
     observed, and one that waits for 2 held back, a signal of 1 + 2^30 − 1,
