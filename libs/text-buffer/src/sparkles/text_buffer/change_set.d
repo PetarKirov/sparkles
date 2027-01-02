@@ -14,7 +14,7 @@ module sparkles.text_buffer.change_set;
 import sparkles.text_buffer.node : Scratch;
 import sparkles.text_buffer.storage : Growable, RcArray;
 import sparkles.text_buffer.summary : Affinity;
-import sparkles.text_buffer.text : Text;
+import sparkles.text_buffer.text : Text, TextGatherer;
 
 /// One edit in source coordinates: replace `[from, to)` with `inserted`.
 struct Edit
@@ -66,6 +66,9 @@ private struct Section
     size_t length;
     size_t inserted;
     bool kept;
+
+    /// Its bytes in the result.
+    size_t resultLength() const @safe pure nothrow @nogc => kept ? length : inserted;
 }
 
 /// An edit from texts of `sourceLength` bytes to texts of `resultLength`.
@@ -160,6 +163,10 @@ struct ChangeSet
     /// Length of the texts it produces.
     size_t resultLength() const scope @safe pure nothrow @nogc => result;
 
+    /// How many runs, kept and replaced, it is made of: what applying,
+    /// composing or walking it costs.
+    size_t pieces() const scope @safe pure nothrow @nogc => sections.length;
+
     /// Whether it changes nothing.
     bool empty() const scope @safe pure nothrow @nogc
     {
@@ -174,21 +181,23 @@ struct ChangeSet
     Text apply(in Text text) const scope @safe pure nothrow @nogc
     in (text.length == source, "a change set applies only to texts of its source length")
     {
-        Text output;
+        if (empty)
+            return Text(text);
+        TextGatherer output;
         size_t position;
         size_t inserted;
         foreach (section; sections[])
         {
             if (section.kept)
-                output = output.append(text.slice(position, position + section.length));
+                output.put(text, position, position + section.length);
             else
             {
-                output = output.append(inserts.slice(inserted, inserted + section.inserted));
+                output.put(inserts, inserted, inserted + section.inserted);
                 inserted += section.inserted;
             }
             position += section.length;
         }
-        return output;
+        return output.finish();
     }
 
     /// The change set that maps `apply(source)` back to `source`.
@@ -203,8 +212,8 @@ struct ChangeSet
                 builder.keep(section.length);
             else
             {
-                builder.replace(section.inserted,
-                    sourceText.slice(position, position + section.length));
+                builder.replace(section.inserted, sourceText, position,
+                    position + section.length);
             }
             position += section.length;
         }
@@ -222,7 +231,7 @@ struct ChangeSet
         {
             if (b.kind == Kind.insert)
             {
-                builder.insert(next.inserts.slice(b.offset, b.offset + b.remaining));
+                builder.replace(0, next.inserts, b.offset, b.offset + b.remaining);
                 b.advance(b.remaining);
                 continue;
             }
@@ -243,7 +252,7 @@ struct ChangeSet
             else if (a.kind == Kind.keep) // and b removes
                 builder.replace(k, Text.init);
             else if (b.kind == Kind.keep) // a inserted what b keeps
-                builder.insert(inserts.slice(a.offset, a.offset + k));
+                builder.replace(0, inserts, a.offset, a.offset + k);
             // else: a inserted what b removes
             a.advance(k);
             b.advance(k);
@@ -265,28 +274,10 @@ struct ChangeSet
     MappedPosition mapPosTracking(size_t p, Affinity affinity = Affinity.before) const scope
         @safe pure nothrow @nogc
     in (p <= source, "position is outside the source")
-    {
-        size_t a;
-        size_t b;
-        foreach (section; sections[])
-        {
-            if (section.kept)
-            {
-                if (p < a + section.length)
-                    return MappedPosition(b + (p - a));
-                b += section.length;
-            }
-            else
-            {
-                if (p <= a + section.length)
-                    return MappedPosition(affinity == Affinity.before ? b : b + section.inserted,
-                        p > a && p < a + section.length);
-                b += section.inserted;
-            }
-            a += section.length;
-        }
-        return MappedPosition(b);
-    }
+        => mapper.mapPosTracking(p, affinity);
+
+    /// Maps many positions: see `PositionMapper`.
+    PositionMapper mapper() const scope @safe pure nothrow @nogc => PositionMapper(this);
 
     /// The replaced ranges, in order, in both coordinate systems.
     TouchedRanges touched() const scope @safe pure nothrow @nogc
@@ -296,6 +287,66 @@ struct ChangeSet
     bool opEquals(in ChangeSet other) const scope @safe pure nothrow @nogc
         => source == other.source && result == other.result
             && sections == other.sections && inserts == other.inserts;
+}
+
+/**
+`mapPos` for many positions. It remembers the section the last one landed
+in and walks from there, in either direction, so positions in order cost
+their number plus the change set's sections, not one times the other.
+*/
+struct PositionMapper
+{
+    // As in `TouchedRanges`, the reference that keeps the slice alive.
+    private RcArray!Section owner;
+    private const(Section)[] sections;
+    private size_t source;
+    // The section reached, and where it starts in source and result.
+    private size_t index;
+    private size_t a;
+    private size_t b;
+
+    private this(ref scope const ChangeSet changes) @safe pure nothrow @nogc
+    {
+        owner = changes.sections;
+        sections = unscoped(owner[]);
+        source = changes.source;
+    }
+
+    /// `ChangeSet.mapPos`.
+    size_t mapPos(size_t p, Affinity affinity = Affinity.before) scope
+        @safe pure nothrow @nogc
+        => mapPosTracking(p, affinity).position;
+
+    /// `ChangeSet.mapPosTracking`.
+    MappedPosition mapPosTracking(size_t p, Affinity affinity = Affinity.before) scope
+        @safe pure nothrow @nogc
+    in (p <= source, "position is outside the source")
+    {
+        // The first section that holds `p`: a retained one up to its end, a
+        // replaced one with its end.
+        static bool holds(in Section s, size_t start, size_t p)
+            => s.kept ? p < start + s.length : p <= start + s.length;
+
+        while (index < sections.length && !holds(sections[index], a, p))
+        {
+            a += sections[index].length;
+            b += sections[index].resultLength;
+            ++index;
+        }
+        while (index && holds(sections[index - 1], a - sections[index - 1].length, p))
+        {
+            --index;
+            a -= sections[index].length;
+            b -= sections[index].resultLength;
+        }
+        if (index == sections.length)
+            return MappedPosition(b);
+        const section = sections[index];
+        if (section.kept)
+            return MappedPosition(b + (p - a));
+        return MappedPosition(affinity == Affinity.before ? b : b + section.inserted,
+            p > a && p < a + section.length);
+    }
 }
 
 /// The replaced ranges of a change set.
@@ -345,7 +396,7 @@ private:
 struct Builder
 {
     Growable!Section sections;
-    Text inserts;
+    TextGatherer inserts;
     size_t source;
     size_t result;
 
@@ -363,20 +414,25 @@ struct Builder
     }
 
     void replace(size_t removed, in Text text) @safe pure nothrow @nogc
+        => replace(removed, text, 0, text.length);
+
+    /// Replace `removed` bytes with bytes `[from, to)` of `text`.
+    void replace(size_t removed, in Text text, size_t from, size_t to) @safe pure nothrow @nogc
     {
-        if (removed == 0 && text.length == 0)
+        const inserted = to - from;
+        if (removed == 0 && inserted == 0)
             return;
         auto all = sections[];
         if (all.length && !all[$ - 1].kept)
         {
             all[$ - 1].length += removed;
-            all[$ - 1].inserted += text.length;
+            all[$ - 1].inserted += inserted;
         }
         else
-            sections.put(Section(removed, text.length, false));
-        inserts = inserts.append(text);
+            sections.put(Section(removed, inserted, false));
+        inserts.put(text, from, to);
         source += removed;
-        result += text.length;
+        result += inserted;
     }
 
     void insert(in Text text) @safe pure nothrow @nogc => replace(0, text);
@@ -385,7 +441,7 @@ struct Builder
     {
         ChangeSet changes;
         changes.sections = sections.freeze();
-        changes.inserts = inserts;
+        changes.inserts = inserts.finish();
         changes.source = source;
         changes.result = result;
         return changes;

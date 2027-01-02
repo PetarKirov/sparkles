@@ -110,6 +110,21 @@ bool untouched(in ChangeSet c, size_t p) @safe pure nothrow @nogc
     return true;
 }
 
+/// TXB-TEXT2: nothing changed, so nothing is copied, however short the text.
+@("ChangeSet.apply.identityShares")
+@safe pure nothrow
+unittest
+{
+    foreach (length; [1, 100, 5_000])
+    {
+        auto bytes = new char[length];
+        bytes[] = 'x';
+        const text = Text(bytes);
+        const applied = ChangeSet.identity(length).apply(text);
+        assert(applied.chunks.front.bytes is text.chunks.front.bytes);
+    }
+}
+
 @("ChangeSet.model.applyInvertComposeMap")
 @safe pure nothrow
 unittest
@@ -138,6 +153,15 @@ unittest
             assert(a.mapPos(p, Affinity.before) == first.before[p]);
             assert(a.mapPos(p, Affinity.after) == first.after[p]);
             assert(a.mapPosTracking(p).deleted == first.deleted[p]);
+        }
+        // One mapper answers the same in any order.
+        auto mapper = a.mapper;
+        foreach (_; 0 .. 2 * source.length + 2)
+        {
+            const p = random.next(source.length + 1);
+            assert(mapper.mapPos(p, Affinity.before) == first.before[p]);
+            assert(mapper.mapPos(p, Affinity.after) == first.after[p]);
+            assert(mapper.mapPosTracking(p).deleted == first.deleted[p]);
         }
 
         // TXB-CHG7: touched ranges cover exactly the bytes that differ.
@@ -170,6 +194,47 @@ unittest
     }
 }
 
+
+/// Many edits, short and long pieces between and in them: what is gathered
+/// into one run and what is shared make the same text, as well chunked.
+@("ChangeSet.model.manyEdits")
+@safe pure nothrow
+unittest
+{
+    auto random = Xorshift(0x0DDB_1A5E_5BAD_5EED);
+    foreach (round; 0 .. 12)
+    {
+        const source = randomBytes(random, 4_000);
+        const text = Text(source);
+        UniqueBuffer!(Edit, 4) edits;
+        char[] expected;
+        size_t position;
+        while (position < source.length)
+        {
+            // Mostly close together, now and then far apart.
+            const gap = random.next(random.next(8) ? 40 : 3_000);
+            const from = position + gap < source.length ? position + gap : source.length;
+            const room = source.length - from;
+            const removed = random.next(random.next(8) ? 5 : 900);
+            const to = from + (removed < room ? removed : room);
+            const inserted = randomBytes(random, random.next(random.next(8) ? 3 : 700));
+            edits.put(Edit(from, to, inserted));
+            expected ~= source[position .. from] ~ inserted;
+            position = to;
+            if (from == source.length)
+                break;
+        }
+        expected ~= source[position .. $];
+        ChangeSet set;
+        assert(ChangeSet.of(source.length, edits[], set) == ChangeSetStatus.ok);
+        const applied = set.apply(text);
+        applied.checkInvariants();
+        assert(applied == expected);
+        const inverse = set.invert(text);
+        assert(inverse.apply(applied) == source);
+        assert(set.compose(inverse).apply(text) == source);
+    }
+}
 
 /// `ChangeSet.of` over edits written as a literal. A static array: a GC
 /// array literal of `Edit` is filled by blitting, without the copy that

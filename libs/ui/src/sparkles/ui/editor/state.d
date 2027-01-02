@@ -9,6 +9,7 @@ import core.time : Duration, MonoTime, msecs;
 
 import sparkles.base.buffer : SharedBuffer;
 import sparkles.input.events : CompositionRun, maxCompositionRuns;
+import sparkles.text_buffer.change_set : ChangeSet;
 import sparkles.text_buffer.history : History;
 import sparkles.text_buffer.text : Text;
 import sparkles.ui.editor.command : EditKind;
@@ -95,6 +96,50 @@ struct Composition
         => runs[0 .. runCount];
 }
 
+/**
+The edits since a text someone still shows something of, such as its syntax
+colours, composed into one change set: `EditorState.trail`. It is kept only
+once asked for with `begin`, and dropped past `maxPieces`.
+*/
+struct EditTrail
+{
+    /// Every later edit is composed with the whole trail, so one that reaches
+    /// more places than this (an edit at 32,768 cursors) ends it: typing after
+    /// it must not pay for them.
+    enum size_t maxPieces = 1 << 16;
+
+    /// Every edit since `begin` is in `changes`.
+    bool kept;
+    /// From the text at `begin` to the state's.
+    ChangeSet changes;
+
+@safe pure nothrow @nogc:
+
+    /// Start from `text`, the state's now.
+    void begin(in Text text)
+    {
+        kept = true;
+        changes = ChangeSet.identity(text.length);
+    }
+
+    /// Follow no more edits.
+    void stop()
+    {
+        this = EditTrail.init;
+    }
+
+    /// `set` was applied to the state's text.
+    package void add(in ChangeSet set)
+    {
+        if (!kept)
+            return;
+        if (set.pieces <= maxPieces)
+            changes = changes.compose(set);
+        if (set.pieces > maxPieces || changes.pieces > maxPieces)
+            stop();
+    }
+}
+
 /// The editor's whole state.
 struct EditorState
 {
@@ -105,6 +150,8 @@ struct EditorState
     Composition composition;
     EditorOptions options;
     CommandRecord record;
+    /// The edits since its `begin`; a new text stops it.
+    EditTrail trail;
 
     /// A state holding `text` with a caret at its end.
     static EditorState create(Text text, EditorOptions options = EditorOptions.init,
@@ -123,4 +170,43 @@ struct EditorState
         EditorOptions options = EditorOptions.init, MonoTime time = MonoTime.init)
         @safe pure nothrow @nogc
         => create(Text(text), options, time);
+}
+
+/// The trail composes the edits, and ends at one in too many places rather
+/// than make every later edit pay for it.
+@("editor.state.trail")
+@safe pure nothrow unittest
+{
+    import sparkles.text_buffer.change_set : ChangeSetStatus, Edit;
+
+    static ChangeSet insertions(size_t length, size_t count)
+    {
+        auto edits = new Edit[count];
+        foreach (i, ref edit; edits)
+            edit.from = edit.to = i;
+        foreach (ref edit; edits)
+            edit.inserted = Text("x");
+        ChangeSet set;
+        assert(ChangeSet.of(length, edits, set) == ChangeSetStatus.ok);
+        return set;
+    }
+
+    EditTrail trail;
+    trail.add(insertions(5, 1));
+    assert(!trail.kept, "nobody asked for it");
+
+    const text = Text("alpha");
+    trail.begin(text);
+    trail.add(insertions(5, 2));
+    trail.add(insertions(7, 1));
+    assert(trail.kept && trail.changes.apply(text) == "xxaxlpha");
+
+    enum length = EditTrail.maxPieces;
+    foreach (at; [length / 2 - 2, length / 2 + 2])
+    {
+        trail.begin(Text(new char[length]));
+        trail.add(insertions(length, at));
+        assert(trail.kept == (at < length / 2));
+    }
+    assert(trail.changes == ChangeSet.init);
 }

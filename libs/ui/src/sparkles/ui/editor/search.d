@@ -463,8 +463,10 @@ private bool firstFrom(in Text text, const SearchPattern pattern, size_t from, s
 
 /**
 The last match that starts before `before`, wrapping to the end of the
-text: for find-previous, pass the start of the current match. It scans from
-the start of the text.
+text: for find-previous, pass the start of the current match. A literal that
+cannot overlap itself is looked for backwards from there, so a match nearby
+costs its distance; any other pattern's matches depend on where the scan
+began, so those are scanned from the start of the text.
 */
 MatchStep previousMatch(in Text text, const SearchPattern pattern, size_t before) @safe nothrow
 {
@@ -490,6 +492,38 @@ MatchStep previousMatch(in Text text, const SearchPattern pattern, size_t before
         void put(C)(size_t start, size_t end, ref C) { put(start, end); }
     }
 
+    if (!pattern.query.regex && pattern.failure[$ - 1] == 0)
+    {
+        // The last match that starts in `[from, until)`, by windows that
+        // double, from the end.
+        bool lastIn(size_t from, size_t until)
+        {
+            size_t window = 4096;
+            while (from < until)
+            {
+                const start = until - from > window ? until - window : from;
+                auto sink = Last(until);
+                // One scan, a match begun before `until` followed to its end:
+                // resuming would read a long needle again for every start.
+                cast(void) scanLiteral(text, pattern, text.snap(start, Affinity.after).value,
+                    size_t.max, size_t.max, sink, until);
+                if (sink.foundBefore)
+                {
+                    step.range = sink.lastBefore;
+                    return true;
+                }
+                until = start;
+                window *= 2;
+            }
+            return false;
+        }
+
+        const end = before < text.length ? before : text.length;
+        step.found = lastIn(0, end);
+        if (!step.found)
+            step.found = step.wrapped = lastIn(end, text.length);
+        return step;
+    }
     auto sink = Last(before);
     cast(void) scan(text, pattern, 0, SearchBudget.unbounded, sink);
     if (sink.foundBefore)
@@ -524,6 +558,75 @@ unittest
     assert(nextMatch(lines, empty, 0).range == MatchRange(2, 2), "an empty match at from is passed over");
     assert(nextMatch(lines, empty, 2) == MatchStep(true, MatchRange(0, 0), true));
     assert(nextMatch(lines, SearchPattern.compile(SearchQuery("(", regex: true)), 0).error.length);
+}
+
+/// Looking backwards finds what a scan of the whole text finds last, from
+/// every position: near and far, folded, whole words, and with a needle that
+/// overlaps itself.
+@("editor.search.previousIsTheLastBefore")
+@safe nothrow
+unittest
+{
+    static immutable string[] pieces = ["ab", "aba", "ab ab", "aaa", " ", "\n", "K\u212A", "é", "e\u0301",
+        "漢字", "\xff", "AB", "cab ", "filler that holds none of the words sought, so a window finds nothing "];
+    static immutable string[] needles = ["ab", "aba", "aa", "k", "é", "字", "zz", "a", "ab ab"];
+    // In a run of `a`, `aa` matches at even offsets however far back it is
+    // looked for from.
+    import std.array : replicate;
+    const run = Text("a".replicate(9_001));
+    assert(previousMatch(run, SearchPattern.compile(SearchQuery("aa")), 9_001).range == MatchRange(8_998, 9_000));
+    // What lies past the last start is not read, whether it could begin the
+    // needle or not.
+    static struct Ignored { void put(size_t, size_t) @safe pure nothrow @nogc {} }
+    Ignored ignored;
+    foreach (word; ["z", "ab"])
+    {
+        const pattern = SearchPattern.compile(SearchQuery(word));
+        assert(scanLiteral(run, pattern, 0, size_t.max, size_t.max, ignored, 10).scanned <= 10 + word.length);
+    }
+    // A long needle that begins everywhere and ends past `before`, or nowhere.
+    const late = "a".replicate(4_000) ~ "b";
+    assert(previousMatch(run, SearchPattern.compile(SearchQuery(late)), 4_500) == MatchStep.init);
+    const ends = Text("a".replicate(9_001) ~ "b");
+    assert(previousMatch(ends, SearchPattern.compile(SearchQuery(late)), 5_002).range == MatchRange(5_001, 9_002));
+    assert(previousMatch(ends, SearchPattern.compile(SearchQuery(late)), 5_001)
+        == MatchStep(true, MatchRange(5_001, 9_002), true));
+
+    uint seed = 4_242;
+    uint next(size_t bound)
+    {
+        seed = seed * 1_103_515_245 + 12_345;
+        return cast(uint)((seed >> 8) % bound);
+    }
+
+    foreach (round; 0 .. 6)
+    {
+        string bytes;
+        while (bytes.length < 9_000)
+            bytes ~= pieces[next(next(4) ? pieces.length : pieces.length - 1)];
+        if (round & 1) // sparse: most windows hold none
+            foreach (_; 0 .. 400)
+                bytes ~= pieces[$ - 1];
+        const text = Text(bytes);
+        foreach (needle; needles)
+            foreach (options; 0 .. 4)
+            {
+                const p = SearchPattern.compile(SearchQuery(needle, caseSensitive: (options & 1) != 0,
+                    wholeWord: (options & 2) != 0));
+                const all = findMatches(text, p, 0, SearchBudget.unbounded).matches;
+                foreach (_; 0 .. 12)
+                {
+                    const before = next(text.length + 1);
+                    MatchStep expected;
+                    foreach (m; all)
+                        if (m.start < before)
+                            expected = MatchStep(true, m);
+                    if (!expected.found && all.length)
+                        expected = MatchStep(true, all[$ - 1], true);
+                    assert(previousMatch(text, p, before) == expected);
+                }
+            }
+    }
 }
 
 /**
@@ -963,15 +1066,21 @@ Scan scan(Sink)(in Text text, ref const SearchPattern pattern, size_t from, in S
             maxBytes, sink);
 }
 
-/// Knuth–Morris–Pratt over the text's scalars, folded like the needle.
+/// Knuth–Morris–Pratt over the text's scalars, folded like the needle. Only
+/// matches that start before `startsBefore` are looked for.
 Scan scanLiteral(Sink)(in Text text, ref const SearchPattern pattern, size_t from, size_t maxMatches,
-    size_t maxBytes, ref Sink sink)
+    size_t maxBytes, ref Sink sink, size_t startsBefore = size_t.max)
 {
     Scan s;
     const needle = pattern.needle;
     const fail = pattern.failure;
     const m = needle.length;
     const fold = !pattern.query.caseSensitive;
+    // ASCII that cannot begin the needle is passed over without decoding;
+    // a byte of a longer sequence may fold to its first scalar (K, U+212A).
+    bool[256] begins;
+    foreach (b; 0 .. 256)
+        begins[b] = b >= 0x80 || (fold ? simpleCaseFold(cast(dchar) b) : cast(dchar) b) == needle[0];
     // The byte offset of each of the last `m` scalars, by scalar index mod m.
     auto starts = new size_t[m];
     size_t index, matched;
@@ -981,8 +1090,26 @@ Scan scanLiteral(Sink)(in Text text, ref const SearchPattern pattern, size_t fro
         size_t i = from > chunk.start ? from - chunk.start : 0;
         while (i < bytes.length)
         {
+            if (!matched)
+            {
+                // Up to the budget's byte, or the last start, where the scan stops.
+                const here = chunk.start + i, spent = here - from;
+                const budget = maxBytes > spent ? maxBytes - spent : 0;
+                const ahead = startsBefore > here ? startsBefore - here : 0;
+                const room = budget < ahead ? budget : ahead;
+                const stop = room < bytes.length - i ? i + room : bytes.length;
+                while (i < stop && !begins[bytes[i]])
+                    ++i;
+                if (i == bytes.length)
+                    break;
+            }
             const at = chunk.start + i;
             const partial = matched ? starts[(index - matched) % m] : at;
+            if (partial >= startsBefore)
+            {
+                s.scanned = at - from;
+                return s;
+            }
             if (at - from >= maxBytes && partial > from)
             {
                 s.truncated = true;

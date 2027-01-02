@@ -234,7 +234,8 @@ by EAP1.
 **EAP13: Revision-aware work.** Highlighting and other background document
 work **must** consume a retained revision or snapshot, leave typing available
 while pending, and publish only results matching the document identity,
-revision and relevant configuration. Cancellation or tab closure **must not**
+revision and relevant configuration. A document's size alone **must not**
+leave it without highlighting. Cancellation or tab closure **must not**
 release borrowed storage before the worker completes. Failures **must** leave
 text editable and permit an explicit plain-text presentation.
 

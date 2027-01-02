@@ -228,7 +228,9 @@ overlap must delete the union once, not fail or delete twice.
 
 **TXB-CHG2: Apply.** `apply(text)` **must** require `text.length ==
 sourceLength` (a contract) and return the edited text in
-O(_s_ × log _n_ + inserted bytes) for _s_ sections.
+O(_s_ × log _n_ + inserted bytes) for _s_ sections. Edits closer together
+than a chunk **must not** each leave a fragment of their own behind: the
+short pieces between them are gathered into whole chunks.
 
 **TXB-CHG3: Invert.** `invert(source)` **must** return the change set that
 maps `apply(source)` back to `source`: `invert(c, t).apply(c.apply(t)) ==
@@ -246,6 +248,9 @@ a position at either edge of a replaced range, including the single
 position of a pure insertion, maps to the start of the inserted text under
 `before` and its end under `after`. A `trackDeletion` mode **must**
 additionally report whether the position lay strictly inside deleted bytes.
+A mapper that remembers the section it last answered from **must** give the
+same answers in any order of positions, and cost the sections between two
+consecutive ones, so mapping every cursor through its own edit is linear.
 
 **TXB-CHG6: Mapping composes away from edits.** For every `a`, `b` and
 affinity `s`, and every position `p` that lies inside a retained run of
@@ -356,7 +361,7 @@ in size.
 | ID        | Requirement                     | Status  | Traces to                                                                                                                                            |
 | --------- | ------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | TXB-TEXT1 | value semantics                 | full    | `Text`, tests `Text.model.randomEdits`, `Text.equality.sharedAndUnshared`                                                                            |
-| TXB-TEXT2 | persistence                     | full    | `Text.replace`, `Text.slice`, `Text.append`, test `Text.model.randomEdits`                                                                           |
+| TXB-TEXT2 | persistence                     | full    | `Text.replace`, `Text.slice`, `Text.append`, tests `Text.model.randomEdits`, `ChangeSet.apply.identityShares`                                        |
 | TXB-TEXT3 | chunk boundaries                | full    | `legalCut`, `build`, tests `Text.model.randomEdits`, `Text.boundaryExamples`                                                                         |
 | TXB-TEXT4 | summaries                       | full    | `TextSummary`, `measure`, tests `summary.concatenation`, `Text.model.randomEdits`                                                                    |
 | TXB-TEXT5 | complexity                      | full    | `join`, `sliceLeaves`, `checkTree`, test `Text.model.randomEdits`                                                                                    |
@@ -367,10 +372,10 @@ in size.
 | TXB-POS2  | coordinate conversion           | full    | `Text.scalarIndexOf`, `Text.utf16IndexOf`, `Text.positionOfUtf16`, `Text.pointOf`, tests `Text.model.randomEdits`, `Text.point.betweenCrAndLf`       |
 | TXB-POS3  | lines                           | full    | `Text.lineStart`, `Text.lineEnd`, `Text.lineOf`, test `Text.model.randomEdits`                                                                       |
 | TXB-CHG1  | change-set construction         | full    | `ChangeSet.of`, tests `ChangeSet.of.unionSemantics`, `ChangeSet.of.releasesOverwritten`                                                              |
-| TXB-CHG2  | apply                           | full    | `ChangeSet.apply`, test `ChangeSet.model.applyInvertComposeMap`                                                                                      |
+| TXB-CHG2  | apply                           | full    | `ChangeSet.apply`, `TextGatherer`, tests `ChangeSet.model.applyInvertComposeMap`, `ChangeSet.model.manyEdits`                                        |
 | TXB-CHG3  | invert                          | full    | `ChangeSet.invert`, test `ChangeSet.model.applyInvertComposeMap`                                                                                     |
 | TXB-CHG4  | compose                         | full    | `ChangeSet.compose`, test `ChangeSet.model.applyInvertComposeMap`                                                                                    |
-| TXB-CHG5  | position mapping                | full    | `ChangeSet.mapPos`, `ChangeSet.mapPosTracking`, test `ChangeSet.model.applyInvertComposeMap`                                                         |
+| TXB-CHG5  | position mapping                | full    | `ChangeSet.mapPos`, `ChangeSet.mapPosTracking`, `PositionMapper`, tests `ChangeSet.model.applyInvertComposeMap`, `ChangeSet.model.manyEdits`         |
 | TXB-CHG6  | mapping composes                | full    | `ChangeSet.mapPos`, tests `ChangeSet.model.applyInvertComposeMap`, `ChangeSet.mapPos.composeOnlyAwayFromEdits`                                       |
 | TXB-CHG7  | touched ranges                  | full    | `ChangeSet.touched`, tests `ChangeSet.model.applyInvertComposeMap`, `ChangeSet.touched.outlivesReassignment`                                         |
 | TXB-HIS1  | commit keeps branches           | full    | `History.commit`, tests `History.commit.keepsBranches`, `History.model.randomNavigation`                                                             |

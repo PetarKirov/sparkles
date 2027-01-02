@@ -119,10 +119,13 @@ struct Harness
     TestPool* pool;
     LogicalContext context;
     EditEffects effects;
+    private Text first;
 
     this(string marked, EditorOptions options = EditorOptions.init) @safe pure nothrow
     {
         state = parse(marked, options);
+        first = state.text;
+        state.trail.begin(first);
         pool = new TestPool;
     }
 
@@ -130,6 +133,8 @@ struct Harness
     ref Harness run(EditCommand command, long gap = 1000) return @safe pure nothrow
     {
         effects = stepInPlace(state, ring, *pool, command, context);
+        // Whatever the command, the trail leads from the first text to this one.
+        assert(!state.trail.kept || state.trail.changes.apply(first) == state.text, "the trail missed an edit");
         context.now += gap.msecs;
         if (command.text.valid)
             cast(void) pool.release(command.text); // the step copied what it needed

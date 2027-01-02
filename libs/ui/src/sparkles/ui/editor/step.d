@@ -18,7 +18,7 @@ import sparkles.base.text.seek : WordSegmentKind, isGraphemeBoundary, nextGraphe
     nextWordSegment, previousBlankDelimited, previousGraphemeBoundary, previousWordSegment;
 import sparkles.base.text.unicode_tables : UnicodeProperty, unicodeProperty;
 import sparkles.input.events : CompositionRun, TextId;
-import sparkles.text_buffer.change_set : ChangeSet, ChangeSetStatus, Edit;
+import sparkles.text_buffer.change_set : ChangeSet, ChangeSetStatus, Edit, PositionMapper;
 import sparkles.text_buffer.history : HistoryStatus, HistoryStep;
 import sparkles.text_buffer.summary : Affinity, tokenAt;
 import sparkles.text_buffer.text : Text;
@@ -1278,14 +1278,16 @@ struct Stepper(Texts, Context)
         SelectionSet before = state.selection;
         const inverse = set.invert(text);
         SharedBuffer!(EditRange, 4) mapped;
+        auto mapper = set.mapper;
         foreach (r; before.ranges)
         {
             EditRange m = r;
-            m.anchor = set.mapPos(r.anchor, r.empty || !r.forward ? Affinity.after : Affinity.before);
-            m.head = set.mapPos(r.head, r.empty || r.forward ? Affinity.after : Affinity.before);
+            m.anchor = mapper.mapPos(r.anchor, r.empty || !r.forward ? Affinity.after : Affinity.before);
+            m.head = mapper.mapPos(r.head, r.empty || r.forward ? Affinity.after : Affinity.before);
             m.goal = EditRange.noGoal;
             mapped.put(m);
         }
+        state.trail.add(set);
         state.text = set.apply(text);
         state.selection = normalized(mapped[], before.primaryIndex);
         mapReadOnly(set);
@@ -1297,10 +1299,12 @@ struct Stepper(Texts, Context)
     /// Read-only spans follow the text; their edges let edits in.
     void mapReadOnly(in ChangeSet set)
     {
-        if (state.readOnly.length)
-            foreach (ref span; state.readOnly[])
-                span = ReadOnlySpan(set.mapPos(span.start, Affinity.after),
-                    set.mapPos(span.end, Affinity.before));
+        if (state.readOnly.length == 0)
+            return;
+        auto mapper = set.mapper;
+        foreach (ref span; state.readOnly[])
+            span = ReadOnlySpan(mapper.mapPos(span.start, Affinity.after),
+                mapper.mapPos(span.end, Affinity.before));
     }
 
     /// `true` when an edit at `[from, to)` would change protected bytes.
@@ -1352,13 +1356,14 @@ struct Stepper(Texts, Context)
         // any other by its endpoints.
         SharedBuffer!(EditRange, 4) mapped;
         SharedBuffer!(EditRange, 2) inserted;
+        auto mapper = set.mapper;
         foreach (i, r; before.ranges)
         {
             if (i < edits.length && !dropped[i])
             {
                 const e = edits[i];
-                const start = set.mapPos(e.from, Affinity.before);
-                const end = set.mapPos(e.to, Affinity.after);
+                const start = mapper.mapPos(e.from, Affinity.before);
+                const end = mapper.mapPos(e.to, Affinity.after);
                 final switch (placement)
                 {
                 case Placement.afterInserted:
@@ -1374,15 +1379,15 @@ struct Stepper(Texts, Context)
                 }
             }
             else
-                mapped.put(mapThrough(set, r));
+                mapped.put(mapThrough(mapper, r));
         }
         if (placement == Placement.selectInserted)
             state.record.yanked = inserted;
         commitChange(set, inverse, before, mapped[], coalesce, last);
     }
 
-    /// `r` carried through `set` by its endpoints; its goal column is dropped.
-    static EditRange mapThrough(in ChangeSet set, in EditRange r)
+    /// `r` carried through `set`'s change by its endpoints; its goal column is dropped.
+    static EditRange mapThrough(ref PositionMapper set, in EditRange r)
     {
         EditRange m = r;
         m.anchor = set.mapPos(r.anchor, r.forward ? Affinity.before : Affinity.after);
@@ -1396,6 +1401,7 @@ struct Stepper(Texts, Context)
     void commitChange(ref ChangeSet set, in ChangeSet inverse, SelectionSet before,
         scope const(EditRange)[] mapped, Coalesce coalesce, EditKind last)
     {
+        state.trail.add(set);
         state.text = set.apply(text);
         state.selection = normalized(mapped, before.primaryIndex);
         mapReadOnly(set);
@@ -1462,8 +1468,9 @@ struct Stepper(Texts, Context)
         SelectionSet before = state.selection;
         const inverse = set.invert(text);
         SharedBuffer!(EditRange, 4) mapped;
+        auto mapper = set.mapper;
         foreach (r; before.ranges)
-            mapped.put(mapThrough(set, r));
+            mapped.put(mapThrough(mapper, r));
         commitChange(set, inverse, before, mapped[], Coalesce.none, last);
         return skipped;
     }
@@ -1608,13 +1615,15 @@ struct Stepper(Texts, Context)
         const inverse = set.invert(text);
         SharedBuffer!(EditRange, 4) carets;
         SharedBuffer!(EditRange, 2) spans;
+        auto mapper = set.mapper;
         foreach (span; yanked)
         {
-            const start = set.mapPos(span.start, Affinity.before);
-            const end = set.mapPos(span.end, Affinity.after);
+            const start = mapper.mapPos(span.start, Affinity.before);
+            const end = mapper.mapPos(span.end, Affinity.after);
             carets.put(EditRange.caret(end));
             spans.put(EditRange(start, end));
         }
+        state.trail.add(set);
         state.text = set.apply(text);
         state.selection = normalized(carets[], state.selection.primaryIndex);
         if (state.history.amend(set, inverse, state.selection, context.now) != HistoryStatus.ok)
@@ -1793,6 +1802,7 @@ struct Stepper(Texts, Context)
             effects.put(noop(nothing));
             return;
         }
+        state.trail.add(step.changes);
         state.text = step.changes.apply(text);
         state.selection = step.state;
         state.record.coalescible = false;

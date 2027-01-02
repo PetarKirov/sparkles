@@ -146,8 +146,57 @@ struct SelectionSet
     /// The primary range.
     EditRange primary() const scope => ranges[primary_];
 
+    /**
+    The ranges that hold or touch a position in `[from, to]`, as indices
+    `[first, last)` into `ranges`. They are sorted and apart, so these are
+    found by a search: a view drawing one line looks at that line's ranges,
+    not at every cursor in the document.
+    */
+    RangeSpan touching(size_t from, size_t to) const scope
+    {
+        const all = ranges;
+        // The first range for which `past` holds; it holds for all after it.
+        size_t first(scope bool delegate(in EditRange) @safe pure nothrow @nogc past)
+        {
+            size_t low, high = all.length;
+            while (low < high)
+            {
+                const middle = low + (high - low) / 2;
+                if (past(all[middle])) high = middle;
+                else low = middle + 1;
+            }
+            return low;
+        }
+        return RangeSpan(first((in r) => r.end >= from), first((in r) => r.start > to));
+    }
+
     bool opEquals(in SelectionSet other) const scope
         => primary_ == other.primary_ && ranges == other.ranges;
+}
+
+/// Consecutive ranges of a selection, by index: `SelectionSet.touching`.
+struct RangeSpan
+{
+    /// `[first, last)`.
+    size_t first;
+    /// ditto
+    size_t last;
+}
+
+/// The ranges touching a span, its edges included.
+@("editor.selection.touching")
+@safe pure nothrow @nogc
+unittest
+{
+    const EditRange[4] input = [EditRange(1, 3), EditRange(3, 6), EditRange.caret(8), EditRange(12, 10)];
+    const s = SelectionSet.of(input[], 0);
+    foreach (from; 0 .. 15)
+        foreach (to; from .. 15)
+        {
+            const span = s.touching(from, to);
+            foreach (i, r; s.ranges)
+                assert((i >= span.first && i < span.last) == (r.end >= from && r.start <= to));
+        }
 }
 
 private static immutable EditRange[1] defaultRanges = [EditRange.caret(0)];

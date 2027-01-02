@@ -130,6 +130,22 @@ if (__traits(isPOD, T))
 
     size_t length() const scope => header ? header.length : 0;
 
+    /// `count` more elements, for the caller to fill before reading any.
+    T[] extend(size_t count) return scope
+    {
+        const wanted = length + count;
+        if (header is null)
+            header = allocateBlock(T.sizeof, wanted < 4 ? 4 : wanted);
+        else if (wanted > header.capacity)
+            header = growBlock(header, T.sizeof,
+                wanted > 2 * header.capacity ? wanted : 2 * header.capacity);
+        header.length = wanted;
+        return elementsOf!T(header, wanted)[wanted - count .. $];
+    }
+
+    /// Forget the elements, keeping the storage.
+    void clear() scope { if (header !is null) header.length = 0; }
+
     /// Hand the elements to an immutable array, leaving this one empty.
     RcArray!T freeze()
     {

@@ -19,7 +19,7 @@ module sparkles.text_buffer.text;
 import sparkles.base.text.seek : SourceChunk, isChunkedSource;
 
 import sparkles.text_buffer.node : LeafAt, Node, Scratch, build, bytes, checkTree, children, legalCut,
-    copyBytes, join, leafAt, leafByIndex, maxDepth, maxFanout, release, retain, sliceLeaves;
+    copyBytes, join, leafAt, leafByIndex, maxDepth, maxFanout, minChunk, release, retain, sliceLeaves;
 import sparkles.text_buffer.summary : Affinity, TextSummary, tokenAt, utf16Units;
 
 /// How a conversion resolved its input.
@@ -349,7 +349,22 @@ struct Text
                 start += child.summary.bytes;
             }
         }
-        foreach (i, c; bytes(node))
+        // Whole blocks before the one that holds it are only counted, which
+        // takes no branch a byte.
+        enum size_t block = 32;
+        auto content = bytes(node);
+        while (content.length > block)
+        {
+            ubyte inBlock;
+            foreach (c; content[0 .. block])
+                inBlock += c == '\n';
+            if (feeds + inBlock >= line)
+                break;
+            feeds += inBlock;
+            start += block;
+            content = content[block .. $];
+        }
+        foreach (i, c; content)
             if (c == '\n' && ++feeds == line)
                 return start + i + 1;
         assert(0, "line feed counts are stale");
@@ -512,6 +527,54 @@ private:
             i += token.length;
         }
         return Conversion(start + content.length, ConversionStatus.exact);
+    }
+}
+
+/**
+A text put together from pieces of others, in order. Short pieces are
+copied into one run and built into chunks once; a long one is sliced and
+shared. Appending each short piece instead would rebuild the chunk at its
+seam every time, so many of them (an edit at every cursor) cost far more
+than the bytes they hold.
+*/
+package struct TextGatherer
+{
+    import sparkles.text_buffer.storage : Growable;
+
+    // A slice this short shares no whole chunk (`Text.slice` copies the two
+    // at each end), so copying it loses nothing.
+    private enum size_t copied = 4 * minChunk;
+
+    private Growable!char pending;
+    private Text output;
+
+@safe pure nothrow @nogc:
+
+    /// Append bytes `[from, to)` of `source`.
+    void put(in Text source, size_t from, size_t to) scope
+    {
+        if (to - from <= copied)
+        {
+            if (from != to)
+                source.copyTo(from, to, pending.extend(to - from));
+            return;
+        }
+        flush();
+        output = output.append(source.slice(from, to));
+    }
+
+    /// Append `source`.
+    void put(in Text source) scope => put(source, 0, source.length);
+
+    /// The text gathered.
+    Text finish() scope => output.append(Text(pending[]));
+
+    private void flush() scope
+    {
+        if (pending.length == 0)
+            return;
+        output = output.append(Text(pending[]));
+        pending.clear();
     }
 }
 
