@@ -672,8 +672,8 @@ directory, produced by the code committed beside it; all were recorded between
       failure in later feedback, each also with the driver's memory failure in
       the model: in every cell `submit` returns `none`, and a failure after
       the query marks the device lost as a loss after acceptance, never
-      uncertain or rejected; the call compares its point with the maximum
-      of attempted observations, without calling the driver (RHQ14,
+      uncertain or rejected; on a failure the call compares its point with the
+      maximum of attempted observations, without calling the driver (RHQ14,
       RHI-D62). The race is enumerated too, over every order of its four
       sequentially consistent operations, the query's raise and its read
       of the mark, the `submit`'s mark and its read of the maximum: a query in progress, which has
@@ -908,7 +908,8 @@ directory, produced by the code committed beside it; all were recorded between
       size, the second grants a lease of a new generation at the new extent,
       though the old swapchain would answer suboptimal; where the size passed
       changes and the surface's own extent does not, it grants one of the same
-      generation, with no swapchain's creation asked for (RHW2, RHW3,
+      generation, the surface and the swapchain staying as they were and no
+      other of either asked for (RHW2, RHW3,
       RHI-D193, RHI-D198,
       RHI-D205). On a swapchain that fits, that read of the extent fails for
       memory, with a lost surface and with `VK_ERROR_UNKNOWN`, in turn: the
@@ -972,10 +973,10 @@ directory, produced by the code committed beside it; all were recorded between
       With `VK_ERROR_UNKNOWN` from the creation of the set's second object it
       returns `deviceLost`, the callback told, the first object destroyed once
       inside the acquire, with no image requested and no batch owed to the
-      drain for it. The result, the report and the releases are the same where
-      that second creation is held while another thread marks the loss and
-      quarantines the
-      device, and then fails for memory; no older object is destroyed then or
+      drain for it. The result and the releases are the same, and the callback
+      is told, where that second creation is held while another thread marks
+      the loss and quarantines the device, and then fails for memory; no older
+      object is destroyed then or
       later (RHQ8, RHQ15, RHI-D221). In a run of its own, the third set made
       and its lease presented, the proofs of one frame are let through: the
       next acquire makes no set and reuses that frame's (RHG8, RHW2, RHW5,
@@ -997,28 +998,34 @@ directory, produced by the code committed beside it; all were recorded between
       ask for no more than the earlier ones left of the 50 ms, and returns
       `timeout`, and with the fence let through 10 ms after its entry
       it releases the old swapchain, creates one and, its image ready, grants
-      a lease (RHW2, RHW5, RHI-D218). The program observes the point of the
-      last frame its timeline signals, that frame's fence withheld, and
-      destroys the timeline: the presenter's later looks for that frame name
-      the fence alone, and the destroy is clean. So it is in a second run, on
-      a device with two queues or in the model, where the program does not ask
+      a lease (RHW2, RHW5, RHI-D218). A timeline of the program's signals the
+      points of two presented frames and no others, with both fences withheld
+      throughout, and both points until the second present has returned.
+      The program then observes the second point and destroys the timeline,
+      with no presenter call between that present and the destroy, nor any
+      other observation that covers either point. The destroy is clean, and no
+      look of the acquires made after it names that timeline: those for the
+      two frames name their fences alone. So it is in a second run, on a
+      device with two queues or in the model, where the program does not ask
       that timeline but observes the point of a join on another queue and
-      another timeline that waited for the frame's (RHQ2), and destroys the
-      frame's timeline once every `submit` that names it, the join's included,
-      has returned (RHQ4, RHQ16, RHW9, RHG7, RHI-D223, RHI-D226).
+      another timeline that waited for the second frame's (RHQ2), and destroys
+      the frames' timeline once every `submit` that names it, the join's
+      included, has returned (RHQ4, RHQ16, RHW9, RHG7, RHI-D223, RHI-D226,
+      RHI-D229).
       The borrow's leg runs on Weston, with the event
       loop's read
       of
       the display armed and the completion of an unrelated operation ready.
       The program makes the borrow ready, which runs that operation's
-      callback, and then, with no cleanup outstanding and no rebuild, acquires
-      with a timeout of zero: the record shows no wait of more than zero asked
-      for, no lock waited for and no operation's callback between the call's
-      entry and its return. With another operation's completion ready by then,
-      its callback does not run in an acquire that waits several slices or in
-      a present either, though both wait as they must; it runs only once the
-      program takes
-      the connection back or its loop runs. A failure
+      callback. Another operation's completion is ready by then, and an event
+      of a window is pending on the display. With no cleanup outstanding and
+      no rebuild, the program acquires with a timeout of zero: the record
+      shows no wait of more than zero asked for and no lock waited for.
+      Between the entry and the return of that acquire, of one that waits
+      several slices and of a present, no callback of the program's runs but
+      the diagnostic one, though the last two wait as they must; the other
+      operation's, and the event's, run only once the program takes the
+      connection back or its loop runs. A failure
       injected into making the borrow ready comes back from that call, and an
       acquire then given the borrow returns `invalidArgument`, for a window
       with no area too, with no native call; one injected into taking the
@@ -1128,12 +1135,14 @@ directory, produced by the code committed beside it; all were recorded between
       not run until that call has left; the call leaves once the lock is free
       or its slice has found the loss, and the destroy then completes (RHG3,
       RHW6, RHQ16, RHI-D90).
-      An acquire with the longest timeout (`Duration.max`) behind a held lock
-      waits for it and takes the lock once it is free, never returning
-      `timeout` at once, and then makes its native acquire (RHW2, RHI-D93);
-      the record gives every wait for the lock a deadline, the first one 250
-      ms after the clock's reading, as it does in the next case (RHG3,
-      RHI-D164). So does an acquire with a timeout of about 584
+      An acquire with the longest timeout (`Duration.max`) behind a lock held
+      until its second wait for it has begun waits for it and takes the lock
+      once it is free, never
+      returning `timeout` at once, and then makes its native acquire (RHW2,
+      RHI-D93); the record gives each wait for the lock a deadline 250 ms
+      after the clock's reading it was made from, as the first
+      has in the next case (RHG3, RHI-D164). So does an acquire with a timeout
+      of about 584
       years, whose sum with the clock's reading wraps into the near future,
       behind a lock held past that wrapped deadline, where a check that
       the sum lies before the reading would also time out early. That timeout
@@ -1159,12 +1168,16 @@ directory, produced by the code committed beside it; all were recorded between
       (RHG3, RHI-D164, RHI-D168). An acquire, a cleanup's wait for the point
       of a discarded lease in a recovery and a recovery's wait for a present
       fence that start with `Duration.max`
-      and nothing to wait for before them each record, for their first wait of
-      more than zero, the cap of their own native call as the converted value,
-      and the slice's 250 ms as the argument: the acquire `UINT64_MAX`,
-      or one below it while an image of a retired generation is held, and the
-      other two `UINT64_MAX`, the
-      largest value `vkWaitSemaphores` and `vkWaitForFences` take, which no
+      and nothing to wait for before them are each kept waiting for at least
+      two slices. Every wait of more than zero records as its remainder what
+      the timeout left at that moment, never an earlier slice, as the
+      converted value the cap of its own native call, and as the argument the
+      slice's 250 ms, and was made with no lock held (RHG3, RHW2, RHW6); an
+      immediate look records zero for all three. The caps are, for the
+      acquire, `UINT64_MAX`,
+      or one below it while an image of a retired generation is held, and for
+      the other two `UINT64_MAX`, the largest value `vkWaitSemaphores` and
+      `vkWaitForFences` take, which no
       surface changes. Each is observed through what the test build records
       for every native wait, since a call that returns at once cannot reveal
       it (RHW2, RHQ9, RHI-D99). In four runs an acquire with `Duration.max`
@@ -1316,8 +1329,8 @@ directory, produced by the code committed beside it; all were recorded between
       copy recorded after the lease's end names is destroyed before the pool's
       reset, clean; where another thread has observed an injected loss before
       the program's present of a recording whose lease it still holds begins,
-      the present returns `deviceLost` with no ended-lease report and no
-      native call (RHW2, RHI-D151); on a live device, after the pool's
+      the present returns `deviceLost` with no API error and no native call
+      (RHW2, RHI-D151); on a live device, after the pool's
       reset, which returns its reservation, a new recording from it is
       submitted and runs; submitting the buffer instead gives one
       ended-lease error, and nothing reaches the driver, whatever the call
@@ -1337,9 +1350,10 @@ directory, produced by the code committed beside it; all were recorded between
       own (RHW3) and does not change, while an older lease is held, a rebuild
       whose first reservation fails returns `outOfMemory` with no native
       creation, and the old lease can be presented, and then the old
-      swapchain, asked at its own extent again with the failure still armed,
-      grants another of the same generation, with no swapchain's creation
-      asked for, while
+      swapchain, asked at its own extent again with the failure still armed
+      for a rebuild's first reservation alone, grants another of the same
+      generation, the surface and the swapchain staying as they were and no
+      other of either asked for, while
       an out-of-date one, asked at its own extent, has its rebuild tried
       again, which returns `outOfMemory` while the failure is armed (RHW2,
       RHW5, RHI-D199); with every
@@ -1490,7 +1504,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
       RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
       RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218, RHI-D219,
-      RHI-D221, RHI-D222, RHI-D223, RHI-D225, RHI-D226).
+      RHI-D221, RHI-D222, RHI-D223, RHI-D225, RHI-D226, RHI-D229).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -1624,8 +1638,9 @@ directory, produced by the code committed beside it; all were recorded between
     are each reported, and refused with `invalidArgument` without the debug
     mode too; values
     exactly `maxTimelineStep` away and a wait for the initial value, each with
-    no older wait outstanding and every other distance legal, are not (RHQ3,
-    RHV4). The distances are checked with `maxTimelineStep` lowered to
+    no older wait outstanding or not yet observed complete, and every other
+    distance legal, are not (RHQ3, RHV4). The distances are checked with
+    `maxTimelineStep` lowered to
     2^31 − 1, since the owned drivers report `UINT64_MAX` and no value of RHQ3
     lies that far away; that the record reports the driver's true limit is
     checked apart, and no submission the debug mode reports is sent to the
@@ -1800,9 +1815,11 @@ directory, produced by the code committed beside it; all were recorded between
     `beginCommands` past it, `a` and `b`, are ended in turn, and in a second
     run `a` twice: every `end` returns `outOfMemory`, and the debug mode is
     clean in both, commands recorded before and after included. A `submit`
-    without waits that names one, both or one twice, ended or not, returns
-    `outOfMemory` with no native call where its completion point increases,
-    and `invalidArgument` where it does not. A real buffer ended twice returns
+    without waits that names one, both or one twice, ended or not, its
+    completion point on a fresh timeline of a known initial value, returns
+    `outOfMemory` with no native call where that point is greater, by no more
+    than `maxTimelineStep`, and `invalidArgument` where it is not. A real
+    buffer ended twice returns
     `invalidArgument` the
     second time, poisoned or not, with one API error, and so does a `submit`
     of a poisoned one not ended; a command after its first `end` is dropped,

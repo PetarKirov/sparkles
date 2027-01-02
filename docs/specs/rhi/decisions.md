@@ -4578,6 +4578,30 @@ runs, a loss ends the requests from the reading that finds it, and only the
 presenter's own references to a drawable are counted, since the layer and the
 screen keep theirs as long as they like.
 
+### RHI-D229: A narrowed test still catches what the page forbids
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D225 or RHI-D226.
+
+Some assertions RHI-D225 and RHI-D226 had narrowed no longer caught a wrong
+presenter, and a few never had. P1 now asks for the whole of what the page says:
+
+- A presenter that remembers an observation only for the point observed, or that
+  ignores joins, could pass, by looking at an older frame's point on the
+  destroyed timeline or by having seen the proof itself. Two frames share the
+  timeline now, and nobody else can have observed them.
+- A window's listener is the program's code as an operation's callback is, so a
+  display event is pending too, and every callback but the diagnostic one is
+  refused.
+- A conversion can be right once and take the last slice for the remainder
+  after, so every wait that asks for time is checked, over two slices at least.
+  Each is made with no lock held.
+- Where nothing is to be rebuilt the surface stays as well as the swapchain.
+- A present after an observed loss gives no API error of any kind.
+
+That no lock of a queue is held across the query of a surface's extent is asked
+by no requirement, and so by no test.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
