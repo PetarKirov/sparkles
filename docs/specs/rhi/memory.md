@@ -146,8 +146,8 @@ list's factory or otherwise, **must** be a new native heap, or the same bytes
 each time for the same index, which nothing else uses between, so the points it returns still cover the
 bytes its units name when a heap is made again
 ([RAL12](./range-alloc.md#_3-combinators)).
-A texture and the slot that names it **must** be freeable together at one
-point, by one call that defers both frees or neither
+A texture and the slots that name it, given as a list, **must** be freeable
+together at one point, by one call that defers every one of the frees or none
 ([RHQ10](./submission.md#_3-retiring-and-joining)). A texture's free **must**
 take with it every render view of the texture that still exists, the program's
 included: once that call has succeeded they are the allocator's, which
