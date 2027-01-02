@@ -565,16 +565,16 @@ The specification is a draft. Its gate requires:
       a satisfied wait whose submission has not completed; no verdict on R6 and R8.
       RHI-D270 and RHI-D271, which the author took under the owner's delegation,
       answer them (`rhi-review-02e35d23d-astra-48/`).
-- [ ] The forty-ninth independent round, of RHI-D270 and RHI-D271.
+- [x] The forty-ninth independent round, of RHI-D270 and RHI-D271, at `c2f1d8261`
+      (2027-01-02): R1, R2, R3, R4, R5 and R7 ready, with no blocking finding; no
+      verdict on R6 and R8 (`rhi-review-c2f1d8261-astra-49/`).
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4, R5
-and R7 are cleared, at `02e35d23d`. R2 and R3 were cleared at `63350f74c`, and
-wait for the verdict on RHI-D259 to RHI-D271. R6
-and R8 have no verdict, so neither is cleared to start. The open items above
-hold only the slices that
-verdict does not clear, and the traces have their two readings.
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1 to R5
+and R7 are cleared, at `c2f1d8261`. R6 and R8 have no verdict, so neither is
+cleared to start. The open items above hold only the slices that verdict does
+not clear, and the traces have their two readings.
 
 ## Slices
 
