@@ -938,7 +938,8 @@ directory, produced by the code committed beside it; all were recorded between
       swapchain has an image ready. Both runs end the same where no rebuild
       was made and the frame was presented to the swapchain that still grants;
       with its point and its fence both withheld there, and an image ready,
-      the acquire waits for neither and grants a lease (RHW5, RHW9, RHI-D213).
+      the acquire looks at both, asks for no wait of more than zero for either
+      and grants a lease (RHW5, RHW9, RHI-D213).
       Where a frame of that swapchain has its fence withheld and the return of
       a later discarded lease's image is answered with a lost surface, one
       acquire looks at the fence before that return and again after it, in its
@@ -974,11 +975,14 @@ directory, produced by the code committed beside it; all were recorded between
       observed complete and its fence withheld, the request of the acquire
       that made the new swapchain having timed out without an image. With an
       image of the new one ready, an acquire of 50 ms looks at the fence once,
-      asks for no wait for it and grants a lease; a loss marked 10 ms after
+      asks for no wait of more than zero for it and grants a lease; a loss
+      marked 10 ms after
       its entry ends that lease, and the drain submits one batch, for it. With
       the fence never let through, each of several frames in a row is granted
-      at once, its record of waits naming neither the fence nor a frame's
-      point, and the old swapchain stays. In the twin the creation that named
+      at once, its acquire looking at every proof then due, the fence among
+      them, and its record showing no wait of more than zero for the fence or
+      for a frame's point, and the old swapchain stays. In the twin the
+      creation that named
       the old swapchain failed, so none can grant: the acquire of 50 ms waits
       for the fence, in requests that come to no more than the 50 ms, and
       returns `timeout`, and with the fence let through 10 ms after its entry
@@ -990,8 +994,9 @@ directory, produced by the code committed beside it; all were recorded between
       the display armed and the completion of an unrelated operation ready.
       The program makes the borrow ready, which runs that operation's
       callback, and then, with no cleanup outstanding and no rebuild, acquires
-      with a timeout of zero: the record shows no wait asked for, no lock
-      waited for and no callback between the call's entry and its return. With
+      with a timeout of zero: the record shows no wait of more than zero asked
+      for, no lock waited for and no callback between the call's entry and its
+      return. With
       another operation's completion ready by then, no callback runs in an
       acquire that waits several slices or in a present either, though both
       wait as they must; that second callback runs only once the program takes
@@ -1463,7 +1468,7 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
       RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
       RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218, RHI-D219,
-      RHI-D221).
+      RHI-D221, RHI-D222).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

@@ -4463,6 +4463,20 @@ too, which RHI-D214 has no place for. A set that is complete is the presenter's
 native state, whatever was marked while it was made, and RHW7 says what becomes
 of it.
 
+### RHI-D222: A look may be a wait of zero
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D213 or RHI-D218.
+
+A look at a fence or a point asks the driver for its state or makes a native
+wait of zero; both find the same and neither blocks. RHQ9 records the argument
+of every native wait, so a test that wants a fence absent from the record
+refuses the second. P1 now asks two things instead: that each due proof is
+looked at, and that no wait of more than zero is asked for it. A record stays
+empty only where the page forbids the look itself: in a paused acquire, for a
+fence that was never armed, in a destruction without its borrow and once a loss
+has ended the cleanup.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
