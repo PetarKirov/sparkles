@@ -867,12 +867,18 @@ private uint[] effectChips(ref Builder b, in Effects effects, size_t hit,
     return [b.container(WidgetKind.row, chips, gap: 1)];
 }
 
-/// The rounded pill `buildPopupTag` draws, shared with the effect row.
-private uint chipWidget(ref Builder b, string text, Slot slot, size_t hit)
-    => b.add(Widget(kind: WidgetKind.text, text: text, slot: slot, hitId: hit,
-        paintBackground: slot != Slot.muted,
-        decoration: Decoration(borderRadius: M.overlayRadius),
-        textStyle: TextStyle(fontRole: FontRole.code, fontScale: M.tagFontScale)));
+/// The rounded pill of the effect row and of a tag's `@name`. Its text is
+/// content, not decoration, so it carries a source of its own and the popup's
+/// selection takes it (`SEL11`).
+private uint chipWidget(ref Builder b, const(char)[] text, Slot slot, size_t hit)
+{
+    const style = TextStyle(fontRole: FontRole.code, fontScale: M.tagFontScale);
+    return b.add(Widget(kind: WidgetKind.rich,
+        spans: [TextSpan(text, textStyle: style, paintBackground: slot != Slot.muted,
+            srcStart: 0, srcEnd: text.length)],
+        slot: slot, hitId: hit, paintBackground: slot != Slot.muted,
+        decoration: Decoration(borderRadius: M.overlayRadius), textStyle: style));
+}
 
 /// A full-width popup section: a `stretch` column with its own horizontal padding
 /// (`6px 8px` in the CSS) and, when `divider`, a 1px top border that — because the
@@ -966,10 +972,7 @@ private uint buildPopupTag(ref Builder b, const string[] tag, size_t hit,
     uint[] parts;
     // The `@name` chip: a rounded grey pill in the code face at 0.92em (CSS
     // `.twoslash-popup-docs-tag-name` — `border-radius: 4px; font-size: 0.92em`).
-    parts ~= b.add(Widget(kind: WidgetKind.text, text: nameText,
-        slot: Slot.chip, hitId: hit, paintBackground: true,
-        decoration: Decoration(borderRadius: M.overlayRadius),
-        textStyle: TextStyle(fontRole: FontRole.code, fontScale: M.tagFontScale)));
+    parts ~= chipWidget(b, nameText, Slot.chip, hit);
     if (tag.length > 1 && tag[1].length)
     {
         // The value gets what the chip and the gap leave. Without that the row
@@ -979,10 +982,12 @@ private uint buildPopupTag(ref Builder b, const string[] tag, size_t hit,
         const room = maxWidth - cast(int)(nameText.length + 1);
         if (maxWidth > 0 && room > 0)
             width.max = room;
-        parts ~= b.add(Widget(kind: WidgetKind.text, text: tag[1],
+        // Sourced as the chip is, so a selection runs on from one to the other.
+        parts ~= b.add(Widget(kind: WidgetKind.rich, spans: [TextSpan(tag[1],
+                textStyle: docsBase(), srcStart: 0, srcEnd: tag[1].length)],
             slot: Slot.docs, hitId: hit, width: width,
             wrap: width.max > 0 ? TextWrap.greedy : TextWrap.none,
-            textStyle: TextStyle(fontRole: FontRole.body, fontScale: M.docsFontScale)));
+            textStyle: docsBase()));
     }
     return b.container(WidgetKind.row, parts, gap: 1);
 }
@@ -995,10 +1000,7 @@ private uint buildPopupTagMd(ref Builder b, ref GrammarRegistry registry,
 {
     const nameText = tag.length ? tagName(b, tag[0]) : tagName(b, "");
     uint[] parts;
-    parts ~= b.add(Widget(kind: WidgetKind.text, text: nameText,
-        slot: Slot.chip, hitId: hit, paintBackground: true,
-        decoration: Decoration(borderRadius: M.overlayRadius),
-        textStyle: TextStyle(fontRole: FontRole.code, fontScale: M.tagFontScale)));
+    parts ~= chipWidget(b, nameText, Slot.chip, hit);
 
     if (tag.length > 1 && tag[1].length)
     {
@@ -1611,6 +1613,33 @@ version (unittest)
     // And the words they replaced are gone from the signature itself.
     assert(painted.canFind("int f(int x)"), all);
     assert(!painted.canFind!(t => t.canFind("int f(int x) pure")), all);
+}
+
+@("render_widgets.viewHoverPopup.chipsAreSelectableText")
+@safe unittest
+{
+    // A chip is content: each carries a source, so the popup's selection
+    // (`SEL11`) takes the effect chips and a tag's `@name` as it takes the
+    // signature. A chip without one would be skipped by a drag across it.
+    import std.algorithm.searching : canFind;
+
+    import sparkles.twoslash.protocol : EffectSpan, Effects;
+
+    auto sig = SignatureLayout(effects: Effects(trust: "@system",
+        spans: [EffectSpan(13, 7)]));
+    const tw = TwoslashReturn(code: "f()\n",
+        nodes: [Node(type: NodeType.hover, start: 0, length: 1, line: 0,
+            character: 0, text: "int f(int x) @system", signature: sig,
+            tags: [["returns", "twice x"]])]);
+
+    const tree = viewHoverPopup(tw, 0, HoverViewOptions(maxWidth: 60));
+    string[] sourced;
+    foreach (ref const n; tree.nodes)
+        foreach (ref const s; n.spans)
+            if (s.srcStart != size_t.max)
+                sourced ~= s.text.idup;
+    foreach (want; ["@system", "✗ pure", "✗ nothrow", "✗ @nogc", "@returns", "twice x"])
+        assert(sourced.canFind(want), want);
 }
 
 @("render_widgets.viewHoverPopup.inferredEffectsAreUnknownNotDenied")

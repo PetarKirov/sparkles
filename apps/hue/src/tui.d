@@ -4307,6 +4307,101 @@ unittest
     assert(!t.popSel.active, "a click is no selection");
 }
 
+@("tui.twoslash.popupChipsAreSelectable")
+@system
+unittest
+{
+    import sparkles.syntax : GrammarRegistry, LabelSet;
+    import sparkles.twoslash.protocol : EffectSpan, Effects, Node, SignatureLayout;
+    import sparkles.test_runner.skip : skipTest;
+    import std.process : environment;
+    import std.string : indexOf;
+
+    if (!environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length)
+        skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
+
+    // The effect chips and a tag's `@name` are the popup's text as much as
+    // its signature (`SEL11`): a drag across them selects them, and a copy
+    // reads them apart, as they are drawn.
+    const code = "int twice(int x) @safe => 2 * x;\n";
+    auto sig = SignatureLayout(effects: Effects(trust: "@safe", isPure: true,
+        spans: [EffectSpan(17, 5)]));
+    TwoslashReturn tw = {code: code, nodes: [
+        Node(type: NodeType.hover, start: 4, length: 5, line: 0, character: 4,
+            text: "int twice(int x) @safe", signature: sig,
+            tags: [["returns", "twice x"]]),
+    ]};
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    const labels = LabelSet.standard();
+    auto registry = GrammarRegistry.fromEnvironment();
+    auto cache = TsConfigCache.create(&registry, labels);
+    PreviewTui t;
+    t.labels = labels;
+    t.names = names[];
+    t.themes = themes[];
+    t.cache = &cache;
+    t.resize(70, 14);
+    t.setDocument("x.twoslash.json", code,
+        [HighlightEvent.sourceSpan(0, code.length)], PreviewModel.init,
+        startPreview: true, tw);
+
+    Grid g;
+    g.resize(70, 14);
+    string row(ushort y)
+    {
+        import std.conv : to;
+
+        dchar[] s;
+        foreach (x; 0 .. g.cols)
+            s ~= g[cast(ushort) x, y].grapheme.to!(dchar[]);
+        return s.to!string;
+    }
+    int cellOf(string r, string needle)
+    {
+        import std.utf : count;
+
+        const at = r.indexOf(needle);
+        return at < 0 ? -1 : cast(int) r[0 .. at].count;
+    }
+    Event at(PointerAction a, int x, int y)
+        => Event(PointerEvent(button: PointerButton.left, action: a, pos: Point(x, y)));
+
+    t.handle(Event(KeyEvent(key: Key.char_, ch: 'p')));
+    t.paint(g);
+    int chipY = -1, tagY = -1;
+    foreach (ushort y; 2 .. g.rows)
+    {
+        if (chipY < 0 && cellOf(row(y), "nothrow") >= 0)
+            chipY = y;
+        if (tagY < 0 && cellOf(row(y), "@returns") >= 0)
+            tagY = y;
+    }
+    assert(chipY > 0 && tagY > chipY, "the popup shows the chips and the tag");
+
+    // Across the chips, from `@safe` to the end of `nothrow`.
+    const from = cellOf(row(cast(ushort) chipY), "@safe");
+    const to = cellOf(row(cast(ushort) chipY), "nothrow") + cast(int) "nothrow".length;
+    t.handle(at(PointerAction.press, from, chipY));
+    t.handle(at(PointerAction.drag, to, chipY));
+    t.handle(at(PointerAction.release, to, chipY));
+    assert(!t.sel.active && t.popSel.active);
+    t.copySelection();
+    const chips = t.takeClipboard();
+    assert(chips.indexOf("@safe ") == 0 && chips.indexOf(" pure ") > 0
+        && chips.indexOf("nothrow") > 0, chips);
+
+    // A tag's `@name` and its value, as one line.
+    const tx = cellOf(row(cast(ushort) tagY), "@returns");
+    const te = cellOf(row(cast(ushort) tagY), "twice x") + cast(int) "twice x".length;
+    t.paint(g);
+    t.handle(at(PointerAction.press, tx, tagY));
+    t.handle(at(PointerAction.drag, te, tagY));
+    t.handle(at(PointerAction.release, te, tagY));
+    t.copySelection();
+    assert(t.takeClipboard() == "@returns twice x", t.takeClipboard());
+}
+
 version (unittest)
 {
     import sparkles.ui.canvas : GlyphLine;
