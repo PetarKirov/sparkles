@@ -1942,14 +1942,37 @@ directory, produced by the code committed beside it; all were recorded between
     values halfway between two of a format's, 0, 1 and values outside 0–1,
     written and blended, in linear and sRGB targets, within RHG12. Each factor
     and operation is blended into a normalized, an sRGB and a 16-bit float
-    target, with sources and alphas just below 1, near 0 and about 1/2, and
-    compared with RHG12's bound, computed in 64-bit floats; a source of
-    2.2 × 10^−5 and an alpha of 0.999997 over a destination of 1 are one case
-    (RHI-D235). Clears of `r32Uint`, and of each 8- and 16-bit integer format
-    the device can clear, signed and unsigned, to a value above the range and
-    to one below give the nearest end of it, 2.75 gives 2, a NaN 0, and a clear
-    of `r32Uint` to 2^24 is exact. Each row of RHG9 is also created, used and compared with the
-    capability record.
+    target, and the stored component, read back, lies in RHG12's interval,
+    computed in 64-bit floats from the values the shader received and the
+    destination uploaded as codes or read back (RHI-D239). The four rows below,
+    the destination given as 8-bit codes, or in units of 1/256 for float, run with each factor on one side and zero on the
+    other, added, and with one on both sides under each operation; the alpha is
+    blended and compared by itself:
+
+    | Source | Its alpha | Destination | Its alpha | Constant colour | Constant alpha |
+    | ------ | --------- | ----------- | --------- | --------------- | -------------- |
+    | 0.25   | 0.5       | 192         | 32        | 0.875           | 0.375          |
+    | 0.875  | 0.25      | 96          | 224       | 0.625           | 0.125          |
+    | 0.5    | 0.875     | 224         | 128       | 0.25            | 0.75           |
+    | 0.625  | 0.125     | 160         | 192       | 0.125           | 0.875          |
+
+    Some row tells any two factors apart, but for those that are one alpha
+    factor, and any two operations. Over black at an alpha of one half, a straight
+    0.5 by the source alpha and a premultiplied 0.25 by one both give 0.25,
+    where a product forgotten gives 0.5 and one made twice 0.125. White over
+    black at one half gives the code 187 or 188 in sRGB, where blending the
+    codes gives 128. A source of 2.2 × 10^−5 and an alpha of 0.999997 over a
+    destination of 1 is one case, and so is a source of the largest value the
+    format has, by one over zero, which comes out exact. In the model, a source of 1025 × 2^−22
+    by one and a destination of 2020/2048 by one minus its alpha of 2021/4096
+    accept the 16-bit float 0.50048828125, which arithmetic rounded to nearest
+    at every step gives. Clears of `r32Uint`, and of each 8- and 16-bit integer
+    format the device can clear, signed and unsigned, to a value above the range,
+    2^32 among them, and to one below give the nearest end of it, 2.75 gives 2,
+    −2.75 gives −2 in a signed one and 0 in an unsigned, a NaN 0, and a clear of
+    `r32Uint` to 2^24 is exact; the value captured at the native call is already
+    the saturated one, since a driver that saturates hides a missing step. Each
+    row of RHG9 is also created, used and compared with the capability record.
 
 33. **The Metal presenter** (planned). P1 and F1's present half name Vulkan's
     swapchain, semaphores, fences and extensions; this is their counterpart

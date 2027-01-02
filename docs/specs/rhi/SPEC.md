@@ -571,36 +571,36 @@ the range of the format's components, before the driver sees it, after its
 fraction is dropped; a NaN gives 0. It is given as a float, so a whole number
 is exact up to 2^24.
 
-A blend has a bound of its own in place of the table's last column, since an
-implementation **may** round the blend's operands, each to one of the two
-nearest values of the destination's format, before it computes. Let `S` and
-`D` be the source and destination components, `F` and `G` their factors and `R`
-the exact result, all of them linear values, and clamped to 0–1 unless the
-format is float. Let `step(x)` be the distance between the two values of the
-format about the magnitude of `x`; where that is a value itself, the distance to
-the next one up, or down from the last. The stored component **must** differ
-from `R` by at most the bound, which includes the conversion:
+A blend has an interval of its own in place of the table's last column, since
+an implementation **may** compute it one step at a time, each at the
+destination's precision and rounded to either neighbour. The stored component
+**must** lie in the interval that these steps give, in linear values. Each
+step computes the lowest and the highest result its inputs' intervals allow,
+then rounds the lowest down and the highest up, each to a value of the
+destination's format, and leaves one that is such a value as it is:
 
-```text
-bound = E + n * step(M + E)
-E     = (|S| + step(S)) * e(F) + |F| * step(S) + |D| * e(G)
-M     = max(|S * F|, |D * G|, |R|)
-```
+1. The source components and the blend constants, clamped to 0–1 first unless
+   the format is float. The destination's components are exact, as stored,
+   decoded on an sRGB target.
+2. One minus a factor's input, where the factor is that. The saturated source
+   alpha of a colour is the smaller of the source alpha and one minus the
+   destination alpha, that of an alpha is one.
+3. The source times its factor, and the destination times its own.
+4. Their sum or difference, clamped to 0–1 unless the format is float. This
+   step's interval is the result's, the conversion included. What is below zero
+   becomes zero in a float format without a sign.
 
-- `e` of a factor is 0 for zero, for one and for a factor made of the
-  destination alone; `step(x)` for `x` and for one minus `x`, `x` being the
-  source colour, the source alpha or a blend constant; and the source alpha's
-  step for the saturated source alpha of a colour.
-- `n` is 2, or 3 where both factors are one minus something or the saturated
-  source alpha.
-- The steps are those of the component being written. On an sRGB target a
-  colour's are the distances between decoded values, and an alpha used as its
-  factor keeps alpha's steps.
+The minimum and the maximum take no factor: the smaller, or the larger, of the
+source's interval after step 1 and the destination. The values rounded to are
+those of the component being written; on an sRGB target a colour's are the
+decoded ones, and an alpha or an alpha constant, and one minus it, are rounded
+to alpha's. A float blend one of whose intervals reaches past the format's
+largest value, of either sign, is unspecified.
 
-The minimum and the maximum take no factor, and their bound is `step(S)`.
-Blending by the source alpha `a` and one minus it, all values positive, gives
-`(S + D) * step(a) + a * step(S) + 2 * step(R)`, but for terms of a smaller
-order.
+With `step(x)` the distance between the values about `x`, blending by the source
+alpha `a` and one minus it is off by at most about `(S + D) * step(a) + a *
+step(S)` for the operands, and by one step for each of the complement, times
+`D`, the two products and the sum.
 
 _Sources:_ Vulkan's [floating-point to normalized
 conversion](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html#fundamentals-fpfixedconv),
@@ -610,8 +610,8 @@ and
 [blending](https://docs.vulkan.org/spec/latest/chapters/framebuffer.html#framebuffer-blending).
 Vulkan computes a blend at no less than the destination's precision and bounds
 neither its error nor a filter's as a test needs, and Apple publishes no bound
-for either, so both bounds are chosen here
-([RHI-D235](./decisions.md#rhi-d235-a-blend-s-bound-follows-from-its-operands)).
+for either, so both are chosen here
+([RHI-D239](./decisions.md#rhi-d239-a-blend-lies-in-the-interval-of-its-steps)).
 Vulkan
 [casts](https://docs.vulkan.org/refpages/latest/refpages/source/VkClearColorValue.html)
 an integer clear value to fewer bits and saturates none.

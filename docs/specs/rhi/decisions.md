@@ -2039,7 +2039,7 @@ each thing kept from them was checked against both:
 
 The tolerances are Vulkan's for conversion. For blending and filtering no
 source gives a bound a test could use, so one value further is chosen, which
-RHI-D235 replaces for blending. R2's and R7's runs of oracle 32 check both
+RHI-D239 replaces for blending. R2's and R7's runs of oracle 32 check both
 backends against values a CPU computes, not against each other. A multisampled
 texture, a view in another format, a copy of a depth-stencil texture and a
 format outside the table stay out of the profile until a consumer asks.
@@ -4688,7 +4688,8 @@ for every later look, and the plan keeps the item open for them.
 ### RHI-D235: A blend's bound follows from its operands
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit when** a device breaks the bound, or R7 measures Apple's blending.
+its bound replaced by RHI-D239 · **Revisit when** a device breaks the bound, or
+R7 measures Apple's blending.
 
 RHI-D105 let a blended result be one value further apart. R2's tests found a
 16-bit float blend on RADV 8132 values away: a source of 2.2 × 10^−5 with an
@@ -4777,6 +4778,42 @@ RHP3 held for every struct a shader reads through a pointer already. It now says
 where that is checked, that an array behind a pointer goes into a struct, since
 the shader language has no pointer to an array with that step, and that a
 repeated name is an error.
+
+### RHI-D239: A blend lies in the interval of its steps
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a device leaves the interval, or R7 measures Apple's blending.
+
+RHI-D235 gave a blend one formula. Round 40 found that it has no value at a
+source of 1 in a normalized or sRGB format, or at the largest float, since it
+asks for a step past the last value. It also found a blend of exactly
+representable inputs, every operation rounded to nearest, that is 2.37 steps
+off where the formula allows 2.00: the result lay just under a power of two,
+where the spacing doubles.
+
+RHG12 now states the interval the formula stood for, each step rounded outwards
+to the destination's values. An implementation that computes every step at that
+precision, and rounds to either neighbour, is inside by construction, and
+Vulkan promises no less. RHI-D235's exclusion of arithmetic that rounds toward
+zero goes with the formula. Zero, one and the clamps need no rule of their own:
+in a normalized format every step stays within 0 to 1, whose ends are values of
+the format. A float step past the largest value may be infinite in one
+implementation and finite in a wider one, so such a blend is unspecified.
+
+Three million random blends for each of a 16-bit and an 11-bit float, 8-bit
+normalized and sRGB, over every factor and operation, were rounded four ways:
+each step to either neighbour in the format, to nearest in the format, to
+nearest in 32-bit floats with a result converted to nearest, and not at all
+until a conversion to either neighbour. All lie inside. A wider arithmetic that
+misses a stored value by its own rounding and then truncates can fall one value
+short, and is outside; Vulkan asks an implementation to round to nearest there.
+
+The interval is wide enough to hide a wrong factor on poor inputs, a source
+equal to its alpha among them. On the four rows of oracle 32 the intervals of
+any two factors, 420 ordered pairs for a colour, and of any two operations, 20,
+are disjoint in at least one row, in each of 8-bit normalized, sRGB and 16-bit
+float, and so are those of the alpha wherever two alpha factors differ.
+Source-over alone reaches four values of an 8-bit target and twelve of sRGB.
 
 ## Open questions
 
