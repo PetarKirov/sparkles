@@ -1287,6 +1287,7 @@ struct Stepper(Texts, Context)
             m.goal = EditRange.noGoal;
             mapped.put(m);
         }
+        state.trail.add(set);
         state.text = set.apply(text);
         state.selection = normalized(mapped[], before.primaryIndex);
         mapReadOnly(set);
@@ -1400,6 +1401,7 @@ struct Stepper(Texts, Context)
     void commitChange(ref ChangeSet set, in ChangeSet inverse, SelectionSet before,
         scope const(EditRange)[] mapped, Coalesce coalesce, EditKind last)
     {
+        state.trail.add(set);
         state.text = set.apply(text);
         state.selection = normalized(mapped, before.primaryIndex);
         mapReadOnly(set);
@@ -1621,6 +1623,7 @@ struct Stepper(Texts, Context)
             carets.put(EditRange.caret(end));
             spans.put(EditRange(start, end));
         }
+        state.trail.add(set);
         state.text = set.apply(text);
         state.selection = normalized(carets[], state.selection.primaryIndex);
         if (state.history.amend(set, inverse, state.selection, context.now) != HistoryStatus.ok)
@@ -1799,6 +1802,7 @@ struct Stepper(Texts, Context)
             effects.put(noop(nothing));
             return;
         }
+        state.trail.add(step.changes);
         state.text = step.changes.apply(text);
         state.selection = step.state;
         state.record.coalescible = false;

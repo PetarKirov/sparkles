@@ -163,6 +163,10 @@ struct ChangeSet
     /// Length of the texts it produces.
     size_t resultLength() const scope @safe pure nothrow @nogc => result;
 
+    /// How many runs, kept and replaced, it is made of: what applying,
+    /// composing or walking it costs.
+    size_t pieces() const scope @safe pure nothrow @nogc => sections.length;
+
     /// Whether it changes nothing.
     bool empty() const scope @safe pure nothrow @nogc
     {

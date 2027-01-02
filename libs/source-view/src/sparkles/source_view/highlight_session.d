@@ -2,7 +2,7 @@
 module sparkles.source_view.highlight_session;
 
 import core.atomic : atomicLoad, atomicStore;
-import core.time : msecs;
+import core.time : seconds;
 import sparkles.event_horizon.raw_pool : CpuJob, RawCompletion, RawCpuPool, RawPoolResult;
 import sparkles.syntax.event : byStyledSpan, HighlightEvent, StyledSpan;
 import sparkles.syntax.label : LabelSet;
@@ -30,6 +30,9 @@ class HighlightSnapshot
 class HighlightSession
 {
     private alias Pool = RawCpuPool!(2, 2, CpuJob);
+    // No edit waits for a job, and a newer revision cancels it, so this only
+    // ends one the parser makes no headway with: 10 MiB of C takes some 3 seconds.
+    private enum workLimit = 10.seconds;
     private Pool pool;
     private bool started, stopped, startFailed;
     private HighlightSnapshot pending, wanted, accepted;
@@ -79,6 +82,13 @@ class HighlightSession
         return accepted !is null && accepted.revision == revision
             && accepted.language == language && accepted.document == document ? accepted : null;
     }
+
+    /// The last completed snapshot of the document in this language, perhaps
+    /// of an earlier revision: `carriedSyntaxWindow` draws its colours until
+    /// the current one is ready.
+    const(HighlightSnapshot) latest(string language, ulong document) const @safe
+        => accepted !is null && accepted.language == language && accepted.document == document
+            ? accepted : null;
 
     bool busy() const scope @safe pure nothrow @nogc => pending !is null;
 
@@ -141,7 +151,7 @@ class HighlightSession
             import sparkles.base.buffer : UniqueBuffer;
             UniqueBuffer!(HighlightEvent, 64) events;
             const result = (() @trusted => highlight(config, job.source, events,
-                HighlightOptions(parseBudget: 100.msecs, queryBudget: 100.msecs,
+                HighlightOptions(parseBudget: workLimit, queryBudget: workLimit,
                     cancelFlag: &job.cancelled)))();
             if (result.hasError) { job.error = "Highlighting interrupted; displaying plain text."; return; }
             size_t count;
@@ -191,6 +201,39 @@ class HighlightSession
     session.shutdown();
     session.request(Text("after shutdown"), "text", 3);
     assert(!session.busy);
+}
+
+/// A document of a mebibyte is highlighted, not given up on for its size.
+@("source_view.highlightSession.largeDocument")
+@safe unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import std.array : replicate;
+    import std.process : environment;
+    import sparkles.test_runner.skip : skipTest;
+    if (!environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length)
+        skipTest("The derived grammar bundle is not configured.");
+    enum line = "    int value = compute(alpha, beta) + 42; // a typical line of code\n";
+    auto session = new HighlightSession;
+    scope (exit) session.shutdown();
+    const revision = Text(line.replicate((1 << 20) / line.length));
+    session.request(revision, "c", 1);
+    const until = MonoTime.currTime + 50.seconds;
+    while (session.snapshot(revision, "c", 1) is null && MonoTime.currTime < until)
+    {
+        session.poll();
+        (() @trusted => Thread.sleep(1.msecs))();
+    }
+    const snapshot = session.snapshot(revision, "c", 1);
+    assert(snapshot !is null && !snapshot.error.length, "no highlighting");
+    assert(snapshot.spans.length && snapshot.spans[$ - 1].end == revision.length);
+
+    // An edit's own snapshot is not ready; the earlier one still is there.
+    const edited = revision.replace(0, 0, "x");
+    session.request(edited, "c", 1);
+    assert(session.snapshot(edited, "c", 1) is null && session.latest("c", 1) is snapshot);
+    assert(session.latest("d", 1) is null && session.latest("c", 2) is null);
 }
 
 /// The real grammar produces labeled source runs through the same background interface.

@@ -1,6 +1,8 @@
 /** Syntax presentation composed with shared editor decorations and source identity. */
 module sparkles.source_view.editor;
 
+import sparkles.text_buffer.change_set : TouchedRange, TouchedRanges;
+import sparkles.text_buffer.text : Text;
 import sparkles.ui.components.editor : editorLineSpans, EditorViewOptions;
 import sparkles.ui.editor.state : EditorState;
 import sparkles.ui.style : Slot;
@@ -50,6 +52,142 @@ TextSpan[] syntaxWindow(string source, scope const(StyledSpan)[] runs, size_t st
     assert(spans[0].text == "t" && spans[0].srcStart == 2 && spans[0].srcEnd == 3);
     assert(spans[1].text == " val" && spans[1].srcStart == 3 && spans[1].srcEnd == 7);
     assert(spans[2].text == "u" && spans[2].srcStart == 7 && spans[2].srcEnd == 8);
+}
+
+/**
+`syntaxWindow` of `text`'s bytes `[start, end)` from the runs of an earlier
+text of the document, whose bytes are `source` and from which `edits` lead to
+`text`: what no edit touched keeps its colours, moved along, so an edit does
+not blank the document until it is highlighted again. What an edit inserted
+takes the colour it was inserted after, on that line. Windows asked for in
+order share `edits`, which is left at the first that reaches past `start`.
+*/
+TextSpan[] carriedSyntaxWindow(in Text text, ref TouchedRanges edits, string source,
+    scope const(StyledSpan)[] runs, size_t start, size_t end, in ResolvedTheme theme, RgbColor pageFg) @safe
+{
+    while (!edits.empty && edits.front.toB <= start)
+        edits.popFront();
+    // Inside the window by a copy: the next window may begin where this did.
+    auto ahead = edits;
+    // Past a passed edit, source offsets are text offsets plus this, modulo 2^64.
+    size_t shift = ahead.empty ? source.length - text.length : ahead.front.fromA - ahead.front.fromB;
+
+    TextSpan[] result;
+    for (size_t at = start; at < end;)
+    {
+        const last = ahead.empty;
+        const edit = last ? TouchedRange(source.length, source.length, text.length, text.length) : ahead.front;
+        if (at < edit.fromB)
+        {
+            shift = edit.fromA - edit.fromB;
+            const until = end < edit.fromB ? end : edit.fromB;
+            foreach (run; syntaxWindow(source, runs, at + shift, until + shift, theme, pageFg))
+            {
+                run.srcStart -= shift;
+                run.srcEnd -= shift;
+                result ~= run;
+            }
+            at = until;
+            continue;
+        }
+        if (last)
+            break;
+        const until = end < edit.toB ? end : edit.toB;
+        if (at < until)
+        {
+            const line = text.lineOf(at);
+            const lineEnd = text.lineEnd(line);
+            if (edit.fromB && text.lineStart(line) < edit.fromB)
+                foreach (run; syntaxWindow(source, runs, edit.fromA - 1, edit.fromA, theme, pageFg))
+                {
+                    run.srcStart = at;
+                    run.srcEnd = until < lineEnd ? until : lineEnd;
+                    run.text = null;
+                    if (run.srcStart < run.srcEnd)
+                        result ~= run;
+                }
+            at = until;
+        }
+        ahead.popFront();
+    }
+    return result;
+}
+
+/// Colours around edits stay with their bytes, for any pair of them and window.
+@("source_view.editor.syntaxCarriesAcrossAnEdit")
+@safe unittest
+{
+    import sparkles.text_buffer.change_set : ChangeSet, ChangeSetStatus, Edit;
+    enum source = "int v\n= 4;\n";
+    const revision = Text(source);
+    // Each byte its own run, so a span tells which byte's colour it is.
+    StyledSpan[source.length] runs;
+    foreach (i, ref run; runs)
+        run = StyledSpan(i, i + 1);
+
+    void check(scope const(Edit)[] edits)
+    {
+        ChangeSet set;
+        assert(ChangeSet.of(source.length, edits, set) == ChangeSetStatus.ok);
+        const text = set.apply(revision);
+        bool inserted(size_t p)
+        {
+            foreach (edit; set.touched)
+                if (p >= edit.fromB && p < edit.toB)
+                    return true;
+            return false;
+        }
+        foreach (step; [size_t(1), 3, text.length + 1])
+        {
+            // Windows in order, over the whole text, sharing the edits.
+            auto touched = set.touched;
+            for (size_t start = 0; start < text.length; start += step)
+            {
+                const end = start + step < text.length ? start + step : text.length;
+                size_t at = start;
+                foreach (span; carriedSyntaxWindow(text, touched, source, runs[], start, end,
+                    ResolvedTheme.init, RgbColor(1, 2, 3)))
+                {
+                    assert(span.srcStart >= at && span.srcEnd > span.srcStart && span.srcEnd <= end);
+                    // A run of the source is drawn on the bytes it had.
+                    if (span.text.length)
+                        assert(text.slice(span.srcStart, span.srcEnd) == span.text && !inserted(span.srcStart));
+                    else
+                        assert(inserted(span.srcStart) && inserted(span.srcEnd - 1));
+                    // Nothing outside the edits is left without one.
+                    foreach (p; at .. span.srcStart)
+                        assert(inserted(p));
+                    at = span.srcEnd;
+                }
+                foreach (p; at .. end)
+                    assert(inserted(p));
+            }
+        }
+    }
+
+    static immutable string[] texts = ["", "#", "##\n#"];
+    check(null);
+    foreach (from; 0 .. source.length + 1)
+        foreach (to; from .. source.length + 1)
+            foreach (i, a; texts)
+            {
+                const second = texts[($ - 1) - i];
+                const Edit[1] one = [Edit(from, to, a)];
+                check(one[]);
+                foreach (at; to .. source.length + 1)
+                {
+                    const Edit[2] two = [Edit(from, to, a), Edit(at, at < source.length ? at + 1 : at, second)];
+                    check(two[]);
+                }
+            }
+
+    // An edit at each end leaves the lines between them coloured.
+    ChangeSet ends;
+    const Edit[2] both = [Edit(0, 0, Text("x")), Edit(source.length, source.length, Text("x"))];
+    assert(ChangeSet.of(source.length, both[], ends) == ChangeSetStatus.ok);
+    auto touched = ends.touched;
+    assert(carriedSyntaxWindow(ends.apply(revision), touched, source, runs[], 1, 1 + source.length,
+        ResolvedTheme.init, RgbColor(1, 2, 3)).length == source.length);
 }
 
 /**

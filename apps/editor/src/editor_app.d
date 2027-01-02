@@ -55,7 +55,7 @@ import sparkles.ui_app.clipboard_router : ClipboardRefusal, ClipboardRouter, Pas
 import sparkles.ui_app.run_app : AppTheme;
 import sparkles.ui_app.gui_options : GuiOptions, resolveTheme;
 import sparkles.ui_app.run_app : appThemeOf;
-import sparkles.source_view.editor : highlightedEditorLine, syntaxWindow;
+import sparkles.source_view.editor : highlightedEditorLine, carriedSyntaxWindow;
 import sparkles.source_view.highlight_session : HighlightSession;
 import sparkles.source_view.language_catalog : LanguageCatalog;
 import sparkles.syntax.label : LabelSet;
@@ -625,7 +625,28 @@ struct EditorApp
         if (recovery is null) recovery = new RecoverySession(base, durableRoot);
     }
 
+    /// Once the colours are those of the text as it is now, follow the edits
+    /// that move them: also when an edit left the text as it was, which is
+    /// not highlighted again. Without colours there is nothing to move.
+    private void followEdits() @safe
+    {
+        const text = document.field.state.text;
+        const current = highlighting.snapshot(text, document.language, document.id);
+        if (current is null)
+            return;
+        auto trail = &document.field.state.trail;
+        if (!current.spans.length)
+            trail.stop();
+        else if (!trail.kept || !trail.changes.empty)
+            trail.begin(text);
+    }
+
     bool filesBusy() const scope @safe pure nothrow @nogc => files !is null && files.busy;
+    /// The background highlighter has not caught up with the document yet.
+    bool highlightingBusy() const scope @safe pure nothrow @nogc => highlighting !is null && highlighting.busy;
+    /// Why the document is shown without syntax colours, or empty.
+    string highlightingError() const scope @safe pure nothrow @nogc
+        => highlighting is null ? null : highlighting.error;
 
     /// Capture one revision before asynchronous destination inspection.
     bool saveTo(string path) @safe
@@ -2169,7 +2190,8 @@ struct EditorApp
         applyEditing();
         if (highlighting is null) highlighting = new HighlightSession;
         highlighting.request(document.field.state.text, document.language, document.id);
-        highlighting.poll();
+        cast(void) highlighting.poll();
+        followEdits();
         previewPicker();
         if (highlighting.busy) host.wakeIn(8.msecs);
         if (shotPath.length && !highlighting.busy && !filesBusy
@@ -2403,7 +2425,10 @@ struct EditorApp
             const options = EditorViewOptions(firstLine: document.firstLine,
                 visibleLines: visible, placeholder: "Start typing…", hostCursor: true,
                 caretVisible: documentFocused);
-            const syntax = highlighting.snapshot(text, document.language, document.id);
+            // An earlier revision's colours stand in until this one's are ready.
+            const syntax = document.field.state.trail.kept
+                ? highlighting.latest(document.language, document.id) : null;
+            auto edits = document.field.state.trail.changes.touched;
             uint field;
             shownRows = PaintedRows.of(text, width);
             if (text.length || document.field.state.composition.active)
@@ -2424,8 +2449,8 @@ struct EditorApp
                     const window = layout.rowBytes(fromRow, renderLimit - rows.length);
                     const plain = syntax !is null && syntax.spans.length
                         ? highlightedEditorLine(document.field.state, line,
-                            syntaxWindow(syntax.source, syntax.spans, window[0], window[1], syntaxTheme,
-                                theme.pageFg), options, window[0], window[1])
+                            carriedSyntaxWindow(text, edits, syntax.source, syntax.spans, window[0], window[1],
+                                syntaxTheme, theme.pageFg), options, window[0], window[1])
                         : editorLineSpans(document.field.state, line, options, window[0], window[1]);
                     auto marks = appender(globalMarks.dup);
                     findMarks(window[0], window[1], marks);
@@ -3417,6 +3442,65 @@ struct EditorApp
     app.handleKey(KeyEvent(Key.enter));
     assert(app.document.language == "json" && !app.document.dirty);
     assert(app.document.field.text == "{\"value\": 1}\n");
+}
+
+/// Colours follow the edits: between two cursors while the new text waits for
+/// its highlighting, and after one that left the text as it was, which gets none.
+@("editor.app.syntaxFollowsEdits")
+@safe unittest
+{
+    import core.thread : Thread;
+    import core.time : seconds;
+    import std.process : environment;
+    import sparkles.ui.editor.selection : EditRange, SelectionSet;
+    import sparkles.ui.geometry : Size;
+    import sparkles.ui_app.record : RecordingHost;
+    import sparkles.test_runner.skip : skipTest;
+    if (!environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length)
+        skipTest("SPARKLES_TS_GRAMMAR_PATH is unset; enter the development shell.");
+    EditorApp app;
+    enum source = "int x = 1;\nint y = 2;\nint z = 3;\n";
+    assert(app.openBytes("sample.c", source));
+    RecordingHost host;
+    host.size = Size(80, 28);
+    void settle()
+    {
+        const deadline = MonoTime.currTime + 20.seconds;
+        do
+        {
+            cast(void) app.view(host);
+            (() @trusted => Thread.yield())();
+        }
+        while (app.highlightingBusy && MonoTime.currTime < deadline);
+        assert(!app.highlightingBusy && !app.highlightingError.length);
+    }
+    settle();
+    auto state = &app.document.field.state;
+    assert(state.trail.kept && state.trail.changes.empty);
+
+    // The same word over itself: no new revision to highlight.
+    EditRange[1] word = [EditRange(0, 3)];
+    state.selection = SelectionSet.of(word[], 0);
+    app.document.field.insert("int", paste: true);
+    assert(app.document.field.text == source && !state.trail.changes.empty);
+    settle();
+    assert(state.trail.kept && state.trail.changes.empty, "the keyword stays plain");
+
+    // At both ends at once: what lies between is moved, not touched.
+    EditRange[2] ends = [EditRange.caret(0), EditRange.caret(source.length)];
+    state.selection = SelectionSet.of(ends[], 0);
+    app.document.field.insert("x");
+    size_t touched;
+    foreach (edit; state.trail.changes.touched)
+        touched += edit.toB - edit.fromB;
+    assert(touched == 2);
+    settle();
+    assert(state.trail.kept && state.trail.changes.empty);
+
+    // A text without colours has none to move.
+    assert(app.openBytes("sample.txt", source));
+    settle();
+    assert(!app.document.field.state.trail.kept);
 }
 
 /// Enter honors each selected line's convention; undo restores the exact BOM/mixed-ending bytes.
