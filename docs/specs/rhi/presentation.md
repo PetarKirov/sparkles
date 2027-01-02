@@ -163,29 +163,50 @@ then returns `nil`. The presenter therefore has a thread of its own, the
 _acquisition thread_, which makes that call and nothing else
 ([RHI-D120](./decisions.md#rhi-d120-a-library-thread-calls-nextdrawable)):
 
-- At most one request **must** be outstanding. An acquire makes one if none
-  is, and waits for the answer within its budget. One that times out leaves
-  the request, and its answer **must** be kept for a later acquire.
-- `nil` is no result of the acquire. The thread **must** ask again while an
-  acquire waits, each time after a pause of 1 ms that doubles up to 16 ms and
-  starts over once a drawable comes, so that a layer that refuses at once is
-  not called in a spin; the acquire returns `timeout` when its budget ends.
+- One request **must** be outstanding at most, and each answer, `nil`
+  included, ends its request. The thread **must** make a request only when the
+  owner's acquire asks for one, and the acquire **must** ask only while no
+  request is outstanding and no answer is kept, the device is live, the layer
+  has the acquire's
+  size, and the drawables that count are below the bound below; it asks even
+  with a zero timeout, and then takes only an answer that is already there. It
+  waits for the answer within its budget. One that times out leaves the
+  request, and its answer **must** be kept for a later acquire.
+- `nil` is no result of the acquire. The acquire **must** pause, for 1 ms at
+  first and twice as long each time up to 16 ms, starting over once a drawable
+  comes, so that a layer that refuses at once is not called in a spin. After
+  the pause it **must** check the conditions above afresh, first observing the
+  points of accepted, unpresented submissions and releasing the drawables of
+  those reached, which **may** be all the layer lacked, and then ask again; it
+  returns `timeout` when its budget ends.
+- A loss marked by any thread
+  **must** end the acquire's wait, for an answer, a pause or a point alike,
+  and it returns `deviceLost` without waiting for the native call (RHQ5),
+  however long its timeout. No request is asked for after it; the outstanding
+  one is left to the reattachment or the destruction (RHW7).
 - An answer **must** be released, unleased, if it was asked for before a
   change of the layer's size or device, or if its texture has another extent
-  than the acquire's.
+  than the acquire's. While a submission that used that texture is not
+  observed complete, the presenter keeps the drawable instead, as one of those
+  RHW9 has it keep.
 - An answer whose texture belongs to a submission of this presenter that is
   not yet observed complete **must not** be leased until it is; the acquire
   waits for that point within its budget and keeps the answer if it ends.
 - The bound is `maximumDrawableCount` (RHW8), over every generation. The
-  drawables that count are the program's leases and those of accepted
-  submissions that were not presented (RHW9). At the bound an acquire waits
-  within its budget for the points of the latter; below it, one **may** still
+  drawables that count are the program's leases and those the presenter keeps,
+  of accepted submissions that were not presented (RHW9). At the bound an
+  acquire makes no
+  request: it returns `timeout` at once if its own leases alone reach it, and
+  otherwise waits within its budget for the points of the latter; below it,
+  one **may** still
   time out, because the remaining drawable can be the one on screen.
 - An acquire whose extent differs from the layer's **must** set
   `drawableSize` only while no request is outstanding, as **must** any change
   of a property the presenter owns
   ([RHI-D121](./decisions.md#rhi-d121-the-layer-changes-only-between-requests)).
-  It first waits within its budget for the outstanding answer and releases it.
+  It first waits within its budget for the outstanding answer, whatever it is,
+  releases it, and asks for no other until the size is set; on a `nil` it sets
+  the size at once, without a pause.
   If the budget ends before, it returns `timeout` and the layer keeps its old
   size, so after a resize the program **may** see `timeout` for as long as one
   request lasts. It then sets the size and reads it back, since the layer
@@ -535,13 +556,20 @@ Vulkan's per-window text and under a per-surface enforcement alike.
 
 _On Metal_, a reattachment sets the new device on the same layer and adds the
 layer's new residency set to the new device's queue zero; the old set is
-invalid once the device changes. A reattachment and a destruction first wait
-for the outstanding request, if any, and release its answer, which no GPU work
-uses; a destruction then ends and joins the acquisition thread, on a lost
-device and under quarantine too. So each **may** take as long as one request:
+invalid once the device changes. A reattachment **must** check the drain first
+and, where it is not established, return `deviceLost` at once, the request,
+the thread and the layer untouched. A reattachment allowed to go on, and a
+destruction, first wait for the outstanding request, if any, and ask for no
+other. Its answer **must** be treated like a drawable the presenter keeps: it
+is released unless a submission that used its texture is neither observed
+complete nor covered by the drain, and is then part of the native state, which
+a live destruction releases once that submission is observed and a lost
+device's parks or retains. Only a destruction ends the acquisition thread,
+which it joins, on a lost device and under quarantine too; a reattachment,
+failed or not, keeps it. So each **may** take as long as one request:
 up to a second by Apple's documentation, and the reason the layer's timeout
-stays on. A failed reattachment leaves the layer with no device and the thread
-with the detached presenter. The presenter holds its own reference to the
+stays on. A failed reattachment leaves the layer with no device, and the
+detached presenter's thread idle. The presenter holds its own reference to the
 layer, but the rule that the window stays alive holds here as well: a window
 closed during a loss was never run.
 

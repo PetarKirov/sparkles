@@ -2357,7 +2357,8 @@ program: no callback runs on a thread it did not start, and the acquire's wait
 pins its caller like a wait for a lock (RHI-D90, RHI-D97).
 
 `nil` means an invalid layer, a full pool after a second, or no memory, and
-the call does not say which, so an acquire retries and then returns `timeout`.
+the call does not say which, so an acquire asks again, as RHI-D133 says, and
+then returns `timeout`.
 An invalid layer may answer at once; the pause before each retry keeps that
 from spinning. P9 saw no `nil` and had no such pause: the 1 ms it starts at
 and the 16 ms it ends at, one refresh at 60 Hz, are chosen here.
@@ -2585,6 +2586,27 @@ long as the producer runs, and needs its own rule for loss and for drawables.
 The older command queue ends the command buffer with an error when a wait
 expires, which is safe and is not Metal 4. A statement by Apple that fits the
 revisit line lifts the limit; a measurement can only confirm the danger.
+
+### RHI-D133: One answer ends one request
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D120.
+
+RHW2 had the acquisition thread ask again by itself after a `nil` while an
+acquire waited. Three schedules then never end: a resize waits for a request
+that the thread keeps renewing at a size the layer refuses; an acquire below
+the bound keeps asking while the one drawable that could answer is the
+presenter's own, its submission long complete; and an acquire without a limit
+waits through a loss. Each answer, `nil` included, now ends its request, and
+the acquire, which knows the size, the bound, the loss mark and its budget,
+decides on the next after looking at all four, and at the points, again. P9's
+helper retried inside one acquire and looked at the points only on entry and at
+the bound.
+
+The text also had a reattachment's wait release an answer that "no GPU work
+uses", while RHW2 knows of a texture handed back early. Such an answer is kept
+like any drawable of a running submission. And a reattachment, unlike a
+destruction, keeps the thread, so only a destruction joins it.
 
 ## Open questions
 

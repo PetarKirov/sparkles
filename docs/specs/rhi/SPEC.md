@@ -261,7 +261,8 @@ quiesced operations above need no rule for fibers (RHI-D90, RHI-D97).
 The library waits through `sparkles.base.sync` only for these locks and, on
 Metal, for its acquisition thread: an acquire, a reattachment or a destruction
 waits there for an answer ([RHW2](./presentation.md#requirements)), by the
-deadline form and its exception above where a timeout counts. A call that
+deadline form and its exception above where a timeout counts, and the thread
+that marks the device lost wakes an acquire so waiting. A call that
 waits through any other of its primitives than a lock **must** pin its caller
 in the same way, and no pinned call waits on a `Condition`, which
 a pin other than its lock's forbids (SYK9). Every other wait the library makes
@@ -278,7 +279,8 @@ submission signals a greater value
 
 The acquisition thread is the only thread the library starts. It **must**
 start when the presenter is created and end in the presenter's destruction,
-which joins it; it **must** call `nextDrawable` alone, run no program code, a
+which joins it; it **must** call `nextDrawable` alone, once for each request
+its presenter makes and never of itself again, run no program code, a
 completion, an abandonment and the diagnostic callback included, and take none
 of the locks above. Only the presenter it belongs to speaks to it, so it is no
 use of the presenter or the device by a second thread.
