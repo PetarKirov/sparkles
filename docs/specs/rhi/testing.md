@@ -785,8 +785,12 @@ directory, produced by the code committed beside it; all were recorded between
       submission's point, which P1 includes; an acquire whose resubmission of
       a rejected one is refused for memory again, with an image free and its
       budget unspent, returns `outOfMemory` and requests no image, and the
-      next acquire, present or discard submits it once more, and no call after
-      it does;
+      next call submits it once more, is accepted and leaves no later call to:
+      in three runs an acquire, a discard, and the present, with a ready
+      borrow, of a lease held since before, which is enqueued; a present whose
+      own submission is rejected submits it not; a discard whose own consuming
+      submission is refused for memory returns `none`, its lease ended and the
+      callback told, and submits no older one (RHW9, RHI-D180);
       both presenters run
       on the connection's owner thread, and a call from another thread is
       refused with `invalidArgument` before any native call, on a lost device
@@ -965,7 +969,8 @@ directory, produced by the code committed beside it; all were recorded between
       gives `driverError`, a quarantined device, no native wait and no
       release, and the next `waitIdle` gives `deviceLost` with no drain. A
       frame's submission answered with `VK_ERROR_UNKNOWN` before, and in
-      another run a discard's, each once with the wait enqueued and once not,
+      another run a discard's, which returns `deviceLost`, each once with the
+      wait enqueued and once not,
       which the library is not told, gets no second wait: a native wait that
       succeeds and one that reports a loss both give `driverError`, a
       quarantined device and no release, with the presenter attached and
@@ -1193,7 +1198,8 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D117, RHI-D130, RHI-D131, RHI-D136, RHI-D137, RHI-D138, RHI-D139,
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
-      RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179).
+      RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
+      RHI-D180).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

@@ -3657,6 +3657,29 @@ The acquisitions behind them were waited for already, so they need no batch and
 quarantine nothing in the drain. A destruction keeps RHI-D31: a step it cannot
 discharge on a live device quarantines the device.
 
+### RHI-D180: What a present and a discard owe the older work
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D176.
+
+RHI-D176 gave one sentence two duties: to make the call's own consuming
+submission, and to take on what older calls left. Its subject was a discard and
+a present that leaves its render-finished semaphore behind, so a present that
+was enqueued, the ordinary one, owed the older work nothing, though P1 counted
+on it. The duties are apart now. Older work follows the call's own, when its
+outcomes stand and a loss can no longer change them. A rejected present stays
+out of it: it submitted nothing, and the program will call again with the same
+lease.
+
+A discard had no result of its own on a live device. It hands the lease back,
+and that always succeeds, so a refusal for memory, which the presenter makes
+good later, is no failure of the program's call and goes to the callback alone.
+A loss is different: every later call returns it, and the program starts its
+recovery sooner if the discard says so.
+
+After a refusal for memory the rest of the cleanup waits for the next call. The
+driver has just said that it has none to give.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

@@ -423,11 +423,20 @@ job: cancelling a job does not stop them
 ([RHQ11](./submission.md#_3-retiring-and-joining)). A discard, and a present
 whose accepted frame leaves its render-finished semaphore to the presenter,
 **must** make that consuming submission in the same call, unless a loss is
-found; only a step that failed or is outstanding is left to a later one. Both
-**must** also take on the older steps that need no wait for a point: submit a
-rejected one again, poll the points of the accepted, and return the images of
-those reached, where RHW6 allows it. What becomes of an older step changes no
-outcome of theirs. Presenter creation **must** reserve
+found; only a step that failed or is outstanding is left to a later one. A
+discard of a held lease on a live device **must** return `none` once the lease
+is handed back, its consuming submission refused for memory included, and
+`deviceLost` if that submission finds or marks a loss; the lease has ended
+either way. Every discard, and every present whose submission was accepted, an
+enqueued one too, **must** then, its own outcomes decided and the device still
+live, take on the older steps that need no wait for a point: submit a rejected
+consuming submission again, poll the points of the accepted, and return the
+images of those reached, where RHW6 allows it. The first refusal for memory,
+of its own consuming submission too, ends that call's cleanup, and what
+becomes of an older step changes no outcome of the call. A present whose
+submission was rejected takes on none
+([RHI-D180](./decisions.md#rhi-d180-what-a-present-and-a-discard-owe-the-older-work)).
+Presenter creation **must** reserve
 the library's memory that its destruction's consuming submissions need
 (RHQ14), or `waitIdle`'s batches in their place (RHW7): one for each image the
 presenter can hold at once, which for one swapchain is its image bound (RHW2)
