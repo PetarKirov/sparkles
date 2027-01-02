@@ -258,8 +258,12 @@ a rule it refers to, ends an acquire early.
    is none
    ([RHI-D217](./decisions.md#rhi-d217-an-acquire-makes-the-set-it-lacks)). A
    failed reservation is `outOfMemory`, and a failed native call gives what
-   RHW1 says of one in a rebuild, its report included; either releases what it
-   made, requests no image, starts no cycle, and leaves the swapchain and the
+   RHW1 says of one in a rebuild, its report included; either **must** release
+   at once, inside the acquire, what was made of that set, on a device marked
+   lost or quarantined meanwhile too, since no acquisition and no submission
+   has named it
+   ([RHI-D221](./decisions.md#rhi-d221-a-set-that-was-not-completed-is-released-at-once)).
+   It requests no image, starts no cycle, and leaves the swapchain and the
    older sets as they were. Then the native acquire, in slices of what is left
    of the timeout, with a reading of the loss mark after each. An image gives a
    lease, or, where that reading finds a loss, is never leased and belongs to

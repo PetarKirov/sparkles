@@ -4445,6 +4445,24 @@ which RHI-D216 and RHI-D217 settle.
 Nobody has read what RHI-D216 to RHI-D219 add to P1, which the plan lists with
 round 36.
 
+### RHI-D221: A set that was not completed is released at once
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+extends RHI-D192 to step 8 of an acquire · **Revisit with** RHI-D192 or
+RHI-D217.
+
+Step 8 released what a failed set had made, and RHQ8 and RHQ15 released nothing
+before the drain, or ever, but for a list without it. With a loss or a
+quarantine marked while the second object is made, one rule destroyed the first
+and the other kept it; a result that is no memory failure marks the loss
+itself. The pieces are as unused as those of a failed attempt, so they go the
+same way and stand beside it in both lists. An older set is no such piece.
+
+Making a set is no attempt: RHW1 would then read the loss mark after a success
+too, which RHI-D214 has no place for. A set that is complete is the presenter's
+native state, whatever was marked while it was made, and RHW7 says what becomes
+of it.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

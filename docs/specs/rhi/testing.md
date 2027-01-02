@@ -961,9 +961,14 @@ directory, produced by the code committed beside it; all were recorded between
       creation of it for memory, the third acquire returns `outOfMemory` and
       requests no image, what it had made is released once, and the next,
       refused nothing, makes the set and grants a lease of the same swapchain.
-      With `VK_ERROR_UNKNOWN` from that creation it returns `deviceLost`, the
-      callback told, with no image requested and no batch owed to the drain
-      for it. Once the proofs of one frame are let through, the next acquire
+      With `VK_ERROR_UNKNOWN` from the creation of the set's second object it
+      returns `deviceLost`, the callback told, the first object destroyed once
+      inside the acquire, with no image requested and no batch owed to the
+      drain for it. The result and the releases are the same where that second
+      creation is held while another thread marks the loss and quarantines the
+      device, and then fails for memory; no older object is destroyed then or
+      later (RHQ8, RHQ15, RHI-D221). Once
+      the proofs of one frame are let through, the next acquire
       makes no set and reuses that frame's (RHG8, RHW2, RHW5, RHW9, RHI-D217).
       Of a retired swapchain that a creation has named, the last frame is
       observed complete and its fence withheld, the request of the acquire
@@ -1457,7 +1462,8 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
       RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198, RHI-D199, RHI-D200,
       RHI-D201, RHI-D204, RHI-D205, RHI-D206, RHI-D207, RHI-D209, RHI-D210,
-      RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218, RHI-D219).
+      RHI-D211, RHI-D213, RHI-D214, RHI-D216, RHI-D217, RHI-D218, RHI-D219,
+      RHI-D221).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

@@ -301,8 +301,9 @@ stay quarantined: its native objects and the memory behind them **must not**
 be released for the rest of the process, except by a native release of a
 presenter, of a retired generation or of a lost surface, begun before the loss
 was observed (RHW2, RHW7), by a presenter's giving up a drawable it had
-decided to release or to present before then (RHW9) and by a failed attempt
-(RHW1), of what it made and nobody used, while the
+decided to release or to present before then (RHW9) and, of what was made and
+nobody used, by a failed attempt (RHW1) and by an acquire that could not
+complete a set of semaphores and fence (step 8 of RHW2's acquire), while the
 destroy calls and
 `destroyDevice` release only host-side state. A program **may** call
 `quarantineDevice` on a lost device whose drain is not established, giving
@@ -312,7 +313,7 @@ be discharged at the presenter's destruction (RHW9), or `waitIdle` meets an
 acquisition nothing can prove finished (RHW7), and admission
 closes as for any loss (RHQ5). From the mark on, whichever call made it,
 `waitIdle` **must** never establish the drain, no native object of the device
-is released but by those three exceptions, and the retire queue abandons the
+is released but by those exceptions, and the retire queue abandons the
 releases it holds
 instead of completing them (RHQ10, RHQ12), so that the device's children
 can be destroyed before it (RHG4). An abandonment that frees memory the
@@ -348,9 +349,10 @@ parked or retained its native state (RHW7). Until the drain is established (RHQ6
 release only the object's host-side state and defer the native release, and
 the memory behind it, to the drain, except a native release of a presenter, of
 a retired generation or of a lost surface, begun before the loss was observed,
-which completes (RHW2, RHW7), and what a failed attempt releases (RHW1); once
-it is
-established, a destroy releases both at once, but for a presenter's without a
+which completes (RHW2, RHW7), and what a failed attempt (RHW1) and an acquire
+that could not complete a set of semaphores and fence (RHW2) release; once it
+is established, a destroy releases both at once, but for a presenter's without
+a
 ready borrow, which parks the native state (RHW7). The program **must** still
 destroy children
 before parents — views before their textures, textures before their
