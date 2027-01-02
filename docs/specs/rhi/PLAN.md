@@ -263,8 +263,9 @@ error, and RHI-D113 that its stage is a lower bound and never `host`.
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
 variant and the trace models S1–S5, L2, L3 and the submission half of F1
-(oracle 23) pass on each driver their eligibility records name — a
-multi-queue trace natively on RADV and through the model on lavapipe —
+(oracle 23) pass on each driver their eligibility records name
+([testing](./testing.md#where-each-check-can-run), RHI-D111) — a multi-queue
+trace natively on RADV and through the model on lavapipe —
 their broken twins classified by the
 CPU model, since the debug mode comes in R3; the corpus and P1's upload
 tests are migrated first (oracle 4), its debug-mode half running in R3;
@@ -314,8 +315,10 @@ clean
 probes (oracle 25), the timeline-order checks (oracle 27: natively on
 RADV's two queues, through the model on lavapipe) and trace F2 of oracle 23
 pass; the overhead benchmark meets RHV1.
-**Excludes:** declarations derived from typed roots, and the lease check of
-RHV4, which comes with the presenter (R5).
+**Excludes:** declarations derived from typed roots, and every check of RHV4
+that needs a presenter, which comes with it (R5): ended leases, the owner
+thread, a window's second presenter, presenter state left at a device's
+destruction, and `releaseParkedPresenters` as a quiesced operation.
 
 ### R4: Retiring texture and slot allocators
 
@@ -332,8 +335,9 @@ allocation from several threads.
 
 ### R5: Presentation on Vulkan
 
-**Obligations:** RHW1–RHW9 on the Vulkan paths. **Prerequisites:** R2, and R3 for
-the lease check; RHI-D90 settles that a presenter admits one call at a
+**Obligations:** RHW1–RHW9 on the Vulkan paths, and the checks of RHV4 that
+need a presenter. **Prerequisites:** R2, and R3 for those checks; RHI-D90
+settles that a presenter admits one call at a
 time, a fiber's included, and RHI-D93 and RHI-D99 the acquire's longest
 timeout, compared with the room left on the clock and converted without
 wrapping, RHI-D109 what P1 bounds and only records, RHI-D110 each failure to
@@ -343,12 +347,15 @@ generation has retired.
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an
 injected device loss each run, as do trace P1 and the present half of F1
-of oracle 23, every exit of RHW9 under fault injection (oracle 10), and
-the debug mode's lease check. P1's timing leg requires the remaining
+of oracle 23, every exit of RHW9 under fault injection (oracle 10), and the
+debug mode's checks that need a presenter, each in one diagnostic with its
+twin clean. P1's timing leg requires the remaining
 present to exceed twice the unblocked 95th percentile of a call, counting a
 `submit` only when the presenter took its lock first, and a blocked or
-wrong-lock run with fewer than 95 of its 100 calls overlapped is
-inconclusive, the present-free control exempt (RHI-D76); a
+wrong-lock run with fewer than 95 of its 100 calls overlapped is inconclusive,
+the present-free control exempt (RHI-D76); on a shared queue an inconclusive
+record completes the leg, and the reserved queue's case runs in a mock
+([testing](./testing.md#where-each-check-can-run), RHI-D111); a
 present fence a loss signalled replaces only its own wait, and no native
 release precedes RHW5's observations or the drain (RHW9).
 **Excludes:** the Metal presenter (R7), devices without swapchain present

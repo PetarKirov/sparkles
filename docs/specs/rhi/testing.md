@@ -51,6 +51,38 @@ its own suite runs ([the plan](./PLAN.md)).
 The prototypes select Mesa 26.2.5 explicitly through `VK_DRIVER_FILES`,
 because the hosts' system Mesa lacks the extensions.
 
+### Where each check can run
+
+Slices R2 to R5 are accepted on RADV and lavapipe at the pinned Mesa 26.2.5.
+Some of their checks need a queue family, an extension or a driver result
+those do not have, and the table says where each then runs
+([RHI-D111](./decisions.md#rhi-d111-each-acceptance-line-says-where-it-runs)).
+A check it does not name runs natively on both. A _model_ run evaluates the
+library's own rules, and the native call it would make is captured and never
+sent; a _mock_ stands in for the native object; a _hidden_ capability is one
+the test hook removes from what the driver enumerates and from what the
+library enables, so that the library can neither see nor use it.
+
+| Check                                               | Slice  | Native                                                                        | Model or mock                                                            | Hidden capability                                                                   |
+| --------------------------------------------------- | ------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| Two queues: S1–S5, L1–L3, oracle 27                 | R2–R4  | RADV: one general and four compute-only queues                                | lavapipe, which has one general queue                                    | none                                                                                |
+| Compute-only queues: oracles 9 and 25               | R2, R3 | RADV                                                                          | lavapipe                                                                 | none                                                                                |
+| Copy-only queues: oracles 9 and 25, RHC10           | R2, R3 | unavailable: no owned device has such a family                                | both: a made-up family, the native calls captured                        | none                                                                                |
+| Timeline distance: oracle 27                        | R3     | the reported limit, compared with the driver's, which is `UINT64_MAX` on both | the boundary, with `maxTimelineStep` lowered to 2^31 − 1 for the test    | none                                                                                |
+| Device refused for a missing requirement: oracle 16 | R2     | the system Mesa 25.2.6, which lacks the three extensions of RHB1              | none                                                                     | each other requirement in turn, on the pinned Mesa                                  |
+| Presenter on the `EXT` maintenance pair: P1         | R5     | the pinned Mesa, which enumerates both pairs                                  | none                                                                     | the `KHR` pair, the test confirming that the `EXT` entry points are the ones called |
+| Presenter refused with a mixed pair or none: P1     | R5     | the pinned Mesa                                                               | none                                                                     | one extension of a pair, or both pairs                                              |
+| Presents on a reserved queue: P1                    | R5     | unavailable: on no owned device does queue zero's family have a second queue  | both verdicts in a mock: the library's lock passes, the wrong lock fails | none                                                                                |
+| Presents on the shared queue: P1                    | R5     | RADV and lavapipe, with no verdict                                            | the wrong-lock mock                                                      | none                                                                                |
+| Loss, and each native failure: oracles 8 and 10, F1 | R2, R5 | injected on both                                                              | none                                                                     | none                                                                                |
+
+RHV6's clean runs are those of correct programs. A program that is wrong on
+purpose runs apart from them, and a validation message it causes is a result
+its test expects. One that breaks Vulkan's valid usage is recorded at most,
+its native calls captured where even recording is illegal, and **must not** be
+submitted to a driver; a broken variant of the hazard corpus, whose missing
+barrier is a race and nothing else, is submitted.
+
 ## 2. Runs
 
 Each run is a command in a prototype's directory under [the
@@ -162,7 +194,10 @@ between 2026-12-12 and 2026-12-17.
    initialized is flagged once, as an API error, at each first use apart: a
    sampled read, a storage write, a full and a partial copy to it, a copy from
    it, a blit, and a render pass that loads, clears or discards it; the twins
-   initialize it and add the barrier that follows (RHM8, RHI-D108). On a
+   initialize it and add the barrier that follows (RHM8, RHI-D108). The errors
+   that need a presenter — RHW1's, RHW2's, RHW6's and RHW7's in RHV4's list,
+   and `releaseParkedPresenters` as a quiesced operation — run from R5, every
+   other one from R3. On a
    device lost by injection, a PSO that only a recorded command buffer uses,
    and one that only a pending submission uses, are destroyed clean; the same
    on a live device is flagged, and a texture destroyed before its view is
@@ -230,8 +265,9 @@ between 2026-12-12 and 2026-12-17.
     independently (`vulkaninfo`, Metal's feature-set queries), and every
     field a backend cannot measure must be absent (RHG5). Device creation
     with the path under test forced, on a driver that lacks each of that
-    path's required extensions and features in turn — the hosts' system
-    Mesa lacks three, and a test hook can hide the others — must fail with
+    path's required extensions and features in turn — the hosts' system Mesa
+    lacks three, and a test hook hides the others from enumeration and from
+    enabling — must fail with
     `unsupported` and name the missing one (RHG6). Automatic selection is
     tested apart (RHB3): with the heap path's predicates hidden and the
     emulated path's intact it selects the emulated path, with only an
@@ -677,8 +713,12 @@ between 2026-12-12 and 2026-12-17.
       unblocked run's, and is inconclusive, not passed, when all three calibrations fail;
       a leg that fails is made again, with a fresh calibration and fresh
       runs, up to three times in all, and fails only when all three fail;
-      where none is reserved, the calibration is still made and no verdict
-      given: the ratio of the leg's two 95th percentiles is recorded with
+      a reserved queue runs in a mock where no device has one, its native case
+      recorded as unavailable; where none is reserved, the calibration is
+      still made and no verdict given, so a blocked run in which 95 overlapped
+      calls cannot be induced is recorded as inconclusive, with its count,
+      which completes the leg (RHI-D111): the ratio of the leg's two 95th
+      percentiles is recorded with
       the run, as are the calibration's attempt count and ratios, and the stall the blocked present causes
       window 2's events on the owner thread. Every run records its raw
       ratios, its outliers and its longest stall beside the verdict;
@@ -703,9 +743,10 @@ between 2026-12-12 and 2026-12-17.
       A is discarded an acquire releases the swapchains, then the surface, and
       grants a lease on a new surface (RHW5, RHI-D114); a presenter is
       created on a device with only the predecessor `EXT` swapchain and
-      surface maintenance extensions, as RADV and lavapipe expose under the
-      system Mesa 25.2.6, and on one with both pairs, as Mesa 26.2.5
-      exposes, using one of them; and it is
+      surface maintenance extensions, the pinned Mesa with its `KHR` pair
+      hidden from enumeration and from enabling, the test confirming that the
+      `EXT` entry points are called, and on one with both pairs, as that Mesa
+      exposes, using one of them (RHI-D111); and it is
       refused with `unsupported` with neither and with a mixed pair, the
       `KHR` swapchain extension with only the `EXT` surface one; a loss invalidates
       both presenters' leases, neither reattaches before the drain, and a
@@ -822,7 +863,11 @@ between 2026-12-12 and 2026-12-17.
     value, from a value still pending or from a value still waited for, and waits for points no accepted
     submission signals and not yet reached are each reported; values
     exactly `maxTimelineStep` away and a wait for the initial value are not
-    (RHQ3, RHV4). A retiring allocator's returned point is checked at the
+    (RHQ3, RHV4). The distances are checked with `maxTimelineStep` lowered to
+    2^31 − 1, since the owned drivers report `UINT64_MAX` and no value of RHQ3
+    lies that far away; that the record reports the driver's true limit is
+    checked apart, and no submission the debug mode reports is sent to the
+    driver (RHI-D111). A retiring allocator's returned point is checked at the
     submission that waits for it, against new signals too: with
     `maxTimelineStep` L = 2^31 − 1, the timeline's current value 2 and the
     last retirement at 1, a submission signalling L + 2 while waiting for

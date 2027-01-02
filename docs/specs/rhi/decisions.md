@@ -2126,6 +2126,30 @@ nothing was submitted: a fourth outcome, rejected with a loss, would need
 callers to handle a case whose remedy is the same new device. F1 crosses the
 results with cancellation.
 
+### RHI-D111: Each acceptance line says where it runs
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a device with a copy-only family, or with a second queue in
+queue zero's, joins the configurations.
+
+Several checks could not run where the plan put them. The system Mesa 25.2.6
+offers the `EXT` maintenance pair alone but none of RHB1's three extensions,
+so no R2 device could be created there to present with that pair; the pinned
+26.2.5 is the driver of R2 to R5, with the `KHR` pair hidden, and the system
+Mesa is R2's refusal case. No owned device has a copy-only family or a second
+queue beside queue zero's. And every owned driver reports `UINT64_MAX` as its
+largest timeline difference, which no legal value exceeds. Testing's table
+says, per check, what is native, what is a model or a mock, and what is
+hidden.
+
+A check that only a model ran is evidence about the library's rules and not
+about a driver, so a slice records it as such and its native case as
+unavailable, never as passed. The shared-queue leg gives no verdict, and a
+present blocks for the compositor's reasons, so an inconclusive record
+completes it; requiring an overlap nobody can induce would hold R5 on a
+measurement that decides nothing. The errors of RHV4 that need a presenter
+move from R3 to R5, where the first one exists.
+
 ### RHI-D112: The range-allocator protocol has one table of prototypes
 
 **State:** accepted (author, under the owner's delegation of 2027-01-02) ·
