@@ -4548,6 +4548,19 @@ all legal.
 - P1 says which frame a timeline is destroyed after, whose looks name the fence
   alone, and that each frame in a row has an image ready.
 
+### RHI-D227: Two readings at e0102dcc3
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `e0102dcc3` the variants of P1 that
+RHI-D224 had left unread, and agree with each other and the page on every result
+it prints. Both had seen the page's results in the diff first. Astra found that
+two older cases refused a legal lock, which RHI-D225 settles.
+
+Nobody has read what RHI-D225 and RHI-D226 change in P1, which the plan lists
+with round 38.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

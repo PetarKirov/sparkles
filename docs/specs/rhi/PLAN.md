@@ -233,11 +233,16 @@ The specification is a draft. Its gate requires:
       withheld, with another that can grant and without, and a surface lost
       between two looks at one fence, was read at `5424ce0be` by both
       (`rhi-review-5424ce0be-astra-36/`, `rhi-review-5424ce0be-traces/`), who
-      agree (RHI-D224). The item stays open, for P1 and so for R5, for what
-      RHI-D221 to RHI-D223 add: a set of semaphores and fence whose second
-      object fails, alone and with the device quarantined meanwhile; each look
-      at a withheld proof as a wait of zero; and a timeline destroyed after
-      its frame was observed. Oracle 33, which stands
+      agree (RHI-D224). What RHI-D221 to RHI-D223 added, a set of
+      semaphores and fence whose second object fails, alone and with the device
+      quarantined meanwhile, each look at a withheld proof as a wait of zero,
+      and a timeline destroyed after its frame was observed, was read at
+      `e0102dcc3` by both (`rhi-review-e0102dcc3-astra-37/`,
+      `rhi-review-e0102dcc3-traces/`), who agree (RHI-D227). The item stays
+      open, for P1 and so for R5, for what RHI-D225 and RHI-D226 change: the
+      assertions narrowed to what a requirement forbids, and a timeline
+      destroyed after its frame was observed through a join on another queue.
+      Oracle 33, which stands
       for
       P1
       and F1 on
@@ -461,7 +466,14 @@ The specification is a draft. Its gate requires:
       RHI-D221 to RHI-D223, which the author took under the owner's delegation,
       answer the findings and the notes, and RHI-D224 records the readings of
       the traces (`rhi-review-5424ce0be-astra-36/`).
-- [ ] The thirty-seventh independent round, of the RHI-D221 to RHI-D224
+- [x] The thirty-seventh independent round, of the RHI-D221 to RHI-D224
+      amendment, at `e0102dcc3` (2027-01-02): R1 to R4 and R7 ready; R5 not,
+      for two cases of P1 that refused a lock over the device's own lists; no
+      verdict on R6 and R8. The decisions RHI-D225 and RHI-D226, which the
+      author took under the owner's delegation, answer the finding and the
+      notes, and RHI-D227 records the readings of the traces
+      (`rhi-review-e0102dcc3-astra-37/`).
+- [ ] The thirty-eighth independent round, of the RHI-D225 to RHI-D227
       amendment, with a verdict for R5, a confirmation that R1 to R4 and R7
       stay ready, and a reading of the variants of P1 named above.
 
