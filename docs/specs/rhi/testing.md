@@ -324,7 +324,12 @@ directory, produced by the code committed beside it; all were recorded between
    barrier before each: one API error, at O's second initialization, which is
    the use that RHM9 forbids, and none more at the copy; its twin destroys O
    once the submissions before are observed complete, creates another texture
-   over those bytes and initializes and copies that one, and is clean.
+   over those bytes and initializes and copies that one, and is clean. With a
+   copy from N after the one from O, it is two errors, one for each texture,
+   since O's second initialization took N's bytes. With O, once replaced, used
+   first by a draw whose conservative declaration holds its slot, then by
+   another, then by a copy and by a second copy, it is one possible hazard and
+   one error, at the first copy (RHM9, RHV4, RHI-D280).
    A render
    pass whose beginning needs more than the pool's reservation has left, with
    a draw in it and, after it, a copy from a texture with no live view that
@@ -2143,9 +2148,13 @@ directory, produced by the code committed beside it; all were recorded between
     wait, copies into all of N. The result is the chain's error and one
     hazard, A with C. With O for N in C, one error is added, for O, which is
     no longer initialized, and with a copy into the third texture added to C,
-    one for that. With B's native call failing for memory, the chain's error
-    stays and B's initialization does not: C's copy into N then has the error,
-    and one into O does not, each beside the hazard with A. With the chain
+    one for that. With B refused for memory, which the test injects before the
+    capture records an acceptance (RHQ9), the chain's error stays and B's
+    initialization does not: C's copy into N then has the error,
+    and one into O does not, each beside the hazard with A. With O and then N
+    initialized before B, and B initializing O again, copies from O and from N
+    after it, a barrier before each, are one error each beside the chain's;
+    with B refused, only O's is (RHI-D280). With the chain
     whole and no copy into the third texture, the first C is one hazard, B
     with C. All are captured (RHM8, RHM9, RHV3, RHI-D272). A submission
     of a broken chain with a poisoned buffer in it returns that buffer's value

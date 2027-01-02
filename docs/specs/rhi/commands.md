@@ -181,7 +181,8 @@ A submission with that error is not replayed
 leaves no access and subsumes none, and no use in it is reported for a missing
 initialization. Each `initializeTexture` in it counts as done all the same
 once it is accepted, in the order of its commands and but for the write: the
-texture is initialized, and any other over its bytes no longer is ([RHM8,
+texture is initialized, unless it was replaced, and any other over its bytes
+is replaced ([RHM8,
 RHM9](./memory.md#_2-texture-heaps-and-placement),
 [RHI-D272](./decisions.md#rhi-d272-an-initialization-in-a-broken-chain-counts)).
 

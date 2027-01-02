@@ -5449,7 +5449,9 @@ submission that is replayed.
 
 It counts as in any other submission: from before the native call, so that a
 thread which has seen the point finds it, and not at all if the submission is
-rejected (RHI-D142). The older texture is then still the one over the bytes.
+rejected (RHI-D142). The older texture is then still the one over the bytes. A
+texture that was replaced before stays so, and its initialization there takes
+the bytes all the same (RHI-D280).
 
 ### RHI-D273: The debug mode's lock is the last
 
@@ -5579,6 +5581,26 @@ command (RHI-D260). The range is still what the length is checked against.
 It is one access, and RHI-D275 holds for it whole: without gaps it ends what lies
 in the bytes it writes, and with gaps it ends nothing, not even inside one
 row. The tracker may keep it as a start, two pitches and two counts.
+
+### RHI-D280: A replaced texture stays so
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHM9 or RHI-D272.
+
+RHM9 bars a texture for good once another was initialized over its bytes, and
+RHV4's list had no error for using it. A checker could report each use, and one
+that met a second initialization of the old texture could take it as done, as
+never made, or as taking the bytes from the newer one without giving them to
+the older. The pages say the last: the older texture stays replaced, since
+nothing reactivates it, and the newer one's contents are gone, since the
+initialization does write there. So neither is to be used.
+
+One mistake is one report, for the texture and not for the use, as for a texture
+never initialized. A conservative declaration does not prove a use, so the
+possible hazard it gives does not spend the error that a certain use owes. Nor
+does a use in a submission that is not replayed, or in a rejected one
+(RHI-D272). A texture that was never initialized has nothing to lose and is not
+replaced.
 
 ## Open questions
 

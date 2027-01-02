@@ -259,7 +259,13 @@ before its `initializeTexture`, a lease's texture excepted (RHW2), at the
 first such use: a shader read or write,
 a copy or a blit from it or to it, whole or partial, and a render pass that
 attaches it, whether it loads, clears or discards (RHM8), a use in a
-submission that is not replayed (RHC5) being none; on a live device, an
+submission that is not replayed (RHC5) being none; the use of a replaced
+texture (RHM9), its own initialization, a command that names it or its view
+and a shader's access through a slot that it invalidated (RHD8) alike, one
+error for the texture, at the first use that an exact access or a command
+makes, and at most one possible hazard before it, at the first use that only a
+conservative declaration makes, a use in a submission that is not replayed
+being none here too; on a live device, an
 object destroyed, a command pool included, or a command pool reset, while one
 of these still uses it: a recorded command buffer not yet discarded, but for
 the pool it came from and for the handles of an ended lease (RHW2), a

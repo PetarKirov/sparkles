@@ -127,10 +127,14 @@ included, by barriers on the queue that made those accesses, or by
 timeline waits from another queue
 ([RHS1, RHS5](./commands.md#_2-synchronization)); an observation of their
 points orders no device work
-([RHQ4](./submission.md#_1-queues-and-submissions)). After that
-initialization the old texture and its views **must not** be used again,
-and the old texture **may** only be destroyed; a texture to be used again
-over those bytes is created again, since nothing reactivates one. A
+([RHQ4](./submission.md#_1-queues-and-submissions)). By that initialization
+every other initialized texture over some of its bytes is _replaced_, for
+good: it and its views **must not** be used again, and it **may** only be
+destroyed; a texture to be used again over those bytes is created again, since
+nothing reactivates one. Initializing a replaced texture is such a use. It
+stays replaced, and takes the bytes all the same: the textures that had them
+are replaced too
+([RHI-D280](./decisions.md#rhi-d280-a-replaced-texture-stays-so)). A
 descriptor slot that named an old view **must not** be read until it is
 rewritten, and **may** be rewritten ([RHD8](./descriptors.md#requirements)). Two textures in different texture heaps never overlap.
 
