@@ -3601,6 +3601,26 @@ and again named what they had to assume. Each has its words now:
   detached presenter has nothing to park and no device to mark.
 - A timeout of zero asks for no wait, so the clock's range does not concern it.
 
+### RHI-D177: Three rules the allocators cannot meet as written
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D166.
+
+The code of `sparkles:range-alloc` showed three places where the text asked for
+what no allocator of this design can do. None changes a limit that is measured:
+
+- RAL6 took a list's gaps out of `available` and forgot the other combinators
+  that span spaces. A segregator, a fallback allocator and a frame ring report
+  the smallest extent around their parents or arenas as their `space`, and the
+  sum of what these have free as `available`.
+- RAL15 lets the tagless heap refuse a configuration its 32-bit entries cannot
+  hold. The offset heap has such entries too, with limits of its own: its node
+  numbers and granules are 32-bit, and it keeps two nodes for an extent.
+- RAL18 has an allocator check its busy mark on every direct query. RAL2 lets
+  `alignment` be an `enum`, which runs no code. The members that return a mark
+  cannot check it either: a combinator reads the mark through them while it is
+  set.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

@@ -187,8 +187,9 @@ expansion, those near 2^64 included. After any sequence of operations,
 and minus the units the allocator's own contract keeps in use without an
 extent: for a bump range, everything below its top (RAL7), which counts the
 padding it retains; for a retiring allocator, its outstanding retired extents
-(RAL10); for an allocator list, every offset its `space` covers outside its
-live spaces (RAL12).
+(RAL10); for a combinator whose `space` spans several spaces, every offset it
+covers outside them: outside a list's live spaces (RAL12), a router's two
+parents' (RAL14) and a frame ring's arenas' (RAL13).
 
 ## 2. Building blocks
 
@@ -224,8 +225,10 @@ range from size-segregated bins, as the C++ No Graphics API utility's
 allocator does, and **must** produce the same placements as that allocator
 for the same sequence of requests and frees. `deallocate` **must** report a
 double free as failure. Its `alignedAllocate` **must** fail only when no free
-range holds `n` units at a multiple of the alignment, or the configured
-number of live extents is reached.
+range holds `n` units at a multiple of the alignment, or the configured number
+of live extents is reached. Since its entries have 32 bits too, it **may**
+refuse a configuration as RAL15 lets a tagless heap do, above 2^32 − 2
+granules or 2^30 − 1 live extents.
 
 **RAL15: Tagless heap.** A tagless heap **must** free an extent given the
 extent alone, with no tag and no search that grows with the number of live
@@ -497,7 +500,9 @@ over it **must** set and check the parent's mark for the whole of each of
 its own public calls, so that a call through a sibling is caught; a combinator over a shared parent without
 it **must not** compile. Every allocator that carries the mark **must** check
 it on a direct call as well, an allocation, a free, a reset or a query, and
-halt while it is set. A binding whose release or abandon hook can throw **must
+halt while it is set. An `alignment` that is a compile-time constant (RAL2) is
+no call, and the members that return a mark check nothing. A binding whose
+release or abandon hook can throw **must
 not** compile: once
 the parent has taken an extent back, or the queue has dropped it, its
 object's release cannot fail.
