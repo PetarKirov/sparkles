@@ -381,8 +381,9 @@ one suffices in place of a wait for that fence, for the image's return and
 the presenter's native release, even when the device was lost before it
 signalled; it replaces only that wait: before the native release after a
 loss, every submission that used one of the swapchain's images **must**
-still have been observed complete, or the drain established, as RHW5 and
-RHW7 require. It certifies nothing about the contents of any memory, and
+still have been observed complete and every acquisition waited for, or the
+drain established, as RHW5 and RHW7 require. It certifies nothing about the
+contents of any memory, and
 is no observation
 ([RHQ4](./submission.md#_1-queues-and-submissions)).
 The presenter **must** prepare the present fence — reset it, unarmed —
@@ -408,8 +409,9 @@ job: cancelling a job does not stop them
 ([RHQ11](./submission.md#_3-retiring-and-joining)). A discard **must**
 submit its consuming submission itself. Presenter creation **must** reserve
 the library's memory that its destruction's consuming submissions need
-(RHQ14): one for each image the presenter can hold at once, which for one
-swapchain is its image bound (RHW2) plus one. The number of images is known
+(RHQ14), or `waitIdle`'s batches in their place (RHW7): one for each image the
+presenter can hold at once, which for one swapchain is its image bound (RHW2)
+plus one. The number of images is known
 only once the swapchain exists, since a driver **may** make more than it is
 asked for, so every creation of a swapchain, a presenter's first, a rebuild's
 (RHW5) and a reattachment's (RHW7), reserves in two steps
@@ -488,9 +490,10 @@ the device to idle for it. A new extent starts a generation and retires the
 last one, which **must not** grant new leases; a lease of it stays the
 program's until it is presented or discarded, at the extent it was given.
 
-_On Vulkan_, the presenter **must** reuse its
-per-frame presentation state, and destroy an old swapchain, only once the
-present fences that prove it unused have also signalled. A
+_On Vulkan_, the presenter **must** reuse its per-frame presentation state,
+and destroy an old swapchain, only once the present fences that prove it
+unused have also signalled, and every acquisition of it was waited for by a
+submission since observed complete, or by the drain (RHW7). A
 device that lacks swapchain present fences is outside this contract
 ([decisions Q3](./decisions.md#q3-an-older-device-tier)).
 
@@ -693,6 +696,41 @@ staying parked or retained; after the drain it returns `none`, and a later call 
 parked is a programmer error the debug mode reports. Under quarantine,
 parked state and its windows are retained for the rest of the process.
 `waitIdle` and `destroyDevice` never touch the window system.
+
+_On Vulkan_, the drain **must** cover the acquisitions too. A native acquire
+that hands over an image starts a signal of its semaphore that belongs to no
+queue, so idle queues prove nothing about it unless a queue was made to wait
+for it
+([RHI-D170](./decisions.md#rhi-d170-the-drain-waits-for-what-no-queue-waited-for)).
+On a lost device that is not quarantined, `waitIdle`, which has exclusive
+access (RHG3), **must** therefore first submit to queue zero, for every
+acquisition of an attached or a parked presenter, of any generation, leased or
+not, that no native submission was made to wait for, or only ones rejected,
+one batch that waits for its semaphore and does nothing else. Only then does
+it make its native wait, whose return covers them. These are the only
+submissions a lost device gets. They are the library's own, signal nothing,
+are no work of the program's, need no borrow, and use the record RHW9 reserved
+for that image's consuming submission, which parking keeps. Each ends in one
+of these ways:
+
+- Accepted: it is never made again, and a later `waitIdle` submits only those
+  still left. - Refused for memory: it stays outstanding, and `waitIdle` returns
+  `outOfMemory`, the drain not established, and can be called again. - A device
+  loss the driver reports, here, in the native wait or in any earlier call, is a
+  native loss, and the drain is established as
+  [RHQ6](./submission.md#_2-device-loss) has it. - Any other failure leaves
+  unknown whether a queue waits for the semaphore, and a second wait for it is
+  not allowed, so no proof can follow: the device **must** be quarantined and
+  `waitIdle` return `driverError`. So it **must** where the native wait
+  succeeds, no driver has reported the loss, and an earlier submission that
+  waits for an acquisition had an unmapped native result (RHQ14), a lease's or a
+  consuming one alike.
+
+A `waitIdle` that itself marks the device lost after its native wait, by a
+counter ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), **must** do
+the same and wait again before the drain is established. A signal the window
+system never gives keeps the native wait from returning, and a program that
+cannot risk that quarantines the device instead.
 
 _On Vulkan_, a reattachment reserves its cleanup memory for the images it will
 ask for before it releases anything, and grows it once they are counted

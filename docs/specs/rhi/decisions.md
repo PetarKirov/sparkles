@@ -3407,6 +3407,46 @@ in the way.
 On Metal the rule is the same: the destruction marks the device lost, joins the
 acquisition thread and parks the layer and the drawables.
 
+### RHI-D170: The drain waits for what no queue waited for
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** Vulkan lets a wait for the device cover an acquisition, or
+proves one by a fence given to the acquire.
+
+`vkAcquireNextImageKHR` may return while the window system still reads the
+image, and signals its semaphore later. That signal belongs to no queue.
+`vkDeviceWaitIdle` waits for the queues alone, and the window-system group of
+Khronos agreed that it is not meant to cover the signal
+([Vulkan-Docs 1059](https://github.com/KhronosGroup/Vulkan-Docs/issues/1059)).
+An image acquired as the loss was marked, or leased and then lost before its
+first submission, leaves such a signal behind. With a loss only the library has
+marked, the driver is healthy, its wait succeeds, and the presenter would
+destroy a semaphore with a signal still to come.
+
+On a live device every acquisition is consumed: by the frame's submission, or by
+the presenter's own, which a discard and a destruction make and retry (RHW9), so
+each teardown there has its proof. A lost device admits nothing more, and that
+is where the gap is. The remedy named in that discussion is to submit a wait,
+which turns the signal into work of a queue. `waitIdle` does it, since it
+alone runs
+with every other call finished. It is private and signals nothing of the
+program's, so the program sees admission closed as before. It needs no memory
+of its own: on a lost device the record for that image's consuming submission
+has no other use.
+
+The discussion names a second remedy, a fence given to the acquire. Waiting
+for it
+proves that the window system is done with the image. Whether it also proves the
+semaphore's own signal finished the specification does not say, so the presenter
+does not rest on it.
+
+Where the driver answers a batch with neither success, a memory failure nor a
+loss, nobody knows whether the semaphore is waited for, and a second wait could
+be one too many. Quarantine is then the honest end, here and for a frame whose
+submission ended so. The cost of the rule is a wait as long as the window
+system's, which every consuming submission had already, and Metal's drain for a
+drawable (RHB17).
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

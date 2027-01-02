@@ -487,7 +487,10 @@ slices a wait is made in, RHI-D160 that a lost surface comes before a
 presentation, RHI-D164 and RHI-D168 that its wait for a lock always has a
 finite deadline, and
 RHI-D162 and RHI-D169 that the program makes the borrow ready and what a
-destruction does without it. RHI-D162 asks for two
+destruction does without it, and RHI-D170 what the drain waits for once a
+device has a presenter. That last is this slice's alone: R2's `waitIdle`
+leaves one place for it, just before each native wait on a device marked lost,
+and nothing else changes there. RHI-D162 asks for two
 changes beneath, which this slice makes first. `sparkles:wsi`'s
 `beginNativeIo` becomes the program's own call and hands out the ready borrow
 as a value a presenter can ask, without a wait, whether it is ready, which

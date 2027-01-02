@@ -258,7 +258,9 @@ observed the loss, every later call on that device **must** return
 calls, the generation and capability queries, `quarantineDevice`, `releaseAfterDrain` and `releaseParkedPresenters` ([RHW7](./presentation.md#requirements)). `waitIdle` **must** return `deviceLost`
 only once the driver reports that the device runs no more work for the
 program: that return _establishes the drain_, as each backend defines it
-([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)). A
+([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)), and on a
+Vulkan device with a presenter only with the batches
+[RHW7](./presentation.md#requirements) has `waitIdle` submit first. A
 `waitIdle` that marks the device lost after its native wait returned — a
 counter below the last accepted value or above the greatest value handed
 to the driver, or a counter read reporting loss
@@ -290,7 +292,8 @@ destroy calls and
 `quarantineDevice` on a lost device whose drain is not established, giving
 up on the drain; the call only marks the device and runs nothing. A device
 is also marked lost and quarantined at once when a presenter's cleanup cannot
-be discharged at the presenter's destruction (RHW9), and admission
+be discharged at the presenter's destruction (RHW9), or `waitIdle` meets an
+acquisition nothing can prove finished (RHW7), and admission
 closes as for any loss (RHQ5). From the mark on, whichever call made it,
 `waitIdle` **must** never establish the drain, no native object of the device
 is released but by those two exceptions, and the retire queue abandons the
@@ -397,7 +400,9 @@ library learns of it, a query of the fence or the counter and a native wait
 alike: a wait for it is not satisfied and takes its timeout, which is no
 success that a counter fails to confirm (RHB18). They **must** be able to do
 the same to the images of a swapchain, which a native acquire then does not
-find, to pause a native present before the library sees its result, and to
+find, and to the signal of an acquired image's semaphore, apart from the
+image, which a stand-in for the window system gives, to pause a native present
+before the library sees its result, and to
 mark a loss or a quarantine just before or just after a chosen reading of the
 loss mark. They **must** also record the
 timeout argument

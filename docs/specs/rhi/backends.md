@@ -363,7 +363,10 @@ limit on every path
 **RHB17: The drain on each backend.** On Vulkan, `vkDeviceWaitIdle`
 returning `VK_SUCCESS` or `VK_ERROR_DEVICE_LOST` on the lost device
 **must** be what establishes the drain
-([RHQ6](./submission.md#_2-device-loss)). On Metal, the drain **must** be
+([RHQ6](./submission.md#_2-device-loss)). With a presenter on the device it
+covers an acquired image's semaphore only because
+[RHW7](./presentation.md#requirements) has queue zero wait for it first. On
+Metal, the drain **must** be
 established only once the last operation admitted to the queue is proved
 finished: a commit by its feedback, and an event signal or a drawable's wait
 or signal outside any commit, such as a present's, by the queue's completion
