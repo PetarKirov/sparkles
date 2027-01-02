@@ -3621,6 +3621,24 @@ what no allocator of this design can do. None changes a limit that is measured:
   cannot check it either: a combinator reads the mark through them while it is
   set.
 
+### RHI-D178: Two readings at c11bb0687
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `c11bb0687` the seven groups of P1 and F1
+that RHI-D172 had left unread, and agree with each other and the page on all of
+them. Agreement on a verdict is not its proof. Both gave the drain that the page
+then printed for a submission with an unmapped result followed by a native loss,
+and astra found it unsafe: RHI-D173 changed it.
+
+Nobody has read the variants as they now stand: an unknown wait under either
+result of the native wait; a batch or a submission that itself reports the loss;
+each way `waitIdle` first learns of a loss, with a failure at each later step;
+the two X11 connections; a destruction over each kind of rejected consuming
+submission; a cleanup refused for memory at an acquire; the detached presenter
+without a borrow; and F1's reset of a fence already unsignalled.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

@@ -180,15 +180,21 @@ The specification is a draft. Its gate requires:
       RHI-D164 added, four groups about the borrow, a present's lock, a failed
       enqueue and the deadlines, was read at `62facbc59` by both
       (`rhi-review-62facbc59-astra-26/`, `rhi-review-62facbc59-traces/`), who
-      agree (RHI-D172). The item stays open, for P1 and F1 and so for R5, for
-      what RHI-D168 to RHI-D171 rewrite or add: a destruction without a borrow
-      on a live device while queue zero's lock is held, over a lease and over
-      a rejected consuming submission; a lock's last finite deadline and the
-      clock's two last readings; the drain's leg, with each acquisition no
-      queue waited for; an image's return that waits for a ready borrow; a
-      borrow that has ended or belongs to another connection; the calls
-      without a borrow before the drain and under quarantine; and, in F1, the
-      fence reset without a ready borrow. Oracle 33, which stands for
+      agree (RHI-D172). What RHI-D168 to RHI-D171 rewrote or added, seven
+      groups about a destruction without a borrow, the clock's end, the drain,
+      an image's return, ended and foreign borrows, the calls without a borrow
+      and the fence reset in F1, was read at `c11bb0687` by both
+      (`rhi-review-c11bb0687-astra-27/`, `rhi-review-c11bb0687-traces/`), who
+      agree (RHI-D178). The item stays open, for P1 and F1 and so for R5, for
+      what RHI-D173 to RHI-D176 rewrite or add: a submission whose wait is
+      unknown, enqueued and not, before a native wait that succeeds and one
+      that reports a loss; a batch or a submission that itself reports the
+      loss; each way `waitIdle` first learns of a loss, with a failure at each
+      step after it; the two X11 connections; a destruction over a rejected
+      consuming submission of a discarded lease and of a present; a cleanup
+      refused for memory at an acquire; the detached presenter destroyed
+      without a borrow; and, in F1, the reset of a fence already unsignalled.
+      Oracle 33, which stands for
       P1
       and F1 on
       Metal and is no trace of oracle 23, needs no second reading, though both
@@ -328,7 +334,17 @@ The specification is a draft. Its gate requires:
       and R8. The decisions RHI-D168 to RHI-D171, which the author took under
       the owner's delegation, answer the findings, and RHI-D172 the readings of
       the traces (`rhi-review-62facbc59-astra-26/`).
-- [ ] The twenty-seventh independent round, of the RHI-D168 to RHI-D172
+- [x] The twenty-seventh independent round, of the RHI-D168 to RHI-D172
+      amendment, at `c11bb0687` (2027-01-02), by astra, with three blocking
+      findings: R1, R2, R3, R4 and R7 ready; R5 not ready, for a native loss
+      taken as proof of a wait nobody knows was made, for a counter's verdict
+      that could report a drain its own steps had failed to reach, and for a
+      parked release that did not name its connection; no verdict on R6 and R8.
+      The decisions RHI-D173 to RHI-D176, which the author took under the
+      owner's delegation, answer the findings, RHI-D177 corrects three rules for
+      R1's code, and RHI-D178 records the readings of the traces
+      (`rhi-review-c11bb0687-astra-27/`).
+- [ ] The twenty-eighth independent round, of the RHI-D173 to RHI-D178
       amendment, with a verdict for R5, a confirmation that R1, R2, R3, R4 and
       R7 stay ready, and a reading of the variants of P1 and F1 named above.
 
