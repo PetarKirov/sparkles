@@ -1,0 +1,97 @@
+name "range-alloc-bench"
+description "sparkles:range-alloc on the recorded traces, against the C++ original's allocator"
+authors "Petar Kirov"
+copyright "Copyright © 2027, Petar Kirov"
+license "BSL-1.0"
+
+targetPath "build"
+dflags "-preview=in" "-preview=dip1000" "-preview=systemVariables"
+dependency "sparkles:range-alloc" path="../../.."
+
+// The recorded traces, and the C++ allocator's placements on them, are the
+// package's own test fixture.
+sourceFiles "../src/sparkles/range_alloc/traces_test.d" "../src/sparkles/range_alloc/model_test.d"
+
+// The matrix over the D allocators alone.
+configuration "unittest" {
+    targetType "library"
+    dependency "sparkles:test-runner" path="../../.."
+    dflags "-checkaction=context" "-allinst"
+}
+
+// ditto, and the C++ original's. `cpp/build.sh` builds its library, outside
+// the repository; the linker finds it through LIBRARY_PATH.
+configuration "unittest-cpp" {
+    targetType "library"
+    dependency "sparkles:test-runner" path="../../.."
+    versions "RangeAllocBenchCpp"
+    libs "range-alloc-bench-cpp" "stdc++"
+    dflags "-checkaction=context" "-allinst"
+}
+
+// RAL16's verdict, an executable: build it `checked` (assertions live).
+configuration "ral16" {
+    targetType "executable"
+    targetName "range-alloc-ral16"
+    versions "RangeAllocBenchCpp" "RangeAllocRal16"
+    excludedSourceFiles "src/sparkles/range_alloc_bench/matrix.d"
+    libs "range-alloc-bench-cpp" "stdc++"
+    dflags "-O3" "-mcpu=native" platform="ldc"
+}
+
+// BEGIN managed build types — apps/ci/tools/standardize-build-settings.d
+dflags "--linker=lld" platform="linux-ldc"
+dflags "-L-fuse-ld=lld" platform="linux-dmd"
+
+buildType "unittest" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-debug" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov" {
+    buildOptions "unittests" "coverage" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov-ctfe" {
+    buildOptions "unittests" "coverageCTFE" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "checked" {
+    buildOptions "optimize" "inline" "debugInfo"
+}
+buildType "bench" {
+    buildOptions "unittests" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-unchecked" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-static" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "--link-defaultlib-shared=false" platform="linux-ldc"
+    dflags "-defaultlib=libphobos2.a" platform="linux-dmd"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+// END managed build types
