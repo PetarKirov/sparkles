@@ -6018,6 +6018,27 @@ acquire, which knows a loss only until the release. A flag kept on the presenter
 still have passed the page, so it is now said. Where the window itself is gone, making
 the surface fails, as RHW1 says, and the program destroys the presenter.
 
+### RHI-D297: A fault is asked only where it can show
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the hazard corpus changes.
+
+Oracle 19 asked each scenario of the corpus to lose its hazard with one declared
+access. One scenario has two copies and no pipeline, and in three more the accesses
+that conflict are a pass's, a copy's or an initialization's, which RHV10 enters
+whatever a pipeline declares. So no tracker could pass it, or its author had to
+guess which scenarios were meant. The oracle now names the access for each
+scenario. Leaving out a read is preferred, and a write is left out only where the
+other side is no declared read of another pipeline, since the declaration is then a
+false promise about the program's writes (RHV2).
+
+Oracle 4 had the same fault: it deleted every edge of a correct program and asked
+for a report each time. The setup initializes textures that a scenario may not use,
+and the last wait of three scenarios asks for a point already observed. Deleting such
+an edge leaves the program correct, and a tracker that reported one would be wrong.
+Where R3's other oracles say _each_, they list the members themselves, and no member
+was found that the demand cannot be met for.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

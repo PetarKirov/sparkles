@@ -172,7 +172,10 @@ directory, produced by the code committed beside it; all were recorded between
    migrated to those rules before the corpus gates a slice; setup and two
    consecutive alias iterations then run under the debug mode without
    clearing its history, the corrected variants are clean (RHV5), and
-   deleting each edge in turn reports the pair it ordered, and deleting the
+   deleting in turn each edge that alone orders a pair reports what it
+   alone ordered, while one that orders none, for a resource the scenario
+   leaves alone, or none alone, as a second wait for a point already
+   observed, is recorded as such (RHI-D297), and deleting the
    initialization reports an API error at the texture's first use. Where a
    scenario loads and stores an attachment, the barrier before it names both the
    read and the write kind (RHS2). Covers RHS,
@@ -544,18 +547,34 @@ directory, produced by the code committed beside it; all were recorded between
     on the GPU and read back exact. Every path ran oracles 1–3; the corpus ran
     only on the Vulkan heap path,
     and the other paths' runs are planned.
-19. **Declaration faults** (planned). Each corpus scenario rerun with the access
-    declaration of one pipeline narrowed by one access, a write only if it
-    reaches no later root: the debug mode misses exactly the hazard that this
-    access had, and reports nothing else. And rerun with the
-    whole declaration of one pipeline removed: that pipeline has its incomplete
+19. **Declaration faults** (planned). The broken variants of oracle 4, each after a
+    setup ordered before it, with an access left out of a pipeline's declaration:
+
+    | Scenarios                                                                | Left out                                       | Then                              |
+    | ------------------------------------------------------------------------ | ---------------------------------------------- | --------------------------------- |
+    | compute-raw, compute-war, vertex-pull, host-write, timeline, cross-queue | the read of X, by the copy or the vertices     | no report                         |
+    | render-sample, copy-sample, descriptor-reuse                             | the slot that the sampling dispatch reads      | no report                         |
+    | compute-waw, indirect-dispatch, indirect-draw, index, readback           | the fill's write                               | no report                         |
+    | render-copy, render-render, alias in both its variants                   | a range of its root that the pass's draw reads | the same reports as before        |
+    | copy-copy                                                                | nothing, as no pipeline is used                | not run, recorded as inapplicable |
+
+    In the first three rows that access alone accounts for the one report, and leaving it
+    out changes no root. The fourth is the control: what conflicts there is an
+    attachment, a copy or an initialization, which no declaration holds. A program
+    with a write left out breaks RHV2's promise, and is captured and never
+    run, its barriers right or not. And each scenario but copy-copy, its correct variant
+    included, rerun with the
+    whole declaration of each of its pipelines removed in turn: that pipeline has its
+    incomplete
     coverage, and so has each later one whose root is then in doubt (RHV11); the
-    pairs reported are those of the accesses still entered, no other. With two
+    other reports are those of the accesses still entered, no other
+    ([RHI-D297](./decisions.md#rhi-d297-a-fault-is-asked-only-where-it-can-show)). With two
     pipelines, a fill and a copy of what it filled, by two fresh mapped roots that
     are announced before the one submission, the barrier between them right and the
     fill's declaration removed, that is two incomplete coverages, no function
     called for the copy's root, and no pair through its pointers. So it is with the
     barrier left out, where the hazard of the two is no longer seen (RHV2, RHV11).
+
 20. **Validation runs.** The functional tests and the painter replay under
     each path's validation of RHV6, as T1 to T3 and T5 ran them, with a
     deliberate error per tool to show the tool is live (RHV6): one the tool
