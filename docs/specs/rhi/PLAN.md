@@ -194,15 +194,20 @@ The specification is a draft. Its gate requires:
       of P1 about a cleanup's failures and two of F1, was read at `583837959`
       by both (`rhi-review-583837959-astra-29/`,
       `rhi-review-583837959-traces/`), who agree (RHI-D190), and F1 has
-      nothing unread left. The item stays open, for P1 and so for R5, for what
-      RHI-D184 to RHI-D187 and RHI-D191 add: a refused submission beside an
-      image's return
-      that loses the device or the surface, with a good extent and with one
-      out of range; a presenter's creation and reattachment answered with each
-      class of failure; a rebuild refused by a predicate, by a busy window, by
-      a failed query or by the reading of its images; a present and a discard
-      of an ended or a foreign lease; a reattachment and a parked release on a
-      live device; and the format and the image count a creation chooses.
+      nothing unread left. What RHI-D184 to RHI-D187 and RHI-D191 added, six
+      groups of P1 about a refused submission beside an image's return, a
+      presenter's creation, reattachment and rebuild, refused predicates,
+      ended and foreign leases, calls on a live device and the format and
+      image count, was read at `c2e7b7e13` by both
+      (`rhi-review-c2e7b7e13-astra-30/`, `rhi-review-c2e7b7e13-traces/`), who
+      agree (RHI-D197). The item stays open, for P1 and so for R5, for what
+      RHI-D192 to RHI-D194 and RHI-D196 add: a loss or a quarantine by another
+      thread while a presenter is made or rebuilt, and between two steps of a
+      cleanup; a creation and a reattachment at a size without area; the
+      format after a generation without a lease and after a reattachment; a
+      rebuild answered with each class of failure; a predicate missing on the
+      surface the presenter has, for queue zero and in a reattachment; a
+      reattachment's first reservation; and a lease of the device lost before.
       Oracle 33, which stands for
       P1
       and F1 on
@@ -371,9 +376,18 @@ The specification is a draft. Its gate requires:
       author took under the owner's delegation, answer the findings, RHI-D189
       states what the review of R2's first code asked for, and RHI-D190 records
       the readings of the traces (`rhi-review-583837959-astra-29/`).
-- [ ] The thirtieth independent round, of the RHI-D184 to RHI-D191 amendment,
-      with a verdict for R5, a confirmation that R1, R2, R3, R4 and R7 stay
-      ready, and a reading of the variants of P1 named above.
+- [x] The thirtieth independent round, of the RHI-D184 to RHI-D191 amendment,
+      at `c2e7b7e13` (2027-01-02): R1, R4 and R7 ready; R2 and R3 not, for an
+      overflow buffer whose second `end` was required and refused at once; R5
+      not, for the release of what a failed creation made under quarantine, for
+      a window without area at a creation or a reattachment, and for the format
+      a rebuild keeps; no verdict on R6 and R8. The decisions RHI-D192 to
+      RHI-D196, which the author took under the owner's delegation, answer the
+      findings, and RHI-D197 records the readings of the traces
+      (`rhi-review-c2e7b7e13-astra-30/`).
+- [ ] The thirty-first independent round, of the RHI-D192 to RHI-D197
+      amendment, with a verdict for R2, R3 and R5, a confirmation that R1, R4
+      and R7 stay ready, and a reading of the variants of P1 named above.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
@@ -443,8 +457,8 @@ RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
 inside a render pass at a stage other than vertex or fragment, is a programmer
 error, RHI-D113 that its stage is a lower bound and never `host`, RHI-D143
 what its tests can hold and probe, RHI-D150 and RHI-D189 which value each
-failure gives,
-and RHI-D151 that a dropped command uses nothing. **Deliverable:**
+failure gives, RHI-D195 what a pool past its reservation hands out, and
+RHI-D151 that a dropped command uses nothing. **Deliverable:**
 `sparkles:rhi` with the
 Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
@@ -493,8 +507,8 @@ RHB15's tolerance on both drivers, against the reference canvas.
 **Obligations:** RHV1–RHV9, and the debug-mode halves of RHD7, RHM4, RHM9,
 RHC4, RHS2 and RHG4. **Prerequisites:** R2; RHI-D142 settles what the history
 keeps until a submission's outcome is known, RHI-D143 how a `submit` is held,
-and RHI-D155 which commands of a poisoned recording are checked.
-**Deliverable:** the tracker,
+RHI-D155 which commands of a poisoned recording are checked, and RHI-D195 that
+an overflow buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
 programmer error, captured before the native call and never run (RHI-D127), is
@@ -554,7 +568,9 @@ and RHI-D179 to RHI-D181 and RHI-D184 when a present, a discard and an acquire
 do the presenter's cleanup, in which order, and what they return when it
 fails, RHI-D185 and RHI-D186 what a failure while a presenter is made or
 rebuilt gives, RHI-D187 what a call gives that no state of the presenter
-allows, and RHI-D191 which format and how many images a creation asks for.
+allows, RHI-D191 and RHI-D194 which format and how many images a creation asks
+for, RHI-D192 what a loss between two steps of a call does and who releases
+what, and RHI-D193 the size a presenter is made at.
 RHI-D170, with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
@@ -622,7 +638,7 @@ calls, and for
 the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
 RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
-RHI-D187 and RHI-D191, and R5's tests of
+RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
 the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and

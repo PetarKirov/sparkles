@@ -4036,6 +4036,21 @@ RHG1 refuses four uses of a command buffer in a `submit` that RHV4 did not list.
 A fourth, the reservation before "any native creation" against an extent judged
 on a new surface before anything is reserved, was settled with RHI-D192.
 
+### RHI-D197: Two readings at c2e7b7e13
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `c2e7b7e13` the variants of P1 that
+RHI-D190 had left unread and those RHI-D191 added, and agree with each other
+and the page on every verdict it prints. Astra wrote its predictions down
+before it saw the other reading. Both found the same two gaps beside the
+printed cases, the release under quarantine and the format of a reattachment,
+which RHI-D192 and RHI-D194 settle.
+
+Nobody has read what RHI-D192 to RHI-D194 and RHI-D196 add to P1, which the plan
+lists with round 31.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
