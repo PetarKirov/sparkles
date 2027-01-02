@@ -1331,6 +1331,61 @@ A line with nowhere to cut needs the storage for all of itself, and gives it
 back before it is wrapped: laying out 1,000,000 digits at one cell a row
 peaks at 152 MiB of process memory, 201 MiB before this.
 
+### Every common action on a dozen documents — 2027-01-02
+
+The phases above time one place in one kind of text. The
+`editor.workload.actions` workloads put twelve documents through some fifty
+actions each, through the app's own event path, every action with its frame:
+opening, typing, moving, pasting, undoing, seventeen cursors and one at every
+match, finding both ways, and changing every line. The documents are 1 and
+10 MiB of C and of wrapped prose, 1 MiB of one-letter lines, mixed scripts,
+and single lines of 1 MiB: code, minified JSON, digits, Cyrillic, CJK and
+Hebrew. Most costs that grew with the document were in four places:
+
+- Applying a change set left a fragment between every two edits, and every
+  cursor was mapped by a search from the change set's start (`TXB-CHG2`,
+  `TXB-CHG5`).
+- Counting rows read each line on its own and laid out every one that wraps
+  (`EDR6`).
+- Any other line laid out could push a long line's layout out of the context,
+  and an edit above a long line laid it out again (`EDR8`, `EDR9`).
+- Find previous scanned from the start of the document (`EDS3`).
+
+`bench` build, this host, wall milliseconds, each build's workloads run one
+after another; the median of an action's repetitions, or its only run. Before
+is the previous section's build with the same workloads:
+
+| Action with its frame             | Before | After |
+| --------------------------------- | -----: | ----: |
+| Open, 10 MiB source               |  106.4 |   6.1 |
+| Open, 10 MiB prose                |  334.8 |  19.7 |
+| Resize, 1 MiB one-letter lines    |  195.9 |   2.8 |
+| Resize, 10 MiB prose              |  288.2 |  14.5 |
+| Find previous, 10 MiB source      |  138.6 |   0.6 |
+| Type at 15,195 cursors, 1 MiB     |  363.6 |  12.1 |
+| Type at 151,966 cursors, 10 MiB   | 21,835 | 118.7 |
+| Undo it, 10 MiB                   |  1,253 |  13.1 |
+| Replace all 151,966, 10 MiB       |  2,130 | 140.5 |
+| Comment every line, 10 MiB source |  1,966 | 254.0 |
+| Newline in the long line          |   67.3 |   3.4 |
+| Undo in the long line             |   44.6 |   2.4 |
+| A frame with find open, long line |   43.1 |   0.7 |
+| Edit with find open, long line    |   55.5 |   8.6 |
+
+Highlighting used to give up after 100 ms, which left both C files plain.
+They are now coloured in the background 224 ms and 2.5 s after opening, and
+keep their colours while an edit is highlighted again (`EAP13`, `EDR3`),
+unless it was made at more than 32,767 places. A
+steady frame of theirs draws those colours, and went from 0.3 to 0.6 ms at
+1 MiB and 1.2 ms at 10 MiB.
+
+Still slow, and unchanged by this: typing in a 1 MiB line of Hebrew (172 ms)
+or of digits (45 ms), which have no place to cut and are laid out whole;
+opening and resizing 1 MiB of mixed right-to-left and left-to-right text
+(81 and 76 ms); and an edit of a long line at many places or by 64 KiB (25 to
+65 ms, 235 ms in Hebrew). Find previous with a regular expression still
+scans from the start.
+
 ### Document font: choice, controls and persistence — 2026-11-16
 
 The document font is a setting (`DocumentFont` from `sparkles.font.families`:
