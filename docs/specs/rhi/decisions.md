@@ -5045,6 +5045,25 @@ every build refuses the three with `invalidArgument`, at no cost, before the
 driver sees them. The place and the description are two rules, so a malformed
 begin inside a pass is two errors.
 
+### RHI-D252: A command that names an ended lease poisons
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D151 or RHI-D155.
+
+RHW2 asked for a report of a command that names an ended lease's handle, and did
+not say what becomes of the command in a recording that never held that lease.
+It is dropped before every other check, since nothing else about it can be
+judged. The reviewer proposed that it save no failure. Then `end` succeeds, and
+a frame without that pass or that copy is submitted with nothing to say so, which
+is what RHC11's poisoning prevents. So it poisons with `invalidArgument`.
+
+A recording poisoned before keeps its first value, and one already ended its
+own. One that holds the ended
+lease itself also keeps its result, success included: it is good only for
+discarding, its `submit` is the error of RHW2, and the tests of RHI-D145 and
+RHI-D151 stand. The debug mode alone sees the handle, so it alone poisons. That
+changes nothing a correct program observes (RHV1).
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

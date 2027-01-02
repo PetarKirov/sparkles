@@ -281,9 +281,9 @@ like any
 other, so each independent error of it that RHV4 lists gets its one report
 there. A lack of support is itself no such error and adds no report: it is an
 ordinary failure, told to the diagnostic callback, and the command it refuses
-is checked for the others all the same. A command that enters a recording
-already poisoned is checked for an ended lease's handle alone
-([RHW2](./presentation.md#requirements)). Ending a
+is checked for the others all the same. A command that names an ended lease's
+handle gets that one report ([RHW2](./presentation.md#requirements)), and one
+that enters a recording already poisoned is checked for nothing else. Ending a
 recording already poisoned, or one with a pass open, makes no native call, and
 on Metal its pool finishes the native encoding as
 RHW2 says

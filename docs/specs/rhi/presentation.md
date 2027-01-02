@@ -193,9 +193,15 @@ order
    buffer recorded with one, by the lease's serial, even when a later lease
    has the same image
    ([RHI-D130](./decisions.md#rhi-d130-the-end-of-a-lease-ends-its-recordings-holds)).
-4. Every other command recorded into such a command buffer is dropped before
-   any check of its place, its bindings, its arguments or the pool's
-   reservation. It makes no report, saves no failure and uses nothing it names
+   The command is dropped before every other check and before any space is
+   taken, so it is one error whatever else is wrong with it. It poisons its
+   recording with `invalidArgument`, as [RHC11](./commands.md#_1-recording)
+   has it, unless the recording is ended or poisoned already or holds the handle
+   of an ended lease itself
+   ([RHI-D252](./decisions.md#rhi-d252-a-command-that-names-an-ended-lease-poisons)).
+4. Every other command recorded into a command buffer that holds the handle of
+   an ended lease is dropped before any check of its place, its bindings, its
+   arguments or the pool's reservation. It makes no report, saves no failure and uses nothing it names
    (RHG7); what the commands recorded before the lease's end name stays in
    use, but for the lease's handles.
 

@@ -1372,7 +1372,13 @@ directory, produced by the code committed beside it; all were recorded between
       the present returns `deviceLost` with no API error and no native call
       (RHW2, RHI-D151); on a live device, after the pool's
       reset, which returns its reservation, a new recording from it is
-      submitted and runs; submitting the buffer instead gives one
+      submitted and runs; in a fresh recording that
+      never named the lease, a pass of nine colour views, the last of them the ended
+      lease's, gives one ended-lease error and no other, with command space left and
+      without, and a pass of the program's own after it is dropped, `end` and
+      `submit` returning `invalidArgument`, while the same after a command that
+      found no space gives the one error and `outOfMemory` (RHW2, RHI-D252);
+      submitting the buffer that recorded the lease instead gives one
       ended-lease error, and nothing reaches the driver, whatever the call
       returns, also when a later lease of a live presenter has the same image;
       presenting the ended lease, discarding it again, or giving a live one to

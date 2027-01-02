@@ -228,9 +228,9 @@ wait for a point that no accepted submission signals and that is not
 already reached (RHQ3); on a live device, a handle of an ended lease recorded,
 or submitted in a command buffer recorded before the lease ended, one report
 at that `submit`, after the thread check and the loss and before every other
-check, none of which is made of a command that enters a recording already
-poisoned or one whose lease has ended, while the command that poisons a
-recording is checked like any other (RHW2, RHC11); a lease
+check, none of which is made of a command that names such a handle or enters a
+recording already poisoned or one whose lease has ended, while any other
+command that poisons a recording is checked in full (RHW2, RHC11); a lease
 presented or
 discarded after its end, or to another presenter than its own (RHW2); a
 presenter call from a thread other than its connection's owner thread (RHW6);
