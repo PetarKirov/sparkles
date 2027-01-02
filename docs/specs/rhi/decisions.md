@@ -5783,6 +5783,30 @@ that gets surface lost there has its activity's own callbacks to tell it when th
 next window is there. On every other window system the window outlives its
 surface, and nothing changes.
 
+### RHI-D288: The program orders a lease's end with its recordings
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D130 or RHI-D252.
+
+RHI-D130 lets a recording that holds a lease's handles be open when the lease
+ends, and RHG3 lets another thread record into it while the presenter's thread
+ends the lease. Nothing said what happens when the two meet. Whether a
+`beginRenderPass` names a live handle then depends on which came first, and the
+image's view may be destroyed under it. A check inside the library would need a
+lock on the recording path, which RHG3 forbids. So it is the program's order, as
+it is for an object destroyed while another thread records it. A loss can come
+from any thread and at any time, and needs none: it destroys nothing before the
+drain, with which no recording call runs.
+
+With that order, each case had its answer. A pass begun before the lease's end is
+closed by it, and its `endRenderPass` is dropped without an error. One begun
+after it names an ended handle, which is the program's mistake. The debug mode
+reports it and poisons the recording. Without that mode a build need not notice:
+a handle says nothing of its age, and the image may have been leased again under
+the same one. A build that does notice and drops the command has a pass end with
+none begun, and `end` returns `invalidArgument`, the value the debug mode gives.
+That is one of the outcomes RHG1 allows.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

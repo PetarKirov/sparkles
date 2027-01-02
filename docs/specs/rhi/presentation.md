@@ -155,7 +155,10 @@ report. Recording or submitting a
 handle of a lease that ended on a live device is a programmer error the debug
 mode **must** report when it sees that use, in the order given below, even
 when a later acquire returns the same image; a copy of a handle the program
-merely keeps is no use. A lease **may** be discarded unpresented, as RHW9
+merely keeps is no use. Without the debug mode nothing is promised of that
+use, as of a destroyed object's handle
+([RHG1](./SPEC.md#_4-requirements-that-span-the-topics)). A lease **may** be
+discarded unpresented, as RHW9
 says. A present or a discard given a lease that has ended, was never granted,
 or is another presenter's, **must** do nothing in any build and return
 `invalidArgument`;
@@ -164,8 +167,14 @@ before any of a present's command buffers
 ([RHI-D187](./decisions.md#rhi-d187-what-the-presenter-s-table-of-states-left-open)).
 
 A lease ends when a submission that presents it is accepted, when it is
-discarded, by the program or by
-the presenter's destruction, or when its device is lost. Its end **must** end
+discarded, by the program or by the presenter's destruction, or when its
+device is lost. A command buffer that holds one of its handles **may** be open
+then, on another thread too, but the program **must** order each recording
+call that names such a handle, or is made on such a command buffer, before or
+after every present, discard and destruction that can end the lease; a loss
+needs no order
+([RHI-D288](./decisions.md#rhi-d288-the-program-orders-a-lease-s-end-with-its-recordings)).
+Its end **must** end
 the hold that every command buffer not yet accepted has on the lease's handles
 ([RHG7](./SPEC.md#_4-requirements-that-span-the-topics)), and no other hold:
 an accepted submission's stays until it is observed complete, and so does the
