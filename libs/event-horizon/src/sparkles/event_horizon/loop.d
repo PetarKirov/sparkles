@@ -378,6 +378,11 @@ if (isCompletionBackend!Backend)
         Cancels `h` and drives the loop until both the target and its internal
         cancellation request have reached terminal completions.
 
+        It waits without a deadline, for as long as the kernel takes to end
+        the target, and runs the callbacks of whatever else completes
+        meanwhile. One of them may call `stop`: the barrier still holds, and
+        the stop stays requested, for the next `runOnce` to report.
+
         This is the synchronous teardown barrier for foreign resources whose
         completion callback borrows their owner (for example a window-system
         connection watch). Like every loop-driving operation it belongs on the
@@ -393,7 +398,9 @@ if (isCompletionBackend!Backend)
                 return requested;
             while (_slab.resolve(h.token) !is null || _cancelInFlight != 0)
             {
-                auto ran = runOnce();
+                // Not `runOnce`, which does nothing once a stop is requested:
+                // the target would stay armed, and this would never end.
+                auto ran = driveOnce();
                 if (ran.hasError)
                     return ioErr!void(ran.error);
             }
@@ -515,9 +522,19 @@ if (isCompletionBackend!Backend)
         // Queued cancellations are retried before any wait — a stopped drive
         // still performs this one nonblocking retry, so `stop()` never
         // strands a cancel that a later drive would have submitted.
-        pumpPendingCancels();
         if (_stopRequested)
+        {
+            pumpPendingCancels();
             return ioOk(RunStatus.stopped);
+        }
+        return driveOnce(timeout);
+    }
+
+    // `runOnce`, whether or not a stop is requested.
+    private IoResult!RunStatus driveOnce(Duration timeout = Duration.max)
+    in (!_dispatching, "runOnce is not reentrant — callbacks must not drive the loop")
+    {
+        pumpPendingCancels();
         if (_slab.liveCount == 0)
             return ioOk(RunStatus.drained);
 
@@ -1355,6 +1372,79 @@ unittest
     assert(calls == 1);
     assert(loop.inFlight == 0,
         "target and internal cancel completions form one teardown barrier");
+}
+
+@("loop.cancelAndWait.finishesWithAStopRequested")
+@safe nothrow @nogc
+unittest
+{
+    import core.stdc.errno : ECANCELED;
+    import core.time : minutes;
+
+    // A callback that the cancellation itself dispatches calls `stop`, before
+    // the cancellation has even been submitted: the barrier still holds, and
+    // the stop is there for whoever drives the loop next.
+    static struct Seen
+    {
+        DefaultLoop* loop;
+        int cancelled;
+    }
+
+    static void onTimer(void* ctx, ref Completion done) nothrow @nogc
+    {
+        assert(done.res == -ECANCELED);
+        ++(cast(Seen*) ctx).cancelled;
+    }
+
+    static void onNop(void* ctx, ref Completion) nothrow @nogc
+    {
+        auto loop = (cast(Seen*) ctx).loop;
+        loop.stop();
+        loop.testHoldCancels = false;
+    }
+
+    DefaultLoop loop;
+    createOrSkip(loop);
+    auto seen = (() @trusted => Seen(&loop))();
+    auto target = (() @trusted => loop.submitAfter(1.minutes, &onTimer, &seen))();
+    assert(target.hasValue);
+    assert((() @trusted => loop.submit(OpNop(), &onNop, &seen))().hasValue);
+
+    loop.testHoldCancels = true; // the nop comes back alone, and first
+    assert(!loop.cancelAndWait(target.value).hasError);
+    assert(seen.cancelled == 1 && loop.inFlight == 0);
+
+    assert(loop.runOnce().value == RunStatus.stopped, "the stop is still requested");
+    // And one requested before the barrier is no different.
+    auto again = (() @trusted => loop.submitAfter(1.minutes, &onTimer, &seen))();
+    assert(!loop.cancelAndWait(again.value).hasError);
+    assert(seen.cancelled == 2 && loop.runOnce().value == RunStatus.stopped);
+}
+
+@("loop.cancelAndWait.waitsForEveryCancelInFlight")
+@safe nothrow @nogc
+unittest
+{
+    import core.time : minutes;
+
+    // A target that is long over leaves only the cancels to wait for, one
+    // that another `cancel` sent included: its completion is the kernel's to
+    // deliver yet, and the barrier's promise is that nothing is.
+    static void onDone(void*, ref Completion) nothrow @nogc {}
+
+    DefaultLoop loop;
+    createOrSkip(loop);
+    auto over = (() @trusted => loop.submit(OpNop(), &onDone, null))();
+    assert(over.hasValue);
+    while (loop.inFlight != 0)
+        assert(!loop.runOnce().hasError);
+
+    auto other = (() @trusted => loop.submitAfter(1.minutes, &onDone, null))();
+    assert(other.hasValue && !loop.cancel(other.value).hasError);
+    assert(loop._cancelInFlight == 1);
+    assert(!loop.cancelAndWait(over.value).hasError);
+    assert(loop._cancelInFlight == 0);
+    assert(loop.inFlight == 0, "its target went with it");
 }
 
 @("loop.read.pipeDeliversBytes")

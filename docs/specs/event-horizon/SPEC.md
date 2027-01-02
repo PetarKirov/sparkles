@@ -1221,11 +1221,13 @@ armed ──────────────────── terminal CQE 
   cancel won, the real result if it raced. Either way the parked frame — and
   the buffer it holds — outlives kernel use.
 - `cancelAndWait` is the owner-thread teardown barrier for a callback that borrows a
-  foreign resource owner. It drives `runOnce` until the target and every outstanding
-  internal cancel CQE are terminal; it may dispatch unrelated ready completions and
-  therefore may not run from a completion callback. Plain `cancel` remains
-  fire-and-forget. The method is capability-gated to uring/kqueue while IOCP lacks
-  terminal `CancelIoEx` lowering.
+  foreign resource owner. It drives the loop until the target and every outstanding
+  internal cancel CQE are terminal, without a deadline; it may dispatch unrelated
+  ready completions and therefore may not run from a completion callback. Where one
+  of them calls `stop`, or a stop was requested before, the barrier still completes,
+  and the stop stays requested for the next `runOnce`. Plain `cancel` remains
+  fire-and-forget. All three backends have it: io_uring, kqueue, and IOCP through
+  `CancelIoEx`, whose cancelled operations complete too.
 - provenance disambiguates `-ECANCELED`: interrupt provenance → the verb's
   caller sees the interrupt (outcome `Cause.interrupted`); linked-timeout
   provenance → a typed `IoError` deadline failure on the Fail channel.
