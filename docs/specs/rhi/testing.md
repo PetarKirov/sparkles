@@ -10,8 +10,10 @@ reviewed: 2027-01-02
 
 This page names the oracle for each obligation of the `sparkles:rhi`
 specification, the scenarios that falsify it, and the evidence that exists.
-Every evidence record below is about the research prototypes, which implement
-the model the specification describes, run on the configurations named below.
+An evidence record below is about the library only where it names the slice of
+[the plan](./PLAN.md) that made it, and otherwise about the research prototypes,
+which implement the model the specification describes. Each ran on the
+configurations named below.
 The library's own progress is in [the plan](./PLAN.md).
 
 ## Introduction
@@ -35,8 +37,8 @@ applied to the prototypes:
 - **unverified**: no prototype implements the obligation as specified; the
   evidence column names the finding it comes from.
 
-Conformance of the library itself is unverified for every requirement until
-its own suite runs ([the plan](./PLAN.md)).
+No record of a prototype says anything of the library's own conformance: a
+requirement with no record of a slice is unverified there.
 
 ## 1. Configurations
 
