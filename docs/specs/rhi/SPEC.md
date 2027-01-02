@@ -402,8 +402,10 @@ and **must not** allocate beyond what pools and queues reserved at
 creation or by explicit reservation; a request past the reservation **must**
 fail with `outOfMemory` before it commits anything
 ([RHC11](./commands.md#_1-recording),
-[RHQ14](./submission.md#_1-queues-and-submissions)). Object creation and
-presenter rebuilds **may** allocate; the acquisition thread, with everything
+[RHQ14](./submission.md#_1-queues-and-submissions)). Object creation,
+presenter rebuilds and an acquire that lacks a set of semaphores and fence
+([RHW2](./presentation.md#requirements)) **may** allocate; the acquisition
+thread, with everything
 it hands over, is allocated at the presenter's creation, which fails with
 `outOfMemory` if it cannot start. The debug mode and the native
 drivers' own allocations are outside this promise.

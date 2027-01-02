@@ -4377,6 +4377,23 @@ acquire in another. Older now means that the lease ended in an earlier call. A
 call that has just submitted can hardly find its own work done, so the look
 would cost a native call and prove nothing.
 
+### RHI-D217: An acquire makes the set it lacks
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D213 or if a presenter is seen to grow without an end.
+
+An acquire needs a semaphore that no earlier cycle still uses. The bound of step
+7 counts held images, and an enqueued present holds none, so frames whose fences
+are late can use up any number of sets while images are still ready. RHI-D213
+forbids the wait for those fences, and a `timeout` with an image ready would be
+a refusal that no rule gives. So the acquire makes another set, before it
+requests an image, when a failure can still be undone: nothing has been acquired
+and nothing has to be consumed.
+
+A failure gives what one in a rebuild gives, since the same objects are made.
+What the cycle's submission and its destruction need is reserved with the set,
+and both still allocate nothing.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

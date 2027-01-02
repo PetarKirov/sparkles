@@ -256,11 +256,18 @@ a rule it refers to, ends an acquire early.
 7. _Bound._ If the presenter holds more images of the swapchain now chosen than
    the bound below, the result is `timeout`. An image of a retired generation
    counts only against its own swapchain.
-8. _Request._ The native acquire, in slices of what is left of the timeout,
-   with a reading of the loss mark after each. An image gives a lease, or,
-   where that reading finds a loss, is never leased and belongs to the
-   presenter's native state (RHW7). Without one the result is `timeout`, for
-   `VK_NOT_READY` as for `VK_TIMEOUT`; out of date, which retires the
+8. _Request._ First it secures a set of semaphores and fence for the cycle,
+   with its record, one unused or proven free (RHW5), and makes one where there
+   is none
+   ([RHI-D217](./decisions.md#rhi-d217-an-acquire-makes-the-set-it-lacks)). A
+   failed reservation is `outOfMemory`, and a failed native call gives what
+   RHW1 says of one in a rebuild, its report included; either releases what it
+   made, requests no image, starts no cycle, and leaves the swapchain and the
+   older sets as they were. Then the native acquire, in slices of what is left
+   of the timeout, with a reading of the loss mark after each. An image gives a
+   lease, or, where that reading finds a loss, is never leased and belongs to
+   the presenter's native state (RHW7). Without one the result is `timeout`,
+   for `VK_NOT_READY` as for `VK_TIMEOUT`; out of date, which retires the
    generation; surface lost, which retires every generation of the surface; or
    `outOfMemory`. Any other native result marks the device lost.
 
@@ -611,7 +618,14 @@ then retired (RHW5) and grants no lease, those already held keep what RHW5
 gives them, and the next acquires recover as RHW5 says; a presenter's creation
 fails and a reattachment leaves the presenter detached.
 So destruction never fails for want of the library's memory, however many
-generations the held leases span. A retired generation's share **may** be
+generations the held leases span. The bound on held images is none on the sets
+of semaphores and fence: an enqueued present holds no image, and keeps its set
+until both its proofs are there. With a set made in step 8 of RHW2's acquire
+the presenter **must** reserve what the submission, the cleanup and the
+destruction need for its cycle beyond the image's own share, so that each
+stays within what was reserved
+([RHG8](./SPEC.md#_4-requirements-that-span-the-topics), RHI-D217). A retired
+generation's share **may** be
 reused once it has
 neither. Destruction takes a ready borrow (RHW6; without one, RHW7) and, once
 the leases are discarded, **must** discharge every outstanding step;
