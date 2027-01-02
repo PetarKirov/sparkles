@@ -541,16 +541,25 @@ The specification is a draft. Its gate requires:
       R6 and R8. RHI-D253 to RHI-D258, which the author took under the owner's
       delegation, answer them, with what a listing of every argument of the
       library's interface found besides (`rhi-review-21a408679-astra-45/`).
-- [ ] The forty-sixth independent round, of RHI-D253 to RHI-D258.
+- [x] The forty-sixth independent round, of RHI-D253 to RHI-D258, at `247598a65`
+      (2027-01-02): R1, R4 and R5 ready; R2, R3 and R7 not, for a command of no
+      work, a region's slices and depth, and, some of them, the indices of an
+      indirect draw, a barrier judged after its stages were dropped, oracle 30,
+      the size of a workgroup, the largest value of a timeline and a cube's
+      view; no verdict on R6 and R8. RHI-D259 to RHI-D266, which the author took
+      under the owner's delegation, answer them, with what a reading of the
+      general rules and the oracles against each requirement found besides
+      (`rhi-review-247598a65-astra-46/`).
+- [ ] The forty-seventh independent round, of RHI-D259 to RHI-D266.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
-([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4 and R5
-are cleared, at `21a408679`; RHI-D257 adds to R5 what a lease's handles may do,
-which the next round reads too. R2, R3 and R7 were cleared at `63350f74c`, and
-wait for the verdict on RHI-D253 to RHI-D258. R6 and R8 have no verdict, so
-neither is
-cleared to start. The open items above hold only the slices that
+([RHI-D116](./decisions.md#rhi-d116-each-slice-has-its-own-gate)). R1, R4 and
+R5 are cleared, at `247598a65`; RHI-D266 adds to R4 what a free between a loss
+and its drain returns, which the next round reads too. R2, R3 and R7 were
+cleared at `63350f74c`, and wait for the verdict on RHI-D259 to RHI-D266. R6
+and R8 have no verdict, so neither is cleared to start. The open items above
+hold only the slices that
 verdict does not clear, and the traces have their two readings.
 
 ## Slices
@@ -622,7 +631,10 @@ R2's code asked of clears, shader capabilities, refusals, pointees and targets, 
 RHI-D249 to RHI-D251 which device is selected, what a pass does to its attachments
 and where it begins and ends, and RHI-D253 to RHI-D258 what a subresource is,
 how a pass orders its own accesses and its segments follow each other, what
-every argument may be, and where a mesh draw's stages stand.
+every argument may be, and where a mesh draw's stages stand, and RHI-D259 to
+RHI-D266 what an empty command records, how a barrier and a region are judged,
+which size a workgroup has, how far a timeline goes, where a cube's view
+starts and what a retire queue refuses.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
@@ -677,7 +689,9 @@ keeps until a submission's outcome is known, RHI-D143 how a `submit` is held,
 RHI-D155, RHI-D242, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and
 RHI-D255 to RHI-D257 which commands of a poisoned recording are checked and
 which errors are reported, and how often, RHI-D253, RHI-D254 and RHI-D258 what
-the tracker keeps apart and what orders it, and RHI-D195 that an overflow
+the tracker keeps apart and what orders it, RHI-D259 to RHI-D262, RHI-D264 and
+RHI-D266 what it enters for an empty and an indirect command and how it judges
+a barrier, a region and a signal, and RHI-D195 that an overflow
 buffer's are not. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
@@ -697,7 +711,8 @@ destruction, and `releaseParkedPresenters` as a quiesced operation.
 
 ### R4: Retiring texture and slot allocators
 
-**Obligations:** RHM10. **Prerequisites:** R1, R2. **Deliverable:** a
+**Obligations:** RHM10. **Prerequisites:** R1, R2; RHI-D266 settles what a
+free returns between a loss and the drain. **Deliverable:** a
 retiring texture allocator over texture heaps and a retiring slot allocator
 over descriptor heaps, both on the range allocators, with the adapters that
 bind an extent to a texture or a slot. **Acceptance:** a
@@ -821,7 +836,17 @@ RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175,
 RHI-D187 and RHI-D191 to RHI-D193, and R5's tests of
 the parts every backend shares, and RHI-D235, RHI-D237 to RHI-D239, RHI-D241, RHI-D242,
 RHI-D244, RHI-D245, RHI-D247, RHI-D248, RHI-D250, RHI-D251 and RHI-D253 to
-RHI-D258 as for R2, and RHI-D252 and RHI-D257 as for R5. The wire schema of a
+RHI-D266 as for R2, RHI-D263 being most of all this slice's, and RHI-D252 and
+RHI-D257 as for R5. Before the backend reports mesh shading, it probes that a
+device takes RHC6's counts: `drawMesh` of (1025, 1, 1) and of (2048, 2048, 1)
+workgroups, with a mesh stage alone and with a task stage first, each with
+negligible output, and (2048, 2049, 1), past the limit, captured and never
+run. Apple's
+[tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf) give
+no limit to the grid of a task stage and one to that of a mesh stage, 1,024 on
+Apple7 and Apple8, without saying whether a draw with a mesh stage alone
+counts there. Where a device does not take the counts, the feature is reported
+absent. The wire schema of a
 struct that points to
 itself, directly or through others, needs care: Slang 2026.20 fails to emit Metal
 code for the cycle, so the declaration for Metal spells the pointer that closes
