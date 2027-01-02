@@ -2606,7 +2606,8 @@ the bound.
 
 The text also had a reattachment's wait release an answer that "no GPU work
 uses", while RHW2 knows of a texture handed back early. Such an answer is kept
-like any drawable of a running submission. And a reattachment, unlike a
+like any drawable of a running submission (RHI-D141). And a reattachment,
+unlike a
 destruction, keeps the thread, so only a destruction joins it.
 
 ### RHI-D134: The visible run has to pass
@@ -2767,6 +2768,21 @@ as well, and the
 is defined over work "committed to the same command queue", not over one
 array. Each call has its own feedback, and the points are signalled after the
 last, so nothing else notices the division.
+
+### RHI-D141: One disposition for all that a teardown holds
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D133 or RHQ15.
+
+RHW7 released a late drawable whose texture nobody used, whatever the state of
+the device, while RHQ15 forbids releasing any native object of a quarantined
+one. A rule for each kind of answer also gave four cases for a destruction
+before the drain. The state of the teardown now decides, and the answer
+follows it with everything else the presenter holds. Quarantine wins, since
+its promise has no exception for an object that happens to be idle; parking a
+free drawable costs nothing, for its layer is parked beside it and grants no
+other. Only a live or a drained teardown releases, and there a drawable in use
+differs from a free one in nothing but the wait for its submission.
 
 ## Open questions
 

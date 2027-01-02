@@ -599,11 +599,16 @@ invalid once the device changes. A reattachment **must** check the drain first
 and, where it is not established, return `deviceLost` at once, the request,
 the thread and the layer untouched. A reattachment allowed to go on, and a
 destruction, first wait for the outstanding request, if any, and ask for no
-other. Its answer **must** be treated like a drawable the presenter keeps: it
-is released unless a submission that used its texture is neither observed
-complete nor covered by the drain, and is then part of the native state, which
-a live destruction releases once that submission is observed and a lost
-device's parks or retains. Only a destruction ends the acquisition thread,
+other. Its answer, a free drawable or one whose texture a submission used,
+joins the drawables the presenter keeps, and the state of the teardown, read
+when its native release begins, **must** decide for all of them alike
+([RHI-D141](./decisions.md#rhi-d141-one-disposition-for-all-that-a-teardown-holds)):
+on a live device each is released, a used one once its submission is observed
+complete; once the drain is established, each is released; before it, the
+destruction parks them all with the rest of the native state, and
+`releaseParkedPresenters` releases them after the drain; under quarantine they
+are all retained with the layer for the rest of the process, a free one that
+came late included (RHQ15). Only a destruction ends the acquisition thread,
 which it joins, on a lost device and under quarantine too; a reattachment,
 failed or not, keeps it. So each **may** take as long as one request:
 up to a second by Apple's documentation, and the reason the layer's timeout

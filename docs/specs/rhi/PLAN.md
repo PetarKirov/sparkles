@@ -418,7 +418,8 @@ MoltenVK and pre-1.4 drivers until Q3.
 for Metal, and RHW1–RHW9 with their Metal parts. **Prerequisites:** R2 and R3;
 RHI-D132 settles the one queue, RHI-D140 which waits need a barrier and how
 the commits divide, and for the presenter RHI-D119 to RHI-D125,
-which resolve Q8, RHI-D130, RHI-D133 and RHI-D134, and R5's tests of
+which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138 and
+RHI-D141, and R5's tests of
 the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and
