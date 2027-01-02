@@ -190,14 +190,18 @@ The specification is a draft. Its gate requires:
       reports, two X11 connections, destructions without a borrow, a refused
       cleanup and a fence reset twice, was read at `5dce6cf94` by both
       (`rhi-review-5dce6cf94-astra-28/`, `rhi-review-5dce6cf94-traces/`), who
-      agree (RHI-D183). The item stays open, for P1 and F1 and so for R5, for
-      what RHI-D179 to RHI-D182 rewrite or add: an image's return with an
-      unmapped result, both ways; an older consuming submission taken on by an
-      enqueued present and not by a rejected one; a discard's two results; two
-      rejected consuming submissions and one refusal; that refusal against a
-      lost surface and against the recovery's `timeout`; and, in F1, a
-      reservation that fails before the reset and a `waitIdle` that fails on a
-      live device.
+      agree (RHI-D183). What RHI-D179 to RHI-D182 rewrote or added, six groups
+      of P1 about a cleanup's failures and two of F1, was read at `583837959`
+      by both (`rhi-review-583837959-astra-29/`,
+      `rhi-review-583837959-traces/`), who agree (RHI-D190), and F1 has
+      nothing unread left. The item stays open, for P1 and so for R5, for what
+      RHI-D184 to RHI-D187 add: a refused submission beside an image's return
+      that loses the device or the surface, with a good extent and with one
+      out of range; a presenter's creation and reattachment answered with each
+      class of failure; a rebuild refused by a predicate, by a busy window, by
+      a failed query or by the reading of its images; a present and a discard
+      of an ended or a foreign lease; and a reattachment and a parked release
+      on a live device.
       Oracle 33, which stands for
       P1
       and F1 on
@@ -358,9 +362,17 @@ The specification is a draft. Its gate requires:
       RHI-D182, which the author took under the owner's delegation, answer the
       findings, and RHI-D183 records the readings of the traces
       (`rhi-review-5dce6cf94-astra-28/`).
-- [ ] The twenty-ninth independent round, of the RHI-D179 to RHI-D183
-      amendment, with a verdict for R5, a confirmation that R1, R2, R3, R4 and
-      R7 stay ready, and a reading of the variants of P1 and F1 named above.
+- [x] The twenty-ninth independent round, of the RHI-D179 to RHI-D183
+      amendment, at `583837959` (2027-01-02): R1, R2, R3, R4 and R7 ready; R5
+      not, for the order of a cleanup's steps, for what fails while a presenter
+      is made, and for a new surface without the promised mode or copies; no
+      verdict on R6 and R8. The decisions RHI-D184 to RHI-D188, which the
+      author took under the owner's delegation, answer the findings, RHI-D189
+      states what the review of R2's first code asked for, and RHI-D190 records
+      the readings of the traces (`rhi-review-583837959-astra-29/`).
+- [ ] The thirtieth independent round, of the RHI-D184 to RHI-D190 amendment,
+      with a verdict for R5, a confirmation that R1, R2, R3, R4 and R7 stay
+      ready, and a reading of the variants of P1 named above.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
@@ -429,7 +441,8 @@ RHI-D92 what the bound's litmus test must show, and
 RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
 inside a render pass at a stage other than vertex or fragment, is a programmer
 error, RHI-D113 that its stage is a lower bound and never `host`, RHI-D143
-what its tests can hold and probe, RHI-D150 which value each failure gives,
+what its tests can hold and probe, RHI-D150 and RHI-D189 which value each
+failure gives,
 and RHI-D151 that a dropped command uses nothing. **Deliverable:**
 `sparkles:rhi` with the
 Vulkan heap path, written to the
@@ -536,8 +549,11 @@ device has a presenter, and RHI-D171 the order of a present's locks and where
 cleanup waits for a borrow, RHI-D173 and RHI-D174 what an unknown wait ends in
 and which step gives `waitIdle`'s result, and RHI-D175 which window systems
 require a borrow and how a parked release names its connection, and RHI-D176
-and RHI-D179 to RHI-D181 when a present, a discard and an acquire do the
-presenter's cleanup and what they return when it fails. RHI-D170, with
+and RHI-D179 to RHI-D181 and RHI-D184 when a present, a discard and an acquire
+do the presenter's cleanup, in which order, and what they return when it
+fails, RHI-D185 and RHI-D186 what a failure while a presenter is made or
+rebuilt gives, and RHI-D187 what a call gives that no state of the presenter
+allows. RHI-D170, with
 RHI-D173 and RHI-D174, is this slice's alone: R2's `waitIdle`
 leaves one place for it, before its native wait on a device marked lost, and
 the means to go there and wait again when it marks the loss itself, and
@@ -560,7 +576,9 @@ and Android a token, where today the only name is the display handle read from
 a window that is ready. `sparkles:vulkan-wsi`'s
 `presentFrame` and `rebuild` call the two around each native call, and return
 the second's error in place of an image already acquired or a present already
-made; they take the ready borrow and leave both calls to their caller.
+made; they take the ready borrow and leave both calls to their caller. Its
+swapchain helper also gives its errors as strings, or as an empty list, where
+RHW1's table needs the native result, and creates clipped swapchains.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an
@@ -601,8 +619,8 @@ of native
 calls, and for
 the presenter RHI-D119 to RHI-D125,
 which resolve Q8, RHI-D130, RHI-D133, RHI-D134, RHI-D137, RHI-D138, RHI-D141,
-RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169 and RHI-D175, and
-R5's tests of
+RHI-D145, RHI-D147, RHI-D148, RHI-D151, RHI-D161, RHI-D169, RHI-D175 and
+RHI-D187, and R5's tests of
 the parts every backend shares.
 **Acceptance:** the functional tests, the portable profile (oracle 32), the
 hazard corpus and the painter replay pass on an Apple GPU under Metal API and

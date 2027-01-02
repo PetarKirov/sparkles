@@ -3881,6 +3881,25 @@ there, and a device that refused one object goes on serving the rest. A
 presenter's creation stays outside (RHI-D185): it acts on a window and
 on swapchains that others share.
 
+### RHI-D190: Two readings at 583837959
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** the next round classifies the variants named open here.
+
+Astra and a Claude model classified at `583837959` the groups of P1 and F1 that
+RHI-D183 had left unread, and agree with each other and the page on every
+verdict it prints. Astra wrote its predictions down before it saw the other
+reading; the Claude model read the page's verdicts first. F1 has both its
+readings now. Both found that the order of a cleanup's steps could change a
+result P1 did not print, which RHI-D184 settles.
+
+Nobody has read what RHI-D184 to RHI-D187 add to P1: a refused submission
+beside an image's return that loses the device or the surface; each class of
+failure while a presenter is made or reattached; a rebuild refused by a
+predicate, a busy window, a failed query or the reading of its images; an
+ended or a foreign lease presented or discarded; and a reattachment and a
+parked release on a live device.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
