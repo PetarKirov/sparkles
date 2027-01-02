@@ -31,6 +31,7 @@ enum bool processActionsAvailable = __traits(compiles, {
 
 static if (processActionsAvailable):
 
+import core.stdc.errno : ECANCELED;
 import core.time : Duration, MonoTime, msecs, seconds;
 import std.sumtype : match;
 
@@ -84,6 +85,16 @@ struct ProcessDriverOptions
     /// else under a sandbox; anything more a task writes there is the
     /// planner's, through the action's arguments and environment.
     string delegate(const ref TaskNode node) spillPath;
+    /// The directory every spill file lies beneath, trusted as named: the
+    /// directories between are made and entered without following a link
+    /// (`OutputSpool`). Null: `sandboxRoot` for its spill files, and each
+    /// spill file's own directory for those `spillPath` names.
+    string spillBase;
+    /// `spillBase` as its owner pinned it, held open while the driver runs:
+    /// spill files are made beneath that directory, never beneath what
+    /// the name holds by then (`OutputSpool`; codex review 30, finding 8).
+    /// -1: `spillBase` is opened by its name.
+    int spillBaseFd = -1;
     /// Bytes of output a task keeps in memory: each line's text plus one
     /// for its terminator (`OutputSpool`).
     size_t outputMemoryBudget = 1024 * 1024;
@@ -252,18 +263,45 @@ struct ProcessDriver
                     // TDM20: an action that starts processes runs them under
                     // the limit a process task would get, and reports their
                     // peak and a kill at it.
-                    ctx.memoryLimit = memoryLimitOf(*ctx.node, options);
+                    import std.path : buildPath;
+
                     if (!recorded(ctx))
                         return TaskOutcome(Failed(FailureReason.contract));
-                    auto outcome = (*handler)(ctx, c);
                     auto rec = &records[ctx.task.value];
-                    rec.usage.peakCgroupMemoryBytes = ctx.memoryPeak;
-                    rec.usage.userTime = ctx.cpuTime;
-                    rec.memoryLimit = ctx.memoryLimitSet ? ctx.memoryLimit : 0;
-                    rec.memoryLimitKilled = ctx.memoryLimitKilled;
-                    if (ctx.memoryLimitKilled)
+                    // What it says is kept as a process's lines are, so its
+                    // diagnostics are whole too (build-graph BGA7; agy
+                    // review 27, finding 9).
+                    rec.output = OutputSpool(options.outputMemoryBudget,
+                        options.spillPath !is null ? options.spillPath(*ctx.node)
+                        : options.sandboxRoot.length
+                            ? options.sandboxRoot.buildPath(sandboxPath(ctx.node.id), "output.log")
+                        : null, spillBase, spillBaseFd);
+                    // A line is kept and reported to the cap a process's
+                    // framer cuts its lines at, its head, and the spool
+                    // says it was cut: no line it is handed is copied whole
+                    // past that bound, to the spool or to an event (TDM14;
+                    // codex review 32, finding 12; codex review 33, finding
+                    // 11).
+                    enum lineAtMost = SupervisedProcessConfig.init.maxLineBytes;
+                    auto kept = ctx.tapped((OutputStream stream, scope const(char)[] line, bool unterminated, bool cut) {
+                        rec.output.append(stream, line, unterminated);
+                        if (cut)
+                            rec.output.noteCut();
+                    }, lineAtMost);
+                    kept.memoryLimit = memoryLimitOf(*ctx.node, options);
+                    // Closed however the handler ends, a throw included, so
+                    // its spill file holds no descriptor (agy review 28,
+                    // finding 7).
+                    scope (exit)
+                        rec.output.close();
+                    auto outcome = (*handler)(kept, c);
+                    rec.usage.peakCgroupMemoryBytes = kept.memoryPeak;
+                    rec.usage.userTime = kept.cpuTime;
+                    rec.memoryLimit = kept.memoryLimitSet ? kept.memoryLimit : 0;
+                    rec.memoryLimitKilled = kept.memoryLimitKilled;
+                    if (kept.memoryLimitKilled)
                     {
-                        ctx.output(OutputStream.stderr, killedLine(ctx.memoryLimit, ctx.memoryPeak), false);
+                        kept.output(OutputStream.stderr, killedLine(kept.memoryLimit, kept.memoryPeak), false);
                         return TaskOutcome(Failed(FailureReason.memoryLimit));
                     }
                     return outcome;
@@ -279,18 +317,62 @@ private:
     ProcessRecord[] records;
     InProcessHandler[string] handlers; // looked up, never iterated
 
+    // The directory the spill files lie beneath, which the spool trusts
+    // as named (`ProcessDriverOptions.spillBase`).
+    string spillBase() const @safe pure nothrow @nogc
+        => options.spillBase.length ? options.spillBase : options.spillPath is null && options.sandboxRoot.length
+            ? options.sandboxRoot : null;
+
+    // The pinned directory of `spillBase`, when it is the one named.
+    int spillBaseFd() const @safe pure nothrow @nogc
+        => options.spillBase.length ? options.spillBaseFd : -1;
+
     TaskOutcome runProcess(ref TaskContext!Sched ctx, const ref ProcessAction action)
     {
-        import std.path : buildPath, isAbsolute;
+        import std.path : buildPath;
 
         if (!recorded(ctx))
             return TaskOutcome(Failed(FailureReason.contract));
         auto rec = &records[ctx.task.value];
-        rec.ran = true;
-        rec.output = OutputSpool(options.outputMemoryBudget,
-            options.spillPath !is null ? options.spillPath(*ctx.node)
+        return supervised(ctx, action, *rec, options.spillPath !is null ? options.spillPath(*ctx.node)
             : options.sandboxRoot.length ? options.sandboxRoot.buildPath(sandboxPath(ctx.node.id), "output.log")
-            : null);
+            : null, memoryLimitOf(*ctx.node, options), true);
+    }
+
+public:
+    /**
+    Runs `action` as a process task's action runs, apart from `ctx`'s own
+    task: under `supervise`, its redacted environment values masked in every
+    line before it is kept, each line framed and kept in `rec.output`
+    (spilling into `spillPath`), its end in `rec`. Nothing is said as
+    `ctx`'s output or charged as its usage: what it ran is `rec`'s. A
+    driver that remakes a producer for a consumer (build-graph BGS5) runs it
+    so, as the producer's own run would have (codex review 27, finding 5).
+    */
+    TaskOutcome runApart(ref TaskContext!Sched ctx, const ref ProcessAction action, ref ProcessRecord rec,
+        string spillPath, ulong memoryMax = 0)
+        => supervised(ctx, action, rec, spillPath, memoryMax, false);
+
+    /// TDM20: the memory limit `node`'s processes run under here, zero for
+    /// none ($(LREF memoryLimitOf) under this driver's options).
+    ulong memoryLimitFor(const ref TaskNode node) const @safe pure nothrow @nogc
+        => memoryLimitOf(node, options);
+
+private:
+    // A process action's run under `supervise` into `rec`; `forward` says
+    // its lines and samples as `ctx`'s.
+    TaskOutcome supervised(ref TaskContext!Sched ctx, const ref ProcessAction action, ref ProcessRecord recRef,
+        string spillPath, ulong memoryMax, bool forward)
+    {
+        import std.path : buildPath, isAbsolute;
+
+        auto rec = &recRef;
+        rec.ran = true;
+        rec.output = OutputSpool(options.outputMemoryBudget, spillPath, spillBase, spillBaseFd);
+        // Closed however the run ends, a defect out of `supervise` included,
+        // so its spill file holds no descriptor (agy review 30, finding 8).
+        scope (exit)
+            rec.output.close();
 
         SupervisedProcessConfig cfg;
         cfg.timeout = action.timeout;
@@ -326,7 +408,7 @@ private:
             cfg.process.env = none[0 .. 0];
         }
         cfg.process.envOverlay = overlay;
-        cfg.memoryMax = memoryLimitOf(*ctx.node, options);
+        cfg.memoryMax = memoryMax;
 
         void onEvent(in ProcessEvent ev)
         {
@@ -335,13 +417,28 @@ private:
                 case ProcessEventKind.line:
                     const stream = ev.line.stream == ProcessStream.stderr_ ? OutputStream.stderr
                         : OutputStream.stdout;
-                    const text = redact(cast(const(char)[]) ev.line.bytes, secrets);
-                    const unterminated = !ev.line.terminated && !ev.line.truncated;
+                    auto text = redact(cast(const(char)[]) ev.line.bytes, secrets);
+                    bool cut = ev.line.truncated;
+                    // A line its redaction lengthened past the framer's cap
+                    // (a short value written many times) is cut at the cap
+                    // too, after it is redacted, so none is kept or
+                    // reported longer (TDM14; codex review 33, finding 11).
+                    if (cfg.maxLineBytes && text.length > cfg.maxLineBytes)
+                    {
+                        text = text[0 .. cfg.maxLineBytes];
+                        cut = true;
+                    }
+                    const unterminated = !ev.line.terminated && !cut;
                     rec.output.append(stream, text, unterminated);
-                    ctx.output(stream, text, unterminated);
+                    // A line cut at the cap leaves the spool partial, said
+                    // (build-graph BGA7; codex review 27, finding 3).
+                    if (cut)
+                        rec.output.noteCut();
+                    if (forward)
+                        ctx.output(stream, text, unterminated);
                     break;
                 case ProcessEventKind.sample:
-                    if (ev.usage.sampled)
+                    if (forward && ev.usage.sampled)
                         ctx.usage(ev.usage.peakRssBytes, ev.usage.userTime + ev.usage.systemTime,
                             ev.usage.currentRssBytes);
                     break;
@@ -356,11 +453,28 @@ private:
         {
             const line = killedLine(cfg.memoryMax, got.value.usage.peakCgroupMemoryBytes);
             rec.output.append(OutputStream.stderr, line);
-            ctx.output(OutputStream.stderr, line, false);
+            if (forward)
+                ctx.output(OutputStream.stderr, line, false);
         }
-        rec.output.close(); // the output is complete; `replay` reopens it by path
+        // A forced end of file that may have left bytes unread leaves the
+        // spool partial, said (build-graph BGA7; codex review 29, finding 6).
+        if (!got.hasError && got.value.eofForcedIncomplete)
+            rec.output.noteUnread();
+        rec.output.close(); // the output is complete; `replay` reads it back
         if (got.hasError)
         {
+            // Cancelled before any process existed: a blocking call refused
+            // at its entry checkpoint (the run cgroup's, on Linux) refuses
+            // with `ECANCELED`. A cancellation, as one that came after the
+            // spawn is, never a spawn that failed: no failure of the task's,
+            // nor of a consumer it was remade for (build-graph BGS5; agy
+            // review 33, finding 11).
+            if (got.error.code == ECANCELED)
+            {
+                rec.ran = false;
+                rec.end = ProcessEnd.cancelled;
+                return TaskOutcome(Cancelled(CancelReason.interrupted));
+            }
             rec.spawnError = got.error;
             rec.end = ProcessEnd.spawnFailed;
             return TaskOutcome(Failed(FailureReason.spawnFailed, got.error.code));
@@ -396,20 +510,6 @@ private:
     }
 }
 
-/**
-A task's sandbox directory relative to the run's root: each of its id's
-segments as one directory (`test:sparkles.base:unittest` →
-`test/sparkles.base/unittest`).
-
-Within a segment, the characters that would change the path's shape are
-percent-escaped: a separator (`/` → `%2F`, `\` → `%5C`), the escape itself
-(`%` → `%25`), and a segment's final `.` (`%2E`), which Windows strips and
-which would otherwise let `.` or `..` climb. So no component is empty, `.`
-or `..`, none holds a separator on any platform, and a sandbox never leaves
-its root. The map is injective — distinct ids never share a sandbox, and so
-never truncate each other's spill file — and an ordinary id reads as itself.
-(A case-insensitive file system still folds ids that differ only in case.)
-*/
 // TDM20: the line a task killed at its own limit adds to its output.
 private string killedLine(ulong limit, ulong peak) @safe pure nothrow
 {
@@ -425,6 +525,37 @@ private string killedLine(ulong limit, ulong peak) @safe pure nothrow
     return w[];
 }
 
+/// TDM20: why the run `rec` records was killed at its own memory limit,
+/// as its output says it: the limit and its peak. Meaningful when
+/// `rec.memoryLimitKilled`.
+string memoryLimitReason(const ref ProcessRecord rec) @safe pure nothrow
+    => killedLine(rec.memoryLimit, rec.usage.peakCgroupMemoryBytes);
+
+///
+@("build_primitives.task.process.memoryLimitReason")
+@safe unittest
+{
+    ProcessRecord rec;
+    rec.memoryLimit = 512UL << 20;
+    rec.memoryLimitKilled = true;
+    rec.usage.peakCgroupMemoryBytes = 512UL << 20;
+    assert(memoryLimitReason(rec) == "killed at its memory limit of 512.0MiB (peak 512.0MiB)");
+}
+
+/**
+A task's sandbox directory relative to the run's root: each of its id's
+segments as one directory (`test:sparkles.base:unittest` →
+`test/sparkles.base/unittest`).
+
+Within a segment, the characters that would change the path's shape are
+percent-escaped: a separator (`/` → `%2F`, `\` → `%5C`), the escape itself
+(`%` → `%25`), and a segment's final `.` (`%2E`), which Windows strips and
+which would otherwise let `.` or `..` climb. So no component is empty, `.`
+or `..`, none holds a separator on any platform, and a sandbox never leaves
+its root. The map is injective — distinct ids never share a sandbox, and so
+never truncate each other's spill file — and an ordinary id reads as itself.
+(A case-insensitive file system still folds ids that differ only in case.)
+*/
 string sandboxPath(const TaskId id) @safe pure nothrow
 {
     static immutable hexDigits = "0123456789ABCDEF";
@@ -617,6 +748,8 @@ version (unittest)
         ulong[] peaks;       // by task index: its run cgroup's `memory.peak` where it was accounted
         bool[] limitKilled;  // by task index: killed at its own memory limit (TDM20)
         ulong[] limits;      // by task index: the memory limit it ran under, zero for none
+        bool[] whole;        // by task index: its spool holds every line, each whole (build-graph BGA7)
+        bool[] spillOpen;    // by task index: its spill file still open once the run ended
     }
 
     private TaskNode processNode(string name, string[] argv, Duration timeout = Duration.zero,
@@ -687,6 +820,8 @@ version (unittest)
             run.peaks ~= driver.record(t).usage.peakCgroupMemoryBytes;
             run.limitKilled ~= driver.record(t).memoryLimitKilled;
             run.limits ~= driver.record(t).memoryLimit;
+            run.whole ~= driver.record(t).output.whole;
+            run.spillOpen ~= driver.record(t).output.spillOpen;
         }
         return run;
     }
@@ -1131,5 +1266,138 @@ unittest
     assert(told["a-killed"] == 2UL << 30 && told["b-fits"] == 2UL << 30, "twice the prediction");
     assert(run.result.outcomes[0].match!((Failed f) => f.reason == FailureReason.memoryLimit, _ => false));
     assert(run.linesOf[0].canFind!(l => l.canFind("killed at its memory limit of 2.0GiB (peak 3.0GiB)")));
+    // What an in-process action says is kept as a process's lines are
+    // (build-graph BGA7; agy review 27, finding 9).
+    assert(run.spooledText[0].canFind!(l => l.canFind("killed at its memory limit")));
     assert(kindOf(run.result.outcomes[1]) == OutcomeKind.succeeded);
+}
+
+/// build-graph BGA7 (codex review 27, finding 3): a line the framer cuts at
+/// its cap leaves the task's spool partial, said, so no build publishes it
+/// as the task's whole output; a task whose lines all arrived is whole.
+@("build_primitives.task.process.run.aCutLineLeavesTheSpoolPartial")
+@serial
+@system
+unittest
+{
+    auto run = runLive([
+        processNode("a-long", ["sh", "-c", `head -c 1100000 /dev/zero | tr '\0' a; echo; echo after`]),
+        processNode("b-short", ["sh", "-c", "echo fine"]),
+    ], null, ExecutorOptions(capacity: 2), null, 4 * 1024 * 1024); // room for the cut line
+    assert(kindOf(run.result.outcomes[0]) == OutcomeKind.succeeded);
+    assert(run.spooledText[0].length == 2 && run.spooledText[0][1] == "after");
+    assert(!run.whole[0], "a line cut at the framer's cap was kept as whole");
+    assert(run.whole[1]);
+}
+
+/// TDM14 (codex review 32, finding 12): an in-process action's line past a
+/// process framer's cap is kept as its head, and the spool says it was cut,
+/// so no line is held whole past that bound, spill file or none.
+@("build_primitives.task.process.run.aHandlersLongLineIsCut")
+@system
+unittest
+{
+    enum cap = SupervisedProcessConfig.init.maxLineBytes;
+    auto n = TaskNode(taskId("a-long").value, TaskKind.test, "a-long", PresentationKey(0, "a-long"),
+        ResourceClaim(1), TaskAction(InProcessAction("long", ["a-long"])));
+    TaskOutcome long_(ref TaskContext!Sched ctx, const ref InProcessAction)
+    {
+        auto line = new char[](cap + 10);
+        line[] = 'a';
+        ctx.output(OutputStream.stderr, line, false);
+        ctx.output(OutputStream.stderr, "short", false);
+        return TaskOutcome(Succeeded());
+    }
+    auto run = runLive([n], null, ExecutorOptions(capacity: 1), null, 4 * cap, 0, 512UL << 20,
+        ["long": &long_]);
+    assert(kindOf(run.result.outcomes[0]) == OutcomeKind.succeeded);
+    assert(run.spooledText[0].length == 2 && run.spooledText[0][1] == "short");
+    assert(run.spooledText[0][0].length == cap, "a handler's line was kept past the cap");
+    assert(!run.whole[0], "a line cut at the cap was kept as whole");
+    // Reported as it is kept: its event holds the head, never the whole
+    // line (codex review 33, finding 11; agy review 33, finding 20).
+    assert(run.linesOf[0].length == 2 && run.linesOf[0][1] == "short");
+    assert(run.linesOf[0][0].length == cap, "a handler's line was reported past the cap");
+}
+
+/// TDM14 (codex review 33, finding 11): a process's line its redaction
+/// lengthens past the framer's cap, a short value written many times, is
+/// kept and reported as its head, and the spool says it was cut.
+@("build_primitives.task.process.run.aLineRedactionLengthensIsCut")
+@serial
+@system
+unittest
+{
+    import std.conv : text;
+
+    enum cap = SupervisedProcessConfig.init.maxLineBytes;
+    // 200 KiB of `s`, each `<redacted>` once redacted: 2 MiB.
+    auto run = runLive([
+        processNode("a-secret", ["sh", "-c", `head -c 204800 /dev/zero | tr '\0' s; echo; echo after`],
+            Duration.zero, [EnvEntry("ONE", "s", redacted: true)]),
+    ], null, ExecutorOptions(capacity: 1), null, 8 * cap);
+    assert(kindOf(run.result.outcomes[0]) == OutcomeKind.succeeded);
+    assert(run.spooledText[0].length == 2 && run.spooledText[0][1] == "after", text(run.spooledText[0].length));
+    assert(run.spooledText[0][0].length == cap, text("a redacted line was kept past the cap: ",
+        run.spooledText[0][0].length));
+    assert(run.linesOf[0].length == 2 && run.linesOf[0][0].length == cap, "a redacted line was reported past the cap");
+    assert(!run.whole[0], "a line cut at the cap was kept as whole");
+}
+
+/// build-graph BGS5 (agy review 33, finding 11): a process action
+/// cancelled before its process exists, refused at the run cgroup's
+/// blocking call, is cancelled: never a spawn that failed.
+version (linux)
+@("build_primitives.task.process.runApart.cancelledBeforeTheSpawnIsCancelled")
+@system
+unittest
+{
+    import std.conv : text;
+    import sparkles.event_horizon.cause : Interrupt, InterruptKind, interruptFiber;
+    import sparkles.test_runner.skip : skipTest;
+
+    Sched s;
+    auto created = Sched.create(s, SchedOptions(), LoopConfig());
+    if (created.hasError)
+        skipTest("no Event Horizon backend: " ~ created.error.context);
+    auto node = processNode("a-never", ["true"]);
+    auto action = ProcessAction(["true"], null, null, StdinPolicy.empty, Duration.zero);
+    auto driver = ProcessDriver(ProcessDriverOptions(sampleInterval: Duration.zero), 1);
+    TaskOutcome outcome;
+    ProcessRecord rec;
+    auto r = s.run(() {
+        interruptFiber(s.currentContext(), Interrupt(InterruptKind.cancelled));
+        TaskContext!Sched ctx;
+        ctx.exec = &s;
+        ctx.node = &node;
+        outcome = driver.runApart(ctx, action, rec, null);
+    });
+    assert(!r.hasError);
+    assert(outcome == TaskOutcome(Cancelled(CancelReason.interrupted)), text(outcome));
+    assert(rec.end == ProcessEnd.cancelled && !rec.ran, text(rec.end));
+}
+
+/// build-graph BGA7 (agy review 28, finding 7): an in-process action that
+/// spills and then throws leaves no spill file open: its spool is closed
+/// however its handler ends.
+@("build_primitives.task.process.run.aThrowingHandlerClosesItsSpill")
+@system
+unittest
+{
+    import sparkles.test_utils.tmpfs : TmpFS;
+
+    auto tmp = TmpFS.create();
+    auto n = TaskNode(taskId("a-throws").value, TaskKind.test, "a-throws", PresentationKey(0, "a-throws"),
+        ResourceClaim(1), TaskAction(InProcessAction("throws", ["a-throws"])));
+    TaskOutcome throws(ref TaskContext!Sched ctx, const ref InProcessAction)
+    {
+        foreach (_; 0 .. 8)
+            ctx.output(OutputStream.stderr, "a line past the budget", false);
+        throw new Exception("the handler failed");
+    }
+    auto run = runLive([n], null, ExecutorOptions(capacity: 1), tmp.dir, 16, 0, 512UL << 20,
+        ["throws": &throws]);
+    assert(kindOf(run.result.outcomes[0]) != OutcomeKind.succeeded);
+    assert(run.spilled[0], "the lines did not spill");
+    assert(!run.spillOpen[0], "a throwing handler left its spill file open");
 }

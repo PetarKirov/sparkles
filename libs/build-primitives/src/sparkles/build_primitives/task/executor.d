@@ -121,6 +121,32 @@ struct TaskContext(X)
     void output(OutputStream stream, scope const(char)[] line, bool unterminated = false)
         => outputFn(task, stream, line, unterminated);
 
+    /**
+    This context with every output line also handed to `tap` before it is
+    reported: how a driver keeps what an in-process action says. A line
+    longer than `lineAtMost` bytes (zero: none is) is its head to both, as
+    a process's framer cuts one, ended, and `tap` is told it was `cut`, so
+    no line is kept or reported whole past that bound (TDM14; codex review
+    33, finding 11; agy review 33, finding 20).
+    */
+    TaskContext tapped(void delegate(OutputStream, scope const(char)[], bool unterminated, bool cut) tap,
+        size_t lineAtMost = 0)
+    {
+        auto copy = this;
+        auto inner = outputFn;
+        copy.outputFn = (TaskIndex t, OutputStream stream, scope const(char)[] line, bool unterminated) {
+            const cut = lineAtMost && line.length > lineAtMost;
+            if (cut)
+            {
+                line = line[0 .. lineAtMost];
+                unterminated = false;
+            }
+            tap(stream, line, unterminated, cut);
+            inner(t, stream, line, unterminated);
+        };
+        return copy;
+    }
+
     /// Reports a resource-usage sample whose resident set now is its peak.
     void usage(ulong rssBytes, Duration cpu) => usageFn(task, rssBytes, cpu, rssBytes);
 
