@@ -246,6 +246,47 @@ string[] eventGuards(string yaml) @safe
     assert(eventGuards(yaml) == ["job a is guarded on the event: if: github.event_name == 'pull_request'"]);
 }
 
+/// The placements with a CircleCI runner that no job of `yaml`, its
+/// configuration, runs: each is named outright, after `placement` or
+/// `--placement`. GitHub's matrices come from the plan, which holds them all.
+string[] placementsNotRun(string yaml, const Placements p) @safe
+{
+    import std.algorithm.iteration : splitter;
+
+    bool[string] named;
+    foreach (line; yaml.lineSplitter)
+    {
+        if (line.strip.startsWith("#"))
+            continue;
+        bool next;
+        foreach (word; line.splitter)
+        {
+            if (next)
+                named[word] = true;
+            next = word == "placement:" || word == "--placement";
+        }
+    }
+    string[] missing;
+    foreach (x; p.placements)
+        if ("circleci" in x.runners && x.name !in named)
+            missing ~= x.name;
+    return missing;
+}
+
+///
+@("workflow_matrices.placementsNotRun.namesTheForgotten")
+@safe unittest
+{
+    import placements : Placement, PlacementMode;
+
+    Placements p;
+    foreach (name; ["a", "b", "c", "a-slow"])
+        p.placements ~= Placement(name, "x86_64-linux", "ldc2", PlacementMode.test, 1, 60, ["circleci": "linux"]);
+    p.placements ~= Placement("d", "aarch64-linux", "ldc2", PlacementMode.test, 1, 60, ["github": "arm"]);
+    const yaml = "      placement: a\n      command: ci test --placement b --shard 1/1\n      # placement: c\n";
+    assert(placementsNotRun(yaml, p) == ["c", "a-slow"]);
+}
+
 /// The files `regenerate` would change beneath `root`, each with its new
 /// text; `error` says why it could not tell.
 string[2][] drift(string root, const Placements p, out string error)
@@ -283,9 +324,14 @@ string[2][] drift(string root, const Placements p, out string error)
                         error = text("no `", platformBegin, " ", l.system, "` block for the ", l.system, " leg");
         }
         if (!error.length && rel == circleciConfig)
+        {
             foreach (job; p.circleciParallelism.keys.sort)
                 if (!jobs.canFind(job))
                     error = text("job ", job, " has no `parallelism: N # ci placements: ", job, "` line");
+            const missing = placementsNotRun(before, p);
+            if (missing.length)
+                error = text("no job runs ", missing.join(", "));
+        }
         if (error.length)
         {
             error = rel ~ ": " ~ error;

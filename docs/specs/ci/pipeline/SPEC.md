@@ -568,6 +568,9 @@ one data file:
   its siblings would leave a package to each other, and no job would test it.
   A planning job that read no history passes `none`, and every shard then
   packs on equal weights.
+- **Every placement runs:** a provider whose configuration is written by hand
+  **must** name each placement that has a runner there, and
+  `ci check workflow-matrices` fails on one it does not.
 
 Before `ci pipeline` exists, the same placements serve `ci test` in its
 ordinary, `--sanitize address` and `--special-modes all` forms, and the

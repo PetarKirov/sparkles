@@ -208,6 +208,13 @@ jobs:
         description: D compiler to run the test suite under.
         type: enum
         enum: [ldc2, dmd]
+      placement:
+        description: The placement of ci/pipeline.json whose shards the nodes run.
+        type: string
+      tests_only:
+        description: Leave the flake checks and the examples to the other jobs.
+        type: boolean
+        default: false
     executor: linux
     # Shards of the placement (ci/pipeline.json), packed from refs/perf/data by
     # `ci`: every node reads the same history commit, found from HEAD's committer
@@ -221,18 +228,21 @@ jobs:
           devshell: ci
           cache_suffix: devshell-ci
       - restore_dub_cache
-      - run:
-          name: Run flake checks
-          # The first node runs the steps besides the tests.
-          command: if [ "$CIRCLE_NODE_INDEX" = 0 ]; then nix flake check; fi
-          no_output_timeout: 20m
+      - unless:
+          condition: << parameters.tests_only >>
+          steps:
+            - run:
+                name: Run flake checks
+                # The first node runs the steps besides the tests.
+                command: if [ "$CIRCLE_NODE_INDEX" = 0 ]; then nix flake check; fi
+                no_output_timeout: 20m
       - run:
           # `ci` embeds dmd (small closure); honour the matrix compiler for the
           # test suite so the ldc2/dmd dimensions are actually exercised. Both
           # are on PATH via the `default` devShell.
           name: Build and test with dub
           command: >-
-            ci/run-batch.sh 20m ci test --fail-fast --interlaced --placement x86_64-linux-<< parameters.dc >>
+            ci/run-batch.sh 20m ci test --fail-fast --interlaced --placement << parameters.placement >>
             --shard "$((CIRCLE_NODE_INDEX + 1))/$CIRCLE_NODE_TOTAL"
           no_output_timeout: 20m
       - run:
@@ -240,10 +250,13 @@ jobs:
           name: Check a sample of the builds for determinism
           command: ci/run-batch.sh 20m ci cache verify --rerun
           no_output_timeout: 20m
-      - run:
-          name: Build and run examples
-          command: if [ "$CIRCLE_NODE_INDEX" = 0 ]; then ci/run-batch.sh 20m ci examples standalone --fail-fast; fi
-          no_output_timeout: 20m
+      - unless:
+          condition: << parameters.tests_only >>
+          steps:
+            - run:
+                name: Build and run examples
+                command: if [ "$CIRCLE_NODE_INDEX" = 0 ]; then ci/run-batch.sh 20m ci examples standalone --fail-fast; fi
+                no_output_timeout: 20m
       - when:
           # OS-API research examples (docs/research/.../os-apis). These are
           # multi-file dub packages (ImportC), not single-file, so they fall
@@ -251,7 +264,9 @@ jobs:
           # Wayland has no compositor here, so it prints SKIP and exits 0.
           # (macOS/iOS/Android are verified out of band — see the surveys.)
           condition:
-            equal: [ldc2, << parameters.dc >>]
+            and:
+              - equal: [ldc2, << parameters.dc >>]
+              - not: << parameters.tests_only >>
           steps:
             - run:
                 name: Build & run OS-API windowing examples (X11 + Wayland)
@@ -334,7 +349,7 @@ jobs:
           # turning any such skip into a failure — without it a missing wasm-ld
           # would leave this job green having run nothing.
           name: Run --better-c and --wasm for every sub-package that uses them
-          command: ci/run-batch.sh 20m ci test --special-modes all --fail-fast
+          command: ci/run-batch.sh 20m ci test --special-modes all --fail-fast --placement x86_64-linux-extracted
           no_output_timeout: 20m
       - save_dub_cache
 
@@ -578,11 +593,21 @@ workflows:
   ci:
     jobs:
       - test-linux:
-          name: test-linux-<< matrix.dc >>
+          name: test-linux-ldc2
           context: sparkles-ci
-          matrix:
-            parameters:
-              dc: [ldc2, dmd]
+          dc: ldc2
+          placement: x86_64-linux-ldc2
+      - test-linux:
+          name: test-linux-dmd
+          context: sparkles-ci
+          dc: dmd
+          placement: x86_64-linux-dmd
+      - test-linux:
+          name: test-linux-coverage
+          context: sparkles-ci
+          dc: ldc2
+          placement: x86_64-linux-coverage
+          tests_only: true
       - test-macos:
           context: sparkles-ci
       - extracted-tests:
@@ -602,6 +627,7 @@ workflows:
           requires:
             - test-linux-ldc2
             - test-linux-dmd
+            - test-linux-coverage
             - test-macos
             - extracted-tests
             - sanitize-tests
