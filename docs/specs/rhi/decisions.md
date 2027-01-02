@@ -3957,8 +3957,9 @@ missing:
 
 ### RHI-D193: A presenter is made at a size
 
-**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
-**Revisit when** a program needs a presenter for a window it has not shown.
+**State:** accepted (author, under the owner's delegation of 2027-01-02) · the
+extent it judges made exact by RHI-D198 · **Revisit when** a program needs a
+presenter for a window it has not shown.
 
 RHW1 and RHW9 had a creation make the swapchain, and only an acquire took a
 size. On a surface that reports none, as Wayland's, the first swapchain had no
@@ -4050,6 +4051,19 @@ which RHI-D192 and RHI-D194 settle.
 
 Nobody has read what RHI-D192 to RHI-D194 and RHI-D196 add to P1, which the plan
 lists with round 31.
+
+### RHI-D198: One extent is judged
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+makes RHI-D193 exact · **Revisit with** RHI-D193.
+
+RHW3 refused "the surface's own or the one passed", so a size of zero passed for
+a surface that by then had a usable extent of its own could be read both ways.
+The size passed is what the program last heard and the surface's extent is what
+the images get, so only the latter is judged where there is one. A zero passed
+then makes a presenter, whose acquires are `paused` until the program passes an
+area, as they are for any presenter. The callback names the extent in every
+refusal, since the program cannot otherwise tell which of the two it was.
 
 ## Open questions
 

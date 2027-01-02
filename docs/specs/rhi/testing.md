@@ -860,7 +860,11 @@ directory, produced by the code committed beside it; all were recorded between
       none: no swapchain is asked for, the new surface is released once, the
       callback names the extent and there is no API error; the window then
       takes a presenter, and the detached one reattaches, once its size has an
-      area (RHW3, RHI-D193). The borrow's leg runs on Weston, with the event
+      area. With a usable extent of the surface's own, a size of zero, or one
+      beyond what the surface takes, passed to a creation or to such a
+      reattachment is not refused, and
+      after the zero an acquire passed zero again is `paused` (RHW2, RHW3,
+      RHI-D193, RHI-D198). The borrow's leg runs on Weston, with the event
       loop's read
       of
       the display armed and the completion of an unrelated operation ready.
@@ -1319,7 +1323,8 @@ directory, produced by the code committed beside it; all were recorded between
       RHI-D145, RHI-D147, RHI-D148, RHI-D150, RHI-D151, RHI-D156, RHI-D159,
       RHI-D160, RHI-D161, RHI-D162, RHI-D163, RHI-D164, RHI-D168, RHI-D169,
       RHI-D170, RHI-D171, RHI-D173, RHI-D174, RHI-D175, RHI-D176, RHI-D179,
-      RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187, RHI-D191, RHI-D192, RHI-D193, RHI-D194).
+      RHI-D180, RHI-D181, RHI-D182, RHI-D184, RHI-D185, RHI-D186, RHI-D187,
+      RHI-D191, RHI-D192, RHI-D193, RHI-D194, RHI-D198).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and

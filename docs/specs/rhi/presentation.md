@@ -327,24 +327,26 @@ suboptimal lease. The presenter **must** set the layer's `pixelFormat` to
 copying from
 them (`framebufferOnly` off) only if the presenter was created to.
 
-**RHW3: The window decides the extent.** When the surface reports no extent
-of its own, the image extent **must** be the window's size in pixels,
+**RHW3: The window decides the extent.** The image extent **must** be the
+surface's own where it reports one, and otherwise the window's size in pixels,
 passed to each creation, reattachment and acquire. A Metal layer never reports
-one. A creation and a reattachment **must** make the first swapchain
+one. On Vulkan a creation and a reattachment **must** make the first swapchain
 themselves. Once the predicates hold (RHW1), and before it asks for a
-swapchain, every call that needs one **must** return `invalidArgument` for an
-extent it cannot use, the surface's own or the one passed: one without area,
-or outside what the surface takes. A creation then releases what it made, and
+swapchain, every call that needs one **must** judge the image extent, and no
+other size: for one without area, or outside what the surface takes, it
+returns `invalidArgument` and names the extent to the diagnostic callback. A
+creation then releases what it made, and
 a reattachment leaves the presenter detached (RHW7). On Metal the two refuse a
 size without area in the same way, before they configure the layer, which
 takes its size at the first acquire.
 
-A window opened or reattached while minimized therefore has no presenter that
-can draw, and needs none: the program makes or reattaches it when the window
-gets an area. Where the surface's own extent has none though the window's size
-passed had, the window changed meanwhile; the refusal is no programmer error,
-the callback names the extent, and the program tries again on the window's
-next size ([RHI-D193](./decisions.md#rhi-d193-a-presenter-is-made-at-a-size)).
+A window whose image extent has no area therefore gets no presenter, and needs
+none: the program makes or reattaches it when the window gets
+an area. The window **may** have changed since the program read its size, so
+the refusal is no programmer error, and the program tries again on the
+window's next size
+([RHI-D193](./decisions.md#rhi-d193-a-presenter-is-made-at-a-size),
+[RHI-D198](./decisions.md#rhi-d198-one-extent-is-judged)).
 
 **RHW4: Timeline-only public API.** Presenting **must** take the frame's
 lease and `SubmitDesc` and submit it, to queue zero, together with the window
