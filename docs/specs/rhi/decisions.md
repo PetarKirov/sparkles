@@ -5749,6 +5749,20 @@ for the extent. That is allowed, since a surface may have changed between the
 two, and the later one is the extent. An acquire whose surface stays has read the
 extent in step 5 and keeps that.
 
+### RHI-D286: The presenter is a package of its own
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program without a window needs a part of it.
+
+SPEC said that the core does not depend on the presenter, and its picture had the
+presenter inside `sparkles:rhi` with an arrow to the window system. A package
+depends on what any of its modules imports, so the two do not go together. The
+presenter is `sparkles:rhi-present`, which depends on `sparkles:rhi`, and on
+Vulkan on `sparkles:vulkan-wsi`. Metal's goes there too, since RHW1 to RHW9 give
+both backends one set of results. What the device itself does for a presenter
+stays in the core: the queue it reserves, the drain's batches (RHW7) and the
+lease's place in the debug mode.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

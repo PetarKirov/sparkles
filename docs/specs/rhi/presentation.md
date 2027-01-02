@@ -21,7 +21,8 @@ one `sparkles:wsi` window to a device able to present, and builds on
 `sparkles:vulkan-wsi`'s surfaces and swapchain. It hands swapchain images to
 the program as ordinary textures and render views, joins the binary
 semaphores to the program's own submission, and outlives a lost device.
-Headless programs link none of it.
+Headless programs link none of it, since it is a package of its own,
+`sparkles:rhi-present`.
 
 Metal 4 has no swapchain. The window's `CAMetalLayer` hands out _drawables_,
 each a texture that goes back to the layer once nobody holds it, and has

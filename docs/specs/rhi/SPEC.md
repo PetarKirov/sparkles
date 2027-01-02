@@ -155,10 +155,13 @@ mode, but for those RHG1 has every build refuse, and its effect is undefined.
 
 ```text
      painters (sparkles:ui-vulkan's successor, sparkles:image, text-lab …)
-                         │ uses
-                         ▼
-     sparkles:rhi  ── presenter ──►  sparkles:vulkan-wsi ──► sparkles:wsi
-          │ uses                                  (swapchain, surfaces) (windows)
+          │ uses                         │ uses, for a window
+          │                              ▼
+          │                   sparkles:rhi-present (presenter)
+          │                     │ uses         │ uses
+          ▼                     ▼              ▼
+     sparkles:rhi ◄─────────────┘   sparkles:vulkan-wsi ──► sparkles:wsi
+          │ uses                    (swapchain, surfaces)   (windows)
           ▼
      sparkles:range-alloc (heap space, texture placement, descriptor slots)
 ```
@@ -170,9 +173,11 @@ supplies the few adapters that turn an extent into a texture or a slot
 their own, `sparkles:range-alloc`
 ([RHI-D8](./decisions.md#rhi-d8-the-range-allocators-are-the-package-sparkles-range-alloc)).
 
-The presenter is part of this library but depends on the window system, and
-the core does not depend on the presenter, so a headless program links no
-window code.
+The presenter is part of this library but depends on the window system, so it
+is a package of its own, `sparkles:rhi-present`, for every backend. The core,
+`sparkles:rhi`, does not depend on it, so a headless program links no window
+code
+([RHI-D286](./decisions.md#rhi-d286-the-presenter-is-a-package-of-its-own)).
 
 Painters own their records, their batching, their glyph atlases and their
 image caches. `sparkles:image` is a co-designed consumer: its GPU path needs
