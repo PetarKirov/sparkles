@@ -1,7 +1,7 @@
 /**
 The commands and objects of the later stages of slice R2, declared with their
-whole shape and no body: a creation returns null, a write or a read says
-`unsupported`, and a command poisons its buffer with `unsupported`, so a program
+whole shape and no body: a creation returns null, a read finds nothing, and a
+command poisons its buffer with `unsupported`, so a program
 that reaches one learns it at `endCommands`.
 */
 module sparkles.rhi.vulkan.later;
@@ -18,12 +18,7 @@ package(sparkles.rhi) @system nothrow @nogc:
 private enum string why = " is not implemented yet";
 
 /// Creations: null, with a diagnostic.
-TextureDescriptorHeap* createTextureDescriptorHeap(Device* d, uint) => refuse!TextureDescriptorHeap(d, "createTextureDescriptorHeap");
 
-/// ditto
-SamplerDescriptorHeap* createSamplerDescriptorHeap(Device* d, uint) => refuse!SamplerDescriptorHeap(d, "createSamplerDescriptorHeap");
-
-/// ditto
 Pso* createRasterPso(Device* d, ref const RasterPsoDesc) => refuse!Pso(d, "createRasterPso");
 
 /// ditto
@@ -46,10 +41,7 @@ in (object is null, "no such object can have been made")
 {
 }
 
-/// Operations on slots and timestamps.
-GpuError unsupported() => GpuError.unsupported;
-
-/// ditto
+/// A read of a timestamp.
 Nullable!ulong noTimestamp() => Nullable!ulong.init;
 
 /// A command.

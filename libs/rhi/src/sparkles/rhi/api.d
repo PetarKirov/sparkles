@@ -20,6 +20,7 @@ import sparkles.rhi.stages : Access, Stage;
 import sparkles.rhi.types;
 
 static import sparkles.rhi.vulkan.commands;
+static import sparkles.rhi.vulkan.descriptors;
 static import sparkles.rhi.vulkan.device;
 static import sparkles.rhi.vulkan.later;
 static import sparkles.rhi.vulkan.memory;
@@ -29,6 +30,7 @@ import sparkles.rhi.vulkan.later : command;
 import sparkles.rhi.vulkan.state : st;
 
 private alias commands_ = sparkles.rhi.vulkan.commands;
+private alias descriptors = sparkles.rhi.vulkan.descriptors;
 private alias device_ = sparkles.rhi.vulkan.device;
 private alias later = sparkles.rhi.vulkan.later;
 private alias memory = sparkles.rhi.vulkan.memory;
@@ -171,34 +173,48 @@ void destroyRenderView(RenderView* view) => textures.destroyRenderView(view);
 // ---------------------------------------------------------------------------
 // Descriptors
 
-/// A heap of `capacity` slots for texture descriptors; null on failure.
+/// A heap of `capacity` slots for texture descriptors, undefined until written;
+/// null on failure (RHD1).
 TextureDescriptorHeap* createTextureDescriptorHeap(Device* device, uint capacity)
-    => later.createTextureDescriptorHeap(device, capacity);
+    => descriptors.createHeap!TextureDescriptorHeap(device, capacity);
 
 /// ditto
-void destroyTextureDescriptorHeap(TextureDescriptorHeap* heap) => later.destroyNothing(heap);
+void destroyTextureDescriptorHeap(TextureDescriptorHeap* heap) => descriptors.destroyHeap(heap);
 
-/// A heap of `capacity` slots for samplers; null on failure.
+/// ditto: for samplers
 SamplerDescriptorHeap* createSamplerDescriptorHeap(Device* device, uint capacity)
-    => later.createSamplerDescriptorHeap(device, capacity);
+    => descriptors.createHeap!SamplerDescriptorHeap(device, capacity);
 
 /// ditto
-void destroySamplerDescriptorHeap(SamplerDescriptorHeap* heap) => later.destroyNothing(heap);
+void destroySamplerDescriptorHeap(SamplerDescriptorHeap* heap) => descriptors.destroyHeap(heap);
 
-/// Writes what `slot` names. A slot pending work may read is not written.
+/**
+Makes `slot` name a part of `texture`, sampled or storage as `desc` says, at
+once. The program sees to it that no accepted work may read the slot (RHD4);
+threads may write and copy to slots of their own at the same time (RHD5). After
+a failure the slot holds what it held (RHD3): `unsupported` is a format this
+device cannot read or write so, and `invalidArgument` what no device can do
+(RHG1).
+*/
 GpuError writeTextureDescriptor(TextureDescriptorHeap* heap, uint slot, Texture* texture,
-    in TextureDescriptorDesc desc = TextureDescriptorDesc.init) => later.unsupported();
+    in TextureDescriptorDesc desc = TextureDescriptorDesc.init)
+    => descriptors.writeTextureDescriptor(heap, slot, texture, desc);
 
-/// ditto
-GpuError writeSampler(SamplerDescriptorHeap* heap, uint slot, in SamplerDesc desc) => later.unsupported();
+/// ditto: of a sampler. An anisotropic one is `unsupported` without the capability.
+GpuError writeSampler(SamplerDescriptorHeap* heap, uint slot, in SamplerDesc desc = SamplerDesc.init)
+    => descriptors.writeSampler(heap, slot, desc);
 
-/// Copies `count` slots; the two ranges do not overlap.
+/// Copies `count` slots, kinds and all, as if every one were read before any is
+/// written: the two ranges may overlap (RHD2). Both heaps are of one device; to
+/// pair those of two is a programmer error that is not noticed.
 GpuError copyTextureDescriptors(TextureDescriptorHeap* destination, uint destinationSlot,
-    TextureDescriptorHeap* source, uint sourceSlot, uint count = 1) => later.unsupported();
+    TextureDescriptorHeap* source, uint sourceSlot, uint count = 1)
+    => descriptors.copySlots!"copyTextureDescriptors"(destination, destinationSlot, source, sourceSlot, count);
 
 /// ditto
 GpuError copySamplers(SamplerDescriptorHeap* destination, uint destinationSlot,
-    SamplerDescriptorHeap* source, uint sourceSlot, uint count = 1) => later.unsupported();
+    SamplerDescriptorHeap* source, uint sourceSlot, uint count = 1)
+    => descriptors.copySlots!"copySamplers"(destination, destinationSlot, source, sourceSlot, count);
 
 // ---------------------------------------------------------------------------
 // Pipelines
@@ -288,13 +304,14 @@ void blitTexture(CommandBuffer* commands, Texture* destination, in TextureRegion
 /// contents become undefined (RHM8).
 void initializeTexture(CommandBuffer* commands, Texture* texture) => textures.initializeTexture(commands, texture);
 
-/// Selects the heap whose slots shaders index, until the buffer ends.
+/// Selects the heap whose slots shaders index, until another is set or the
+/// buffer ends (RHD6).
 void setTextureDescriptorHeap(CommandBuffer* commands, TextureDescriptorHeap* heap)
-    => command!"setTextureDescriptorHeap"(commands);
+    => descriptors.setHeap(commands, heap);
 
 /// ditto
 void setSamplerDescriptorHeap(CommandBuffer* commands, SamplerDescriptorHeap* heap)
-    => command!"setSamplerDescriptorHeap"(commands);
+    => descriptors.setHeap(commands, heap);
 
 /// Begins a render pass, or a segment of a suspended one (RHC3, RHC5).
 void beginRenderPass(CommandBuffer* commands, in RenderPassDesc desc) => command!"beginRenderPass"(commands);

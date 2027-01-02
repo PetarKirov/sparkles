@@ -18,6 +18,7 @@ import sparkles.rhi.observation : Counter, LossMark, NativeResult;
 import sparkles.rhi.record : CommandRecord;
 import sparkles.rhi.stages : QueueKind, Stage;
 import sparkles.rhi.types;
+import sparkles.rhi.vulkan.descriptors : HeapShape;
 import sparkles.rhi.vulkan.loader : DeviceCommands, fieldName, InstanceCommands;
 import sparkles.rhi.vulkan.waits : PendingWaits;
 import sparkles.vulkan.result : resultName;
@@ -56,6 +57,7 @@ struct DeviceState
     VkPhysicalDeviceMemoryProperties memory;
     VkFormatFeatureFlags2[formatCountOf] formatFeatures;
     uint textureMemoryType;
+    HeapShape[2] descriptorShapes; /// Of the textures', and of the samplers' heaps.
 
     uint[3] families; /// The queue families in use, `familyCount` of them.
     uint familyCount; /// ditto
@@ -258,6 +260,19 @@ struct NativeView
     VkImageView view;
 }
 
+/// A descriptor heap, of textures or of samplers.
+struct DescriptorHeapState
+{
+    DeviceState* device;
+    NativeHeap* native;
+    uint capacity;
+    size_t stride; /// From one slot to the next.
+    ubyte[] shadow; /// The slots, in memory that is quick to read.
+    ubyte* mapped; /// The slots where the GPU reads them.
+    ulong address; /// ditto
+    Uses uses;
+}
+
 /// A command pool.
 struct PoolState
 {
@@ -322,6 +337,8 @@ HeapState* st(GpuHeapOwner* p) => cast(HeapState*) p;
 TextureHeapState* st(TextureHeapOwner* p) => cast(TextureHeapState*) p;
 TextureState* st(Texture* p) => cast(TextureState*) p;
 RenderViewState* st(RenderView* p) => cast(RenderViewState*) p;
+DescriptorHeapState* st(TextureDescriptorHeap* p) => cast(DescriptorHeapState*) p;
+DescriptorHeapState* st(SamplerDescriptorHeap* p) => cast(DescriptorHeapState*) p;
 PoolState* st(CommandPool* p) => cast(PoolState*) p;
 BufferState* st(CommandBuffer* p) => cast(BufferState*) p;
 
@@ -544,6 +561,10 @@ version (RhiTestHooks) private auto hooked(string name, Args...)(ref DeviceState
         d.hooks.takeCommand!(NativeCommand.Kind.imageUpload)(args);
     else static if (name == "CmdCopyImageToMemoryKHR")
         d.hooks.takeCommand!(NativeCommand.Kind.imageReadback)(args);
+    else static if (name == "CmdBindResourceHeapEXT")
+        d.hooks.takeCommand!(NativeCommand.Kind.textureHeap)(args);
+    else static if (name == "CmdBindSamplerHeapEXT")
+        d.hooks.takeCommand!(NativeCommand.Kind.samplerHeap)(args);
 
     // A wait writes itself down with its timeouts (`waitTimeline`).
     static if (name == "AllocateMemory")

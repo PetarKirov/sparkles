@@ -32,6 +32,7 @@ enum Gate : ubyte
     counterRead, /// A counter was read; nothing is concluded from it.
     textureCreating, /// A texture is about to be made in its heap.
     viewCreating, /// A view is about to be made of its texture.
+    descriptorWriting, /// A slot is about to be written or copied.
 }
 
 /// The readings of the loss mark a test can act at.
@@ -114,6 +115,8 @@ struct NativeCommand
         imageBarrier,
         imageUpload,
         imageReadback,
+        textureHeap,
+        samplerHeap,
     }
 
     VkCommandBuffer buffer;
@@ -125,6 +128,8 @@ struct NativeCommand
     VkImageLayout oldLayout, newLayout; /// An image barrier's.
     VkImageSubresourceRange range; /// ditto
     VkDeviceMemoryImageCopyKHR region; /// A copy's between memory and an image.
+    GpuRange heap; /// The descriptor heap bound.
+    GpuRange reserved; /// Its reserved range: the offset and the size.
 }
 
 /// The queue families that share what is made.
@@ -565,6 +570,15 @@ package(sparkles.rhi):
             command.region.pNext = null;
             commands.put(command);
         }
+    }
+
+    /// ditto: a descriptor heap bound
+    void takeCommand(NativeCommand.Kind kind)(VkCommandBuffer buffer, const(VkBindHeapInfoEXT)* info)
+    {
+        NativeCommand command = { buffer: buffer, kind: kind,
+            heap: GpuRange(info.heapRange.address, info.heapRange.size),
+            reserved: GpuRange(info.reservedRangeOffset, info.reservedRangeSize) };
+        commands.put(command);
     }
 
     /// The injection due for `call`, if there is one.

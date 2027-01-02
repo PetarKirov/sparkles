@@ -5,7 +5,7 @@ module sparkles.rhi.vulkan.convert;
 
 import sparkles.rhi.format : Format, formatCount, getTextureFormatInfo;
 import sparkles.rhi.stages : Access, BarrierScope, Stage;
-import sparkles.rhi.types : TextureType, TextureUsage;
+import sparkles.rhi.types : AddressMode, CompareOp, Filter, TextureType, TextureUsage;
 import sparkles.rhi.vulkan.flags : VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
     VK_ACCESS_2_HOST_READ_BIT, VK_ACCESS_2_INDEX_READ_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
@@ -94,6 +94,67 @@ VkImageType toVk(TextureType type)
         return VK_IMAGE_TYPE_3D;
     case TextureType.twoD, TextureType.cube, TextureType.twoDArray, TextureType.cubeArray:
         return VK_IMAGE_TYPE_2D;
+    }
+}
+
+/// The view of all of a texture of `type`.
+VkImageViewType toVkView(TextureType type)
+{
+    final switch (type)
+    {
+    case TextureType.oneD:
+        return VK_IMAGE_VIEW_TYPE_1D;
+    case TextureType.twoD:
+        return VK_IMAGE_VIEW_TYPE_2D;
+    case TextureType.threeD:
+        return VK_IMAGE_VIEW_TYPE_3D;
+    case TextureType.cube:
+        return VK_IMAGE_VIEW_TYPE_CUBE;
+    case TextureType.twoDArray:
+        return VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    case TextureType.cubeArray:
+        return VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
+    }
+}
+
+/// How texels are weighed.
+VkFilter toVk(Filter filter) => filter == Filter.linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+
+/// What a sampler reads past a texture's edge.
+VkSamplerAddressMode toVk(AddressMode mode)
+{
+    final switch (mode)
+    {
+    case AddressMode.repeat:
+        return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    case AddressMode.mirroredRepeat:
+        return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+    case AddressMode.clampToEdge:
+        return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    }
+}
+
+/// A comparison.
+VkCompareOp toVk(CompareOp op)
+{
+    final switch (op)
+    {
+    case CompareOp.never:
+        return VK_COMPARE_OP_NEVER;
+    case CompareOp.less:
+        return VK_COMPARE_OP_LESS;
+    case CompareOp.equal:
+        return VK_COMPARE_OP_EQUAL;
+    case CompareOp.lessEqual:
+        return VK_COMPARE_OP_LESS_OR_EQUAL;
+    case CompareOp.greater:
+        return VK_COMPARE_OP_GREATER;
+    case CompareOp.notEqual:
+        return VK_COMPARE_OP_NOT_EQUAL;
+    case CompareOp.greaterEqual:
+        return VK_COMPARE_OP_GREATER_OR_EQUAL;
+    case CompareOp.always:
+        return VK_COMPARE_OP_ALWAYS;
     }
 }
 

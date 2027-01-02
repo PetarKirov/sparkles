@@ -921,7 +921,9 @@ static foreach (gpu; EnumMembers!Gpu)
     expect(createTexture(f.device, desc, heap, 1), "createTexture", "invalidArgument");
     expect(createTexture(f.device, TextureDesc(extent: Uint32x3(0, 1, 1)), heap, 0), "createTexture", "unsupported");
     expect(createRenderView(texture), "createRenderView", "invalidArgument");
-    expect(createTextureDescriptorHeap(f.device, 1), "createTextureDescriptorHeap", "unsupported");
+    expect(createTextureDescriptorHeap(f.device, 0), "createTextureDescriptorHeap", "invalidArgument");
+    expect(createSamplerDescriptorHeap(f.device, 0), "createSamplerDescriptorHeap", "invalidArgument");
+    expect(createSamplerDescriptorHeap(f.device, uint.max), "createSamplerDescriptorHeap", "outOfMemory");
     expect(createComputePso(f.device, ComputePsoDesc.init), "createComputePso", "unsupported");
     foreach (failure; [VK_ERROR_OUT_OF_HOST_MEMORY, VK_ERROR_UNKNOWN])
     {
@@ -932,6 +934,10 @@ static foreach (gpu; EnumMembers!Gpu)
         expect(createCommandPool(f.device), "vkCreateCommandPool", value);
         hooks.inject("CreateImage", failure);
         expect(createTexture(f.device, desc, heap, 0), "vkCreateImage", value);
+        hooks.inject("CreateBuffer", failure);
+        expect(createTextureDescriptorHeap(f.device, 1), "vkCreateBuffer", value);
+        hooks.inject("MapMemory", failure);
+        expect(createSamplerDescriptorHeap(f.device, 1), "vkMapMemory", value);
     }
     hooks.inject("CreateSemaphore", VK_ERROR_DEVICE_LOST);
     expect(createTimeline(f.device), "vkCreateSemaphore", "deviceLost");
@@ -939,6 +945,8 @@ static foreach (gpu; EnumMembers!Gpu)
     expect(createCommandPool(f.device), "createCommandPool", "deviceLost");
     expect(createTexture(f.device, desc, heap, 0), "createTexture", "deviceLost");
     expect(createRenderView(texture), "createRenderView", "deviceLost");
+    expect(createTextureDescriptorHeap(f.device, 1), "createTextureDescriptorHeap", "deviceLost");
+    expect(createSamplerDescriptorHeap(f.device, 1), "createSamplerDescriptorHeap", "deviceLost");
     destroyTexture(texture);
     destroyTextureHeap(heap);
     assert(waitIdle(f.device) == GpuError.deviceLost);

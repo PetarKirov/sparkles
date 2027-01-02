@@ -23,6 +23,7 @@ import sparkles.rhi.vulkan.flags : VK_FORMAT_FEATURE_2_BLIT_DST_BIT, VK_FORMAT_F
     VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT, VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT,
     VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT, VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT,
     VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT;
+import sparkles.rhi.vulkan.descriptors : HeapShape, maxDescriptorSize, shapeOf;
 import sparkles.rhi.vulkan.loader : GlobalCommands, InstanceCommands;
 import sparkles.rhi.vulkan.memory : heapMemoryTypes, probeTextures, rankMemoryTypes, shapeFlags, supported;
 import sparkles.rhi.vulkan.queue : resize, statusOf, waitIdle;
@@ -233,6 +234,7 @@ private struct Candidate
     ulong maxTimelineStep;
     ulong maxBufferSize;
     ulong maxAllocationSize;
+    HeapShape[2] descriptorShapes;
     string[32] missing;
     uint missingCount;
 
@@ -525,6 +527,7 @@ private void identify(ref DeviceState d, VkPhysicalDevice physical, Extra extra,
     auto vulkan12 = vkInfo!VkPhysicalDeviceVulkan12Properties();
     auto vulkan13 = vkInfo!VkPhysicalDeviceVulkan13Properties();
     auto vulkan11 = vkInfo!VkPhysicalDeviceVulkan11Properties();
+    auto heaps = vkInfo!VkPhysicalDeviceDescriptorHeapPropertiesEXT();
     auto properties = vkInfo!VkPhysicalDeviceProperties2();
     d.instanceCommands.getPhysicalDeviceProperties2(physical, &properties);
     c.properties = properties.properties;
@@ -532,11 +535,13 @@ private void identify(ref DeviceState d, VkPhysicalDevice physical, Extra extra,
     {
         vulkan12.pNext = &vulkan13;
         vulkan11.pNext = &vulkan12;
+        vulkan13.pNext = &heaps; // zeros where the extension is absent
         properties.pNext = &vulkan11;
         d.instanceCommands.getPhysicalDeviceProperties2(physical, &properties);
         c.maxTimelineStep = vulkan12.maxTimelineSemaphoreValueDifference;
         c.maxBufferSize = vulkan13.maxBufferSize;
         c.maxAllocationSize = vulkan11.maxMemoryAllocationSize;
+        c.descriptorShapes = [shapeOf(heaps, samplers: false), shapeOf(heaps, samplers: true)];
     }
     d.instanceCommands.getPhysicalDeviceMemoryProperties(physical, &c.memory);
     version (RhiTestHooks)
@@ -587,6 +592,12 @@ private GpuError inspect(ref DeviceState d, Extra extra, ref Candidate c)
     static foreach (i, path; optionalFeatures)
         c.offered[i] = mixin("features." ~ path) == VK_TRUE && !extra.hides(lastName(path));
 
+    foreach (ref shape; c.descriptorShapes)
+        if (c.extensions.VK_EXT_descriptor_heap && (shape.stride == 0 || shape.stride > maxDescriptorSize))
+        {
+            c.miss("descriptors of a size Vulkan allows");
+            break;
+        }
     if (c.properties.limits.maxFramebufferWidth < leastAttachment)
         c.miss("maxFramebufferWidth of 8192");
     if (c.properties.limits.maxFramebufferHeight < leastAttachment)
@@ -615,6 +626,7 @@ private GpuError openDevice(ref DeviceState d, ref const DeviceDesc desc, Extra 
     d.memory = c.memory;
     d.maxAllocations = c.properties.limits.maxMemoryAllocationCount;
     d.maxAttachment = Uint32x2(c.properties.limits.maxFramebufferWidth, c.properties.limits.maxFramebufferHeight);
+    d.descriptorShapes = c.descriptorShapes;
 
     // The flat index runs over the kinds in their order (RHQ1).
     const uint[3] wanted = [desc.generalQueues == 0 ? 1 : desc.generalQueues, desc.computeQueues, desc.copyQueues];

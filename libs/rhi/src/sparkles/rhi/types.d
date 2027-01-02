@@ -300,7 +300,7 @@ struct DeviceCaps
     uint maxIndexValue; /// The largest 32-bit index.
     ulong maxHeapSize; /// The largest GPU heap.
     /// How many GPU heaps may live at once (RHM5). A driver's limit counts
-    /// texture heaps too, so each one alive leaves room for one fewer.
+    /// texture and descriptor heaps too, so each one alive leaves room for one fewer.
     Nullable!uint maxLiveHeaps;
     Nullable!uint descriptorCapacity; /// Slots all descriptor heaps share (RHB5).
     Nullable!float timestampPeriodNs; /// Nanoseconds of one timestamp tick.
@@ -416,7 +416,7 @@ struct TextureDescriptorDesc
     Format format = Format.undefined; /// Undefined takes the texture's.
     TextureAspect aspect;
     uint baseMip;
-    uint mipCount;
+    uint mipCount; /// A storage slot holds one level.
     uint baseSlice;
     uint sliceCount;
 }

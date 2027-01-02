@@ -50,7 +50,7 @@ alias InstanceCommands = Commands!([
     "CreateDevice", "GetDeviceProcAddr",
 ]);
 
-/// Commands of a device: the core's, and those of
+/// Commands of a device: the core's, and those of `VK_EXT_descriptor_heap` and
 /// `VK_KHR_device_address_commands`.
 enum string[] deviceCommandNames = [
     "DestroyDevice", "GetDeviceQueue", "DeviceWaitIdle", "QueueSubmit2",
@@ -62,6 +62,7 @@ enum string[] deviceCommandNames = [
     "CreateCommandPool", "DestroyCommandPool", "ResetCommandPool",
     "AllocateCommandBuffers", "BeginCommandBuffer", "EndCommandBuffer",
     "CmdPipelineBarrier2", "CmdCopyMemoryKHR",
+    "WriteResourceDescriptorsEXT", "WriteSamplerDescriptorsEXT", "CmdBindResourceHeapEXT", "CmdBindSamplerHeapEXT",
     "CreateImageView", "DestroyImageView",
     "CmdCopyMemoryToImageKHR", "CmdCopyImageToMemoryKHR", "CmdCopyImage2", "CmdBlitImage2",
 ];

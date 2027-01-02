@@ -22,6 +22,8 @@ enum CommandKind : ubyte
     copyTextureToMemory,
     copyTexture,
     blitTexture,
+    setTextureDescriptorHeap,
+    setSamplerDescriptorHeap,
 }
 
 /// One recorded command.
@@ -40,6 +42,8 @@ struct CommandRecord
     TextureRegion destinationRegion; /// ditto
     MemoryLayout layout; /// Of the memory a texture is copied with.
     Filter filter; /// A blit's.
+    TextureDescriptorHeap* textures; /// The heap set.
+    SamplerDescriptorHeap* samplers; /// ditto
     /// One more than the index of the buffer's next record in its pool; zero
     /// ends the list.
     package(sparkles.rhi) uint next;

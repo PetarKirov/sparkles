@@ -295,6 +295,9 @@ struct Named(Objects...)
     }
 }
 
+/// ditto
+Named!Objects named(Objects...)(Objects objects) => Named!Objects(objects);
+
 /**
 Records the command `call`, which names `objects`. Every command that names one
 starts here: it counts itself into each, and only then reads the loss mark, so
@@ -311,7 +314,7 @@ void naming(string call, Objects...)(CommandBuffer* commands,
     foreach (object; objects)
         if (object is null)
             return poison(commands, GpuError.invalidArgument, call ~ ": a null handle");
-    const inside = enterAll(*buffer.pool.device, Named!Objects(objects));
+    const inside = enterAll(*buffer.pool.device, named(objects));
     if (!inside.lost)
         record(*buffer);
 }

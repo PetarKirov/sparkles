@@ -108,18 +108,18 @@ RankedTypes rankMemoryTypes(ref const VkPhysicalDeviceMemoryProperties memory, M
 
 /// Everything a GPU heap's bytes may be used for. Shaders reach them by address,
 /// which is no storage-buffer use, and a copy would have to declare one.
-private enum uint heapUsage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+enum uint heapUsage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
     | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
     | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
-private VkBufferCreateInfo heapInfo(ref DeviceState d, ulong size)
-    => vkInfo(VkBufferCreateInfo(size: size, usage: heapUsage, sharingMode: d.sharing,
+private VkBufferCreateInfo heapInfo(ref DeviceState d, ulong size, uint usage)
+    => vkInfo(VkBufferCreateInfo(size: size, usage: usage, sharingMode: d.sharing,
         queueFamilyIndexCount: d.familyCount, pQueueFamilyIndices: d.families.ptr));
 
 /// The memory types a GPU heap can be bound to.
 uint heapMemoryTypes(ref DeviceState d)
 {
-    auto info = heapInfo(d, 1);
+    auto info = heapInfo(d, 1, heapUsage);
     auto query = vkInfo(VkDeviceBufferMemoryRequirements(pCreateInfo: &info));
     auto needs = vkInfo!VkMemoryRequirements2();
     native!"GetDeviceBufferMemoryRequirements"(d, d.handle, &query, &needs);
@@ -176,7 +176,7 @@ GpuHeap createGpuHeap(Device* device, ulong size, MemoryType type)
     auto part = make!NativeHeap();
     if (part !is null)
         part.part.release = &releaseHeap;
-    auto error = state is null || part is null ? GpuError.outOfMemory : allocate(*d, *part, size, type);
+    auto error = state is null || part is null ? GpuError.outOfMemory : allocate(*d, *part, size, type, heapUsage);
     GpuHeap heap = { size: size };
     if (error == GpuError.none && type != MemoryType.gpuOnly)
         error = creationError(*d, native!"MapMemory"(*d, d.handle, part.memory, 0UL, cast(ulong) VK_WHOLE_SIZE, 0u,
@@ -197,9 +197,10 @@ GpuHeap createGpuHeap(Device* device, ulong size, MemoryType type)
     return heap;
 }
 
-private GpuError allocate(ref DeviceState d, ref NativeHeap part, ulong size, MemoryType type)
+/// Gives `part` a buffer of `size` bytes for `usage`, and memory of its own.
+GpuError allocate(ref DeviceState d, ref NativeHeap part, ulong size, MemoryType type, uint usage)
 {
-    auto info = heapInfo(d, size);
+    auto info = heapInfo(d, size, usage);
     if (const error = creationError(d, native!"CreateBuffer"(d, d.handle, &info, null, &part.buffer), "vkCreateBuffer"))
         return error;
     VkMemoryRequirements needs;
@@ -224,7 +225,8 @@ private GpuError allocate(ref DeviceState d, ref NativeHeap part, ulong size, Me
     return creationError(d, native!"BindBufferMemory"(d, d.handle, part.buffer, part.memory, 0UL), "vkBindBufferMemory");
 }
 
-private void releaseHeap(ref DeviceState d, NativePart* part)
+/// Releases those.
+void releaseHeap(ref DeviceState d, NativePart* part)
 {
     auto heap = cast(NativeHeap*) part;
     if (heap.buffer !is null)

@@ -453,23 +453,35 @@ struct Objects
 {
     TextureHeap heap;
     Texture*[2] textures;
+    TextureDescriptorHeap*[2] slots;
+    SamplerDescriptorHeap*[2] samplers;
 
     static Objects make(ref Work w)
     {
         Objects o;
         TextureDesc desc = { extent: Uint32x3(16, 16, 1),
-            usage: TextureUsage.transferSource | TextureUsage.transferDestination };
+            usage: TextureUsage.transferSource | TextureUsage.transferDestination | TextureUsage.sampled };
         const needs = getTextureSizeAlign(w.device, desc);
         const stride = (needs.size + needs.alignment - 1) / needs.alignment * needs.alignment;
         o.heap = createTextureHeap(w.device, 2 * stride);
         foreach (i, ref t; o.textures)
             t = createTexture(w.device, desc, o.heap, i * stride);
+        foreach (i; 0 .. 2)
+        {
+            o.slots[i] = createTextureDescriptorHeap(w.device, 2);
+            o.samplers[i] = createSamplerDescriptorHeap(w.device, 2);
+            assert(o.textures[i] && o.slots[i] && o.samplers[i]);
+        }
         return o;
     }
 
     /// Destroys what is left, in the program's order.
     void destroyAll()
     {
+        foreach (heap; slots)
+            destroyTextureDescriptorHeap(heap);
+        foreach (heap; samplers)
+            destroySamplerDescriptorHeap(heap);
         foreach (t; textures)
             destroyTexture(t);
         destroyTextureHeap(heap);
@@ -490,6 +502,10 @@ Naming[] namings()
     enum area = TextureRegion(extent: Uint32x3(4, 4, 1));
     static Naming texture(string what, size_t i, void delegate(CommandBuffer*, ref Objects) record)
         => Naming(what, record, (ref o) { destroyTexture(o.textures[i]); o.textures[i] = null; });
+    static Naming slots(string what, void delegate(CommandBuffer*, ref Objects) record)
+        => Naming(what, record, (ref o) { destroyTextureDescriptorHeap(o.slots[0]); o.slots[0] = null; });
+    static Naming samplers(string what, void delegate(CommandBuffer*, ref Objects) record)
+        => Naming(what, record, (ref o) { destroySamplerDescriptorHeap(o.samplers[0]); o.samplers[0] = null; });
 
     return [
         texture("initializeTexture", 0, (c, ref o) => initializeTexture(c, o.textures[0])),
@@ -505,6 +521,8 @@ Naming[] namings()
             => blitTexture(c, o.textures[0], area, o.textures[1], area)),
         texture("blitTexture, source", 1, (c, ref o)
             => blitTexture(c, o.textures[0], area, o.textures[1], area)),
+        slots("setTextureDescriptorHeap", (c, ref o) => setTextureDescriptorHeap(c, o.slots[0])),
+        samplers("setSamplerDescriptorHeap", (c, ref o) => setSamplerDescriptorHeap(c, o.samplers[0])),
     ];
 }
 
@@ -530,4 +548,46 @@ Naming[] namings()
             cast(void) waitIdle(device);
         }
     }
+}
+
+/// A descriptor write or copy is counted into both things it names, and keeps
+/// them while it is at work (RHQ16).
+@("rhi.vulkan.inUse.descriptors")
+@system unittest
+{
+    static void slots(size_t i)(ref Objects o) { destroyTextureDescriptorHeap(o.slots[i]); o.slots[i] = null; }
+    static void samplers(size_t i)(ref Objects o) { destroySamplerDescriptorHeap(o.samplers[i]); o.samplers[i] = null; }
+    static void texture(ref Objects o) { destroyTexture(o.textures[0]); o.textures[0] = null; }
+
+    static struct Case
+    {
+        GpuError function(ref Objects) call;
+        void function(ref Objects) destroy;
+    }
+
+    static immutable Case[] cases = [
+        Case((ref o) => writeTextureDescriptor(o.slots[0], 0, o.textures[0]), &slots!0),
+        Case((ref o) => writeTextureDescriptor(o.slots[0], 0, o.textures[0]), &texture),
+        Case((ref o) => writeSampler(o.samplers[0], 0), &samplers!0),
+        Case((ref o) => copyTextureDescriptors(o.slots[0], 0, o.slots[1], 0, 2), &slots!0),
+        Case((ref o) => copyTextureDescriptors(o.slots[0], 0, o.slots[1], 0, 2), &slots!1),
+        Case((ref o) => copySamplers(o.samplers[0], 0, o.samplers[1], 0, 2), &samplers!0),
+        Case((ref o) => copySamplers(o.samplers[0], 0, o.samplers[1], 0, 2), &samplers!1),
+    ];
+    foreach (ref each; cases)
+        foreach (gate; [Gate.entering, Gate.descriptorWriting])
+        {
+            auto w = Work.make();
+            with (w)
+            {
+                auto o = Objects.make(w);
+                GpuError error;
+                // Past the mark the write goes on, as a call the loss overtook may.
+                outlives(w, gate, { error = each.call(o); }, { each.destroy(o); });
+                assert(error == (gate == Gate.entering ? GpuError.deviceLost : GpuError.none));
+                o.destroyAll();
+                destroyAll();
+                cast(void) waitIdle(device);
+            }
+        }
 }
