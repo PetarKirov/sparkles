@@ -694,18 +694,19 @@ private:
                 stats.surfaceHeight = caps.currentExtent.height;
             }
         }
+        sc.wantsTransferSource = true; // the experiment reads its images back
         bool rebuilt;
         string failure;
         if (sc.handle is null)
         {
-            auto made = Swapchain.create(sc, wsi, window, null, PhysicalSize.init, config.presentMode);
-            failure = made.hasError ? made.error : null;
+            auto made = Swapchain.create(sc, wsi, window, PhysicalSize.init, config.presentMode);
+            failure = made.hasError ? made.error.message : null;
             rebuilt = !made.hasError;
         }
         else
         {
             auto made = Swapchain.recreate(sc, wsi, window, true, PhysicalSize.init, config.presentMode);
-            failure = made.hasError ? made.error : null;
+            failure = made.hasError ? made.error.message : null;
             rebuilt = !made.hasError && made.value == SwapchainResize.rebuilt;
         }
         // `Swapchain.create` picks the format itself; an explicit one is
@@ -716,7 +717,7 @@ private:
         {
             sc.format = toVk(config.format);
             auto again = Swapchain.recreate(sc, wsi, window, true, PhysicalSize.init, config.presentMode);
-            failure = again.hasError ? again.error : null;
+            failure = again.hasError ? again.error.message : null;
             rebuilt = !again.hasError;
         }
         giveBack(io, lent.value);

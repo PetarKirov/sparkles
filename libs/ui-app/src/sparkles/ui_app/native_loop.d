@@ -2535,6 +2535,8 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         timing.release += lap();
         const before = gpu.swapchain.handle;
         bool ok;
+        // The loupe, the kept corner and a screenshot read the image back.
+        gpu.swapchain.wantsTransferSource = true;
         cast(void) nativeIo(() {
             const mode = loopPresentMode(paced, cfg.pacing);
             auto updated = Swapchain.recreate(gpu.swapchain, gpu.vk, window, force,
@@ -2548,7 +2550,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
                     minAlloc: PhysicalSize.init, preferredPresentMode: mode);
             ok = !updated.hasError;
             if (!ok)
-                whyNot(i"the native arm could not build a swapchain: $(updated.error)");
+                whyNot(i"the native arm could not build a swapchain: $(updated.error.message)");
             return ok;
         });
         timing.swapchain += lap();
@@ -2576,7 +2578,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         const synced = gpu.sync.setImages(gpu.vk, cast(uint) gpu.swapchain.images.length);
         timing.sync += lap();
         if (synced.hasError)
-            whyNot(i"the native arm could not synchronize its frames: $(synced.error)");
+            whyNot(i"the native arm could not synchronize its frames: $(synced.error.message)");
         return !synced.hasError;
     }
 
@@ -2619,7 +2621,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         const pool = CommandPool.create(gpu.commands, gpu.vk, gpu.sync.framesInFlight);
         if (pool.hasError)
         {
-            whyNot(i"the native arm could not create its command pool: $(pool.error)");
+            whyNot(i"the native arm could not create its command pool: $(pool.error.message)");
             return false;
         }
         CanvasConfig canvasConfig;

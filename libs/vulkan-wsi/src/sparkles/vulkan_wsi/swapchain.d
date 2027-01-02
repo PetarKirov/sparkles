@@ -11,7 +11,7 @@ and format chosen here are part of that contract rather than local taste.
 */
 module sparkles.vulkan_wsi.swapchain;
 
-import sparkles.base.expected : err, ok;
+import sparkles.base.expected : err;
 
 import sparkles.metadata.case_style : CaseStyle;
 import sparkles.metadata.wire : WireCase;
@@ -250,6 +250,8 @@ struct SurfacePresentSupport
     uint compatibleCount; /// ditto
 }
 
+private enum presentPathQuery = "vkGetPhysicalDeviceSurfaceCapabilities2KHR";
+
 // A swapchain's present path, planned before it is created.
 private struct PresentPath
 {
@@ -356,6 +358,38 @@ SwapchainResize decideResize(bool hasSwapchain, VkExtent2D current, VkExtent2D w
 }
 
 /**
+Everything a swapchain is created with, chosen: $(LREF Swapchain.build) makes
+exactly this, asking the surface nothing and deciding nothing.
+$(LREF Swapchain.create) and $(LREF Swapchain.recreate) fill one in by the
+policy above; a presenter with rules of its own fills in its own.
+*/
+struct SwapchainChoice
+{
+    VkFormat format;            ///
+    VkColorSpaceKHR colorSpace; /// ditto
+    VkExtent2D extent;          ///
+    VkPresentModeKHR presentMode = VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR; ///
+    uint minImageCount;         ///
+    /// Only what the surface offers (`supportedUsageFlags`) is valid.
+    VkImageUsageFlags usage = VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    VkSurfaceTransformFlagBitsKHR transform =
+        VkSurfaceTransformFlagBitsKHR.VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR; ///
+    VkCompositeAlphaFlagBitsKHR compositeAlpha =
+        VkCompositeAlphaFlagBitsKHR.VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; ///
+    /**
+    Whether the presentation engine may leave out what nobody would see: the
+    pixels another window covers then read back as anything, and a fragment
+    shader need not run for them. False keeps every pixel, for a program that
+    copies from its images or counts on its shaders' side effects.
+    */
+    bool clipped = true;
+    VkSwapchainCreateFlagsKHR flags; ///
+    /// The modes it can switch between without a rebuild, `presentMode`
+    /// among them (`VK_KHR_swapchain_maintenance1`); empty names none.
+    const(VkPresentModeKHR)[] modes;
+}
+
+/**
 A swapchain and the images it owns.
 
 Not RAII over the device: teardown needs the `DeviceCommands` that created it,
@@ -369,7 +403,8 @@ struct Swapchain
     VkPresentModeKHR presentMode;
     VkExtent2D extent;
     /// What the images were created for: a renderer that names them (an
-    /// imageless framebuffer) needs it, and a readback needs `TRANSFER_SRC`.
+    /// imageless framebuffer) needs it, and a readback needs `TRANSFER_SRC`
+    /// ($(LREF wantsTransferSource)).
     VkImageUsageFlags usage;
     /// How the presentation engine turns the images onto the display: the
     /// surface's `currentTransform` when the swapchain was built. On
@@ -396,6 +431,17 @@ struct Swapchain
     what the surface allowed is $(LREF compositeAlpha).
     */
     bool wantsAlpha;
+
+    /**
+    Whether the program copies from the images: a screenshot, a loupe. Read by
+    $(LREF create) and by each $(LREF recreate), and granted where the surface
+    offers it: `usage` then has `TRANSFER_SRC`, and lacks it otherwise.
+    */
+    bool wantsTransferSource;
+
+    /// `SwapchainChoice.clipped`, read by $(LREF create) and by each
+    /// $(LREF recreate): set it false for images whose every pixel counts.
+    bool clipped = true;
 
     /// How the presentation engine composites the images' alpha, as
     /// $(LREF chooseCompositeAlpha) chose it.
@@ -474,12 +520,14 @@ struct Swapchain
     // The present path of a swapchain about to be created in `presentMode`
     // on a surface whose plain capabilities are `caps`: what it supports,
     // the modes and flags to create it with, and how many images.
-    private static PresentPath planPath(Context)(ref Swapchain sc, ref Context vk,
-        in VkSurfaceCapabilitiesKHR caps) @system nothrow
+    // A query that fails is the error: what it met, a lost surface say, is
+    // what the creation would meet next.
+    private static VkResult planPath(Context)(ref Swapchain sc, ref Context vk,
+        out PresentPath p) @system nothrow
     {
-        PresentPath p;
-        if (querySurfaceSupport(vk, sc.presentMode, p.support) < 0)
-            p.support = SurfacePresentSupport(caps: caps);
+        const asked = querySurfaceSupport(vk, sc.presentMode, p.support);
+        if (asked < 0)
+            return asked;
         p.imageCount = chooseImageCount(p.support.caps);
         static if (is(typeof(vk.swapchainMaintenance1) : bool))
         {
@@ -492,15 +540,15 @@ struct Swapchain
                 if (sc._countFor != sc.presentMode)
                 {
                     VkSurfaceCapabilitiesKHR[8] perMode;
-                    uint known;
-                    foreach (mode; listed)
+                    foreach (i, mode; listed)
                     {
                         SurfacePresentSupport each;
-                        if (querySurfaceSupport(vk, mode, each) >= 0)
-                            perMode[known++] = each.caps;
+                        const also = querySurfaceSupport(vk, mode, each);
+                        if (also < 0)
+                            return also;
+                        perMode[i] = each.caps;
                     }
-                    sc._countAcross = known ? chooseImageCountAcross(perMode[0 .. known])
-                        : p.imageCount;
+                    sc._countAcross = chooseImageCountAcross(perMode[0 .. listed.length]);
                     sc._countFor = sc.presentMode;
                 }
                 if (sc._countAcross > p.imageCount)
@@ -515,7 +563,122 @@ struct Swapchain
             if (p.support.presentId2 && p.support.presentTiming && sc.timingQueueSize > 0)
                 p.flags |= VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT;
         }
-        return p;
+        return VkResult.VK_SUCCESS;
+    }
+
+    // The usage `wantsTransferSource` asks for, as far as the surface offers
+    // it. COLOR_ATTACHMENT to render into; TRANSFER_DST because a renderer
+    // may resolve and blit into the presentable image.
+    private VkImageUsageFlags chooseUsage(in VkSurfaceCapabilitiesKHR caps) const
+        @safe pure nothrow @nogc
+        => VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+            | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_DST_BIT
+            | (wantsTransferSource ? caps.supportedUsageFlags
+                & VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+
+    /**
+    Creates the swapchain `choice` describes and reads its images, and
+    nothing else: no query, no policy, no wait.
+
+    `previous` is passed on as `oldSwapchain`. The driver retires it whatever
+    comes of this, and it stays the caller's to destroy, once nothing presents
+    from it. It is this swapchain's own `handle` where there is one, which is
+    replaced. So may `choice.modes` be its own `compatiblePresentModes`.
+
+    A failure carries the native result (`PresentationError.result`) and
+    leaves no swapchain: `handle` is null, and one whose images could not be
+    read is destroyed again. What `choice` says is only taken over on success.
+
+    A swapchain created for present timing (`choice.flags`) still has no queue
+    for the results, so `presentTiming` stays false: the caller sizes one
+    (`vkSetSwapchainPresentTimingQueueSizeEXT`) and sets it.
+    */
+    PresentationResult!void build(Context)(ref Context vk, in SwapchainChoice choice,
+        VkSwapchainKHR previous = null) @system nothrow
+    in (choice.modes.length <= _modes.length)
+    in (handle is null || previous is handle, "the live swapchain would be forgotten")
+    {
+        auto modesInfo = vkInfo(VkSwapchainPresentModesCreateInfoKHR(
+            presentModeCount: cast(uint) choice.modes.length,
+            pPresentModes: cast(VkPresentModeKHR*) choice.modes.ptr));
+        auto info = vkInfo(VkSwapchainCreateInfoKHR(
+            pNext: choice.modes.length ? &modesInfo : null,
+            flags: choice.flags,
+            surface: vk.surface,
+            minImageCount: choice.minImageCount,
+            imageFormat: choice.format,
+            imageColorSpace: choice.colorSpace,
+            imageExtent: choice.extent,
+            imageArrayLayers: 1,
+            imageUsage: choice.usage,
+            imageSharingMode: VkSharingMode.VK_SHARING_MODE_EXCLUSIVE,
+            preTransform: choice.transform,
+            compositeAlpha: choice.compositeAlpha,
+            presentMode: choice.presentMode,
+            clipped: choice.clipped ? VK_TRUE : VK_FALSE,
+            oldSwapchain: previous,
+        ));
+        handle = null;
+        images = null;
+        presentId2 = presentTiming = presentAtAbsoluteTime = false;
+        _modeCount = 0;
+
+        VkSwapchainKHR made;
+        const created = vk.device.createSwapchainKHR(vk.device.device, &info, null, &made);
+        if (created < 0)
+            return presentationErr("vkCreateSwapchainKHR", created);
+
+        auto listed = tryQueryVkList!VkImage(vk.device.getSwapchainImagesKHR,
+            vk.device.device, made);
+        if (listed.hasError || listed.value.length == 0)
+        {
+            // Nothing acquired from it: it can go at once.
+            if (vk.device.destroySwapchainKHR !is null)
+                vk.device.destroySwapchainKHR(vk.device.device, made, null);
+            return listed.hasError
+                ? presentationErr("vkGetSwapchainImagesKHR", listed.error)
+                : presentationErr(PresentationFault.noImages, "swapchain reports no images");
+        }
+
+        handle = made;
+        images = listed.value;
+        format = choice.format;
+        colorSpace = choice.colorSpace;
+        presentMode = choice.presentMode;
+        extent = choice.extent;
+        usage = choice.usage;
+        transform = choice.transform;
+        compositeAlpha = choice.compositeAlpha;
+        clipped = choice.clipped;
+        presentId2 = (choice.flags
+            & VkSwapchainCreateFlagBitsKHR.VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR) != 0;
+        // In ascending order, which also suits a list that lies in `_modes`.
+        foreach (i, mode; choice.modes)
+            _modes[i] = mode;
+        _modeCount = cast(uint) choice.modes.length;
+        return presentationOk();
+    }
+
+    // `build` on the planned present path, by the policy's own fields.
+    private PresentationResult!void buildPlanned(Context)(ref Context vk, in PresentPath path,
+        VkExtent2D wanted, in VkSurfaceCapabilitiesKHR caps, VkSwapchainKHR previous)
+        @system nothrow
+    {
+        auto built = build(vk, SwapchainChoice(
+            format: format,
+            colorSpace: colorSpace,
+            extent: wanted,
+            presentMode: presentMode,
+            minImageCount: path.imageCount,
+            usage: chooseUsage(caps),
+            transform: caps.currentTransform,
+            compositeAlpha: chooseCompositeAlpha(caps.supportedCompositeAlpha, wantsAlpha),
+            clipped: clipped,
+            flags: path.flags,
+            modes: path.modes[0 .. path.modeCount]), previous);
+        if (!built.hasError)
+            adoptPath(this, vk, path);
+        return built;
     }
 
     // What `planPath` decided, once the swapchain it was for exists: the
@@ -523,13 +686,8 @@ struct Swapchain
     private static void adoptPath(Context)(ref Swapchain sc, ref Context vk, in PresentPath p)
         @system nothrow
     {
-        with (VkSwapchainCreateFlagBitsKHR)
-        {
-            sc.presentId2 = (p.flags & VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR) != 0;
-            sc.presentTiming = (p.flags & VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT) != 0;
-        }
-        sc._modes = p.modes;
-        sc._modeCount = p.modeCount;
+        sc.presentTiming = (p.flags
+            & VkSwapchainCreateFlagBitsKHR.VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT) != 0;
         sc.presentStages = p.support.presentStages;
         sc.presentAtAbsoluteTime = false;
         static if (is(typeof(vk.presentTiming) : bool))
@@ -546,104 +704,62 @@ struct Swapchain
     }
 
     /**
-    Create a swapchain sized for `windowPixels`.
-
-    `previous` is passed to the driver as `oldSwapchain` so a resize can reuse
-    its resources. Prefer $(LREF recreate) for a live swapchain: it retires
-    the old handle instead of destroying it while a present may still hold
-    its images.
+    Create a swapchain sized for `windowPixels`, where there is none.
+    $(LREF recreate) replaces a live one: its images may still be presented
+    from.
     */
     static PresentationResult!void create(Context, Size)(ref Swapchain sc,
-        ref Context vk, in Size windowPixels, VkSwapchainKHR previous = null,
-        in Size minAlloc = Size.init,
+        ref Context vk, in Size windowPixels, in Size minAlloc = Size.init,
         VkPresentModeKHR preferredPresentMode = anyPresentMode) @system nothrow
+    in (sc.handle is null, "`recreate` replaces a live swapchain")
     {
         VkSurfaceCapabilitiesKHR caps;
         auto queried = vk.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(
             vk.physicalDevice, vk.surface, &caps).check;
         if (queried.hasError)
-            return err!void("vkGetPhysicalDeviceSurfaceCapabilitiesKHR: "
-                ~ describeResult(queried.error));
+            return presentationErr("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", queried.error);
 
-        auto formats = queryVkList!VkSurfaceFormatKHR(
+        auto formats = tryQueryVkList!VkSurfaceFormatKHR(
             vk.instance.getPhysicalDeviceSurfaceFormatsKHR, vk.physicalDevice, vk.surface);
-        if (formats.length == 0)
-            return err!void("surface reports no formats");
+        if (formats.hasError)
+            return presentationErr("vkGetPhysicalDeviceSurfaceFormatsKHR", formats.error);
+        if (formats.value.length == 0)
+            return presentationErr(PresentationFault.noFormat, "surface reports no formats");
 
-        auto modes = queryVkList!VkPresentModeKHR(
+        auto listed = tryQueryVkList!VkPresentModeKHR(
             vk.instance.getPhysicalDeviceSurfacePresentModesKHR,
             vk.physicalDevice, vk.surface);
+        if (listed.hasError)
+            return presentationErr("vkGetPhysicalDeviceSurfacePresentModesKHR", listed.error);
+        const modes = listed.value;
 
-        const surfaceFormat = chooseSurfaceFormat(formats);
+        const surfaceFormat = chooseSurfaceFormat(formats.value);
         sc.format = surfaceFormat.format;
         sc.colorSpace = surfaceFormat.colorSpace;
         if (preferredPresentMode != anyPresentMode)
         {
             if (!offersPresentMode(modes, preferredPresentMode))
-                return err!void("present mode `" ~ presentModeName(preferredPresentMode)
-                    ~ "` is not available");
+                return presentationErr(PresentationFault.unsupportedMode, "present mode `"
+                    ~ presentModeName(preferredPresentMode) ~ "` is not available");
             sc.presentMode = preferredPresentMode;
         }
         else
             sc.presentMode = choosePresentMode(modes);
-        sc.extent = chooseExtent(caps, windowPixels, minAlloc);
-        // COLOR_ATTACHMENT to render into; TRANSFER_DST because Skia
-        // resolves and blits into the presentable image on some paths;
-        // TRANSFER_SRC, where the surface allows it, so a frame can be read
-        // back (a screenshot).
-        sc.usage = VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
-            | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_DST_BIT
-            | (caps.supportedUsageFlags & VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-        sc.compositeAlpha = chooseCompositeAlpha(caps.supportedCompositeAlpha, sc.wantsAlpha);
+        const extent = chooseExtent(caps, windowPixels, minAlloc);
 
         // A zero-area swapchain is invalid. It happens while a window is
         // minimised, and the caller's answer is to stop drawing, not to fail.
-        if (sc.extent.width == 0 || sc.extent.height == 0)
-            return err!void("swapchain extent is zero (window minimised?)");
+        if (extent.width == 0 || extent.height == 0)
+            return presentationErr(PresentationFault.noArea,
+                "swapchain extent is zero (window minimised?)");
 
         // A new surface is asked afresh what its modes need.
         sc._countFor = anyPresentMode;
-        auto path = planPath(sc, vk, caps);
-        auto modesInfo = vkInfo(VkSwapchainPresentModesCreateInfoKHR(
-            presentModeCount: path.modeCount, pPresentModes: path.modes.ptr));
-        auto info = vkInfo(VkSwapchainCreateInfoKHR(
-            pNext: path.modeCount ? &modesInfo : null,
-            flags: path.flags,
-            surface: vk.surface,
-            minImageCount: path.imageCount,
-            imageFormat: sc.format,
-            imageColorSpace: sc.colorSpace,
-            imageExtent: sc.extent,
-            imageArrayLayers: 1,
-            imageUsage: sc.usage,
-            imageSharingMode: VkSharingMode.VK_SHARING_MODE_EXCLUSIVE,
-            preTransform: caps.currentTransform,
-            compositeAlpha: sc.compositeAlpha,
-            presentMode: sc.presentMode,
-            clipped: VK_TRUE,
-            oldSwapchain: previous,
-        ));
-
-        auto created = vk.device.createSwapchainKHR(
-            vk.device.device, &info, null, &sc.handle).check;
-
-        // Whatever happened, the old swapchain is retired: on success the
-        // driver has taken what it wanted from it, and on failure it is no
-        // longer ours to reuse.
-        if (previous !is null)
-            vk.device.destroySwapchainKHR(vk.device.device, previous, null);
-
-        if (created.hasError)
-            return err!void("vkCreateSwapchainKHR: " ~ describeResult(created.error));
-        sc.transform = caps.currentTransform;
-        adoptPath(sc, vk, path);
-
-        sc.images = queryVkList!VkImage(
-            vk.device.getSwapchainImagesKHR, vk.device.device, sc.handle);
-        if (sc.images.length == 0)
-            return err!void("swapchain reports no images");
-
-        return ok!string();
+        PresentPath path;
+        const planned = planPath(sc, vk, path);
+        if (planned < 0)
+            return presentationErr(presentPathQuery, planned);
+        return sc.buildPlanned(vk, path, extent, caps, null);
     }
 
     /**
@@ -709,20 +825,19 @@ struct Swapchain
         auto queried = vk.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(
             vk.physicalDevice, vk.surface, &caps).check;
         if (queried.hasError)
-            return err!SwapchainResize("vkGetPhysicalDeviceSurfaceCapabilitiesKHR: "
-                ~ describeResult(queried.error));
+            return presentationErr!SwapchainResize("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", queried.error);
 
         if (sc.handle is null)
         {
             auto first = decideResize(false, VkExtent2D.init,
                 chooseExtent(caps, windowPixels, minAlloc), force);
             if (first != SwapchainResize.rebuilt)
-                return ok!string(first);
+                return presentationOk(first);
 
-            auto made = create(sc, vk, windowPixels, null, minAlloc, preferredPresentMode);
+            auto made = create(sc, vk, windowPixels, minAlloc, preferredPresentMode);
             return made.hasError
                 ? err!SwapchainResize(made.error)
-                : ok!string(SwapchainResize.rebuilt);
+                : presentationOk(SwapchainResize.rebuilt);
         }
 
         const extent = chooseExtent(caps, windowPixels, minAlloc);
@@ -731,63 +846,29 @@ struct Swapchain
         const turned = caps.currentTransform != sc.transform;
         auto action = decideResize(true, sc.extent, extent, force || turned, growOnly);
         if (action != SwapchainResize.rebuilt)
-            return ok!string(action);
+            return presentationOk(action);
 
-        auto previous = sc.handle;
-        // Chosen again: a window that comes to want alpha (a client frame
-        // after fullscreen) gains it at its next rebuild.
-        sc.compositeAlpha = chooseCompositeAlpha(caps.supportedCompositeAlpha, sc.wantsAlpha);
         // Asked again, in the mode a switch may have changed: what the
-        // surface supports, and the modes compatible with it.
-        auto path = planPath(sc, vk, caps);
-        auto modesInfo = vkInfo(VkSwapchainPresentModesCreateInfoKHR(
-            presentModeCount: path.modeCount, pPresentModes: path.modes.ptr));
-        auto info = vkInfo(VkSwapchainCreateInfoKHR(
-            pNext: path.modeCount ? &modesInfo : null,
-            flags: path.flags,
-            surface: vk.surface,
-            minImageCount: path.imageCount,
-            imageFormat: sc.format,
-            imageColorSpace: sc.colorSpace,
-            imageExtent: extent,
-            imageArrayLayers: 1,
-            // The usage `create` chose and `usage` reports: a reader of the
-            // images (the canvas's loupe) copies from them by it.
-            imageUsage: sc.usage,
-            imageSharingMode: VkSharingMode.VK_SHARING_MODE_EXCLUSIVE,
-            preTransform: caps.currentTransform,
-            compositeAlpha: sc.compositeAlpha,
-            presentMode: sc.presentMode,
-            clipped: VK_TRUE,
-            oldSwapchain: previous,
-        ));
+        // surface supports, and the modes compatible with it. Up to here a
+        // failure leaves the swapchain as it was.
+        PresentPath path;
+        const planned = planPath(sc, vk, path);
+        if (planned < 0)
+            return presentationErr!SwapchainResize(presentPathQuery, planned);
 
-        VkSwapchainKHR next;
-        auto created = vk.device.createSwapchainKHR(
-            vk.device.device, &info, null, &next).check;
+        // The usage and the alpha are chosen again too: a window that comes to
+        // want alpha (a client frame after fullscreen) gains it here.
+        auto previous = sc.handle;
+        auto built = sc.buildPlanned(vk, path, extent, caps, previous);
 
         // Retired either way: on success the driver has taken what it wanted,
         // and on failure the spec still retires oldSwapchain. Destroying it
         // here would race any present still scanning its images.
         sc._retired ~= previous;
         sc._retiredAt ~= sc.epoch;
-        sc.handle = null;
-        sc.images = null;
-
-        if (created.hasError)
-            return err!SwapchainResize("vkCreateSwapchainKHR: "
-                ~ describeResult(created.error));
-
-        sc.handle = next;
-        sc.extent = extent;
-        sc.transform = caps.currentTransform;
-        adoptPath(sc, vk, path);
-        sc.images = queryVkList!VkImage(
-            vk.device.getSwapchainImagesKHR, vk.device.device, sc.handle);
-        if (sc.images.length == 0)
-            return err!SwapchainResize("swapchain reports no images");
-
-        return ok!string(SwapchainResize.rebuilt);
+        if (built.hasError)
+            return err!SwapchainResize(built.error);
+        return presentationOk(SwapchainResize.rebuilt);
     }
 
     /// `true` when $(LREF reap) has retired swapchains to destroy.
@@ -1217,6 +1298,8 @@ version (unittest)
         *caps = VkSurfaceCapabilitiesKHR.init;
         caps.minImageCount = 2;
         caps.maxImageCount = 4;
+        caps.supportedUsageFlags = VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+            | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         caps.currentExtent = VkExtent2D(640, 480);
         caps.minImageExtent = VkExtent2D(1, 1);
         caps.maxImageExtent = VkExtent2D(4096, 4096);
@@ -1249,9 +1332,9 @@ version (unittest)
 @("vulkan_wsi.swapchain.recreateKeepsTheImagesUsage")
 @system nothrow unittest
 {
-    // A swapchain created for transfers out (the canvas's loupe reads its
-    // images) keeps that usage through a recreate; built with the default
-    // usage, a blit from it is `VUID-vkCmdBlitImage-srcImage-00219`.
+    // A swapchain asked for transfers out (the canvas's loupe reads its
+    // images) keeps that usage through a recreate; built without it, a blit
+    // from it is `VUID-vkCmdBlitImage-srcImage-00219`.
     import sparkles.wsi : PixelSize = PhysicalSize;
 
     Swapchain sc;
@@ -1259,11 +1342,11 @@ version (unittest)
     sc.handle = cast(VkSwapchainKHR) cast(void*) 0x1;
     sc.extent = VkExtent2D(320, 240);
     sc.format = VkFormat.VK_FORMAT_B8G8R8A8_SRGB;
-    sc.usage = VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
-        | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    sc.wantsTransferSource = true;
     sc.wantsAlpha = true; // and it had none: an opaque swapchain coming to want alpha
     const r = Swapchain.recreate(sc, vk, PixelSize(640, 480), true);
     assert(!r.hasError && r.value == SwapchainResize.rebuilt);
+    assert(sc.usage & VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     assert(lastCreate.imageUsage == sc.usage && lastCreate.oldSwapchain is cast(VkSwapchainKHR) cast(void*) 0x1);
     assert(lastCreate.compositeAlpha == VkCompositeAlphaFlagBitsKHR.VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR
         && sc.compositeAlpha == lastCreate.compositeAlpha, "it gains alpha at the rebuild");
@@ -1344,6 +1427,9 @@ version (unittest)
     private __gshared VkPresentModeKHR presentedMode;
     private __gshared bool presentedTiming;
 
+    // The mode the surface gets lost at, when it is asked about it.
+    private VkPresentModeKHR unansweredMode = anyPresentMode;
+
     private extern (C) VkResult fakeCaps2(VkPhysicalDevice physical,
         const(VkPhysicalDeviceSurfaceInfo2KHR)* info, VkSurfaceCapabilities2KHR* caps2) nothrow
     {
@@ -1352,6 +1438,8 @@ version (unittest)
         for (auto p = cast(const(VkBaseInStructure)*) info.pNext; p; p = p.pNext)
             if (p.sType == VkStructureType.VK_STRUCTURE_TYPE_SURFACE_PRESENT_MODE_KHR)
                 mode = (cast(const(VkSurfacePresentModeKHR)*) p).presentMode;
+        if (mode == unansweredMode)
+            return VkResult.VK_ERROR_SURFACE_LOST_KHR;
         caps2.surfaceCapabilities.minImageCount
             = mode == VkPresentModeKHR.VK_PRESENT_MODE_MAILBOX_KHR ? 4 : 2;
         caps2.surfaceCapabilities.maxImageCount = 8;
@@ -1476,4 +1564,277 @@ version (unittest)
     assert(createdFlags == 0 && createdModeCount == 0 && !sc.presentId2 && !sc.presentTiming);
     assert(sc.compatiblePresentModes.length == 0);
     assert(!sc.switchPresentMode(VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR));
+}
+
+@("vulkan_wsi.swapchain.recreate.aFailedQueryForAnyModeIsTheFailure")
+@system nothrow unittest
+{
+    // The image count is the most that any compatible mode needs, so each is
+    // asked for: a surface lost at the second is lost, not a smaller count.
+    import sparkles.wsi : PixelSize = PhysicalSize;
+
+    Swapchain sc;
+    PathVk vk;
+    sc.handle = cast(VkSwapchainKHR) cast(void*) 0x1;
+    sc.extent = VkExtent2D(320, 240);
+    sc.presentMode = VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR;
+    unansweredMode = VkPresentModeKHR.VK_PRESENT_MODE_MAILBOX_KHR;
+    scope (exit)
+        unansweredMode = anyPresentMode;
+    auto lost = Swapchain.recreate(sc, vk, PixelSize(640, 480), true);
+    assert(lost.hasError && lost.error.result == VkResult.VK_ERROR_SURFACE_LOST_KHR);
+    assert(sc.handle !is null && !sc.hasRetired, "the swapchain is left as it was");
+}
+
+version (unittest)
+{
+    // A surface and device whose every call answers what the test set for it.
+    // Thread-local: tests on other runner threads keep their own.
+    private struct Scripted
+    {
+        VkResult caps, formats, modes, create, images;
+        uint formatCount = 1, imageCount = 3;
+        VkImageUsageFlags offered;
+        size_t created, destroyed;
+        VkSwapchainCreateInfoKHR info;
+    }
+
+    private Scripted script;
+
+    private extern (C) nothrow
+    {
+        VkResult scriptedCaps(VkPhysicalDevice p, VkSurfaceKHR s, VkSurfaceCapabilitiesKHR* caps)
+        {
+            fakeCaps(p, s, caps);
+            caps.supportedUsageFlags = script.offered;
+            return script.caps;
+        }
+
+        VkResult scriptedFormats(VkPhysicalDevice, VkSurfaceKHR, uint* count, VkSurfaceFormatKHR* items)
+        {
+            *count = script.formatCount;
+            if (items !is null)
+                items[0 .. *count] = VkSurfaceFormatKHR(VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+                    VkColorSpaceKHR.VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
+            return script.formats;
+        }
+
+        VkResult scriptedModes(VkPhysicalDevice, VkSurfaceKHR, uint* count, VkPresentModeKHR* items)
+        {
+            *count = 1;
+            if (items !is null)
+                items[0] = VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR;
+            return script.modes;
+        }
+
+        VkResult scriptedCreate(VkDevice, const(VkSwapchainCreateInfoKHR)* info,
+            const(VkAllocationCallbacks)*, VkSwapchainKHR* made)
+        {
+            script.info = cast() *info;
+            if (script.create >= 0)
+                *made = cast(VkSwapchainKHR) cast(void*) (0x100 + ++script.created);
+            return script.create;
+        }
+
+        VkResult scriptedImages(VkDevice, VkSwapchainKHR, uint* count, VkImage* images)
+        {
+            *count = script.imageCount;
+            if (images !is null)
+                images[0 .. *count] = cast(VkImage) cast(void*) 0x10;
+            return script.images;
+        }
+
+        void scriptedDestroy(VkDevice, VkSwapchainKHR, const(VkAllocationCallbacks)*)
+        {
+            ++script.destroyed;
+        }
+    }
+
+    private RecreateVk scriptedVk() nothrow
+    {
+        RecreateVk vk;
+        vk.instance.getPhysicalDeviceSurfaceCapabilitiesKHR = &scriptedCaps;
+        vk.instance.getPhysicalDeviceSurfaceFormatsKHR = &scriptedFormats;
+        vk.instance.getPhysicalDeviceSurfacePresentModesKHR = &scriptedModes;
+        vk.device.createSwapchainKHR = &scriptedCreate;
+        vk.device.getSwapchainImagesKHR = &scriptedImages;
+        vk.device.destroySwapchainKHR = &scriptedDestroy;
+        return vk;
+    }
+}
+
+@("vulkan_wsi.swapchain.create.failuresCarryTheNativeResult")
+@system nothrow unittest
+{
+    // Each call of a creation fails in turn with a result a program answers
+    // in its own way, and the result arrives: no empty list, no text alone.
+    auto vk = scriptedVk();
+    static foreach (i, call; ["caps", "formats", "modes", "create", "images"])
+        static foreach (r; [VkResult.VK_ERROR_SURFACE_LOST_KHR, VkResult.VK_ERROR_OUT_OF_HOST_MEMORY,
+                VkResult.VK_ERROR_NATIVE_WINDOW_IN_USE_KHR, VkResult.VK_ERROR_DEVICE_LOST])
+        {{
+            script = Scripted.init;
+            __traits(getMember, script, call) = r;
+            Swapchain sc;
+            auto made = Swapchain.create(sc, vk, PixelSize(640, 480));
+            assert(made.hasError && made.error.fault == PresentationFault.nativeCall);
+            assert(made.error.result == r, call);
+            assert(sc.handle is null && sc.images.length == 0);
+            assert(script.created == script.destroyed, "a swapchain without images is destroyed");
+        }}
+
+    // What is no failure of a call has a name of its own.
+    script = Scripted.init;
+    script.formatCount = 0;
+    Swapchain sc;
+    assert(Swapchain.create(sc, vk, PixelSize(640, 480)).error.fault == PresentationFault.noFormat);
+    script = Scripted.init;
+    assert(Swapchain.create(sc, vk, PixelSize(640, 480), PixelSize.init,
+        VkPresentModeKHR.VK_PRESENT_MODE_IMMEDIATE_KHR).error.fault
+        == PresentationFault.unsupportedMode);
+    script.imageCount = 0;
+    assert(Swapchain.create(sc, vk, PixelSize(640, 480)).error.fault == PresentationFault.noImages);
+    assert(sc.handle is null && script.created == 1 && script.destroyed == 1);
+}
+
+@("vulkan_wsi.swapchain.recreate.aFailureRetiresOnlyWhatTheDriverRetired")
+@system nothrow unittest
+{
+    auto vk = scriptedVk();
+    script = Scripted.init;
+    Swapchain sc;
+    assert(!Swapchain.create(sc, vk, PixelSize(640, 480)).hasError);
+    const first = sc.handle;
+
+    // A query that fails comes before the driver hears of the old swapchain.
+    script.caps = VkResult.VK_ERROR_SURFACE_LOST_KHR;
+    assert(Swapchain.recreate(sc, vk, PixelSize(640, 480), true).error.result
+        == VkResult.VK_ERROR_SURFACE_LOST_KHR);
+    assert(sc.handle is first && !sc.hasRetired);
+
+    // A creation that fails has retired it: kept for `reap`, and gone.
+    script.caps = VkResult.VK_SUCCESS;
+    script.create = VkResult.VK_ERROR_NATIVE_WINDOW_IN_USE_KHR;
+    assert(Swapchain.recreate(sc, vk, PixelSize(640, 480), true).error.result
+        == VkResult.VK_ERROR_NATIVE_WINDOW_IN_USE_KHR);
+    assert(sc.handle is null && sc.hasRetired && script.destroyed == 0);
+}
+
+@("vulkan_wsi.swapchain.transferSourceAndClippingAreTheProgramsChoice")
+@system nothrow unittest
+{
+    enum source = VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    auto vk = scriptedVk();
+    script = Scripted.init;
+    script.offered = source;
+    Swapchain sc;
+
+    // Offered but not asked for: not taken. Clipped, as ever.
+    assert(!Swapchain.create(sc, vk, PixelSize(640, 480)).hasError);
+    assert((script.info.imageUsage & source) == 0 && (sc.usage & source) == 0);
+    assert(script.info.clipped == VK_TRUE);
+
+    // Asked for and offered, and every pixel kept, from the next rebuild on.
+    sc.wantsTransferSource = true;
+    sc.clipped = false;
+    assert(!Swapchain.recreate(sc, vk, PixelSize(640, 480), true).hasError);
+    assert((script.info.imageUsage & source) && (sc.usage & source));
+    assert(script.info.clipped == VK_FALSE && !sc.clipped);
+
+    // Asked for and not offered: the swapchain is made without, and says so.
+    script.offered = 0;
+    assert(!Swapchain.recreate(sc, vk, PixelSize(640, 480), true).hasError);
+    assert((script.info.imageUsage & source) == 0 && (sc.usage & source) == 0);
+
+    Swapchain fresh;
+    fresh.wantsTransferSource = true;
+    fresh.clipped = false;
+    script.offered = source;
+    assert(!Swapchain.create(fresh, vk, PixelSize(640, 480)).hasError);
+    assert((fresh.usage & source) && script.info.clipped == VK_FALSE);
+}
+
+@("vulkan_wsi.swapchain.build.makesExactlyTheChoice")
+@system nothrow unittest
+{
+    // A presenter with its own rules: one mode named, its own count and
+    // format, and the swapchain it replaces still its own to destroy.
+    auto vk = scriptedVk();
+    script = Scripted.init;
+    script.caps = script.formats = script.modes = VkResult.VK_ERROR_UNKNOWN; // never asked
+    const VkPresentModeKHR[1] only = [VkPresentModeKHR.VK_PRESENT_MODE_MAILBOX_KHR];
+    const choice = SwapchainChoice(
+        format: VkFormat.VK_FORMAT_R8G8B8A8_SRGB,
+        extent: VkExtent2D(300, 200),
+        presentMode: only[0],
+        minImageCount: 5,
+        clipped: false,
+        modes: only[]);
+    auto old = cast(VkSwapchainKHR) cast(void*) 0x77;
+    Swapchain sc;
+    assert(!sc.build(vk, choice, old).hasError);
+    with (script.info)
+    {
+        assert(imageFormat == choice.format && imageExtent == choice.extent);
+        assert(minImageCount == 5 && presentMode == only[0] && clipped == VK_FALSE);
+        assert(imageUsage == choice.usage && oldSwapchain is old);
+        auto named = cast(const(VkSwapchainPresentModesCreateInfoKHR)*) pNext;
+        assert(named !is null && named.presentModeCount == 1);
+    }
+    assert(sc.handle !is null && sc.images.length == 3 && sc.extent == choice.extent);
+    assert(sc.compatiblePresentModes == only[] && !sc.hasRetired && script.destroyed == 0);
+
+    script.create = VkResult.VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    assert(sc.build(vk, choice, sc.handle).error.result == VkResult.VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    assert(sc.handle is null && script.destroyed == 0);
+}
+
+@("vulkan_wsi.swapchain.build.takesItsOwnModesAgain")
+@system nothrow unittest
+{
+    // "The modes it has now", whole or in part: the list the choice names is
+    // the one that `build` writes.
+    auto vk = scriptedVk();
+    script = Scripted.init;
+    with (VkPresentModeKHR)
+    {
+        const VkPresentModeKHR[3] three = [VK_PRESENT_MODE_FIFO_KHR,
+            VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR];
+        auto choice = SwapchainChoice(format: VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+            extent: VkExtent2D(10, 10), minImageCount: 3, modes: three[]);
+        Swapchain sc;
+        assert(!sc.build(vk, choice).hasError);
+
+        choice.modes = sc.compatiblePresentModes;
+        assert(!sc.build(vk, choice, sc.handle).hasError);
+        assert(sc.compatiblePresentModes == three[]);
+
+        choice.modes = sc.compatiblePresentModes[1 .. $];
+        assert(!sc.build(vk, choice, sc.handle).hasError);
+        assert(sc.compatiblePresentModes == three[1 .. $]);
+    }
+}
+
+@("vulkan_wsi.swapchain.buildAndCreateForgetNoLiveSwapchain")
+@system unittest
+{
+    import core.exception : AssertError;
+    import std.algorithm.searching : canFind;
+    import std.exception : collectException;
+
+    // Either would overwrite the one handle of a live swapchain: `build` takes
+    // it as the previous one, and `create` makes the first only.
+    auto vk = scriptedVk();
+    script = Scripted.init;
+    Swapchain sc;
+    assert(!Swapchain.create(sc, vk, PixelSize(640, 480)).hasError);
+    const live = sc.handle;
+    const choice = SwapchainChoice(format: VkFormat.VK_FORMAT_R8G8B8A8_SRGB,
+        extent: VkExtent2D(300, 200), presentMode: VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR,
+        minImageCount: 3);
+    assert(collectException!AssertError(sc.build(vk, choice)) !is null);
+    const refused = collectException!AssertError(Swapchain.create(sc, vk, PixelSize(640, 480)));
+    assert(refused !is null && refused.msg.canFind("recreate"), "`create` refuses before it builds");
+    assert(sc.handle is live && script.created == 1);
+    assert(!sc.build(vk, choice, sc.handle).hasError && script.created == 2);
 }

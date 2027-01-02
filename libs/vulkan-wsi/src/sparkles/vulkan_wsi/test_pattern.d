@@ -13,7 +13,7 @@ and in `libs/wsi/scripts/check-test-pattern.d`.
 */
 module sparkles.vulkan_wsi.test_pattern;
 
-import sparkles.base.expected : Expected;
+import sparkles.vulkan_wsi.error : PresentationResult;
 
 import sparkles.vulkan;
 import sparkles.vulkan_wsi.swapchain : Swapchain;
@@ -38,7 +38,7 @@ private static immutable uint[] testPatternFrag =
     spirvWords(import("test_pattern.frag.spv"));
 
 /// Builds the test pattern's pipeline for the swapchain's format.
-Expected!(void, string) createTestPattern(Context)(out Pipeline pipeline,
+PresentationResult!void createTestPattern(Context)(out Pipeline pipeline,
     ref Context vk, in Swapchain swapchain, VkRenderPass renderPass = null) @system
     => Pipeline.create(pipeline, vk, swapchain.format, renderPass,
         testPatternVert, testPatternFrag, cast(uint) FrameContext.sizeof,

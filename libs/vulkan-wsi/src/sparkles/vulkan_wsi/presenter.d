@@ -23,12 +23,12 @@ module sparkles.vulkan_wsi.presenter;
 
 import core.time : Duration, MonoTime;
 
-import sparkles.base.expected : err, ok;
+import sparkles.base.expected : err;
 import sparkles.test_runner.attributes : serial;
 
 import sparkles.vulkan;
 import sparkles.vulkan_wsi.commands : CommandPool;
-import sparkles.vulkan_wsi.error : PresentationResult;
+import sparkles.vulkan_wsi.error;
 import sparkles.vulkan_wsi.frame : decideAcquire, FrameSync;
 import sparkles.vulkan_wsi.swapchain : anyPresentMode, Swapchain, SwapchainResize;
 import sparkles.vulkan_wsi.triangle : RenderTarget;
@@ -272,7 +272,7 @@ struct Presenter
     The next call then rebuilds, `force` or not.
 
     `borrow` is the program's, as in $(LREF presentFrame). Without it nothing
-    happens but an error.
+    happens but the error `PresentationFault.notLent`.
     */
     PresentationResult!SwapchainResize rebuild(Context, Size)(ref Context vk,
         in Size size, bool force = false, in Size minAlloc = Size.init,
@@ -280,15 +280,15 @@ struct Presenter
         in NativeConnection borrow = NativeConnection.init) @system
     {
         if (!isLent(vk, borrow))
-            return err!SwapchainResize(notLent);
+            return presentationErr!SwapchainResize(PresentationFault.notLent, notLent);
         auto started = MonoTime.currTime;
         auto settled = sync.settle(vk);
         if (settled.hasError)
-            return err!SwapchainResize("vkQueueSubmit: " ~ describeResult(settled.error));
+            return presentationErr!SwapchainResize("vkQueueSubmit", settled.error);
         auto waited = sync.waitAll(vk);
         timing.waitAll = MonoTime.currTime - started;
         if (waited.hasError)
-            return err!SwapchainResize("vkWaitForFences: " ~ describeResult(waited.error));
+            return presentationErr!SwapchainResize("vkWaitForFences", waited.error);
 
         started = MonoTime.currTime;
         const before = swapchain.handle;
@@ -390,9 +390,10 @@ without waiting, which presents completed (`presenter.presentWait`).
 `borrow` is the program's, where the surface's window system needs one
 (`requiresBorrow`), held from before this call until after it: acquiring and
 presenting use the connection, and so does the poll. Without the borrow of the
-surface's own connection, a frame that could be drawn is an error instead, and
-nothing else happens. A window system that lends nothing needs none; the token
-that it gives out (`connection`) may be passed, and is then checked the same way.
+surface's own connection, a frame that could be drawn is the error
+`PresentationFault.notLent` instead, and nothing else happens. A window system
+that lends nothing needs none; the token that it gives out (`connection`) may
+be passed, and is then checked the same way.
 
 $(B When `record` fails), or ends the borrow, or closes the window system whose
 token was passed, the frame is not presented and the error says why. Its slot
@@ -408,7 +409,7 @@ returns the error at once while that fails.
 
 A `record` that closes the window system has to destroy the presenter and the
 surface first, as anywhere else. Nothing of theirs is then touched again, and
-the call fails, with `record`'s own error if it gave one.
+the error is `record`'s own or `PresentationFault.recording`.
 */
 PresentationResult!FrameResult presentFrame(alias record, Context)(
     ref Presenter presenter, ref Context vk, ref CommandPool pool, bool block = true,
@@ -419,15 +420,15 @@ PresentationResult!FrameResult presentFrame(alias record, Context)(
         FrameResult result;
         timing.waitFrame = timing.acquire = timing.record = timing.present = Duration.zero;
         if (!ready)
-            return ok!string(result);
+            return presentationOk(result);
         if (!isLent(vk, borrow))
-            return err!FrameResult(notLent);
+            return presentationErr!FrameResult(PresentationFault.notLent, notLent);
 
         auto started = MonoTime.currTime;
         // First, by itself: a submit that fails again is not the wait failing.
         auto settled = sync.settle(vk);
         if (settled.hasError)
-            return err!FrameResult("vkQueueSubmit: " ~ describeResult(settled.error));
+            return presentationErr!FrameResult("vkQueueSubmit", settled.error);
         // Not `waitForFrame` when nothing may wait: its result counts
         // `VK_TIMEOUT` as success, as Vulkan counts every non-negative code,
         // and a slot still in flight must not be acquired, reset or re-recorded.
@@ -442,9 +443,9 @@ PresentationResult!FrameResult presentFrame(alias record, Context)(
             waited = waitWithoutBlocking(vk, sync);
         timing.waitFrame = MonoTime.currTime - started;
         if (waited == VkResult.VK_TIMEOUT)
-            return ok!string(result);
+            return presentationOk(result);
         if (waited < 0)
-            return err!FrameResult("vkWaitForFences: " ~ describeResult(waited));
+            return presentationErr!FrameResult("vkWaitForFences", waited);
 
         uint image;
         started = MonoTime.currTime;
@@ -457,17 +458,17 @@ PresentationResult!FrameResult presentFrame(alias record, Context)(
             ++stats.acquireOutOfDate;
         const decision = decideAcquire(result.acquired);
         if (decision.failed)
-            return err!FrameResult("vkAcquireNextImageKHR: " ~ describeResult(result.acquired));
+            return presentationErr!FrameResult("vkAcquireNextImageKHR", result.acquired);
         result.stale = decision.recreate;
         if (!decision.proceed)
-            return ok!string(result);
+            return presentationOk(result);
 
         auto held = sync.waitForImage(vk, image);
         if (held.hasError)
-            return err!FrameResult("vkWaitForFences (image): " ~ describeResult(held.error));
+            return presentationErr!FrameResult("vkWaitForFences (image)", held.error);
         auto begun = sync.beginFrame(vk, image);
         if (begun.hasError)
-            return err!FrameResult("vkResetFences: " ~ describeResult(begun.error));
+            return presentationErr!FrameResult("vkResetFences", begun.error);
 
         const drawnInto = swapchain.handle;
         started = MonoTime.currTime;
@@ -484,23 +485,33 @@ PresentationResult!FrameResult presentFrame(alias record, Context)(
             {
                 auto freed = sync.submitNothing(vk, image);
                 if (freed.hasError)
-                    return err!FrameResult("vkQueueSubmit: " ~ describeResult(freed.error)
-                        ~ ", after `record` failed: " ~ recorded.error);
+                {
+                    static if (is(typeof(recorded.error) : PresentationError))
+                        string why = recorded.error.message;
+                    else
+                        string why = recorded.error;
+                    return presentationErr!FrameResult(
+                        "after `record` failed (" ~ why ~ "): vkQueueSubmit", freed.error);
+                }
                 sync.advance();
             }
-            return err!FrameResult(recorded.error);
+            static if (is(typeof(recorded.error) : PresentationError))
+                return err!FrameResult(recorded.error);
+            else
+                return presentationErr!FrameResult(PresentationFault.recording, recorded.error);
         }
         if (gone)
-            return err!FrameResult("`record` destroyed the swapchain it drew into");
+            return presentationErr!FrameResult(PresentationFault.recording,
+                "`record` destroyed the swapchain it drew into");
         auto submitted = sync.submit(vk, pool.buffers[sync.frame], image);
         if (submitted.hasError)
-            return err!FrameResult("vkQueueSubmit: " ~ describeResult(submitted.error));
+            return presentationErr!FrameResult("vkQueueSubmit", submitted.error);
         // Only the present needs the connection, which `record` may have
         // ended or closed: the work is in, and the present is left out.
         if (!isLent(vk, borrow))
         {
             sync.advance();
-            return err!FrameResult(notLent);
+            return presentationErr!FrameResult(PresentationFault.notLent, notLent);
         }
 
         started = MonoTime.currTime;
@@ -530,7 +541,7 @@ PresentationResult!FrameResult presentFrame(alias record, Context)(
         else if (result.presentResult == VkResult.VK_ERROR_OUT_OF_DATE_KHR)
             ++stats.presentOutOfDate;
         if (shown.hasError && !Swapchain.needsRecreation(shown.error))
-            return err!FrameResult("vkQueuePresentKHR: " ~ describeResult(shown.error));
+            return presentationErr!FrameResult("vkQueuePresentKHR", shown.error);
         if (!shown.hasError)
         {
             sync.notePresent(image);
@@ -538,7 +549,7 @@ PresentationResult!FrameResult presentFrame(alias record, Context)(
             ++stats.framesPresented;
         }
         result.stale |= Swapchain.needsRecreation(result.presentResult);
-        return ok!string(result);
+        return presentationOk(result);
     }
 }
 
@@ -692,7 +703,7 @@ version (unittest)
     CommandPool pool;
     pool.buffers = [cast(VkCommandBuffer) cast(void*) 0x40, cast(VkCommandBuffer) cast(void*) 0x41];
     size_t recorded;
-    auto record(uint) { ++recorded; return ok!string(); }
+    auto record(uint) { ++recorded; return presentationOk(); }
 
     fenceAnswer = VkResult.VK_TIMEOUT;
     acquires = resets = submits = 0;
@@ -787,8 +798,7 @@ version (unittest)
 @("vulkan_wsi.presenter.aSubmitThatFailsMakesNobodyWait")
 @system unittest
 {
-    import std.algorithm.searching : endsWith, startsWith;
-    import std.conv : text;
+    import std.algorithm.searching : canFind, startsWith;
 
     // No memory for a frame's submit: nothing signals its slot's fence, and
     // the next call would wait for it for ever. It submits the slot again
@@ -797,11 +807,11 @@ version (unittest)
     Presenter p;
     CommandPool pool;
     readyPresenter(p, vk, pool);
-    auto record(uint) => ok!string();
+    auto record(uint) => presentationOk();
 
     submitsToFail = 1;
     auto failed = p.presentFrame!record(vk, pool);
-    assert(failed.hasError && submits == 1);
+    assert(failed.error.result == VkResult.VK_ERROR_OUT_OF_HOST_MEMORY && submits == 1);
     foreach (_; 0 .. 4) // the slots in turn, twice each
         assert(p.presentFrame!record(vk, pool).value.presented);
     assert(!wouldHang && submits == 1 + 1 + 4);
@@ -809,7 +819,8 @@ version (unittest)
     submitsToFail = 4;
     assert(p.presentFrame!record(vk, pool).hasError);
     auto still = p.presentFrame!record(vk, pool);
-    assert(still.error.text.startsWith("vkQueueSubmit"));
+    assert(still.error.result == VkResult.VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(still.error.message.startsWith("vkQueueSubmit"));
     assert(p.sync.waitAll(vk).error == VkResult.VK_ERROR_OUT_OF_HOST_MEMORY);
     assert(p.sync.finishedWithin(vk, 0).error == VkResult.VK_ERROR_OUT_OF_HOST_MEMORY);
     assert(submitsToFail == 0 && !wouldHang);
@@ -819,8 +830,10 @@ version (unittest)
     // does not hide that one.
     auto fails(uint) => err!void("no glyphs");
     submitsToFail = 1;
-    auto both = p.presentFrame!fails(vk, pool).error.text;
-    assert(both.startsWith("vkQueueSubmit") && both.endsWith("no glyphs"));
+    auto both = p.presentFrame!fails(vk, pool).error;
+    assert(both.fault == PresentationFault.nativeCall
+        && both.result == VkResult.VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(both.message.canFind("no glyphs") && both.message.canFind("vkQueueSubmit"));
     assert(!p.sync.waitAll(vk).hasError && !wouldHang && unsignalledFences.length == 0);
 }
 
@@ -944,7 +957,7 @@ version (unittest)
     // they make in turn. Until a rebuild gets to its end nothing is drawn;
     // the next one needs no `force`, and nothing is lost on the way.
     const size = PhysicalSize(64, 64);
-    auto record(uint) => ok!string();
+    auto record(uint) => presentationOk();
     CommandPool pool;
     pool.buffers = [cast(VkCommandBuffer) cast(void*) 0x40, cast(VkCommandBuffer) cast(void*) 0x41];
     foreach (dynamic; [false, true])
@@ -977,6 +990,27 @@ version (unittest)
         }
 }
 
+@("vulkan_wsi.presenter.aRecorderFailsWithWordsOrWithANativeResult")
+@system unittest
+{
+    import sparkles.base.expected : err;
+
+    FrameVk vk;
+    Presenter p;
+    CommandPool pool;
+    readyPresenter(p, vk, pool);
+    fenceAnswer = acquireAnswer = presentAnswer = VkResult.VK_SUCCESS;
+
+    auto words(uint) => err!void("no glyphs");
+    auto said = p.presentFrame!words(vk, pool);
+    assert(said.error.fault == PresentationFault.recording && said.error.message == "no glyphs");
+
+    auto native(uint) => presentationErr!void("vkBeginCommandBuffer", VkResult.VK_ERROR_DEVICE_LOST);
+    auto lost = p.presentFrame!native(vk, pool);
+    assert(lost.error.fault == PresentationFault.nativeCall
+        && lost.error.result == VkResult.VK_ERROR_DEVICE_LOST);
+}
+
 @("vulkan_wsi.presenter.presentsCarryIdsAndCompleteWithoutWaiting")
 @system unittest
 {
@@ -988,7 +1022,7 @@ version (unittest)
     Presenter p;
     CommandPool pool;
     readyPresenter(p, vk, pool);
-    auto record(uint) => ok!string();
+    auto record(uint) => presentationOk();
     fenceAnswer = acquireAnswer = presentAnswer = waitAnswer = VkResult.VK_SUCCESS;
     shownUpTo = presentWaits = 0;
 
@@ -1123,7 +1157,7 @@ version (unittest)
     CommandPool pool;
     readyPresenter(p, vk.base, pool);
     size_t recorded;
-    auto record(uint) { ++recorded; return ok!string(); }
+    auto record(uint) { ++recorded; return presentationOk(); }
     fenceAnswer = acquireAnswer = presentAnswer = VkResult.VK_SUCCESS;
     acquires = resets = submits = 0;
 
@@ -1289,15 +1323,17 @@ version (linux)
     Presenter p;
     CommandPool pool;
     readyPresenter(p, vk.base, pool);
-    auto record(uint) => ok!string();
+    auto record(uint) => presentationOk();
     acquires = 0;
-    assert(p.presentFrame!record(vk, pool, borrow: foreign).error == notLent);
+    assert(p.presentFrame!record(vk, pool, borrow: foreign).error.fault
+        == PresentationFault.notLent);
     assert(acquires == 0 && drawnSubmits == 0);
     assert(p.presentFrame!record(vk, pool, borrow: borrow).value.presented);
 
     // A surface that names no connection is nobody's, so no borrow is its.
     vk.connection = ConnectionId.init;
-    assert(p.presentFrame!record(vk, pool, borrow: borrow).error == notLent);
+    assert(p.presentFrame!record(vk, pool, borrow: borrow).error.fault
+        == PresentationFault.notLent);
 
     // A window system that lends nothing asks for nothing, but a token that is
     // passed has to be the connection's.
@@ -1305,7 +1341,8 @@ version (linux)
     vk.connection = borrow.id;
     assert(p.presentFrame!record(vk, pool).value.presented);
     assert(p.presentFrame!record(vk, pool, borrow: borrow).value.presented);
-    assert(p.presentFrame!record(vk, pool, borrow: foreign).error == notLent);
+    assert(p.presentFrame!record(vk, pool, borrow: foreign).error.fault
+        == PresentationFault.notLent);
 }
 
 version (linux)
@@ -1329,7 +1366,7 @@ version (linux)
     // waited for when its slot comes round.
     void nextFramesAreShown()
     {
-        auto record(uint) => ok!string();
+        auto record(uint) => presentationOk();
         const before = presents;
         foreach (_; 0 .. 4)
             assert(p.presentFrame!record(vk, pool, borrow: borrow).value.presented);
@@ -1341,11 +1378,11 @@ version (linux)
     auto ends(uint)
     {
         assert(!own.wsi.endNativeIo(borrow).hasError);
-        return ok!string();
+        return presentationOk();
     }
 
     auto ended = p.presentFrame!ends(vk, pool, borrow: borrow);
-    assert(ended.error == notLent);
+    assert(ended.error.fault == PresentationFault.notLent);
     assert(drawnSubmits == 1 && emptySubmits == 0 && presents == 0);
     borrow = own.wsi.beginNativeIo().value;
     nextFramesAreShown();
@@ -1354,7 +1391,7 @@ version (linux)
     drawnSubmits = presents = 0;
     auto fails(uint) => err!void("no glyphs");
     auto failed = p.presentFrame!fails(vk, pool, borrow: borrow);
-    assert(failed.error == "no glyphs");
+    assert(failed.error.fault == PresentationFault.recording);
     assert(drawnSubmits == 0 && emptySubmits == 1 && presents == 0);
     nextFramesAreShown();
 }
@@ -1402,7 +1439,8 @@ version (linux)
             complain = says;
             auto last = p.presentFrame!closes(vk, pool,
                 borrow: backend == BackendKind.x11 ? NativeConnection.init : borrow);
-            assert((last.error == "the window was closed") == says);
+            assert(last.error.fault == PresentationFault.recording);
+            assert((last.error.message == "the window was closed") == says);
             assert(drawnSubmits == 0 && emptySubmits == 0 && presents == 0 && !p.ready);
         }
 }

@@ -437,7 +437,7 @@ Expected!(RunReport, string) draw(ref VulkanContext vk, ref Window window,
         lastCreateUs = presenter.timing.create.total!"usecs";
         noteMax(report.maxCreateMs, lastCreateUs);
         if (updated.hasError)
-            return err!void(updated.error);
+            return err!void(updated.error.message);
         if (updated.value == SwapchainResize.rebuilt)
             framesSinceRebuild = 0;
         return ok!string();
@@ -472,11 +472,11 @@ Expected!(RunReport, string) draw(ref VulkanContext vk, ref Window window,
     // and the render pass is kept (format does not change with the window).
     auto built = createTriangle(pipeline, vk, sc.format, target.renderPass);
     if (built.hasError)
-        return err!RunReport(built.error);
+        return err!RunReport(built.error.message);
 
     auto pooled = CommandPool.create(pool, vk, sync.framesInFlight);
     if (pooled.hasError)
-        return err!RunReport(pooled.error);
+        return err!RunReport(pooled.error.message);
 
     long waitFrameUs, acquireUs, presentUs, reapUs;
     VkResult acquired = VkResult.VK_SUCCESS;
@@ -504,7 +504,7 @@ Expected!(RunReport, string) draw(ref VulkanContext vk, ref Window window,
         presentUs = presenter.timing.present.total!"usecs";
         noteMax(report.maxPresentMs, presentUs);
         if (shown.hasError)
-            return err!void(shown.error);
+            return err!void(shown.error.message);
         acquired = shown.value.acquired;
         presentedResult = shown.value.presentResult;
         if (shown.value.presented)

@@ -42,12 +42,11 @@ module sparkles.vulkan_wsi.gpu_profiler;
 
 import core.time : Duration, MonoTime, nsecs, seconds, ticksToNSecs;
 
-import sparkles.base.expected : err, ok;
 import sparkles.base.text.cstring : toTempStringz;
 import sparkles.profiling.frame : FrameClock, FrameRecord, GpuScope, maxGpuScopes;
 import sparkles.vulkan;
 import sparkles.vulkan_wsi.device : monoTimeDomain;
-import sparkles.vulkan_wsi.error : PresentationResult;
+import sparkles.vulkan_wsi.error;
 
 /**
 A (device, host) clock pair sampled together: the device's timestamp, in
@@ -156,7 +155,7 @@ struct GpuProfiler
         const bits = vk.timestampValidBits;
         const period = vk.properties.limits.timestampPeriod;
         if (bits == 0 || period <= 0)
-            return ok!string();
+            return presentationOk();
         p.mask = bits >= 64 ? ulong.max : (1UL << bits) - 1;
         p.nanosPerTick = period;
         p.slots = new Slot[slots];
@@ -171,14 +170,14 @@ struct GpuProfiler
             {
                 s.pool = null;
                 p.destroy(vk);
-                return err!void("vkCreateQueryPool: " ~ describeResult(r));
+                return presentationErr("vkCreateQueryPool", r);
             }
         }
         p.supported = true;
         p.calibrated = vk.calibratedTimestamps && calibrationCommand(vk) !is null;
         p.labels = vk.debugUtils && vk.device.cmdBeginDebugUtilsLabelEXT !is null
             && vk.device.cmdEndDebugUtilsLabelEXT !is null;
-        return ok!string();
+        return presentationOk();
     }
 
     /// Destroys the pools, the device idle; idempotent.

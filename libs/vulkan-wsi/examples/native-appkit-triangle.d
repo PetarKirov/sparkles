@@ -31,7 +31,6 @@ import core.time : Duration, MonoTime, msecs, seconds;
 import std.conv : text;
 import std.stdio : writeln;
 
-import sparkles.base.expected : Expected, err, ok;
 
 import sparkles.base.logger : info, LogLevel, trace;
 import sparkles.base.prettyprint : PrettyPrintOptions, prettyPrint;
@@ -227,14 +226,14 @@ private RunExpected!void drive(in NativeAppKitTriangle options) @system
 
     // The swapchain's own calls use the window's layer, which the main thread
     // lends them for as long as they take.
-    Expected!(SwapchainResize, string) rebuild(bool force = false)
+    PresentationResult!SwapchainResize rebuild(bool force = false)
     {
         if (metrics.suspended)
-            return ok!string(SwapchainResize.paused);
+            return presentationOk(SwapchainResize.paused);
         trace(i"creating/rebuilding swapchain");
         auto borrow = wsi.beginNativeIo();
         if (borrow.hasError)
-            return err!SwapchainResize(describe(borrow.error));
+            return presentationErr!SwapchainResize(PresentationFault.notLent, describe(borrow.error));
         scope (exit)
             cast(void) wsi.endNativeIo(borrow.value);
         auto updated = presenter.rebuild(vk, metrics.physicalSize, force, PhysicalSize.init,
@@ -249,20 +248,20 @@ private RunExpected!void drive(in NativeAppKitTriangle options) @system
 
     auto initial = rebuild();
     if (initial.hasError)
-        return skipRun("cannot create a MoltenVK swapchain", initial.error);
+        return skipRun("cannot create a MoltenVK swapchain", initial.error.message);
     if (initial.value != SwapchainResize.rebuilt)
         return failRun("initial surface is suspended");
 
     auto built = createTriangle(pipeline, vk, presenter.swapchain.format,
         presenter.target.renderPass);
     if (built.hasError)
-        return failRun(built.error);
+        return failRun(built.error.message);
     auto pooled = CommandPool.create(commands, vk, presenter.sync.framesInFlight);
     if (pooled.hasError)
-        return failRun(pooled.error);
+        return failRun(pooled.error.message);
     auto profiled = GpuProfiler.create(gpu, vk, presenter.sync.framesInFlight);
     if (profiled.hasError)
-        return failRun(profiled.error);
+        return failRun(profiled.error.message);
     trace(i"pipeline and command pool ready");
 
     uint resizeEvents;
@@ -318,13 +317,13 @@ private RunExpected!void drive(in NativeAppKitTriangle options) @system
         })(vk, commands, true, borrow.value, presenter.stats.framesPresented);
         cast(void) wsi.endNativeIo(borrow.value);
         if (shown.hasError)
-            return failRun(shown.error);
+            return failRun(shown.error.message);
         if (shown.value.stale)
         {
             ++outOfDate;
             auto updated = rebuild(true);
             if (updated.hasError)
-                return failRun(updated.error);
+                return failRun(updated.error.message);
         }
         return ranOk();
     }
@@ -373,7 +372,7 @@ private RunExpected!void drive(in NativeAppKitTriangle options) @system
             ++resizeEvents;
             auto updated = rebuild();
             if (updated.hasError)
-                return failRun(updated.error);
+                return failRun(updated.error.message);
         }
         if (metrics.suspended)
         {

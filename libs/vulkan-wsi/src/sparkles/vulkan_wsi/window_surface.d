@@ -37,7 +37,9 @@ struct WindowSurface
     /**
     Makes the Vulkan surface for the window whose handles are `handles`, on
     `device`, which must outlive it and not move. Fails with
-    `noPresentDevice` when the device's queue cannot present to it.
+    `noPresentDevice` when the device's queue cannot present to it, and with
+    `vulkanFailure` and the native result when a call fails, the question
+    whether it can among them.
     */
     static VulkanWsiResult!void create(out WindowSurface s, ref VulkanDevice device,
         in NativeHandles handles) @trusted nothrow
@@ -49,8 +51,16 @@ struct WindowSurface
         s.surface = made.value;
         s.connection = handles.connection;
         VkBool32 presentable;
-        if (device.instance.getPhysicalDeviceSurfaceSupportKHR(device.physicalDevice,
-                device.queueFamily, s.surface, &presentable) < 0 || !presentable)
+        const asked = device.instance.getPhysicalDeviceSurfaceSupportKHR(
+            device.physicalDevice, device.queueFamily, s.surface, &presentable);
+        if (asked < 0)
+        {
+            s.destroy();
+            return device.fail(VulkanWsiErrorKind.vulkanFailure,
+                VulkanWsiOperation.querySurface, asked,
+                "could not ask whether the device's queue presents to this surface");
+        }
+        if (!presentable)
         {
             s.destroy();
             return device.fail(VulkanWsiErrorKind.noPresentDevice,

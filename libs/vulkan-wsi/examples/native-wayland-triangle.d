@@ -30,10 +30,9 @@ import core.time : Duration, MonoTime, msecs, seconds;
 import std.conv : text;
 import std.stdio : writeln;
 
-import sparkles.base.expected : Expected, err, ok;
-
 import sparkles.base.logger : info, LogLevel, trace;
 import sparkles.base.prettyprint : PrettyPrintOptions, prettyPrint;
+import sparkles.base.expected : ok;
 import sparkles.core_cli.args;
 import sparkles.event_horizon : DefaultLoop, LoopConfig;
 import sparkles.input.events : PointerButton;
@@ -276,43 +275,45 @@ private RunExpected!void drive(in NativeWaylandTriangle options) @system
 
     // The swapchain's own calls use the Wayland connection, which the WSI
     // lends them for as long as they take.
-    Expected!(SwapchainResize, string) rebuild(bool force = false)
+    RunExpected!SwapchainResize rebuild(bool force = false)
     {
         if (metrics.suspended)
-            return ok!string(SwapchainResize.paused);
+            return ok!RunError(SwapchainResize.paused);
         trace(i"creating/rebuilding swapchain");
         auto borrow = wsi.beginNativeIo();
         if (borrow.hasError)
-            return err!SwapchainResize(describe(borrow.error));
+            return failRun!SwapchainResize(describe(borrow.error));
         auto updated = presenter.rebuild(vk, metrics.physicalSize, force, PhysicalSize.init,
             preferred, false, borrow.value);
         auto ended = wsi.endNativeIo(borrow.value);
-        if (ended.hasError && !updated.hasError)
-            return err!SwapchainResize(describe(ended.error));
-        if (!updated.hasError && updated.value == SwapchainResize.rebuilt)
+        if (updated.hasError)
+            return failRun!SwapchainResize(updated.error.message);
+        if (ended.hasError)
+            return failRun!SwapchainResize(describe(ended.error));
+        if (updated.value == SwapchainResize.rebuilt)
         {
             lastResize = MonoTime.currTime;
             trace(i"swapchain resources ready");
         }
-        return updated;
+        return ok!RunError(updated.value);
     }
 
     auto initial = rebuild();
     if (initial.hasError)
-        return skipRun("cannot create a Wayland swapchain", initial.error);
+        return skipRun("cannot create a Wayland swapchain", initial.error.message);
     if (initial.value != SwapchainResize.rebuilt)
         return failRun("initial Wayland surface is suspended");
 
     auto built = createTriangle(pipeline, vk, presenter.swapchain.format,
         presenter.target.renderPass);
     if (built.hasError)
-        return failRun(built.error);
+        return failRun(built.error.message);
     auto pooled = CommandPool.create(commands, vk, presenter.sync.framesInFlight);
     if (pooled.hasError)
-        return failRun(pooled.error);
+        return failRun(pooled.error.message);
     auto profiled = GpuProfiler.create(gpu, vk, presenter.sync.framesInFlight);
     if (profiled.hasError)
-        return failRun(profiled.error);
+        return failRun(profiled.error.message);
     trace(i"pipeline and command pool ready");
 
     uint resizeEvents;
@@ -368,7 +369,7 @@ private RunExpected!void drive(in NativeWaylandTriangle options) @system
         })(vk, commands, true, borrow.value, presenter.stats.framesPresented);
         auto ended = wsi.endNativeIo(borrow.value);
         if (shown.hasError)
-            return failRun(shown.error);
+            return failRun(shown.error.message);
         if (ended.hasError)
             return failRun(describe(ended.error));
         if (shown.value.stale)
@@ -376,7 +377,7 @@ private RunExpected!void drive(in NativeWaylandTriangle options) @system
             ++outOfDate;
             auto updated = rebuild(true);
             if (updated.hasError)
-                return failRun(updated.error);
+                return failRun(updated.error.message);
         }
         return ranOk();
     }
@@ -420,7 +421,7 @@ private RunExpected!void drive(in NativeWaylandTriangle options) @system
             ++resizeEvents;
             auto updated = rebuild();
             if (updated.hasError)
-                return failRun(updated.error);
+                return failRun(updated.error.message);
         }
         if (metrics.suspended)
         {

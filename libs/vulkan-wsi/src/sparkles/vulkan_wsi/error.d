@@ -3,7 +3,7 @@ module sparkles.vulkan_wsi.error;
 
 import sparkles.base.expected : Expected, err, ok;
 
-import sparkles.vulkan : VkResult;
+import sparkles.vulkan : describeResult, VkResult;
 import sparkles.base.buffer : InlineBuffer;
 import sparkles.wsi : BackendKind;
 
@@ -29,6 +29,7 @@ enum VulkanWsiOperation : ubyte
     createSurface,
     selectDevice,
     createDevice,
+    querySurface,
 }
 
 struct VulkanWsiError
@@ -51,15 +52,71 @@ struct VulkanWsiExpectedHook
 alias VulkanWsiResult(T = void) =
     Expected!(T, VulkanWsiError, VulkanWsiExpectedHook);
 
-/**
-Resource-management failures after context bring-up.
+/// Why a $(LREF PresentationResult) failed, where a program answers the
+/// reasons differently.
+enum PresentationFault : ubyte
+{
+    /// A native call failed; `PresentationError.result` is what it returned.
+    nativeCall,
+    /// The window system's connection is not lent (`requiresBorrow`), and
+    /// nothing was called.
+    notLent,
+    noFormat,    /// the surface offers no format
+    unsupportedMode, /// the surface does not offer the present mode asked for
+    noArea,      /// the surface has no area: a minimised window
+    noImages,    /// the swapchain reports no images
+    recording,   /// the program's `record` failed with an error of its own
+}
 
-This aliases the existing SDL presentation error shape during extraction, so
-`sparkles:ui-sdl3` can consume the shared command/frame/swapchain types without
-an error conversion layer. Context and native-surface failures remain the
-structured $(LREF VulkanWsiError) above.
+/**
+A failure of the commands, the frame synchronization, the swapchain or the
+presenter: why, what the native call returned, and a text that says both.
+Context and native-surface failures are the structured $(LREF VulkanWsiError)
+above.
 */
-alias PresentationResult(T = void) = Expected!(T, string);
+struct PresentationError
+{
+    PresentationFault fault; ///
+    /// What the failed call returned, for `PresentationFault.nativeCall`:
+    /// a lost surface, a window in use, no memory and a lost device ask for
+    /// different answers. `VK_SUCCESS` for every other fault.
+    VkResult result = VkResult.VK_SUCCESS;
+    string message; /// for a log, the failed call named
+
+    string toString() const pure nothrow @nogc => message;
+}
+
+/// ditto
+alias PresentationResult(T = void) = Expected!(T, PresentationError);
+
+/// A success.
+PresentationResult!T presentationOk(T)(T value) => ok!PresentationError(value);
+
+/// ditto
+PresentationResult!void presentationOk() pure nothrow @nogc => ok!PresentationError();
+
+/// The failure of the native call `command`, which returned `result`.
+PresentationResult!T presentationErr(T = void)(string command, VkResult result) nothrow
+    => err!T(PresentationError(PresentationFault.nativeCall, result,
+        command ~ ": " ~ describeResult(result)));
+
+/// A failure that is no native call's.
+PresentationResult!T presentationErr(T = void)(PresentationFault fault, string message)
+    pure nothrow @nogc
+in (fault != PresentationFault.nativeCall)
+    => err!T(PresentationError(fault, VkResult.VK_SUCCESS, message));
+
+/// ditto
+@("vulkan_wsi.error.presentationErrorKeepsTheNativeResult")
+nothrow unittest
+{
+    auto lost = presentationErr!int("vkCreateSwapchainKHR", VkResult.VK_ERROR_SURFACE_LOST_KHR);
+    assert(lost.error.fault == PresentationFault.nativeCall);
+    assert(lost.error.result == VkResult.VK_ERROR_SURFACE_LOST_KHR);
+    assert(lost.error.message[0 .. 22] == "vkCreateSwapchainKHR: ");
+    auto minimised = presentationErr(PresentationFault.noArea, "no area");
+    assert(minimised.error.result == VkResult.VK_SUCCESS && minimised.error.toString == "no area");
+}
 
 VulkanWsiResult!T vulkanWsiOk(T)(auto ref T value)
 {

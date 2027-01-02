@@ -180,7 +180,7 @@ SurfaceReport describe(ref VulkanContext vk, ref Window window) @system
         px2.hasError ? PixelSize(0, 0) : px2.value);
     if (made.hasError)
     {
-        r.swapchain.created = "failed: " ~ made.error;
+        r.swapchain.created = "failed: " ~ made.error.message;
     }
     else
     {

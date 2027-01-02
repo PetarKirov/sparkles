@@ -20,7 +20,7 @@ composes.
 */
 module sparkles.vulkan_wsi.commands;
 
-import sparkles.base.expected : err, ok;
+import sparkles.base.expected : err;
 
 import sparkles.vulkan;
 import sparkles.vulkan_wsi.error;
@@ -54,7 +54,7 @@ struct CommandPool
         auto created = vk.device.createCommandPool(
             vk.device.device, &poolInfo, null, &pool.handle).check;
         if (created.hasError)
-            return err!void("vkCreateCommandPool: " ~ describeResult(created.error));
+            return presentationErr("vkCreateCommandPool", created.error);
 
         pool.buffers = new VkCommandBuffer[count];
         auto allocInfo = vkInfo(VkCommandBufferAllocateInfo(
@@ -68,10 +68,10 @@ struct CommandPool
         if (allocated.hasError)
         {
             pool.destroy(vk);
-            return err!void("vkAllocateCommandBuffers: " ~ describeResult(allocated.error));
+            return presentationErr("vkAllocateCommandBuffers", allocated.error);
         }
 
-        return ok!string();
+        return presentationOk();
     }
 
     /**

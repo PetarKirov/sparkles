@@ -156,7 +156,7 @@ unittest
         PhysicalSize.init, borrow: borrow);
     assert(presenter.rebuild(vk, metrics.physicalSize).hasError, "a rebuild without the borrow");
     auto built = rebuild(false);
-    assert(!built.hasError, built.hasError ? built.error : "");
+    assert(!built.hasError, built.hasError ? built.error.message : "");
     assert(!createTestPattern(pipeline, vk, presenter.swapchain, presenter.target.renderPass).hasError);
     assert(!CommandPool.create(commands, vk, presenter.sync.framesInFlight).hasError);
 
@@ -172,7 +172,7 @@ unittest
         auto shown = presenter.presentFrame!((uint image) => record(vk, commands, pipeline,
             presenter.target, presenter.swapchain, presenter.sync.frame, image, extent,
             (cast(const(void)*) &context)[0 .. context.sizeof]))(vk, commands, borrow: borrow);
-        assert(!shown.hasError, shown.hasError ? shown.error : "");
+        assert(!shown.hasError, shown.hasError ? shown.error.message : "");
         if (shown.value.presented)
             ++presented;
         else if (shown.value.stale)

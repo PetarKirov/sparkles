@@ -35,9 +35,8 @@ unchanged.
 */
 module sparkles.vulkan_wsi.frame;
 
-import sparkles.base.expected : err, ok;
-
 import sparkles.vulkan;
+import sparkles.base.expected : ok;
 import sparkles.vulkan_wsi.error;
 
 version (unittest)
@@ -212,7 +211,7 @@ struct FrameSync
             if (s.hasError)
             {
                 sync.destroy(vk);
-                return err!void("vkCreateSemaphore: " ~ describeResult(s.error));
+                return presentationErr("vkCreateSemaphore", s.error);
             }
 
             auto f = vk.device.createFence(
@@ -220,7 +219,7 @@ struct FrameSync
             if (f.hasError)
             {
                 sync.destroy(vk);
-                return err!void("vkCreateFence: " ~ describeResult(f.error));
+                return presentationErr("vkCreateFence", f.error);
             }
         }
 
@@ -231,11 +230,11 @@ struct FrameSync
             if (s.hasError)
             {
                 sync.destroy(vk);
-                return err!void("vkCreateSemaphore: " ~ describeResult(s.error));
+                return presentationErr("vkCreateSemaphore", s.error);
             }
         }
 
-        return ok!string();
+        return presentationOk();
     }
 
     /// The frame slot the next frame will use.
@@ -514,7 +513,7 @@ struct FrameSync
             return ok!VkResult(true);
         auto settled = settle(vk);
         if (settled.hasError)
-            return err!bool(settled.error);
+            return check(settled.error, false);
         const r = vk.device.waitForFences(vk.device.device, cast(uint) _inFlight.length,
             _inFlight.ptr, VK_TRUE, timeoutNs);
         return r == VkResult.VK_TIMEOUT ? ok!VkResult(false) : check(r, true);
@@ -570,11 +569,11 @@ struct FrameSync
                     if (created !is null)
                         vk.device.destroySemaphore(vk.device.device, created, null);
                 _renderFinished = null;
-                return err!void("vkCreateSemaphore: " ~ describeResult(s.error));
+                return presentationErr("vkCreateSemaphore", s.error);
             }
         }
 
-        return ok!string();
+        return presentationOk();
     }
 
     /**

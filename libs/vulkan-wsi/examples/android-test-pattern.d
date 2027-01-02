@@ -292,7 +292,7 @@ private Expected!(void, string) drive() @system
             VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR);
         swapchainTime += s.presenter.timing.create;
         if (updated.hasError)
-            return err!void(updated.error);
+            return err!void(updated.error.message);
         if (updated.value != SwapchainResize.rebuilt)
             return ok!string();
         ++swapchainsBuilt;
@@ -353,7 +353,7 @@ private Expected!(void, string) drive() @system
             s.presenter.swapchain.extent, (cast(const(void)*) &context)[0 .. context.sizeof]))(
             s.vk, d.commands);
         if (drawn.hasError)
-            return err!void(drawn.error);
+            return err!void(drawn.error.message);
         if (!drawn.value.presented)
             return drawn.value.stale ? rebuild(true) : ok!string();
         ++frames;

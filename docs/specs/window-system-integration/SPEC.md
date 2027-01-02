@@ -805,6 +805,25 @@ acquire decisions, resize decisions, and deferred retirement. `sparkles:ui-sdl3`
 through compatibility re-exports rather than maintaining a second policy. WSI itself
 contains no Vulkan type.
 
+A failed call says what the driver said. The commands, the frame synchronization, the
+swapchain and the presenter return a `PresentationError`: a `PresentationFault`, and for
+`nativeCall` the `VkResult`, so a lost surface, a window in use and a lost device are
+told apart without reading text. A query that fails is that failure, never an empty list.
+
+Two properties of a swapchain are the program's choice, because they cost something and
+only the program knows whether it needs them:
+
+- `Swapchain.wantsTransferSource` (default false) asks for `TRANSFER_SRC` images, which
+  a screenshot or a loupe copies from. They are granted where the surface offers them;
+  `Swapchain.usage` says whether it did.
+- `Swapchain.clipped` (default true) lets the presentation engine leave out pixels that
+  another window covers. A program whose every pixel counts sets it false.
+
+`Swapchain.build` creates exactly the swapchain a `SwapchainChoice` names, with no policy
+of its own, for a renderer that decides the rest itself. Neither it nor `Swapchain.create`
+and `recreate` need `Presenter`: the borrow around them (§8.1) is then the caller's to
+make and to check.
+
 `presentFrame` runs the program's `record` between the acquire and the submit. When it
 fails, or ends the borrow, the frame's slot is submitted all the same and only the
 present is left out, so no later call waits for that frame. Its image stays acquired

@@ -13,7 +13,7 @@ pipeline still builds from any SPIR-V a caller passes: the test pattern's.
 */
 module sparkles.vulkan_wsi.triangle;
 
-import sparkles.base.expected : Expected, err, ok;
+import sparkles.vulkan_wsi.error;
 
 import sparkles.base.text.cstring : toTempStringz;
 import sparkles.shaders.layout : layoutOf, Rule, writeLayout;
@@ -60,14 +60,14 @@ Record one frame: begin the pass, set the dynamic state, draw three vertices.
 With `gpu`, the frame slot's commands are timed as scope `"frame"`, and the
 draw within them as `"triangle"`; collect the slot before recording it.
 */
-Expected!(void, string) record(Context)(ref Context vk, ref CommandPool pool,
+PresentationResult!void record(Context)(ref Context vk, ref CommandPool pool,
     ref Pipeline pipeline, ref RenderTarget target, ref Swapchain sc,
     uint frame, uint imageIndex, VkExtent2D drawExtent,
     scope const(void)[] pushConstants = null, GpuProfiler* gpu = null) @system
 {
     auto begun = pool.begin(vk, frame);
     if (begun.hasError)
-        return err!void("vkBeginCommandBuffer: " ~ describeResult(begun.error));
+        return presentationErr("vkBeginCommandBuffer", begun.error);
 
     auto cmd = begun.value;
     if (gpu !is null)
@@ -170,9 +170,9 @@ Expected!(void, string) record(Context)(ref Context vk, ref CommandPool pool,
 
     auto ended = pool.end(vk, frame);
     if (ended.hasError)
-        return err!void("vkEndCommandBuffer: " ~ describeResult(ended.error));
+        return presentationErr("vkEndCommandBuffer", ended.error);
 
-    return ok!string();
+    return presentationOk();
 }
 
 package void beginRendering(Context)(ref Context vk, VkCommandBuffer cmd,
@@ -231,7 +231,7 @@ struct RenderTarget
 
     @disable this(this);
 
-    static Expected!(void, string) create(Context)(out RenderTarget t, ref Context vk,
+    static PresentationResult!void create(Context)(out RenderTarget t, ref Context vk,
         ref Swapchain sc) @system
     {
         t.dynamicRendering = vk.dynamicRendering;
@@ -292,14 +292,14 @@ struct RenderTarget
         auto pass = vk.device.createRenderPass(
             vk.device.device, &passInfo, null, &t.renderPass).check;
         if (pass.hasError)
-            return err!void("vkCreateRenderPass: " ~ describeResult(pass.error));
+            return presentationErr("vkCreateRenderPass", pass.error);
 
         return t.createViewsOrDestroy(vk, sc);
     }
 
     // At creation, a failure leaves nothing behind: the render pass goes
     // too.
-    private Expected!(void, string) createViewsOrDestroy(Context)(ref Context vk,
+    private PresentationResult!void createViewsOrDestroy(Context)(ref Context vk,
         ref Swapchain sc) @system
     {
         auto made = createViews(vk, sc);
@@ -315,13 +315,13 @@ struct RenderTarget
     change, and the pipeline was built against this handle. Recreating it
     would be legal (compatible render passes) and a waste.
     */
-    Expected!(void, string) rebind(Context)(ref Context vk, ref Swapchain sc) @system
+    PresentationResult!void rebind(Context)(ref Context vk, ref Swapchain sc) @system
     {
         destroyViews(vk);
         return createViews(vk, sc);
     }
 
-    private Expected!(void, string) createViews(Context)(ref Context vk, ref Swapchain sc)
+    private PresentationResult!void createViews(Context)(ref Context vk, ref Swapchain sc)
         @system
     {
         if (views.length != sc.images.length)
@@ -349,7 +349,7 @@ struct RenderTarget
             if (view.hasError)
             {
                 destroyViews(vk);
-                return err!void("vkCreateImageView: " ~ describeResult(view.error));
+                return presentationErr("vkCreateImageView", view.error);
             }
 
             if (dynamicRendering)
@@ -370,11 +370,11 @@ struct RenderTarget
             if (fb.hasError)
             {
                 destroyViews(vk);
-                return err!void("vkCreateFramebuffer: " ~ describeResult(fb.error));
+                return presentationErr("vkCreateFramebuffer", fb.error);
             }
         }
 
-        return ok!string();
+        return presentationOk();
     }
 
     void destroy(Context)(ref Context vk) @system nothrow
@@ -468,7 +468,7 @@ version (SparklesVulkanWsiTriangle)
     named after its D function, and the push-constant range of
     `TriangleView`, for the stages whose entry points declare it.
     */
-    Expected!(void, string) createTriangle(Context)(out Pipeline p, ref Context vk,
+    PresentationResult!void createTriangle(Context)(out Pipeline p, ref Context vk,
         VkFormat colorFormat, VkRenderPass renderPass = null) @system
         => Pipeline.create(p, vk, colorFormat, renderPass, triangleVert, triangleFrag,
             cast(uint) triangleViewBytes, false, __traits(identifier, triangleVertex),
@@ -499,7 +499,7 @@ struct Pipeline
     specialization constant 0, set to `srgbTarget`. A `setLayout` is the
     layout of descriptor set 0, for shaders that bind resources.
     */
-    static Expected!(void, string) create(Context)(out Pipeline p, ref Context vk,
+    static PresentationResult!void create(Context)(out Pipeline p, ref Context vk,
         VkFormat colorFormat, VkRenderPass renderPass,
         immutable(uint)[] vertCode, immutable(uint)[] fragCode,
         uint pushConstantBytes = 0, bool srgbTarget = false,
@@ -612,7 +612,7 @@ struct Pipeline
         auto layoutMade = vk.device.createPipelineLayout(
             vk.device.device, &layoutInfo, null, &p.layout).check;
         if (layoutMade.hasError)
-            return err!void("vkCreatePipelineLayout: " ~ describeResult(layoutMade.error));
+            return presentationErr("vkCreatePipelineLayout", layoutMade.error);
 
         auto format = colorFormat;
         auto rendering = vkInfo(VkPipelineRenderingCreateInfo(
@@ -657,7 +657,7 @@ struct Pipeline
         if (made.hasError)
         {
             p.destroy(vk);
-            return err!void("vkCreateGraphicsPipelines: " ~ describeResult(made.error));
+            return presentationErr("vkCreateGraphicsPipelines", made.error);
         }
         with (VkPipelineCreationFeedbackFlagBits)
             if (askFeedback && (whole.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
@@ -668,7 +668,7 @@ struct Pipeline
                 p.creationNanos = whole.duration;
             }
 
-        return ok!string();
+        return presentationOk();
     }
 
     void destroy(Context)(ref Context vk) @system nothrow
@@ -689,7 +689,7 @@ struct Pipeline
     }
 }
 
-private Expected!(void, string) createModule(Context)(ref Context vk,
+private PresentationResult!void createModule(Context)(ref Context vk,
     immutable uint[] words, out VkShaderModule mod) @system
 {
     auto info = vkInfo(VkShaderModuleCreateInfo(
@@ -700,8 +700,8 @@ private Expected!(void, string) createModule(Context)(ref Context vk,
     auto made = vk.device.createShaderModule(
         vk.device.device, &info, null, &mod).check;
     return made.hasError
-        ? err!void("vkCreateShaderModule: " ~ describeResult(made.error))
-        : ok!string();
+        ? presentationErr("vkCreateShaderModule", made.error)
+        : presentationOk();
 }
 
 version (unittest)

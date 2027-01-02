@@ -280,7 +280,7 @@ private ubyte[] draw(ref VulkanDevice d, ref Pipeline pipeline, uint width, uint
     // Record: clear, draw, and copy the image out.
     CommandPool pool;
     const pooled = CommandPool.create(pool, d, 1);
-    assert(!pooled.hasError, pooled.error);
+    assert(!pooled.hasError, pooled.error.message);
     scope (exit) pool.destroy(d);
     auto begun = pool.begin(d, 0);
     assert(!begun.hasError);
@@ -462,7 +462,7 @@ private string compare(const(ubyte)[] pixels, uint width, uint height)
     auto built = Pipeline.create(pipeline, d, VkFormat.VK_FORMAT_R8G8B8A8_UNORM, null, vert, frag,
         cast(uint) triangleViewBytes, false, __traits(identifier, triangleVertex),
         __traits(identifier, triangleFragment), triangleViewStages);
-    assert(!built.hasError, built.error);
+    assert(!built.hasError, built.error.message);
 
     foreach (e; extents)
     {
@@ -564,7 +564,7 @@ version (VulkanWsiReadbackProbes)
         auto built = Pipeline.create(pipeline, d, VkFormat.VK_FORMAT_R8G8B8A8_UNORM, null, vert,
             moduleOf(out_, e.entry, "frag"), 0, false, __traits(identifier, probeVertex), e.entry,
             0, setLayout);
-        assert(!built.hasError, built.error);
+        assert(!built.hasError, built.error.message);
         const pixels = draw(d, pipeline, 2, 2, set);
         pipeline.destroy(d);
         foreach (ch; 0 .. 4)
@@ -638,7 +638,7 @@ private void checkFragmentStage(string suffix, string test) @system
         auto built = Pipeline.create(pipeline, d, VkFormat.VK_FORMAT_R8G8B8A8_UNORM, null,
             moduleOf(out_, vertex ~ suffix, "vert"), moduleOf(out_, fragment ~ suffix, "frag"), 0,
             false, vertex, fragment, 0);
-        assert(!built.hasError, built.error);
+        assert(!built.hasError, built.error.message);
         const pixels = draw(d, pipeline, stageSize, stageSize);
         pipeline.destroy(d);
         foreach (row; 0 .. stageSize)
@@ -744,7 +744,7 @@ private SampledImage sampledImage(ref VulkanDevice d, uint width, uint height,
 
     CommandPool pool;
     const pooled = CommandPool.create(pool, d, 1);
-    assert(!pooled.hasError, pooled.error);
+    assert(!pooled.hasError, pooled.error.message);
     scope (exit) pool.destroy(d);
     auto begun = pool.begin(d, 0);
     assert(!begun.hasError);
@@ -866,7 +866,7 @@ version (VulkanWsiReadbackProbes)
     auto built = Pipeline.create(pipeline, d, VkFormat.VK_FORMAT_R8G8B8A8_UNORM, null,
         moduleOf(out_, vertex, "vert"), moduleOf(out_, "stageSamplers", "frag"), 0, false, vertex,
         "stageSamplers", 0, setLayout);
-    assert(!built.hasError, built.error);
+    assert(!built.hasError, built.error.message);
     const pixels = draw(d, pipeline, 8, 1, set);
     pipeline.destroy(d);
 
