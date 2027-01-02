@@ -264,6 +264,9 @@ struct Presenter
         VkPresentModeKHR presentMode = anyPresentMode, bool growOnly = false, Io io = null) @system
     {
         auto started = MonoTime.currTime;
+        auto settled = sync.settle(vk);
+        if (settled.hasError)
+            return err!SwapchainResize("vkQueueSubmit: " ~ describeResult(settled.error));
         auto waited = sync.waitAll(vk);
         timing.waitAll = MonoTime.currTime - started;
         if (waited.hasError)
@@ -381,6 +384,10 @@ PresentationResult!FrameResult presentFrame(alias record, Context, Io = typeof(n
             return ok!string(result);
 
         auto started = MonoTime.currTime;
+        // First, by itself: a submit that fails again is not the wait failing.
+        auto settled = sync.settle(vk);
+        if (settled.hasError)
+            return err!FrameResult("vkQueueSubmit: " ~ describeResult(settled.error));
         // Not `waitForFrame` when nothing may wait: its result counts
         // `VK_TIMEOUT` as success, as Vulkan counts every non-negative code,
         // and a slot still in flight must not be acquired, reset or re-recorded.
@@ -657,6 +664,99 @@ version (unittest)
     assert(!rejected.hasError && !rejected.value.presented && rejected.value.stale);
     assert(submits == 2 && p.stats.framesPresented == 1 && p.stats.presentOutOfDate == 1);
     presentAnswer = VkResult.VK_SUCCESS;
+}
+
+version (unittest)
+{
+    // Fences that behave, and submits that can fail: a reset takes the signal
+    // away, a submit gives it back at once, and a wait without a limit for a
+    // fence that nobody will signal is reported instead of made.
+    private bool[void*] unsignalledFences;
+    private bool wouldHang;
+    private size_t submitsToFail, fencesMade;
+
+    private extern (C) nothrow
+    {
+        VkResult tellingWait(VkDevice, uint count, const(VkFence)* fences, VkBool32, ulong timeout)
+        {
+            foreach (fence; fences[0 .. count])
+                if (cast(void*) fence in unsignalledFences)
+                {
+                    wouldHang |= timeout == ulong.max;
+                    return VkResult.VK_TIMEOUT;
+                }
+            return VkResult.VK_SUCCESS;
+        }
+        VkResult tellingReset(VkDevice, uint count, const(VkFence)* fences)
+        {
+            foreach (fence; fences[0 .. count])
+                unsignalledFences[cast(void*) fence] = true;
+            return VkResult.VK_SUCCESS;
+        }
+        VkResult failingSubmit(VkQueue, uint, const(VkSubmitInfo)* info, VkFence fence)
+        {
+            assert(info.waitSemaphoreCount == 1, "the acquire's semaphore is waited for");
+            ++submits;
+            if (submitsToFail)
+            {
+                --submitsToFail;
+                return VkResult.VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            unsignalledFences.remove(cast(void*) fence);
+            return VkResult.VK_SUCCESS;
+        }
+        VkResult ownFence(VkDevice, const(VkFenceCreateInfo)*, const(VkAllocationCallbacks)*, VkFence* f)
+        {
+            *f = cast(VkFence) cast(void*) (0x1000 + ++fencesMade);
+            return VkResult.VK_SUCCESS;
+        }
+    }
+
+    private FrameVk failingSubmitVk()
+    {
+        FrameVk vk;
+        vk.device.waitForFences = &tellingWait;
+        vk.device.resetFences = &tellingReset;
+        vk.device.queueSubmit = &failingSubmit;
+        vk.device.createFence = &ownFence;
+        unsignalledFences = null;
+        wouldHang = false;
+        submitsToFail = submits = 0;
+        fenceAnswer = acquireAnswer = presentAnswer = waitAnswer = VkResult.VK_SUCCESS;
+        return vk;
+    }
+}
+
+@("vulkan_wsi.presenter.aSubmitThatFailsMakesNobodyWait")
+@system unittest
+{
+    import std.algorithm.searching : startsWith;
+    import std.conv : text;
+
+    // No memory for a frame's submit: nothing signals its slot's fence, and
+    // the next call would wait for it for ever. It submits the slot again
+    // instead, and fails at once while that fails too.
+    FrameVk vk = failingSubmitVk();
+    Presenter p;
+    CommandPool pool;
+    readyPresenter(p, vk, pool);
+    auto record(uint) => ok!string();
+
+    submitsToFail = 1;
+    auto failed = p.presentFrame!record(vk, pool);
+    assert(failed.hasError && submits == 1);
+    foreach (_; 0 .. 4) // the slots in turn, twice each
+        assert(p.presentFrame!record(vk, pool).value.presented);
+    assert(!wouldHang && submits == 1 + 1 + 4);
+
+    submitsToFail = 4;
+    assert(p.presentFrame!record(vk, pool).hasError);
+    auto still = p.presentFrame!record(vk, pool);
+    assert(still.error.text.startsWith("vkQueueSubmit"));
+    assert(p.sync.waitAll(vk).error == VkResult.VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(p.sync.finishedWithin(vk, 0).error == VkResult.VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(submitsToFail == 0 && !wouldHang);
+    assert(!p.sync.waitAll(vk).hasError && !wouldHang && unsignalledFences.length == 0);
 }
 
 @("vulkan_wsi.presenter.presentsCarryIdsAndCompleteWithoutWaiting")

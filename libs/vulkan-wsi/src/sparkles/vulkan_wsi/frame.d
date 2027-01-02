@@ -167,6 +167,10 @@ struct FrameSync
     private bool _presentationCompletionKnown;
     private ulong _completedPresentEpoch;
 
+    /// Per frame slot: its submit failed, so its fence is unsignalled and its
+    /// acquire's semaphore is not waited for, until $(LREF settle) submits.
+    private bool[] _unsettled;
+
     private uint _frame;
 
     @disable this(this);
@@ -191,6 +195,7 @@ struct FrameSync
         sync._imagePresented = new bool[imageCount];
         sync._acquireProofEpoch = new ulong[framesInFlight];
         sync._acquireProofPending = new bool[framesInFlight];
+        sync._unsettled = new bool[framesInFlight];
 
         auto semInfo = vkInfo(VkSemaphoreCreateInfo());
 
@@ -313,6 +318,29 @@ struct FrameSync
         => _renderFinished[imageIndex];
 
     /**
+    Submits what a failed submit left owing: no commands, only the wait for the
+    slot's acquire and the signal of its fence. Without it nothing would ever
+    signal that fence.
+
+    The waits below begin with this, so a failed submit makes none of them wait
+    for ever: they work again, or return the error of this submit at once. Call
+    it first to tell that error from the wait's own.
+    */
+    VkExpected!void settle(Context)(ref Context vk) @system nothrow
+    {
+        foreach (slot, unsettled; _unsettled)
+            if (unsettled)
+            {
+                // A submit that failed for want of memory left the semaphore
+                // and the fence as they were, so this is the same one again.
+                auto again = submitSlot(vk, cast(uint) slot, null, null);
+                if (again.hasError)
+                    return again;
+            }
+        return check(VkResult.VK_SUCCESS);
+    }
+
+    /**
     Wait for the current slot's previous submit to finish.
 
     Does $(B not) reset the fence — see the note on $(LREF FrameSync).
@@ -321,6 +349,9 @@ struct FrameSync
         ulong timeout = ulong.max)
         @system nothrow
     {
+        auto settled = settle(vk);
+        if (settled.hasError)
+            return settled;
         auto fence = _inFlight[_frame];
         const result = vk.device.waitForFences(vk.device.device, 1, &fence, VK_TRUE, timeout);
         if (result == VkResult.VK_SUCCESS) frameCompleted(_frame);
@@ -343,6 +374,9 @@ struct FrameSync
         if (guard is null || guard is _inFlight[_frame])
             return check(VkResult.VK_SUCCESS);
 
+        auto settled = settle(vk);
+        if (settled.hasError)
+            return settled;
         const result = vk.device.waitForFences(vk.device.device, 1, &guard, VK_TRUE, timeout);
         if (result == VkResult.VK_SUCCESS)
             foreach (slot, fence; _inFlight) if (guard is fence) frameCompleted(cast(uint)slot);
@@ -354,7 +388,7 @@ struct FrameSync
 
     Call once the acquire has succeeded and $(LREF waitForImage) has returned —
     past this point the fence is unsignalled, so the frame $(I must) reach a
-    submit or the slot deadlocks.
+    submit or the slot deadlocks. One that fails counts: $(LREF settle).
     */
     VkExpected!void beginFrame(Context)(ref Context vk, uint imageIndex)
         @system nothrow
@@ -383,9 +417,18 @@ struct FrameSync
         @system nothrow
     in (imageIndex < _renderFinished.length, "image index is out of range")
     {
-        auto wait = _imageAvailable[_frame];
         auto signal = _renderFinished[imageIndex];
         auto buffer = cmd;
+        auto submitted = submitSlot(vk, _frame, (&buffer)[0 .. 1], (&signal)[0 .. 1]);
+        if (!submitted.hasError) noteSubmit(imageIndex);
+        return submitted;
+    }
+
+    // Waits for the acquire of `slot` and signals its fence, `buffers` between.
+    private VkExpected!void submitSlot(Context)(ref Context vk, uint slot,
+        scope VkCommandBuffer[] buffers, scope VkSemaphore[] signals) @system nothrow
+    {
+        auto wait = _imageAvailable[slot];
         VkPipelineStageFlags waitStage =
             VkPipelineStageFlagBits.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 
@@ -393,15 +436,15 @@ struct FrameSync
             waitSemaphoreCount: 1,
             pWaitSemaphores: &wait,
             pWaitDstStageMask: &waitStage,
-            commandBufferCount: 1,
-            pCommandBuffers: &buffer,
-            signalSemaphoreCount: 1,
-            pSignalSemaphores: &signal,
+            commandBufferCount: cast(uint) buffers.length,
+            pCommandBuffers: buffers.ptr,
+            signalSemaphoreCount: cast(uint) signals.length,
+            pSignalSemaphores: signals.ptr,
         ));
 
-        const result = vk.device.queueSubmit(vk.queue, 1, &info, _inFlight[_frame]);
-        if (result == VkResult.VK_SUCCESS) noteSubmit(imageIndex);
-        return check(result);
+        auto submitted = check(vk.device.queueSubmit(vk.queue, 1, &info, _inFlight[slot]));
+        _unsettled[slot] = submitted.hasError;
+        return submitted;
     }
 
     /// Move to the next frame slot, wrapping.
@@ -429,6 +472,9 @@ struct FrameSync
         if (_inFlight.length == 0)
             return check(VkResult.VK_SUCCESS);
 
+        auto settled = settle(vk);
+        if (settled.hasError)
+            return settled;
         const result = vk.device.waitForFences(vk.device.device, cast(uint) _inFlight.length,
             _inFlight.ptr, VK_TRUE, timeout);
         if (result == VkResult.VK_SUCCESS)
@@ -449,6 +495,9 @@ struct FrameSync
     {
         if (_inFlight.length == 0)
             return ok!VkResult(true);
+        auto settled = settle(vk);
+        if (settled.hasError)
+            return err!bool(settled.error);
         const r = vk.device.waitForFences(vk.device.device, cast(uint) _inFlight.length,
             _inFlight.ptr, VK_TRUE, timeoutNs);
         return r == VkResult.VK_TIMEOUT ? ok!VkResult(false) : check(r, true);
@@ -614,6 +663,7 @@ struct FrameSync
         _imagePresented = null;
         _acquireProofEpoch = null;
         _acquireProofPending = null;
+        _unsettled = null;
         _presentationCompletionKnown = false;
         _completedPresentEpoch = 0;
         _frame = 0;
@@ -646,8 +696,10 @@ struct FrameSync
         VkDevice device;
         VkResult waitForFences(VkDevice, uint, const(VkFence)*, VkBool32, ulong)
             @safe pure nothrow @nogc => VkResult.VK_TIMEOUT;
+        VkResult queueSubmit(VkQueue, uint, const(VkSubmitInfo)*, VkFence)
+            @safe pure nothrow @nogc => assert(false, "no submit failed");
     }
-    static struct TimeoutContext { TimeoutDevice device; }
+    static struct TimeoutContext { TimeoutDevice device; VkQueue queue; }
     TimeoutContext vk;
     cast(void) sync.waitForFrame(vk, 0);
     assert(!sync.presentationCompletionKnown, "a timed-out fence provides no completion proof");
@@ -765,8 +817,11 @@ struct FrameSync
                 return answer;
             }
             auto waitForFences = &wait;
+            VkResult queueSubmit(VkQueue, uint, const(VkSubmitInfo)*, VkFence)
+                @safe pure nothrow @nogc => assert(false, "no submit failed");
         }
         Device device;
+        VkQueue queue;
     }
 
     Fake vk;
