@@ -218,10 +218,11 @@ or submitted in a command buffer recorded before the lease ended, one report
 at that `submit`, after the thread check and the loss and before every other
 check, none of which is made of a command that enters a recording already
 poisoned or one whose lease has ended, while the command that poisons a
-recording is checked like any other (RHW2, RHC11); a presenter
-call from a thread other than its connection's owner
-thread
-(RHW6); a presenter created for a window that still has a presenter,
+recording is checked like any other (RHW2, RHC11); a lease presented or
+discarded after its end, or to another presenter than its own (RHW2); a
+presenter call from a thread other than its connection's owner thread (RHW6);
+a presenter reattached while its device is live (RHW7); a presenter created
+for a window that still has a presenter,
 attached, detached, parked or retained (RHW1); a drained device destroyed while presenter state is still parked
 with it, or a lost device destroyed, drained or not, while a presenter
 is still attached to it (RHW7); a quiesced

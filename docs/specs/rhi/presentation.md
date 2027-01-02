@@ -128,8 +128,11 @@ that lease, and by nothing recorded for a later one. Recording or submitting a
 handle of a lease that ended on a live device is a programmer error the debug
 mode **must** report when it sees that use, in the order given below, even
 when a later acquire returns the same image; a copy of a handle the program
-merely keeps is no use. A lease **may** be discarded
-unpresented, as RHW9 says.
+merely keeps is no use. A lease **may** be discarded unpresented, as RHW9
+says. A present or a discard given a lease that has ended, or another
+presenter's, **must** do nothing in any build and return `invalidArgument`;
+the debug mode reports it once, after the checks of steps 1 and 2 below
+([RHI-D187](./decisions.md#rhi-d187-what-the-presenter-s-table-of-states-left-open)).
 
 A lease ends when a submission that presents it is accepted, when it is
 discarded, by the program or by
@@ -300,7 +303,9 @@ them (`framebufferOnly` off) only if the presenter was created to.
 
 **RHW3: The window decides the extent.** When the surface reports no extent
 of its own, the image extent **must** be the window's size in pixels,
-passed to each acquire. A Metal layer never reports one.
+passed to each acquire. A Metal layer never reports one. A surface whose own
+extent has no area takes none, so an acquire that must create a swapchain on
+it returns `invalidArgument`.
 
 **RHW4: Timeline-only public API.** Presenting **must** take the frame's
 lease and `SubmitDesc` and submit it, to queue zero, together with the window
@@ -756,8 +761,12 @@ device, once RHW6's checks have passed, **must** fail with `deviceLost` until
 the lost device's drain is
 established ([RHQ6](./submission.md#_2-device-loss)), because the window's
 surface and swapchain, or its layer, stay with the lost device until then; once it is
-established, reattaching **must** rebuild that state for the same window, with the window, its event
-loop and the program's reference to the presenter untouched. A reattachment
+established, reattaching **must** rebuild that state for the same window, with
+the window, its event loop and the program's reference to the presenter
+untouched. Before it touches anything, a reattachment **must** return
+`invalidArgument` for a presenter whose own device is live, and then
+`deviceLost` where the new device is lost, the one the presenter is attached
+to included. A reattachment
 **must** release the whole old native state first and only then create the new
 one. A creation that then fails returns what a presenter's creation returns
 for that failure (RHW1, RHW9), on Vulkan by RHW1's table, releases whatever it
@@ -816,8 +825,9 @@ system: where a borrow is required (RHW6) it is the ready borrow, and
 elsewhere a token of the open connection, which the window system's package
 gives out with or without a window and which nothing has to make ready. Any
 connection's is good, whether or not anything is parked for it. Once RHW6's
-checks have passed, and before the
-drain is established, or under quarantine, it **must** return `deviceLost` and
+checks have passed, it **must** return `none` on a live device, with which
+nothing can be parked; on a lost one before the drain is established, or under
+quarantine, it **must** return `deviceLost` and
 release nothing, the state
 staying parked or retained; after the drain it returns `none`, also where
 nothing is parked for that connection, and a later call finds nothing to

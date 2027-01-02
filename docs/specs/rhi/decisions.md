@@ -3800,6 +3800,33 @@ that knows it. A rebuild on the surface the presenter already has makes the
 same check, since a surface's answers **may** change while it lives; it has no
 surface of its own to release, and the old swapchain stays.
 
+### RHI-D187: What the presenter's table of states left open
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit when** a program has a use for reattaching a presenter of a live
+device.
+
+Every state of a presenter was set against every public call. Five cells had no
+answer, or one that was not true:
+
+- A present or a discard given a lease that has ended, twice discarded for
+  instance, or another presenter's. The lease's serial tells, so every build
+  refuses it with `invalidArgument`, and the debug mode reports it. Left
+  undefined, it could consume an acquisition twice.
+- A reattachment of a presenter whose device is live. Nothing has to be rebuilt,
+  and the release before the creation would skip every cleanup a destruction
+  owes, so it is `invalidArgument`.
+- A reattachment to a device already lost. It is `deviceLost` before the old
+  state is released, not after, so the presenter does not end detached for
+  nothing.
+- `releaseParkedPresenters` of a live device gave `deviceLost`, which is false.
+  Nothing is parked there, and it is `none`, as after a drain.
+- A surface that reports an extent of its own without area, while the program
+  still passes the window's last size. `paused` promises that no native call was
+  made, which is no longer so, and no swapchain can be made of it: it is the
+  `invalidArgument` of any extent the window system does not take, until the
+  program passes the size without area and gets `paused`.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
