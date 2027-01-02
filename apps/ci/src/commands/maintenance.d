@@ -310,7 +310,7 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
         {
             import graph_driver : layoutIdle, pruneLayoutsOp;
 
-            cast(void) storeOperation(graphCache, pruneLayoutsOp(layoutIdle()), discard); // BGS10
+            cast(void) storeOperation(graphCache, pruneLayoutsOp(layoutIdle(), run: true), discard); // BGS10
         }
     }
     writeln();

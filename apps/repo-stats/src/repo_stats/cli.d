@@ -359,10 +359,18 @@ struct CacheVerifyCmd
 
         auto entries = cache.listEntries();
         auto corrupt = cache.store.verify();
-        const okCount = entries.length >= corrupt.length ? entries.length - corrupt.length : 0;
+        const unverified = cache.store.unverified;
+        // What verification could not judge is neither counted verified nor
+        // hidden behind a corrupt count (codex review 32, finding 10; codex
+        // review 33, finding 15; agy review 33, finding 18).
+        const judged = corrupt.length + unverified.length;
+        const okCount = entries.length >= judged ? entries.length - judged : 0;
         writefln("verified %s/%s entries in %s", okCount, entries.length, rootPath);
-        if (corrupt.length)
-            return failRun(text(corrupt.length, " cache entries failed verification"));
+        foreach (what; unverified)
+            writefln("not verified: %s", what);
+        if (corrupt.length || unverified.length)
+            return failRun(text(corrupt.length, " cache entries failed verification, ", unverified.length,
+                " could not be verified"));
         return ranOk();
     }
 }

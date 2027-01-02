@@ -1330,11 +1330,13 @@ string layoutIdle()
 }
 
 /// The store operation that prunes the older layouts idle for `age`, or
-/// for BGS10's week when `age` is empty or no age.
-string pruneLayoutsOp(string age)
+/// for BGS10's week when `age` is empty or no age. `run` names a run's own
+/// pruning, which leaves a layout without a layout lock (store ST29).
+string pruneLayoutsOp(string age, bool run = false)
 {
     const a = age.length ? parseAge(age) : Nullable!Duration.init;
-    return a.isNull ? "prune-layouts" : text("prune-layouts=", a.get.total!"seconds");
+    const op = run ? "prune-layouts-run" : "prune-layouts";
+    return a.isNull ? op : text(op, "=", a.get.total!"seconds");
 }
 
 /// An age: `<n>d` (at most six digits) as well as `parseLimit`'s forms, or
@@ -1358,6 +1360,7 @@ Nullable!Duration parseAge(string s)
     assert(parseLimit("99999999999999999999h").isNull && parseLimit("9999999h").get == 9_999_999.hours);
     assert(pruneLayoutsOp("") == "prune-layouts" && pruneLayoutsOp("2d") == "prune-layouts=172800");
     assert(pruneLayoutsOp("0") == "prune-layouts=0" && pruneLayoutsOp("soon") == "prune-layouts");
+    assert(pruneLayoutsOp("2d", run: true) == "prune-layouts-run=172800" && pruneLayoutsOp("", run: true) == "prune-layouts-run");
 }
 
 /// The weight a run admits at once; 0 for one per processor.
@@ -2944,6 +2947,47 @@ private bool evictionDue(string store)
 }
 
 /*
+Store ST29: what a run's pruning `said` of the layouts only a person's request
+removes, null when it named none or an earlier run has told of the same ones,
+kept in `<cache>/build/layouts-told`.
+*/
+private string untoldLayouts(string cache, string said)
+{
+    import std.algorithm.iteration : filter, joiner, splitter;
+    import std.algorithm.searching : canFind;
+    import std.file : exists, readText, write;
+
+    const lines = said.splitter('\n').filter!(l => l.canFind("only `ci cache prune-layouts` removes it")).joiner("\n").to!string;
+    const told = buildPath(cache, "build", "layouts-told");
+    try
+    {
+        if (!lines.length || exists(told) && readText(told) == lines)
+            return null;
+        write(told, lines);
+    }
+    catch (Exception)
+    {
+    }
+    return lines;
+}
+
+@("graph_driver.untoldLayouts")
+@system unittest
+{
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir;
+    import std.process : thisProcessID;
+
+    const cache = buildPath(tempDir, text("untold-", thisProcessID));
+    mkdirRecurse(buildPath(cache, "build"));
+    scope (exit)
+        rmdirRecurse(cache);
+    const line = "the older layout v7 is unused, and only `ci cache prune-layouts` removes it, once it can";
+    assert(untoldLayouts(cache, "0 older layouts removed\n") is null);
+    assert(untoldLayouts(cache, line ~ "\n0 older layouts removed\n") == line);
+    assert(untoldLayouts(cache, line ~ "\n0 older layouts removed\n") is null, "told once");
+}
+
+/*
 BGS10: whether a run should look for older layouts to collect: when it last
 looked, by `<cache>/build/layouts-checked`, is an hour gone or unknown. It
 dates the look now, so another run within the hour leaves it.
@@ -2976,6 +3020,11 @@ void finishRun(ref PreparedRun p, const RunOptions o)
     p.keeping = null;
     import std.array : appender;
     import std.file : exists, readText;
+    import sparkles.base.logger : info, warning;
+
+    // Store ST32: the run went on without the store, and says why.
+    if (o.cache.length && !p.dry && p.run.stats.storeRefused.length)
+        warning(i"the store beneath $(o.cache) was refused, so nothing was reused or kept: $(p.run.stats.storeRefused)");
 
     // BGS5: eviction after the run, off its publish path.
     if (o.cache.length && !p.dry)
@@ -2993,7 +3042,12 @@ void finishRun(ref PreparedRun p, const RunOptions o)
         // `SPARKLES_STORE_LAYOUT_IDLE` (an age, a week when unset), looked
         // for at most once an hour by a run that published nothing.
         if (p.run.stats.published || layoutsDue(o.cache))
-            cast(void) storeOperation(o.cache, pruneLayoutsOp(layoutIdle()), discard);
+        {
+            auto said = appender!string;
+            cast(void) storeOperation(o.cache, pruneLayoutsOp(layoutIdle(), run: true), said);
+            if (const left = untoldLayouts(o.cache, said[]))
+                info(i"$(left)");
+        }
     }
     if (exists(buildPath(p.trap, "calls")))
         p.run.dubCalls = readText(buildPath(p.trap, "calls"));

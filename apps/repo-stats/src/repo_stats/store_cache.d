@@ -17,7 +17,7 @@ import std.string : lastIndexOf;
 import sparkles.base.expected : Expected, err, ok;
 import sparkles.base.hash.blake3 : blake3;
 import sparkles.base.sync : Mutex;
-import sparkles.store : EvictionReport, formatVersion, hexOf, Store, StoreEntry;
+import sparkles.store : EvictionReport, formatVersion, hexOf, lastOpenRefusal, Store, StoreEntry;
 import sparkles.wired : fromJSON, toJSON;
 
 @safe:
@@ -100,7 +100,7 @@ struct StoreCache(D)
         StoreCache c;
         const okOpen = Store!D.open(root, holder, c.store);
         if (!okOpen)
-            return err!StoreCache("failed to open repo-stats Store");
+            return err!StoreCache("failed to open repo-stats Store: " ~ lastOpenRefusal());
         c.store.holderAlive = &repoStatsHolderAlive;
         c.refresh = refresh;
         c.ttlSeconds = ttlSeconds;
@@ -200,9 +200,13 @@ struct StoreCache(D)
         mu_.lock();
         scope (exit) mu_.unlock();
         const wasBroken = (key in brokenKeys_) !is null;
+        // store ST18: this cache reads blobs only as bytes and hands out no
+        // path, so no consumer of an earlier read is left: its word, now.
+        const replace = replacing || refresh || wasBroken;
         const stored = store.putBlob(key, namespace.idup ~ ":" ~ id.idup, bytes, "repo-stats",
-            replacing: replacing || refresh || wasBroken,
-            alive: delegate(string h) @safe => repoStatsHolderAlive(h));
+            replacing: replace,
+            alive: delegate(string h) @safe => repoStatsHolderAlive(h),
+            word: replace ? store.handOffCount(key) : typeof(store).noWord);
         if (stored)
         {
             mem_[key] = bytes;
