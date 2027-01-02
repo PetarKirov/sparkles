@@ -546,9 +546,12 @@ this page names, **must** produce the expected result in every iteration.
 
 ## 3. Stages and access kinds
 
-The stages of `Stage` **must** be logically ordered as follows. For draws:
-`indirect`, `indexInput`, then `vertex` (or `task` and `mesh`, where
-offered), `depthStencilTests`, `fragment` and `colorOutput`;
+The stages of `Stage` **must** be logically ordered as follows. For draws with
+a vertex stage: `indirect`, `indexInput`, `vertex`, `depthStencilTests`,
+`fragment` and `colorOutput`. For draws with a mesh stage, where offered:
+`indirect`, `task`, `mesh`, `depthStencilTests`, `fragment` and `colorOutput`.
+Neither `indexInput` nor `vertex` is logically before or after `task` or
+`mesh` ([RHI-D258](./decisions.md#rhi-d258-index-input-is-no-mesh-stage)).
 `depthStencilTests` holds both the early tests, before `fragment`, and the
 late ones, after it, and **must** be treated as both. For dispatches:
 `indirect`, then `compute`. `transfer` and `host` stand apart: neither is

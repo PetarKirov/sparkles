@@ -1613,7 +1613,9 @@ directory, produced by the code committed beside it; all were recorded between
     compute stage, a barrier to `compute`, then a barrier from `compute`
     and `vertex` to the reader: ordered, since the scopes intersect; its
     twin, whose second barrier's source stages share no stage with the
-    first's widened destination, is reported (RHS1, RHI-D56). On one
+    first's widened destination, is reported (RHS1, RHI-D56). So is a write, a
+    barrier to `indexInput` and then one from `mesh` to the reader, which with
+    `vertex` for `mesh` is ordered (RHI-D258). On one
     queue, a write in one submission and a read in the next ordered by a
     barrier at the start of the second: clean; the same across two queues:
     a hazard (RHS5, RHI-D68). A transfer writes a texture, a barrier makes it

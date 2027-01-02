@@ -5186,6 +5186,19 @@ reports it and no build pays for it.
 - A depth clear is saturated without losing its fraction, which RHG12's "in the
   same way" left open.
 
+### RHI-D258: Index input is no mesh stage
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** section 3 of the commands.
+
+The order read "`indexInput`, then `vertex` (or `task` and `mesh`)", which puts
+the index fetch before a mesh draw or does not, as one reads it. Vulkan has two
+pipelines: the primitive one goes from the indirect read through the index fetch
+to the vertex shader, and the mesh one from the indirect read to the task shader
+([their order](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-pipeline-stages-types)).
+A mesh draw takes no indices, so a barrier to `indexInput` does not hold it, and
+two chains cannot meet there. The widening of RHS1 follows each pipeline.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the
