@@ -27,7 +27,8 @@ import sparkles.rhi.vulkan.flags : VK_FORMAT_FEATURE_2_BLIT_DST_BIT, VK_FORMAT_F
     VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT;
 import sparkles.rhi.vulkan.descriptors : HeapShape, maxDescriptorSize, shapeOf;
 import sparkles.rhi.vulkan.loader : GlobalCommands, InstanceCommands;
-import sparkles.rhi.vulkan.memory : heapMemoryTypes, probeTextures, rankMemoryTypes, shapeFlags, supported;
+import sparkles.rhi.vulkan.memory : allocate, heapMemoryTypes, heapUsage, probeTextures, rankMemoryTypes, releaseHeap,
+    shapeFlags, supported;
 import sparkles.rhi.vulkan.queue : resize, statusOf, waitIdle;
 import sparkles.rhi.vulkan.state;
 import sparkles.rhi.observation : NativeResult;
@@ -686,6 +687,11 @@ private GpuError openDevice(ref DeviceState d, ref const DeviceDesc desc, Extra 
         d.diagnostics.report("createDevice: the driver lacks ", name);
         return GpuError.unsupported;
     }
+    if (d.caps.meshShading && d.commands.cmdDrawMeshTasksEXT is null)
+    {
+        d.diagnostics.report("createDevice: the driver lacks ", "vkCmdDrawMeshTasksEXT");
+        return GpuError.unsupported;
+    }
 
     bool ok;
     d.queues = makeArray!QueueState(total, ok);
@@ -713,6 +719,20 @@ private GpuError openDevice(ref DeviceState d, ref const DeviceDesc desc, Extra 
         d.diagnostics.report("createDevice: no memory type holds the device's textures");
         return GpuError.unsupported;
     }
+    return openSpare(d);
+}
+
+/// Sets aside what an indirect draw over no indices binds, since recording
+/// allocates nothing.
+private GpuError openSpare(ref DeviceState d) @nogc
+{
+    d.spare = make!NativeHeap();
+    if (d.spare is null)
+        return GpuError.outOfMemory;
+    if (const error = allocate(d, *d.spare, noIndicesSize, MemoryType.gpuOnly, heapUsage))
+        return error;
+    auto info = vkInfo(VkBufferDeviceAddressInfo(buffer: d.spare.buffer));
+    d.noIndices = native!"GetBufferDeviceAddress"(d, d.handle, &info);
     return GpuError.none;
 }
 
@@ -752,7 +772,7 @@ private void fillCaps(ref DeviceState d, ref const Candidate c) @nogc
     caps.maxIndexValue = offers!"fullDrawIndexUint32"(c) || limits.maxDrawIndexedIndexValue < always
         ? limits.maxDrawIndexedIndexValue : always;
     if (d.maxAllocations != uint.max)
-        caps.maxLiveHeaps = d.maxAllocations;
+        caps.maxLiveHeaps = d.maxAllocations - 1; // one is the device's own
     caps.samplerAnisotropy = offers!"samplerAnisotropy"(c);
     caps.depthBiasClamp = offers!"depthBiasClamp"(c);
     caps.maxHeapSize = c.maxBufferSize < c.maxAllocationSize ? c.maxBufferSize : c.maxAllocationSize;
@@ -864,6 +884,7 @@ void destroyDevice(Device* device) @nogc
             d.firstDeferred = part.next;
             dropNative(part);
         }
+        dropNative(&d.spare.part);
         // A messenger that outlives the device must not reach it.
         if (d.messenger !is null)
             d.destroyMessenger(d.instance, d.messenger, null);
@@ -885,6 +906,8 @@ private void closeQueues(ref DeviceState d) @nogc
 private void close(ref DeviceState d) @nogc
 {
     closeQueues(d);
+    if (d.spare !is null)
+        releaseHeap(d, &d.spare.part);
     if (d.handle !is null && d.commands.destroyDevice !is null)
         native!"DestroyDevice"(d, d.handle, null);
     if (d.messenger !is null)

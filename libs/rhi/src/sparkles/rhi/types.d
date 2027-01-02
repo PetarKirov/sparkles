@@ -666,7 +666,7 @@ struct DepthStencilAttachment
     RenderView* view;
     LoadOp depthLoad;
     StoreOp depthStore;
-    float depthClear = 1;
+    float depthClear = 1; /// Saturated to between 0 and 1; NaN gives 0 (RHG12).
     LoadOp stencilLoad;
     StoreOp stencilStore;
     ubyte stencilClear;
@@ -675,7 +675,9 @@ struct DepthStencilAttachment
 /// A render pass, or one segment of a suspended one (RHC5).
 struct RenderPassDesc
 {
-    const(ColorAttachment)[] colors; /// At most eight; at least one attachment in all.
+    /// At most eight, no two of one subresource, which every depth of a volume's
+    /// level is; at least one attachment in all.
+    const(ColorAttachment)[] colors;
     DepthStencilAttachment depthStencil;
     Uint32x2 offset; /// The render area.
     Uint32x2 extent; /// ditto; zero takes the rest, up to the smallest attachment's end.

@@ -24,6 +24,7 @@ static import sparkles.rhi.vulkan.descriptors;
 static import sparkles.rhi.vulkan.device;
 static import sparkles.rhi.vulkan.later;
 static import sparkles.rhi.vulkan.memory;
+static import sparkles.rhi.vulkan.passes;
 static import sparkles.rhi.vulkan.pipelines;
 static import sparkles.rhi.vulkan.queue;
 static import sparkles.rhi.vulkan.textures;
@@ -35,6 +36,7 @@ private alias descriptors = sparkles.rhi.vulkan.descriptors;
 private alias device_ = sparkles.rhi.vulkan.device;
 private alias later = sparkles.rhi.vulkan.later;
 private alias memory = sparkles.rhi.vulkan.memory;
+private alias passes = sparkles.rhi.vulkan.passes;
 private alias pipelines = sparkles.rhi.vulkan.pipelines;
 private alias queue_ = sparkles.rhi.vulkan.queue;
 private alias textures = sparkles.rhi.vulkan.textures;
@@ -275,7 +277,8 @@ ended and named any number of times, and always fails with `outOfMemory`.
 */
 CommandBuffer* beginCommands(CommandPool* pool) => commands_.beginCommands(pool);
 
-/// Ends a recording, returning its first failure.
+/// Ends a recording, returning its first failure: one with a render pass open fails
+/// with `invalidArgument` (RHC10).
 GpuError endCommands(CommandBuffer* commands) => commands_.endCommands(commands);
 
 /**
@@ -327,52 +330,59 @@ void setTextureDescriptorHeap(CommandBuffer* commands, TextureDescriptorHeap* he
 void setSamplerDescriptorHeap(CommandBuffer* commands, SamplerDescriptorHeap* heap)
     => descriptors.setHeap(commands, heap);
 
-/// Begins a render pass, or a segment of a suspended one (RHC3, RHC5).
-void beginRenderPass(CommandBuffer* commands, in RenderPassDesc desc) => command!"beginRenderPass"(commands);
+/// Begins a render pass, or a segment of a suspended one (RHC3, RHC5). Poisons the
+/// recording with `invalidArgument` when it has no attachment or more than eight
+/// colours, when a view has not the aspect of its place, a depth or stencil view
+/// among the colours or a colour view as depth and stencil, when two colours are
+/// one subresource, when the area is empty or lies outside an attachment, and
+/// inside a pass (RHC10).
+void beginRenderPass(CommandBuffer* commands, in RenderPassDesc desc) => passes.beginRenderPass(commands, desc);
 
-/// ditto
-void endRenderPass(CommandBuffer* commands) => command!"endRenderPass"(commands);
+/// Ends it, in the recording that began it: a suspended segment as well. Outside a
+/// pass it poisons the recording with `invalidArgument` (RHC10).
+void endRenderPass(CommandBuffer* commands) => passes.endRenderPass(commands);
 
 /// Binds a PSO, until the next render pass begins or ends (RHC4).
-void bindPso(CommandBuffer* commands, Pso* pso) => command!"bindPso"(commands);
+void bindPso(CommandBuffer* commands, Pso* pso) => passes.bindPso(commands, pso);
 
 /// State of the render pass being recorded, which begins with RHG14's.
-void setViewport(CommandBuffer* commands, Viewport viewport) => command!"setViewport"(commands);
+void setViewport(CommandBuffer* commands, Viewport viewport) => passes.setViewport(commands, viewport);
 
 /// ditto
-void setScissor(CommandBuffer* commands, Scissor scissor) => command!"setScissor"(commands);
+void setScissor(CommandBuffer* commands, Scissor scissor) => passes.setScissor(commands, scissor);
 
 /// ditto
-void setDepthStencil(CommandBuffer* commands, DepthStencilState* state) => command!"setDepthStencil"(commands);
+void setDepthStencil(CommandBuffer* commands, DepthStencilState* state) => passes.setDepthStencil(commands, state);
 
 /// ditto
-void setBlendConstants(CommandBuffer* commands, float[4] constants) => command!"setBlendConstants"(commands);
+void setBlendConstants(CommandBuffer* commands, float[4] constants) => passes.setBlendConstants(commands, constants);
 
 /// Draws; `root` is the address of the root data, or zero for a PSO that reads
 /// none (RHP11).
-void draw(CommandBuffer* commands, ulong root, in DrawDesc desc) => command!"draw"(commands);
+void draw(CommandBuffer* commands, ulong root, in DrawDesc desc) => passes.draw(commands, root, desc);
 
 /// ditto
 void drawIndexed(CommandBuffer* commands, ulong root, GpuRange indices, IndexType type, in DrawIndexedDesc desc)
-    => command!"drawIndexed"(commands);
+    => passes.drawIndexed(commands, root, indices, type, desc);
 
 /// Draws whose arguments the GPU reads from memory (RHC6).
 void drawIndirect(CommandBuffer* commands, ulong root, in IndirectRange arguments)
-    => command!"drawIndirect"(commands);
+    => passes.drawIndirect(commands, root, arguments);
 
 /// ditto
 void drawIndexedIndirect(CommandBuffer* commands, ulong root, GpuRange indices, IndexType type,
-    in IndirectRange arguments) => command!"drawIndexedIndirect"(commands);
+    in IndirectRange arguments) => passes.drawIndexedIndirect(commands, root, indices, type, arguments);
 
-/// Draws with a mesh PSO, `groups` of its first stage's workgroups.
-void drawMesh(CommandBuffer* commands, ulong root, Uint32x3 groups) => command!"drawMesh"(commands);
+/// Draws with a mesh PSO, `groups` of its first stage's workgroups. Poisons the
+/// recording with `unsupported` where the capability record has no mesh shading.
+void drawMesh(CommandBuffer* commands, ulong root, Uint32x3 groups) => passes.drawMesh(commands, root, groups);
 
 /// Dispatches `groups` workgroups of the compute PSO.
-void dispatch(CommandBuffer* commands, ulong root, Uint32x3 groups) => command!"dispatch"(commands);
+void dispatch(CommandBuffer* commands, ulong root, Uint32x3 groups) => passes.dispatch(commands, root, groups);
 
 /// ditto, with the counts read from memory
 void dispatchIndirect(CommandBuffer* commands, ulong root, GpuRange arguments)
-    => command!"dispatchIndirect"(commands);
+    => passes.dispatchIndirect(commands, root, arguments);
 
 /// Writes a GPU time no earlier than `stage` of every earlier command, into
 /// the buffer's timestamp slot `slot` (RHC8).

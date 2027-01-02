@@ -113,7 +113,9 @@ private:
         foreach (ref event; hooks.log)
             if (event.name.length > 7 && event.name[0 .. 7] == "Destroy" || event.name == "FreeMemory")
                 order ~= event.name;
-        assert(order == ["DestroyBuffer", "FreeMemory", "DestroyCommandPool", "DestroySemaphore", "DestroyDevice"]);
+        // The last buffer is the device's own.
+        assert(order == ["DestroyBuffer", "FreeMemory", "DestroyCommandPool", "DestroySemaphore", "DestroyBuffer",
+            "FreeMemory", "DestroyDevice"]);
     }
 }
 

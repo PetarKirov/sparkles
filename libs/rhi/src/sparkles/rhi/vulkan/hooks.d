@@ -11,6 +11,7 @@ module sparkles.rhi.vulkan.hooks;
 version (RhiTestHooks):
 
 import core.time : Duration, msecs, MonoTime, seconds;
+import std.array : staticArray;
 
 import sparkles.base.sync.address_wait : waitWhile, waitWhileUntil, wakeAll;
 import sparkles.base.sync.mutex : Mutex;
@@ -117,6 +118,7 @@ struct NativeCommand
         imageReadback,
         textureHeap,
         samplerHeap,
+        other, /// Any other command, by its `name` and its plain arguments.
     }
 
     VkCommandBuffer buffer;
@@ -130,6 +132,19 @@ struct NativeCommand
     VkDeviceMemoryImageCopyKHR region; /// A copy's between memory and an image.
     GpuRange heap; /// The descriptor heap bound.
     GpuRange reserved; /// Its reserved range: the offset and the size.
+    string name; /// Without `vkCmd`.
+    uint[5] integers; /// The counts, sizes, offsets and enumerations, in their order.
+    float[6] numbers = 0; /// The floating-point arguments, in theirs.
+    GpuRange memory; /// The memory it reads; the address of a root; the PSO.
+    ulong stride; /// Of the records there.
+}
+
+/// A render pass begun.
+struct NativePass
+{
+    VkRenderingInfo info; /// Its pointers dangle.
+    VkRenderingAttachmentInfo[8] colors;
+    VkRenderingAttachmentInfo depth, stencil;
 }
 
 /// The queue families that share what is made.
@@ -223,6 +238,7 @@ struct TestHooks
     Journal!ulong semaphores; /// ditto: the initial value of each timeline
     Journal!Bind binds; /// Of buffers and of images.
     Journal!NativeCommand commands; /// ditto, of recorded commands
+    Journal!NativePass passes; /// ditto
     /// Keep what each command buffer recorded (`sparkles.rhi.record`).
     bool recordAccesses;
     /// Where events go, oldest first; those past its end are dropped.
@@ -578,6 +594,61 @@ package(sparkles.rhi):
         NativeCommand command = { buffer: buffer, kind: kind,
             heap: GpuRange(info.heapRange.address, info.heapRange.size),
             reserved: GpuRange(info.reservedRangeOffset, info.reservedRangeSize) };
+        commands.put(command);
+    }
+
+    /// ditto: any other
+    void takeOther(Args...)(string name, VkCommandBuffer buffer, Args args)
+    {
+        NativeCommand command = { buffer: buffer, kind: NativeCommand.Kind.other, name: name };
+        size_t integers, numbers;
+        void integer(uint value) { command.integers[integers++] = value; }
+        void number(float value) { command.numbers[numbers++] = value; }
+        foreach (arg; args)
+        {
+            alias A = typeof(arg);
+            static if (is(A : const(VkViewport)*))
+                foreach (value; [arg.x, arg.y, arg.width, arg.height, arg.minDepth, arg.maxDepth].staticArray)
+                    number(value);
+            else static if (is(A : const(VkRect2D)*))
+                foreach (value; [arg.offset.x, arg.offset.y, arg.extent.width, arg.extent.height].staticArray)
+                    integer(value);
+            else static if (is(A : const(float)*))
+                foreach (value; arg[0 .. 4])
+                    number(value);
+            else static if (is(A : const(VkPushDataInfoEXT)*))
+            {
+                assert(arg.offset == 0 && arg.data.size == ulong.sizeof);
+                command.memory.address = *cast(const(ulong)*) arg.data.address;
+            }
+            else static if (is(A : const(VkRenderingInfo)*))
+            {
+                NativePass pass = { info: *arg };
+                assert(arg.colorAttachmentCount <= pass.colors.length);
+                pass.colors[0 .. arg.colorAttachmentCount] = arg.pColorAttachments[0 .. arg.colorAttachmentCount];
+                if (arg.pDepthAttachment !is null)
+                    pass.depth = *arg.pDepthAttachment;
+                if (arg.pStencilAttachment !is null)
+                    pass.stencil = *arg.pStencilAttachment;
+                passes.put(pass);
+            }
+            else static if (is(typeof(arg.addressRange)))
+            {
+                command.memory = GpuRange(arg.addressRange.address, arg.addressRange.size);
+                static if (is(typeof(arg.addressRange.stride)))
+                    command.stride = arg.addressRange.stride;
+                static if (is(typeof(arg.drawCount)))
+                    integer(arg.drawCount);
+                static if (is(typeof(arg.indexType)))
+                    integer(arg.indexType);
+            }
+            else static if (is(A : ulong))
+                integer(cast(uint) arg);
+            else static if (is(A == VkPipeline))
+                command.memory.address = cast(ulong) arg;
+            else static if (!is(A : const(VkCopyImageInfo2)*) && !is(A : const(VkBlitImageInfo2)*))
+                static assert(false, name.stringof ~ " " ~ A.stringof);
+        }
         commands.put(command);
     }
 

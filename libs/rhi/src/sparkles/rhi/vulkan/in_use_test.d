@@ -12,6 +12,10 @@ version (unittest):
 import core.atomic : atomicLoad, atomicOp, atomicStore;
 import core.thread : Thread;
 import core.time : Duration, msecs, seconds;
+import std.algorithm.iteration : map;
+import std.array : array;
+import std.conv : text;
+import std.range : iota;
 import std.traits : EnumMembers;
 
 import sparkles.event_horizon.sched : Sched;
@@ -19,6 +23,7 @@ import sparkles.rhi;
 import sparkles.rhi.host : Pinned;
 import sparkles.rhi.vulkan.fixture_test : Gpu, open;
 import sparkles.rhi.vulkan.hooks : Event, Gate, TestHooks;
+import sparkles.rhi.vulkan.pipelines_test : solid;
 import sparkles.rhi.vulkan.queue_test : injectLoss, Work;
 import sparkles.rhi.vulkan.retire_device_test : startOrSkip;
 import sparkles.rhi.vulkan.state : lockQueue, registry, st;
@@ -455,6 +460,11 @@ struct Objects
     Texture*[2] textures;
     TextureDescriptorHeap*[2] slots;
     SamplerDescriptorHeap*[2] samplers;
+    Pso* pso;
+    DepthStencilState* state;
+    TextureHeap attached;
+    Texture*[9] targets; /// Eight of colour, and one of depth.
+    RenderView*[9] views; /// ditto
 
     static Objects make(ref Work w)
     {
@@ -472,12 +482,34 @@ struct Objects
             o.samplers[i] = createSamplerDescriptorHeap(w.device, 2);
             assert(o.textures[i] && o.slots[i] && o.samplers[i]);
         }
+        o.pso = createRasterPso(w.device, solid);
+        o.state = createDepthStencilState(w.device, DepthStencilDesc.init);
+        assert(o.pso && o.state);
+        enum room = 1 << 18;
+        o.attached = createTextureHeap(w.device, 9 * room);
+        foreach (i; 0 .. 9)
+        {
+            TextureDesc target = { extent: Uint32x3(16, 16, 1), format: i < 8 ? Format.rgba8Unorm : Format.d16Unorm,
+                usage: i < 8 ? TextureUsage.colorAttachment : TextureUsage.depthStencilAttachment };
+            const asks = getTextureSizeAlign(w.device, target);
+            assert(asks.size <= room && room % asks.alignment == 0);
+            o.targets[i] = createTexture(w.device, target, o.attached, i * room);
+            o.views[i] = createRenderView(o.targets[i]);
+            assert(o.views[i]);
+        }
         return o;
     }
 
     /// Destroys what is left, in the program's order.
     void destroyAll()
     {
+        destroyPso(pso);
+        destroyDepthStencilState(state);
+        foreach (view; views)
+            destroyRenderView(view);
+        foreach (t; targets)
+            destroyTexture(t);
+        destroyTextureHeap(attached);
         foreach (heap; slots)
             destroyTextureDescriptorHeap(heap);
         foreach (heap; samplers)
@@ -485,6 +517,16 @@ struct Objects
         foreach (t; textures)
             destroyTexture(t);
         destroyTextureHeap(heap);
+    }
+
+    /// A pass over the targets.
+    void begin(CommandBuffer* c)
+    {
+        ColorAttachment[8] colors;
+        foreach (i, ref color; colors)
+            color.view = views[i];
+        RenderPassDesc pass = { colors: colors[], depthStencil: DepthStencilAttachment(views[8]) };
+        beginRenderPass(c, pass);
     }
 }
 
@@ -494,6 +536,7 @@ struct Naming
     string what;
     void delegate(CommandBuffer*, ref Objects) record;
     void delegate(ref Objects) destroy;
+    bool inPass; /// Whether `record` needs a pass begun.
 }
 
 /// Every command that names an object, once for each object it names.
@@ -507,7 +550,13 @@ Naming[] namings()
     static Naming samplers(string what, void delegate(CommandBuffer*, ref Objects) record)
         => Naming(what, record, (ref o) { destroySamplerDescriptorHeap(o.samplers[0]); o.samplers[0] = null; });
 
-    return [
+    static Naming view(size_t i) => Naming(text("beginRenderPass, attachment ", i), (c, ref o) => o.begin(c),
+        (ref o) { destroyRenderView(o.views[i]); o.views[i] = null; });
+
+    return iota(size_t(9)).map!view.array ~ [
+        Naming("bindPso", (c, ref o) => bindPso(c, o.pso), (ref o) { destroyPso(o.pso); o.pso = null; }),
+        Naming("setDepthStencil", (c, ref o) => setDepthStencil(c, o.state),
+            (ref o) { destroyDepthStencilState(o.state); o.state = null; }, inPass: true),
         texture("initializeTexture", 0, (c, ref o) => initializeTexture(c, o.textures[0])),
         texture("copyMemoryToTexture", 0, (c, ref o)
             => copyMemoryToTexture(c, o.textures[0], area, GpuRange(256, 64))),
@@ -539,6 +588,8 @@ Naming[] namings()
         {
             auto o = Objects.make(w);
             auto c = beginCommands(pool);
+            if (naming.inPass)
+                o.begin(c);
             hooks.clearLog();
             outlives(w, Gate.entering, { naming.record(c, o); }, { naming.destroy(o); });
             assert(hooks.firstCall is null, naming.what ~ " reached the driver after the loss");

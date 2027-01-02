@@ -231,6 +231,11 @@ GpuError endCommands(CommandBuffer* commands)
     }
     if (isLost!"recording"(*d))
         return GpuError.deviceLost;
+    if (buffer.poison == GpuError.none && buffer.inPass)
+    {
+        buffer.poison = GpuError.invalidArgument;
+        d.diagnostics.report("endCommands: a render pass is open");
+    }
     if (buffer.poison == GpuError.none)
     {
         const result = native!"EndCommandBuffer"(*d, buffer.handle);
@@ -254,7 +259,7 @@ void poison(CommandBuffer* commands, GpuError error, string message, string deta
 /// Whether `buffer` takes commands. One after its `end` is dropped and reported
 /// in every build, a poisoned buffer's too, so the phase comes first (RHG1).
 /// What a poisoned or an overflow buffer or a lost device drops is no error.
-private bool takes(ref BufferState buffer)
+bool takes(ref BufferState buffer)
 {
     if (buffer.isOverflow || isLost!"recording"(*buffer.pool.device))
         return false;
@@ -308,13 +313,22 @@ may hand over what its creation gave, null. `record` runs inside them all.
 void naming(string call, Objects...)(CommandBuffer* commands,
     scope void delegate(ref BufferState) nothrow @nogc record, Objects objects)
 {
+    bool lacksOne;
+    foreach (object; objects)
+        lacksOne |= object is null;
+    namingAll!call(commands, named(objects), lacksOne, record);
+}
+
+/// ditto: all that `names.each` visits, unless one of them is null
+void namingAll(string call, Names)(CommandBuffer* commands, Names names, bool lacksOne,
+    scope void delegate(ref BufferState) nothrow @nogc record)
+{
     auto buffer = st(commands);
     if (!takes(*buffer))
         return;
-    foreach (object; objects)
-        if (object is null)
-            return poison(commands, GpuError.invalidArgument, call ~ ": a null handle");
-    const inside = enterAll(*buffer.pool.device, named(objects));
+    if (lacksOne)
+        return poison(commands, GpuError.invalidArgument, call ~ ": a null handle");
+    const inside = enterAll(*buffer.pool.device, names);
     if (!inside.lost)
         record(*buffer);
 }

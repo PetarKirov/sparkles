@@ -78,6 +78,9 @@ struct DeviceState
     NativePart* firstDeferred; /// In the order of their destructions.
     NativePart* lastDeferred; /// ditto
 
+    NativeHeap* spare; /// Memory of the device's own, `noIndicesSize` bytes.
+    ulong noIndices; /// Its address, bound where a draw has an empty range of indices (RHB3).
+
     bool recordAccesses; /// Keep `CommandRecord`s.
     version (RhiTestHooks) TestHooks* hooks;
 
@@ -96,6 +99,9 @@ nothrow @nogc:
     VkSharingMode sharing() const
         => familyCount > 1 ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
 }
+
+/// How many bytes the device binds in place of an empty range of indices.
+enum uint noIndicesSize = 64;
 
 /// What a stage's workgroup may be at most (RHP4).
 struct WorkgroupLimits
@@ -263,10 +269,22 @@ struct RenderViewState
     NativeView* native;
     Format format; /// Its texture's.
     Uint32x2 extent; /// Its level's.
+    Subresource part;
     Uses uses;
 }
 
-/// ditto
+/**
+What a view shows and a synchronized access touches: a level of an array layer,
+with every aspect of its format, and every depth of a volume's level (RHI-D253).
+*/
+@safe struct Subresource
+{
+    const(TextureState)* texture; /// Only to be compared: a view may outlive it.
+    uint mipLevel;
+    uint layer; /// Zero for a volume.
+}
+
+/// The native half of a view.
 struct NativeView
 {
     NativePart part;
@@ -360,6 +378,7 @@ struct BufferState
     BufferPhase phase;
     GpuError poison; /// The first failure (RHC11).
     bool named; /// By the submission being checked.
+    bool inPass; /// Between `beginRenderPass` and `endRenderPass`.
     uint firstRecord; /// One more than an index in the pool's records.
     uint lastRecord; /// ditto
 
@@ -605,6 +624,8 @@ version (RhiTestHooks) private auto hooked(string name, Args...)(ref DeviceState
         d.hooks.takeCommand!(NativeCommand.Kind.textureHeap)(args);
     else static if (name == "CmdBindSamplerHeapEXT")
         d.hooks.takeCommand!(NativeCommand.Kind.samplerHeap)(args);
+    else static if (name[0 .. 3] == "Cmd")
+        d.hooks.takeOther(name[3 .. $], args);
 
     // A wait writes itself down with its timeouts (`waitTimeline`).
     static if (name == "AllocateMemory")

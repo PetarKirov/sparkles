@@ -15,20 +15,21 @@ package(sparkles.rhi) string fieldName(string s) @safe pure nothrow
 
 package(sparkles.rhi) @system nothrow @nogc:
 
-/// A table with a field for each of `names`.
-struct Commands(string[] names)
+/// A table with a field for each of `names`, and for each of `optional`, which
+/// is null where the driver has none.
+struct Commands(string[] names, string[] optional = null)
 {
-    static foreach (name; names)
+    static foreach (name; names ~ optional)
         mixin("PFN_vk" ~ name ~ " " ~ fieldName(name) ~ ";");
 
     /// Fills the table from `resolve`; the first name it lacks, or null.
     string load(scope void* delegate(const(char)* name) nothrow @nogc resolve)
     {
-        static foreach (name; names)
+        static foreach (i, name; names ~ optional)
         {{
             alias field = __traits(getMember, this, fieldName(name));
             field = cast(typeof(field)) resolve("vk" ~ name);
-            if (field is null)
+            if (field is null && i < names.length)
                 return "vk" ~ name;
         }}
         return null;
@@ -66,7 +67,13 @@ enum string[] deviceCommandNames = [
     "CreateImageView", "DestroyImageView",
     "CreateComputePipelines", "CreateGraphicsPipelines", "DestroyPipeline",
     "CmdCopyMemoryToImageKHR", "CmdCopyImageToMemoryKHR", "CmdCopyImage2", "CmdBlitImage2",
+    "CmdBeginRendering", "CmdEndRendering", "CmdBindPipeline", "CmdPushDataEXT",
+    "CmdSetViewportWithCount", "CmdSetScissorWithCount", "CmdSetBlendConstants",
+    "CmdSetDepthTestEnable", "CmdSetDepthWriteEnable", "CmdSetDepthCompareOp", "CmdSetStencilTestEnable",
+    "CmdSetStencilOp", "CmdSetStencilCompareMask", "CmdSetStencilWriteMask", "CmdSetStencilReference",
+    "CmdDraw", "CmdDrawIndexed", "CmdBindIndexBuffer3KHR", "CmdDrawIndirect2KHR", "CmdDrawIndexedIndirect2KHR",
+    "CmdDispatch", "CmdDispatchIndirect2KHR",
 ];
 
 /// ditto
-alias DeviceCommands = Commands!deviceCommandNames;
+alias DeviceCommands = Commands!(deviceCommandNames, ["CmdDrawMeshTasksEXT"]);

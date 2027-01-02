@@ -72,6 +72,7 @@ RenderView* createRenderView(Texture* texture, ref const RenderViewDesc desc)
     state.native = part;
     state.format = source.desc.format;
     state.extent = Uint32x2(extent.x, extent.y);
+    state.part = Subresource(source, desc.mipLevel, volume ? 0 : desc.slice);
     NativePlatform.fetchAdd!(Order.acqRel)(d.alive, 1u);
     return cast(RenderView*) state;
 }

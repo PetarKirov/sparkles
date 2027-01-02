@@ -26,7 +26,7 @@ private:
 ShaderStage compute(string name)() => ShaderStage(binary!name, "computeMain");
 
 /// The simplest raster PSO: no root, one target.
-RasterPsoDesc solid(Format format = Format.rgba8Unorm, BlendState blend = BlendState.init)
+package(sparkles.rhi) RasterPsoDesc solid(Format format = Format.rgba8Unorm, BlendState blend = BlendState.init)
     => RasterPsoDesc(vertex: ShaderStage(binary!"solid.vert", "vertexMain"),
         fragment: ShaderStage(binary!"solid.frag", "fragmentMain"),
         colorTargets: [ColorTargetDesc(format, blend)], readsRoot: false);

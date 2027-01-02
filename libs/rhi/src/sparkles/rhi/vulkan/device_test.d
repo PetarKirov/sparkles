@@ -144,6 +144,24 @@ private DeviceInit refuse(Sink* sink, const(string)[] hidden, string adapter = G
     }
 }
 
+/// No memory for what an indirect draw over no indices binds: no device, and
+/// nothing of it left behind.
+@("rhi.vulkan.device.noRoomForNoIndices")
+@system unittest
+{
+    { auto probe = open(Gpu.lavapipe); }
+    foreach (call; ["CreateBuffer", "AllocateMemory", "BindBufferMemory"])
+    {
+        auto hooks = new TestHooks;
+        auto sink = new Sink;
+        // As often as there are kinds of memory to try.
+        hooks.inject(call, VK_ERROR_OUT_OF_DEVICE_MEMORY, 8);
+        DeviceDesc desc = { adapter: Gpu.lavapipe, diagnostics: sink.diagnostics, validation: Validation.synchronization };
+        const made = create(desc, hooks);
+        assert(made.device is null && made.error == GpuError.outOfMemory && sink.count == 1 && sink.said(call), call);
+    }
+}
+
 /// What no clause relies on may be absent, and is then reported so.
 @("rhi.vulkan.device.optional")
 @system unittest
@@ -263,7 +281,7 @@ private DeviceInit refuse(Sink* sink, const(string)[] hidden, string adapter = G
     hooks.adjust = (ref VkPhysicalDeviceProperties properties, ref VkPhysicalDeviceMemoryProperties memory,
         ref ulong maxAllocationSize) {
         maxAllocationSize = 1 << 20;
-        properties.limits.maxMemoryAllocationCount = 3;
+        properties.limits.maxMemoryAllocationCount = 4; // the device keeps one
         properties.limits.maxDrawIndexedIndexValue = (1 << 24) + 5;
         foreach (ref type; memory.memoryTypes[0 .. memory.memoryTypeCount])
             type.propertyFlags &= ~VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
@@ -741,6 +759,7 @@ static foreach (gpu; EnumMembers!Gpu)
         hooks.images.items = new ImageCreation[2];
         hooks.buffers.items = new BufferCreation[2];
         auto f = open(Gpu.discrete, hooks, DeviceDesc(computeQueues: computeQueues));
+        hooks.buffers.length = 0; // the device's own
         // The families the device was made with, by what the driver was given.
         uint[] families;
         foreach (queues; hooks.enabledQueues)
@@ -769,6 +788,7 @@ static foreach (gpu; EnumMembers!Gpu)
     hooks.images.items = new ImageCreation[8];
     hooks.binds.items = new Bind[8];
     auto f = open(Gpu.discrete, hooks);
+    hooks.binds.length = 0; // of the device's own
 
     static struct Case
     {

@@ -60,10 +60,13 @@ version (LDC)
             static assert(mixin(name) == __traits(getMember, sparkles.vulkan.vulkan_c, name), name);
 }
 
-// DMD emits the `TypeInfo` of `VkSemaphoreSubmitInfo`, an ImportC struct, and
-// leaves its garbage-collection bitmap, `RTInfo`, undefined. Naming the bitmap
-// here instantiates it.
+// DMD emits the `TypeInfo` of some ImportC structs and leaves their
+// garbage-collection bitmap, `RTInfo`, undefined. Naming the bitmaps here
+// instantiates them: each is the struct's size and its pointers.
 version (DigitalMars)
-    private immutable keepBitmap = &RTInfoImpl!([48, 6]);
-    private immutable keepStageBitmap = &RTInfoImpl!([48, 58]);
-    private immutable keepMappingBitmap = &RTInfoImpl!([96, 450]);
+{
+    private immutable keepSemaphoreSubmitInfo = &RTInfoImpl!([48, 6]);
+    private immutable keepPipelineShaderStageCreateInfo = &RTInfoImpl!([48, 58]);
+    private immutable keepDescriptorSetAndBindingMapping = &RTInfoImpl!([96, 450]);
+    private immutable keepDeviceMemoryImageCopy = &RTInfoImpl!([88, 2]);
+}

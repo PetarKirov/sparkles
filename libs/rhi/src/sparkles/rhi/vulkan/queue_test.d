@@ -370,13 +370,15 @@ static foreach (gpu; EnumMembers!Gpu)
 {
     auto hooks = new TestHooks;
     hooks.captureSubmits = true;
+    static immutable string[] absent = ["VK_EXT_mesh_shader"]; // so that a mesh draw poisons
+    hooks.hidden = absent;
     auto f = open(Gpu.discrete, hooks, DeviceDesc(computeQueues: 2, queueReservation: QueueReservation(1, 3)));
     st(f.device).caps.maxTimelineStep = 100;
     auto t = createTimeline(f.device), s = createTimeline(f.device);
     auto u = createTimeline(f.device, 1), v = createTimeline(f.device, 2);
     auto pool = createCommandPool(f.device, CommandPoolDesc(queue: 2, commandBuffers: 1));
     auto poisoned = beginCommands(pool);
-    dispatch(poisoned, 0, Uint32x3(1, 1, 1));
+    drawMesh(poisoned, 0, Uint32x3(1, 1, 1));
     assert(endCommands(poisoned) == GpuError.unsupported);
     auto overflow = beginCommands(pool);
     GpuError go(Timeline* timeline, ulong value, TimelinePoint[] waits = null, CommandBuffer*[] buffers = null)
@@ -638,6 +640,8 @@ static foreach (gpu; EnumMembers!Gpu)
 {
     auto hooks = new TestHooks;
     hooks.events = new Event[256];
+    static immutable string[] absent = ["VK_EXT_mesh_shader"]; // so that a mesh draw poisons
+    hooks.hidden = absent;
     auto f = open(Gpu.discrete, hooks, DeviceDesc(computeQueues: 1));
     auto g = open(Gpu.lavapipe);
     auto t = createTimeline(f.device), elsewhere = createTimeline(f.device, 1), foreign = createTimeline(g.device);
@@ -655,9 +659,9 @@ static foreach (gpu; EnumMembers!Gpu)
 
     auto good = beginCommands(pool), poisoned = beginCommands(pool), open = beginCommands(pool);
     copyMemory(good, heap.range(0, 8), heap.range(8, 8));
-    dispatch(poisoned, 0, Uint32x3(1, 1, 1));
+    drawMesh(poisoned, 0, Uint32x3(1, 1, 1));
     assert(endCommands(good) == GpuError.none && endCommands(poisoned) == GpuError.unsupported);
-    dispatch(open, 0, Uint32x3(1, 1, 1)); // poisoned, and never ended
+    drawMesh(open, 0, Uint32x3(1, 1, 1)); // poisoned, and never ended
 
     hooks.clearLog();
     auto a = beginCommands(pool), b = beginCommands(pool), c = beginCommands(pool);
@@ -776,13 +780,15 @@ static foreach (gpu; EnumMembers!Gpu)
     destroyTimeline(t);
 }
 
-/// A bad copy, a failed native call and a command of a later stage each poison
+/// A bad copy, a failed native call and a command the device lacks each poison
 /// with their own value, and later commands are dropped.
 @("rhi.vulkan.commands.poison")
 @system unittest
 {
     auto hooks = new TestHooks;
     hooks.events = new Event[256];
+    static immutable string[] absent = ["VK_EXT_mesh_shader"];
+    hooks.hidden = absent;
     auto f = open(Gpu.lavapipe, hooks);
     auto pool = createCommandPool(f.device);
     auto heap = createGpuHeap(f.device, 64);
@@ -796,8 +802,14 @@ static foreach (gpu; EnumMembers!Gpu)
     assert(hooks.count("EndCommandBuffer") == 0, "a poisoned recording is not ended natively");
 
     auto b = beginCommands(pool);
-    dispatch(b, 0, Uint32x3(1, 1, 1));
-    assert(endCommands(b) == GpuError.unsupported && f.sink.said("dispatch"));
+    drawMesh(b, 0, Uint32x3(1, 1, 1)); // on a device without
+    assert(endCommands(b) == GpuError.unsupported && f.sink.said("drawMesh"));
+    // ditto where the pool has no room left: a mistake comes first (RHC11)
+    auto full = createCommandPool(f.device, CommandPoolDesc(commandBuffers: 1, commands: 0));
+    auto last = beginCommands(full);
+    drawMesh(last, 0, Uint32x3(1, 1, 1));
+    assert(endCommands(last) == GpuError.unsupported);
+    destroyCommandPool(full);
     // After its `end` every command is dropped and reported, poisoned or not.
     auto ended = beginCommands(pool);
     assert(endCommands(ended) == GpuError.none);
@@ -1187,7 +1199,7 @@ static foreach (gpu; EnumMembers!Gpu)
         string[] names;
         foreach (ref event; hooks.log)
             names ~= event.name;
-        assert(names == ["DeviceWaitIdle", "DestroyDevice"]);
+        assert(names == ["DeviceWaitIdle", "DestroyBuffer", "FreeMemory", "DestroyDevice"]);
     }
 }
 

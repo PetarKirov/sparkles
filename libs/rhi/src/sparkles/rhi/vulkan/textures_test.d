@@ -611,6 +611,45 @@ static foreach (gpu; EnumMembers!Gpu)
     destroyRenderView(null);
 }
 
+/// A pass reaches the slice of the level its view names and no other, of an
+/// array and of a volume: each is cleared to a value of its own.
+static foreach (gpu; EnumMembers!Gpu)
+    @("rhi.vulkan.textures.views.select." ~ __traits(identifier, gpu))
+    @system unittest
+    {
+        auto k = Kit.make(gpu);
+        foreach (volume; [false, true])
+        {
+            TextureDesc desc = { type: volume ? TextureType.threeD : TextureType.twoDArray,
+                extent: Uint32x3(8, 8, volume ? 4 : 1), mipLevels: 2, slices: volume ? 1 : 4, format: Format.r8Unorm,
+                usage: moved | TextureUsage.colorAttachment };
+            auto t = k.texture(desc);
+            static uint valueOf(uint level, uint slice) => 20 + level * 100 + slice * 10;
+            uint slicesAt(uint level) => volume ? 4 >> level : 4;
+            k.run((c) {
+                foreach (level; 0 .. 2)
+                    foreach (slice; 0 .. slicesAt(level))
+                    {
+                        const ColorAttachment[1] colors = [{ view: k.view(t, RenderViewDesc(level, slice)),
+                            load: LoadOp.clear, clear: valueOf(level, slice) / 255.0f }];
+                        beginRenderPass(c, RenderPassDesc(colors: colors[]));
+                        endRenderPass(c);
+                        if (volume) // whose level is one subresource (RHI-D253)
+                            barrier(c, Stage.colorOutput, Access.colorWrite, Stage.colorOutput, Access.colorWrite);
+                    }
+            });
+            foreach (level; 0 .. 2)
+                foreach (slice; 0 .. slicesAt(level))
+                {
+                    auto region = whole(8 >> level, 8 >> level, level, volume ? 0 : slice);
+                    region.offset.z = volume ? slice : 0;
+                    foreach (texel; k.read!ubyte(t, region, 64 >> 2 * level))
+                        assert(texel == valueOf(level, slice), text(volume ? "volume" : "array", " level ", level,
+                            " slice ", slice, ": ", texel));
+                }
+        }
+    }
+
 /// A view that the driver cannot make leaves nothing behind, and only a loss
 /// marks the device (RHG1).
 @("rhi.vulkan.textures.views.failures")
@@ -644,6 +683,32 @@ static foreach (gpu; EnumMembers!Gpu)
             k.view(t);
     }
 }
+
+/// A pass clears depth to a value between 0 and 1, whatever it is given, and keeps
+/// its fraction: of floats, which would hold the value itself, too (RHG12).
+static foreach (gpu; EnumMembers!Gpu)
+    @("rhi.vulkan.textures.depthClears." ~ __traits(identifier, gpu))
+    @system unittest
+    {
+        auto k = Kit.make(gpu);
+        enum float[2][6] cases = [[0.3, 0.3], [1, 1], [1.5, 1], [float.infinity, 1], [-0.5, 0], [float.nan, 0]];
+        TextureDesc desc = { extent: Uint32x3(4, 4, 1), format: Format.d32Float,
+            usage: TextureUsage.depthStencilAttachment | TextureUsage.transferSource };
+        auto t = k.texture(desc);
+        auto view = k.view(t);
+        foreach (at; cases)
+        {
+            k.run((c) {
+                barrier(c, Stage.allCommands, anyAccess, Stage.depthStencilTests, Access.depthStencilWrite);
+                beginRenderPass(c, RenderPassDesc(
+                    depthStencil: DepthStencilAttachment(view, LoadOp.clear, StoreOp.store, at[0])));
+                endRenderPass(c);
+                barrier(c, Stage.depthStencilTests, Access.depthStencilWrite, Stage.transfer, Access.transferRead);
+            });
+            foreach (texel; k.read!float(t, whole(4, 4), 16))
+                assert(texel == at[1], text(at, " gives ", texel));
+        }
+    }
 
 /// Within one texture, a copy may name a slice twice where its boxes are
 /// disjoint, and a blit may go to other slices of a level (RHG10, RHG11).

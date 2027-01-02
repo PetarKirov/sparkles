@@ -24,6 +24,32 @@ enum CommandKind : ubyte
     blitTexture,
     setTextureDescriptorHeap,
     setSamplerDescriptorHeap,
+    beginRenderPass,
+    endRenderPass,
+    bindPso,
+    setViewport,
+    setScissor,
+    setDepthStencil,
+    setBlendConstants,
+    draw,
+    drawIndexed,
+    drawIndirect,
+    drawIndexedIndirect,
+    drawMesh,
+    dispatch,
+    dispatchIndirect,
+}
+
+/// A render pass, as it was begun.
+struct RenderPassRecord
+{
+    ColorAttachment[8] colors; /// `colorCount` of them.
+    uint colorCount; /// ditto
+    DepthStencilAttachment depthStencil;
+    Uint32x2 offset; /// The render area, never empty.
+    Uint32x2 extent; /// ditto
+    bool resumes;
+    bool suspends;
 }
 
 /// One recorded command.
@@ -44,6 +70,19 @@ struct CommandRecord
     Filter filter; /// A blit's.
     TextureDescriptorHeap* textures; /// The heap set.
     SamplerDescriptorHeap* samplers; /// ditto
+    RenderPassRecord pass;
+    Pso* pso; /// The PSO bound.
+    Viewport viewport;
+    Scissor scissor;
+    DepthStencilState* depthStencil;
+    float[4] blendConstants = 0;
+    ulong root; /// A draw's or a dispatch's.
+    GpuRange indices; /// A draw's.
+    IndexType indexType; /// ditto
+    IndirectRange arguments; /// Where a draw's or a dispatch's lie.
+    DrawDesc draw;
+    DrawIndexedDesc drawIndexed;
+    Uint32x3 groups; /// A mesh draw's or a dispatch's.
     /// One more than the index of the buffer's next record in its pool; zero
     /// ends the list.
     package(sparkles.rhi) uint next;

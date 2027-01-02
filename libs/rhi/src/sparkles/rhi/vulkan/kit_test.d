@@ -78,6 +78,14 @@ struct Kit
         assert(resetCommandPool(pool) == GpuError.none);
     }
 
+    /// Submits what was recorded, and waits.
+    void go(CommandBuffer*[] buffers...)
+    {
+        SubmitDesc desc = { commandBuffers: buffers, completion: at(++last) };
+        assert(submit(device, desc, queue) == GpuError.none, f.sink.last.idup);
+        assert(waitTimeline(at(last)) == GpuError.none);
+    }
+
     /// Records what the library refuses: `endCommands` says why.
     GpuError refused(scope void delegate(CommandBuffer*) record)
     {
