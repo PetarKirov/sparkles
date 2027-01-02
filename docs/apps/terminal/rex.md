@@ -11,9 +11,49 @@ endpoint: `ws://host:port`, `wss://host:port`, `tcp://host:port` or `unix:///pat
 **Test connection** tries it. On a desktop `REX_SERVER`, or `--rex-endpoint`, names a
 server for one run.
 
+With **Pause retries** on, the terminal connects to a host only when you pick it in the
+tree of tabs and panes, and does not reconnect by itself. That suits a key that you have to touch.
+
 With **Take control** on, the terminal owns each pane that it shows, and the pane has the
 size of your window. When another client takes control, it keeps it until you ask for it
 again with the button on the pane.
+
+### Over SSH
+
+`ssh://me@host` reaches a Rex server on another machine through the `ssh` program of
+your system, which has to be installed. The server needs no open port. Write the port and
+the path of the server's socket into the address if they are not the usual ones:
+`ssh://me@host:2222/run/user/1000/rex/server.sock`.
+
+The first time, the terminal shows the fingerprint of the machine's key. Compare it with
+what this prints on the machine itself, then press **Trust**, or type `yes` and Enter:
+
+```bash
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+The fingerprint is saved as the host's **SSH host key**. If the machine later shows
+another one, the terminal refuses to connect. When you know why it changed, clear that
+setting and connect again.
+
+Logging in works as in a shell: your `~/.ssh/config`, your keys and your agent are used.
+These settings of the host come first:
+
+| Setting         | What it is                                                            |
+| --------------- | --------------------------------------------------------------------- |
+| `sshUser`       | the login name, if the address has none                               |
+| `sshKey`        | a key file, or the `SHA256:…` fingerprint of a key that the agent has |
+| `sshHostKey`    | the fingerprint of the machine's key                                  |
+| `rex.ssh.agent` | for all hosts: the socket of another agent                            |
+| `pauseRetries`  | connect only when you pick the host                                   |
+
+If a passphrase or a password is needed, the terminal asks for it. On Linux it can keep it in
+your keyring (GNOME Keyring, KWallet or another Secret Service); deleting the host
+deletes it there. On other systems use an agent. Nothing of this is written to the
+settings.
+
+The Android app cannot open `ssh://` addresses. Forward the socket with `ssh -L` in one of
+its terminals, or use a `wss://` address.
 
 ## Arrange tabs and panes
 

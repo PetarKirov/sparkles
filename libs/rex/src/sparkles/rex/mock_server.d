@@ -65,7 +65,7 @@ string mockEvent(ulong seq, string type, string payload = "{}", string session =
 /// A mock Rex server on an ephemeral loopback TCP port.
 final class MockRexServer
 {
-    /// `tcp://127.0.0.1:<port>` endpoint for a `RexEndpoint.parse`.
+    /// `tcp://127.0.0.1:<port>`, or the Unix socket, for a `RexEndpoint.parse`.
     string endpoint;
     /// Whether the bootstrap view contains a terminal block (`block:1`).
     bool withBlock;
@@ -86,7 +86,7 @@ final class MockRexServer
     /// How many upcoming fresh data handshakes are rejected after ticket issuance.
     int dataHandshakeFailures;
 
-    private TcpSocket listener;
+    private Socket listener;
     private Thread acceptThread;
     private shared int stopping;
     private shared bool controlStalls;
@@ -99,15 +99,29 @@ final class MockRexServer
     private int controlCount, dataCount, resumes, rejects;
     private MonoTime[] dataConnects;
 
-    this(bool withBlock = false) @system
+    /// Listens at `socketPath` if there is one.
+    this(bool withBlock = false, string socketPath = null) @system
     {
         this.withBlock = withBlock;
-        listener = new TcpSocket;
-        listener.setOption(SocketOptionLevel.SOCKET, SocketOption.REUSEADDR, true);
-        listener.bind(new InternetAddress("127.0.0.1", InternetAddress.PORT_ANY));
+        if (socketPath.length)
+            version (Posix)
+            {
+                import std.socket : AddressFamily, SocketType, UnixAddress;
+
+                listener = new Socket(AddressFamily.UNIX, SocketType.STREAM);
+                listener.bind(new UnixAddress(socketPath));
+                endpoint = "unix://" ~ socketPath;
+            }
+            else
+                assert(false, "no Unix sockets here");
+        else
+        {
+            listener = new TcpSocket;
+            listener.setOption(SocketOptionLevel.SOCKET, SocketOption.REUSEADDR, true);
+            listener.bind(new InternetAddress("127.0.0.1", InternetAddress.PORT_ANY));
+            endpoint = "tcp://127.0.0.1:" ~ (cast(InternetAddress) listener.localAddress).port.to!string;
+        }
         listener.listen(16);
-        const port = (cast(InternetAddress) listener.localAddress).port;
-        endpoint = "tcp://127.0.0.1:" ~ port.to!string;
         acceptThread = new Thread(&acceptLoop);
         acceptThread.isDaemon = true;
         acceptThread.start();

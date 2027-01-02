@@ -186,6 +186,46 @@ struct TerminalSettingsStore
     }
 }
 
+/**
+Writes the approved SSH host key of a saved Rex host (`TRX2`) to the file and into
+`config`, outside a page session. Returns `null` on success. `isSaved` is false for a
+host that the file does not have, such as one from the command line.
+*/
+string pinRexHost(ref LoadedConfig config, string hostId, string fingerprint, out bool isSaved)
+{
+    isSaved = setRexHostKey(config.fileValue, hostId, fingerprint);
+    if (!isSaved)
+        return null;
+    auto store = TerminalSettingsStore.from(config);
+    if (const failure = store.save(config.fileValue, ["rex.hosts"]))
+        return failure;
+    config.fileOverlay = store.fileOverlay;
+    cast(void) setRexHostKey(config.effective, hostId, fingerprint);
+    return null;
+}
+
+/// Sets the pin of the host with `hostId`; false when `config` has none.
+bool setRexHostKey(ref TerminalConfig config, string hostId, string fingerprint)
+{
+    import sparkles.rex.endpoint : RexEndpoint;
+
+    foreach (i, ref host; config.rex.hosts)
+    {
+        bool isIt = host.id == hostId;
+        if (!host.id.length)
+        {
+            auto endpoint = RexEndpoint.parse(host.endpoint);
+            isIt = !endpoint.hasError && endpoint.value.toString == hostId;
+        }
+        if (!isIt)
+            continue;
+        config.rex.hosts = config.rex.hosts.dup; // the layers share the array
+        config.rex.hosts[i].sshHostKey = fingerprint;
+        return true;
+    }
+    return false;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests: hand-written layer fixtures, the real schema, the default keys.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -306,6 +346,25 @@ version (unittest)
     auto written = readBack(file);
     assert(!written.appearance.followSystem.isNull, "the change is written");
     assert(!written.paste.confirm.isNull, "and the setting already there is kept");
+}
+
+@("settings_store.pinRexHost.writesThePinAndNothingElse")
+@system unittest
+{
+    auto fixture = TmpFS.create();
+    const file = fixture.writeFileAt("config.json", `{"paste":{"confirm":"never"},"rex":{"hosts":[`
+        ~ `{"id":"a","endpoint":"ssh://a"},{"endpoint":"ssh://Me@B:22"}]}}`);
+    auto lc = loadTerminalConfig(file, buildPath(fixture.dir, ".termux"));
+    bool isSaved;
+    assert(pinRexHost(lc, "ssh://Me@b:22", "SHA256:x", isSaved) is null && isSaved);
+    assert(lc.effective.rex.hosts[1].sshHostKey == "SHA256:x" && !lc.effective.rex.hosts[0].sshHostKey.length);
+
+    auto again = loadTerminalConfig(file, buildPath(fixture.dir, ".termux"));
+    assert(again.effective.rex.hosts[1].sshHostKey == "SHA256:x");
+    assert(again.effective.rex.hosts[1].endpoint == "ssh://Me@B:22" && again.effective.rex.hosts[0].id == "a");
+    assert(again.effective.paste.confirm == lc.effective.paste.confirm);
+
+    assert(pinRexHost(lc, "ssh://elsewhere", "SHA256:y", isSaved) is null && !isSaved);
 }
 
 @("settings_store.autosave.aFlagIsNeverBakedInAndShadowsItsLeaf")

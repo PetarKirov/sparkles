@@ -23,6 +23,7 @@ import chrome : ChromeTheme;
 import desktop_integration : DesktopIntegration;
 import key_router : KeyRouter, paintGuide, Route;
 import settings_load : LoadedConfig;
+static import settings_page;
 import settings_store : TerminalSettingsStore;
 import sparkles.rex : RexLoop;
 import keymap : KeyCommand, TermCommand, TermContext;
@@ -70,6 +71,7 @@ struct DesktopTerminal
     /// A paste's chunks so far, while a modal surface takes it.
     private char[] surfacePaste;
     private TerminalSettingsStore* settings; // the open page's
+    private settings_page.SettingsPage settingsPage; // the last one opened
     private int startFontPt; // the font size the window opened at
     private bool fontPending; // the page changed the font size
 
@@ -352,6 +354,8 @@ struct DesktopTerminal
         auto self = &this;
         auto page = new SettingsPage(settings, (uint mask) { self.applySettings(mask); });
         page.rexVersionText = processBuild.info.version_.length ? processBuild.info.version_ : "dev";
+        page.rexDesk = host.rexDesk;
+        settingsPage = page;
         host.surfaces.push(page);
     }
 
@@ -365,19 +369,63 @@ struct DesktopTerminal
             host.clearRexRestoreTarget();
         const versionText = processBuild.info.version_.length
             ? processBuild.info.version_ : "dev";
+        prepareRexSsh();
         auto launch = resolveRexLaunch(config.effective, null, null, rexEnvironmentEndpoint());
         applySavedRexSession(launch, config.effective, host.rexRestoreHostId,
             host.rexRestoreSessionId);
         host.syncRexCatalogs(rexCatalogSpecs(config.effective, versionText, launch));
         if (!launch.enabled)
         {
-            if (host.rex !is null)
+            if (host.rex !is null && !launch.isOnDemand)
                 host.detachRex();
             return;
         }
         if (matchesRexController(host.rex, launch, config.effective))
             return;
         host.attachRex(makeRexController(launch, config.effective, versionText));
+    }
+
+    /// Readies what SSH connections to Rex hosts need (`TRX2`): where an approved key and
+    /// a secret are kept. Call it before any connects.
+    void prepareRexSsh() @system
+    {
+        import rex_setup : retireRexHosts;
+
+        if (host.onRexHostKey is null)
+        {
+            auto self = &this;
+            host.onRexHostKey = (string id, string key) { self.pinRexHost(id, key); };
+            version (linux)
+            {
+                import secret_store : SecretService;
+
+                if (auto store = SecretService.ofSession)
+                    host.rexDesk.store = store;
+            }
+        }
+        retireRexHosts(host.knownRexHosts, config.effective, host.rexDesk);
+    }
+
+    // The user approved the SSH key of a host (`TRX2`).
+    private void pinRexHost(string hostId, string fingerprint) @system
+    {
+        import std.algorithm.searching : canFind;
+        import settings_store : pinRexHost;
+        import sparkles.base.logger : warning;
+        import surfaces : Surface;
+
+        // An open page would write its older copy over the pin.
+        if (settingsPage !is null && host.surfaces.stack.canFind!(s => s is cast(Surface) settingsPage)
+            && settingsPage.pinRexHost(hostId, fingerprint))
+            return;
+        bool isSaved;
+        if (const failure = pinRexHost(config, hostId, fingerprint, isSaved))
+        {
+            warning(i"rex: the SSH host key was not saved: $(failure)");
+            host.surfaces.toast("The host key was not saved: " ~ failure);
+        }
+        else if (!isSaved)
+            host.surfaces.toast("Trusted until the terminal closes; save the host to keep it");
     }
 
     /// A committed page edit, applied to the running window (`TCF8`).

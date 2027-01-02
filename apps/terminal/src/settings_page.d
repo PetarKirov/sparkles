@@ -51,7 +51,7 @@ import sparkles.ui.property_tree : LeafKind, PropertyNode;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle, TypeStep;
 import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
 import sparkles.base.sync.mutex : Mutex;
-import sparkles.rex : RexClient, RexControl, RexEndpoint, RexError, RexLoop;
+import sparkles.rex : RexClient, RexControl, RexEndpoint, RexError, RexLoop, RexScheme, RexSshDesk;
 
 import chrome : cachedChromeLayout, chromeFaceKey, prepareScrolledPage;
 import keymap : Binding, isReserved, KeysConfig, leaderChord, leaderMark, TermCommand,
@@ -233,6 +233,8 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
 
     /// Version reported to a Rex server when testing a host.
     string rexVersionText = "dev";
+    /// Who answers what the test of an SSH host asks.
+    RexSshDesk rexDesk;
 
     private void delegate(uint apply) @system applyFn;
     private SettingsSections sections;
@@ -1025,6 +1027,16 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
         job.endpointText = ep.value.toString;
         job.label = hosts[index].label;
         job.versionText = rexVersionText;
+        job.desk = rexDesk;
+        if (ep.value.scheme == RexScheme.ssh)
+        {
+            import rex_setup : rexCatalogSpecs;
+
+            const id = hosts[index].id.length ? hosts[index].id : job.endpointText;
+            foreach (spec; rexCatalogSpecs(store.resolved, rexVersionText))
+                if (spec.id == id)
+                    job.endpoint = spec.endpoint;
+        }
         cast(void) RexLoop.common.start(&job.run, (RexError e) => job.report("✗ " ~ e.toString));
         showToast("Testing " ~ (job.label.length ? job.label : endpointText) ~ "…", false, false);
         stale = true;
@@ -1047,6 +1059,20 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
         else
             showToast("✗ not saved: " ~ err, false, false);
         stale = true;
+    }
+
+    /// Writes the approved SSH key of a saved host, which the page may hold unsaved
+    /// edits of. False when it has no such host.
+    bool pinRexHost(string hostId, string fingerprint) @system
+    {
+        import settings_store : setRexHostKey;
+
+        auto config = TerminalConfig.init;
+        config.rex.hosts = store.resolved.rex.hosts;
+        if (!setRexHostKey(config, hostId, fingerprint))
+            return false;
+        commitHosts(config.rex.hosts);
+        return true;
     }
 
     private void pollRexTest() @system
@@ -1440,10 +1466,11 @@ private final class RexTestJob
     string endpointText;
     string label;
     string versionText;
+    RexSshDesk desk;
 
     void run(ref RexClient client) @system
     {
-        auto r = RexControl.connect(client, endpoint, label, versionText, null, 3000);
+        auto r = RexControl.connect(client, endpoint, label, versionText, null, 3000, desk: desk);
         if (r.hasError)
             return report("✗ " ~ r.error.toString);
         r.value.close();

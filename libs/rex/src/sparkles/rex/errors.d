@@ -22,6 +22,7 @@ enum RexErrorKind : ubyte
     unavailable,     /// the platform cannot provide a transport
     tooLarge,        /// a message or snapshot exceeded its limit
     cancelled,       /// the program gave the operation up
+    denied,          /// the user, an identity check or the platform said no; trying again does not help
 }
 
 /// One Rex failure.
@@ -52,6 +53,7 @@ struct RexError
             case RexErrorKind.unavailable:
             case RexErrorKind.tooLarge:
             case RexErrorKind.cancelled:
+            case RexErrorKind.denied:
                 return message;
         }
     }

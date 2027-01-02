@@ -14,6 +14,7 @@ import sparkles.websocket.engine : WsRole;
 import sparkles.rex.endpoint : RexEndpoint, RexScheme;
 import sparkles.rex.errors : RexError, RexErrorKind;
 import sparkles.rex.loop : RexClient;
+import sparkles.rex.ssh : forwardedSocket;
 
 /// The control protocol's subprotocol name.
 enum string rexControlSubprotocol = "rex.control.v1";
@@ -31,13 +32,17 @@ private enum Duration goodbyeTime = 300.msecs;
 RexError openSocket(ref RexClient client, const ref RexEndpoint endpoint, string path, string subprotocol,
     ref RexSocket socket) @system
 {
-    if (endpoint.scheme == RexScheme.ssh)
-        return RexError(RexErrorKind.unavailable,
-            "ssh:// endpoints are not implemented yet; forward the socket or use a ws(s):// endpoint");
     const(char[])[1] protocols = [subprotocol];
     WebSocketOptions options = {protocols: protocols[]};
     if (endpoint.scheme == RexScheme.unix)
         options.unixSocket = endpoint.socketPath;
+    else if (endpoint.scheme == RexScheme.ssh)
+    {
+        // `RexControl.connect` has made the SSH connection.
+        options.unixSocket = forwardedSocket(endpoint);
+        if (!options.unixSocket.length)
+            return RexError(RexErrorKind.transport, "the SSH connection has ended");
+    }
     auto made = connectWebSocket(client, endpoint.wsUrl(path), options);
     if (made.hasError)
         return rexErrorOf(made.error);

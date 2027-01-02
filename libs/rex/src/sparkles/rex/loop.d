@@ -275,6 +275,7 @@ final class RexLoop
                     if (isEnding)
                     {
                         sc.cancel();
+                        client.lifetime.cancel(); // what outlives a task, such as an SSH connection
                         break;
                     }
                     if (_ready.waitUntil(MonoTime.max, true) != WaitStatus.ok)

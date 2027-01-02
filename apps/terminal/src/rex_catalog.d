@@ -11,7 +11,7 @@ import std.typecons : Nullable;
 
 import sparkles.base.sync : AutoResetEvent, Mutex;
 import sparkles.event_horizon.scope_ : checkCancellation;
-import sparkles.rex : RexBootstrapRequest, RexClient, RexControl, RexEndpoint, RexError, RexErrorKind,
+import sparkles.rex : RexBootstrapRequest, RexClient, RexControl, RexEndpoint, RexError, RexErrorKind, RexSshDesk,
     RexEvent, RexEventDroppedPayload, RexEventOrder, RexEventScope, RexLoop, RexSessionInfo,
     RexSessionView, RexSessionViewChangedPayload, RexTask, scopeOf;
 import sparkles.rex.json : decodeWire;
@@ -47,6 +47,8 @@ struct RexCatalogSpec
     int requestTimeoutMs = 8000;
     bool reconnect = true;
     int retryDelayMs = 3000;
+    /// Connect only when the user opens the host; the catalog stays empty until then.
+    bool isOnDemand;
     bool takeControl = true;
 }
 
@@ -62,7 +64,13 @@ class RexCatalog
     this(RexCatalogSpec spec) @safe pure nothrow
     {
         this.spec = spec;
+        // It works in the background, so it may not ask. It joins the SSH connection of
+        // a host that the user has opened.
+        this.spec.endpoint.ssh.isQuiet = true;
     }
+
+    /// Who knows what the user has approved.
+    RexSshDesk desk;
 
     /// Starts to connect.
     void start() @system
@@ -129,7 +137,7 @@ class RexCatalog
         for (;;)
         {
             auto made = RexControl.connect(client, spec.endpoint, spec.label, spec.versionText,
-                reconnectToken, spec.timeoutMs);
+                reconnectToken, spec.timeoutMs, desk: desk);
             if (made.hasError)
                 report(made.error.toString);
             else

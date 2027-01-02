@@ -502,10 +502,12 @@ struct Surfaces
         pop();
     }
 
-    // Removes `s`, wherever it now is: an action may push a surface of its
-    // own (Paste raises the paste guard) before the one it ran on closes, and
-    // popping the top would close the new one instead.
-    private void remove(Surface s) @safe pure nothrow
+    /**
+    Removes `s` without asking it, wherever it now is: an action may push a surface of
+    its own (Paste raises the paste guard) before the one it ran on closes, and popping
+    the top would close the new one instead. Also for one whose question is over.
+    */
+    void remove(Surface s) @safe pure nothrow
     {
         foreach_reverse (i, t; stack)
             if (t is s)

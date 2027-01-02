@@ -62,7 +62,10 @@ import sparkles.rex : parseRexColor, parseRexPaletteEntry, RexBlockClosedPayload
     RexProgramStatusRemovedPayload, RexPwdChangedPayload, RexSessionInfo, RexSessionView,
     RexSplit, RexTitleChangedPayload, RexWindow;
 import sparkles.rex.json : decodeWire;
+import sparkles.rex.ssh : RexSshAnswer, RexSshDesk, RexSshQuestion;
 import rename_prompt : RenamePrompt;
+import settings : RexHostConfig;
+import ssh_prompts : SshHostKeyPrompt, SshSecretPrompt;
 import rex_host : RexController, rexMaxLabel, RexPaneBridge, RexSide, RexUpdate, RexUpdateKind;
 import rex_catalog : RexCatalog, RexCatalogSpec, RexCatalogUpdate, RexCatalogUpdateKind;
 
@@ -237,6 +240,7 @@ struct WorkspaceHost
             auto signal = h.wakeSignal;
             isSignalled = signal.isAttached;
             // Before the queues are emptied: what comes later raises it.
+            rexDesk.wakes(&signal.raise);
             if (rex !is null)
                 rex.wakes(signal);
             foreach (ref host; rexCatalogs)
@@ -247,6 +251,7 @@ struct WorkspaceHost
             if (!isSignalled && (rex !is null || rexCatalogs.length))
                 h.wakeIn(50.msecs);
         rexNotified = 0;
+        askForRex();
         if (auto ctl = rex)
             foreach (u; ctl.pollUpdates())
             {
@@ -258,6 +263,72 @@ struct WorkspaceHost
             if (host.ctl !is null)
                 foreach (u; host.ctl.pollUpdates())
                     applyCatalogUpdate(host.spec.id, u);
+    }
+
+    /// Where Rex's SSH connections ask (`TRX2`). The embedder gives it the platform's
+    /// secret store.
+    RexSshDesk rexDesk() @safe pure nothrow
+    {
+        if (theRexDesk is null)
+            theRexDesk = new RexSshDesk;
+        return theRexDesk;
+    }
+
+    private RexSshDesk theRexDesk;
+    /// The user approved this SSH key of a host; the embedder saves it as the pin.
+    void delegate(string hostId, string fingerprint) onRexHostKey;
+    /// The saved hosts that `rex_setup.retireRexHosts` saw last.
+    RexHostConfig[] knownRexHosts;
+
+    private static struct RexAsk
+    {
+        RexSshQuestion question;
+        Surface surface; // none for a touch, which is only announced
+    }
+
+    private RexAsk[] rexAsks;
+
+    // Shows what SSH connections ask, and takes back what needs no answer any more.
+    private void askForRex() @system
+    {
+        import core.time : seconds;
+
+        RexAsk[] open;
+        foreach (ask; rexAsks)
+            if (!ask.question.isOver)
+                open ~= ask;
+            else
+                surfaces.remove(ask.surface);
+        rexAsks = open;
+        foreach (q; rexDesk.take)
+        {
+            if (q.isOver)
+                continue;
+            Surface s;
+            final switch (q.kind)
+            {
+                case RexSshQuestion.Kind.hostKey:
+                    s = hostKeyPrompt(q);
+                    break;
+                case RexSshQuestion.Kind.secret:
+                    s = new SshSecretPrompt(q);
+                    break;
+                case RexSshQuestion.Kind.touch:
+                    surfaces.toast("Touch your security key to log in to " ~ q.host, 10.seconds);
+                    continue;
+            }
+            surfaces.push(s);
+            rexAsks ~= RexAsk(q, s);
+        }
+    }
+
+    private Surface hostKeyPrompt(RexSshQuestion q) @system
+    {
+        auto save = onRexHostKey;
+        return new SshHostKeyPrompt(q, () {
+            if (save !is null)
+                save(q.hostId, q.fingerprint);
+        });
     }
 
     /// `viewer.lineNumbers` and `viewer.codeLineNumbers`: a new viewer pane
@@ -639,7 +710,10 @@ struct WorkspaceHost
         rexSessionLabel = null;
         rexClientId = null;
         if (rex !is null)
+        {
+            rex.desk = rexDesk;
             rex.start();
+        }
     }
 
     /// `TRX8`: detaches the controller and restores the live local workspace.
@@ -682,7 +756,8 @@ struct WorkspaceHost
         return a.id == b.id && a.label == b.label && a.endpoint == b.endpoint
             && a.versionText == b.versionText && a.timeoutMs == b.timeoutMs
             && a.requestTimeoutMs == b.requestTimeoutMs && a.reconnect == b.reconnect
-            && a.retryDelayMs == b.retryDelayMs && a.takeControl == b.takeControl;
+            && a.retryDelayMs == b.retryDelayMs && a.takeControl == b.takeControl
+            && a.isOnDemand == b.isOnDemand;
     }
 
     /// Synchronizes the read-only per-host session catalogs with `specs`.
@@ -715,7 +790,9 @@ struct WorkspaceHost
                 h.lastFocusedBlockId = rexRestoreFocusedBlockId;
             }
             h.ctl = new RexCatalog(spec);
-            h.ctl.start();
+            h.ctl.desk = rexDesk;
+            if (!spec.isOnDemand)
+                h.ctl.start();
             next ~= h;
         }
         foreach (ref h; rexCatalogs)
@@ -3632,7 +3709,8 @@ struct WorkspaceHost
             hn.kind = GlobalNodeKind.host;
             hn.title = h.spec.label.length ? h.spec.label : h.spec.id;
             hn.icon = h.connected ? "◉" : "○";
-            hn.badge = h.connected ? "connected" : (h.error.length ? h.error : "offline");
+            hn.badge = h.connected ? "connected" : h.error.length ? h.error
+                : h.spec.isOnDemand ? "on demand" : "offline";
             hn.failed = !h.connected && h.error.length > 0;
             hn.hostId = h.spec.id;
             hn.current = rexAttached && rex !is null && rex.hostId == h.spec.id;

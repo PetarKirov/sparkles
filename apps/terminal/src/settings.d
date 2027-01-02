@@ -584,11 +584,11 @@ struct RexHostConfig
     string sshUser;
 
     @WireOptional()
-    @Description("SSH key id or path used for this host; secrets stay in the platform secret store.")
+    @Description("SSH key file, or the SHA256:... fingerprint of a key in the agent; empty lets ssh choose.")
     string sshKey;
 
     @WireOptional()
-    @Description("Pinned SSH host-key fingerprint (SHA256:...); empty asks on first connect.")
+    @Description("Pinned SSH host-key fingerprint (SHA256:...); empty asks on first connect, and after you clear it.")
     string sshHostKey;
 
     @WireOptional()

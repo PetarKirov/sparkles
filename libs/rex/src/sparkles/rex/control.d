@@ -25,12 +25,13 @@ import sparkles.websocket.client : WsType;
 import sparkles.wired : WireInvalid, WireName, WireOptional, WireSkip;
 import sparkles.wired.json : JsonKind, JsonValue, parseJsonDocument;
 
-import sparkles.rex.endpoint : decodePercents, RexEndpoint;
+import sparkles.rex.endpoint : decodePercents, RexEndpoint, RexScheme;
 import sparkles.rex.errors : RexError, RexErrorKind, RexResult, rexFail;
 import sparkles.rex.json : decodeWire, decodeWireView, encodeWire, invalidJson, mayBeAbsent,
     ownJson, wireField, wireString, wireULong;
 import sparkles.rex.loop : inScope, RexClient, RexLoop;
 import sparkles.rex.socket : closeSocket, openSocket, rexControlSubprotocol, rexErrorOf, RexSocket, within;
+import sparkles.rex.ssh : reachOverSsh, RexSshDesk, RexSshLease;
 import sparkles.rex.view;
 
 /// The control API revision this client speaks.
@@ -615,6 +616,7 @@ class RexControl
 
     private RexClient* client;
     private RexSocket socket;
+    private RexSshLease ssh; // held while the connection is open
     private AutoResetEvent ownActivity;
     private bool isOver, isClosed;
     private RexError end;
@@ -642,10 +644,11 @@ class RexControl
         MonoTime deadline;
     }
 
-    /// Connects, handshakes and reads the WELCOME, all within `timeoutMs`.
+    /// Connects, handshakes and reads the WELCOME, all within `timeoutMs`. What SSH
+    /// needs before that has limits of its own, because it may have to ask the user, at `desk`.
     static RexResult!RexControl connect(ref RexClient client, const ref RexEndpoint endpoint,
         string label = null, string versionText = "dev", string reconnectToken = null,
-        int timeoutMs = 8000, string platform = null) @system
+        int timeoutMs = 8000, string platform = null, RexSshDesk desk = null) @system
     {
         if (platform.length == 0)
         {
@@ -667,6 +670,12 @@ class RexControl
         ctl.activity = &ctl.ownActivity;
         ctl.endpoint = endpoint;
         ctl.timeoutMs = timeoutMs;
+        if (endpoint.scheme == RexScheme.ssh)
+        {
+            const unreachable = reachOverSsh(client, endpoint, timeoutMs, desk, ctl.ssh);
+            if (unreachable != RexError.init)
+                return rexFail!RexControl(unreachable.kind, unreachable.message);
+        }
         auto why = RexError(RexErrorKind.timeout, "the connection timed out");
         const isComplete = within(client, timeoutMs.msecs, { why = ctl.open(hello.value); });
         if (why == RexError.init && isComplete && !client.lifetime.trySpawn(&ctl.receiveAll))
@@ -674,6 +683,7 @@ class RexControl
         if (why == RexError.init && isComplete)
             return RexResult!RexControl(ctl);
         destroy(ctl.socket);
+        ctl.ssh.release();
         if (why == RexError.init || why.kind == RexErrorKind.cancelled)
             why = RexError(RexErrorKind.timeout, "the connection timed out");
         return rexFail!RexControl(why.kind, why.message);
@@ -963,6 +973,7 @@ class RexControl
         fail(RexError(RexErrorKind.closed, "the control connection is closed"));
         readerDone.wait();
         destroy(socket);
+        ssh.release();
     }
 
     /// The server's limits and negotiated API revision.

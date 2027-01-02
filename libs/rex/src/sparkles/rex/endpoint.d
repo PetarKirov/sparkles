@@ -22,6 +22,7 @@ import sparkles.base.text.percent : decodePercentComponent;
 import sparkles.base.text.readers : readInteger;
 
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
+import sparkles.rex.ssh : RexSshAccess;
 
 /// The transport an endpoint names.
 enum RexScheme : ubyte
@@ -46,6 +47,8 @@ struct RexEndpoint
     string socketPath;
     /// SSH login name, when written.
     string user;
+    /// How to log in to an SSH host, which no address says.
+    RexSshAccess ssh;
 
     /// Parses `address` into a canonical endpoint.
     static RexResult!RexEndpoint parse(string address) @safe
@@ -270,7 +273,7 @@ struct RexEndpoint
     bool opEquals(const ref RexEndpoint rhs) const @safe pure nothrow @nogc
         => scheme == rhs.scheme && host == rhs.host && port == rhs.port
             && explicitPort == rhs.explicitPort && socketPath == rhs.socketPath
-            && user == rhs.user;
+            && user == rhs.user && ssh == rhs.ssh;
 }
 
 /// ditto

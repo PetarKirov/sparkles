@@ -20,7 +20,7 @@ import sparkles.event_horizon.scope_ : checkCancellation, Scope;
 import sparkles.rex : RexApcKind, RexApcParser, RexApcPart, RexApcPartKind,
     RexBlockClosedPayload, RexBlockEventPayload, RexBootstrapRequest, RexClient, RexControl, RexCopyPayload,
     RexCopyReadArgs, RexCopyReader, RexCopyReadReply, RexCopySource, RexDataConnectReply,
-    RexDataConnectRequest, RexDataStream, RexEndpoint, RexError, RexErrorKind, RexEvent,
+    RexDataConnectRequest, RexDataStream, RexEndpoint, RexError, RexErrorKind, RexEvent, RexSshDesk,
     RexEventDroppedPayload, RexEventOrder, RexEventScope, RexForegroundPayload, RexLoop, RexProgramStatus,
     RexProgramStatusReply, RexSessionDestroyedPayload,
     RexSessionInfo, RexSessionView, RexSessionViewChangedPayload, RexSessionViewRequest,
@@ -697,6 +697,8 @@ class RexController
     int retryDelayMs = 3000;
     bool takeControl = true;
 
+    /// Who is asked what an SSH connection needs to know; set it before `start`.
+    RexSshDesk desk;
     private RexTask task;
     private shared int stopFlag;
     private AutoResetEvent work;       // commands, resizes, events, data connections
@@ -718,6 +720,7 @@ class RexController
     private RexPaneStream[string] dataStreams;
     private string sessionId;
     private string reconnectToken;
+    private bool isHopeless; // to try again by itself
     private RexSessionView view;
     private bool[string] viewBlocks; // the ids in `view`
     private RexEventOrder order;
@@ -1023,7 +1026,7 @@ class RexController
                 if (!isCancelled)
                     push(RexUpdate(RexUpdateKind.disconnected));
             }
-            if (isCancelled || !reconnect)
+            if (isCancelled || !reconnect || isHopeless)
                 return;
             AutoResetEvent never;
             cast(void) never.waitUntil(MonoTime.currTime + retryDelayMs.msecs, true);
@@ -1103,9 +1106,12 @@ class RexController
 
     private RexControl connectAndBootstrap()
     {
-        auto ctl = RexControl.connect(*client, endpoint, label, versionText, reconnectToken, timeoutMs);
+        auto ctl = RexControl.connect(*client, endpoint, label, versionText, reconnectToken, timeoutMs, desk: desk);
         if (ctl.hasError)
         {
+            // The user said no, the host is not the one it should be, or this system has no
+            // SSH. Only the user can change that, and is not to be asked over and over.
+            isHopeless = ctl.error.kind == RexErrorKind.denied;
             push(RexUpdate(RexUpdateKind.failed, null, ctl.error.toString));
             return null;
         }

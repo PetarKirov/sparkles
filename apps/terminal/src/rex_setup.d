@@ -7,6 +7,7 @@ module rex_setup;
 
 import settings : TerminalConfig, RexHostConfig;
 import sparkles.rex.endpoint : RexEndpoint, RexScheme;
+import sparkles.rex.ssh : RexSshAccess, RexSshDesk;
 import rex_host : RexController;
 import rex_catalog : RexCatalogSpec;
 
@@ -21,7 +22,45 @@ struct RexLaunch
     string preferredSession;
     int timeoutMs = 8000;
     bool takeControl = true;
+    bool reconnect = true;
+    /// There is a saved host, which waits until the user opens it (`pauseRetries`).
+    bool isOnDemand;
     string[] warnings;
+}
+
+/// What SSH needs to know of a saved host, or, with `RexHostConfig.init`, of an address
+/// from the command line: the address's own login name wins over `sshUser`.
+private RexSshAccess sshAccess(const ref TerminalConfig cfg, const RexHostConfig host, string id) @safe pure
+    => RexSshAccess(hostId: id, label: host.label, user: host.sshUser, key: host.sshKey,
+        hostKey: host.sshHostKey, agent: cfg.rex.ssh.agent);
+
+/**
+Forgets what SSH connections know of hosts that the settings no longer have as they
+were: the approval of a host whose address, key or pin changed, and the secrets of one
+that is gone. `known` are the hosts at the last call.
+*/
+void retireRexHosts(ref RexHostConfig[] known, const ref TerminalConfig cfg, RexSshDesk desk) @system
+{
+    foreach (const ref old; known)
+    {
+        bool isSame, isThere;
+        foreach (const ref now; cfg.rex.hosts)
+            if (now.id == old.id)
+            {
+                isThere = true;
+                // Writing the approved key down as the pin takes nothing back.
+                isSame |= now.endpoint == old.endpoint && now.sshUser == old.sshUser
+                    && (now.sshHostKey == old.sshHostKey || !old.sshHostKey.length);
+            }
+        if (isSame)
+            continue;
+        auto was = RexEndpoint.parse(old.endpoint);
+        if (!was.hasError && was.value.scheme == RexScheme.ssh)
+            desk.distrust(was.value);
+        if (!isThere && old.id.length && desk.store !is null)
+            desk.store.forget(old.id);
+    }
+    known = cfg.rex.hosts.dup;
 }
 
 /// Validates every saved host, appending located warnings for malformed ones.
@@ -42,6 +81,13 @@ void validateRexHosts(const ref TerminalConfig cfg, ref string[] warnings)
     }
 }
 
+// The id of a saved host without one.
+private string canonical(string endpoint)
+{
+    auto ep = RexEndpoint.parse(endpoint);
+    return ep.hasError ? null : ep.value.toString;
+}
+
 /// Resolves the endpoint: command line, then `REX_SERVER`, then the first host.
 RexLaunch resolveRexLaunch(const ref TerminalConfig cfg, string cliEndpoint,
     string cliSession, string envEndpoint)
@@ -51,10 +97,19 @@ RexLaunch resolveRexLaunch(const ref TerminalConfig cfg, string cliEndpoint,
     l.preferredSession = cliSession;
     l.timeoutMs = cfg.rex.connection.connectTimeoutMs;
 
+    l.reconnect = cfg.rex.connection.reconnect;
+
     string endpointText = cliEndpoint.length ? cliEndpoint : envEndpoint;
+    RexSshAccess access = sshAccess(cfg, RexHostConfig.init, null);
     if (endpointText.length == 0 && cfg.rex.hosts.length)
     {
         const host = cfg.rex.hosts[0];
+        if (host.pauseRetries)
+        {
+            l.isOnDemand = true;
+            return l;
+        }
+        access = sshAccess(cfg, host, host.id.length ? host.id : canonical(host.endpoint));
         endpointText = host.endpoint;
         l.label = host.label;
         l.hostId = host.id;
@@ -73,6 +128,8 @@ RexLaunch resolveRexLaunch(const ref TerminalConfig cfg, string cliEndpoint,
     }
     l.enabled = true;
     l.endpoint = ep.value;
+    if (ep.value.scheme == RexScheme.ssh)
+        l.endpoint.ssh = access;
     l.endpointText = ep.value.toString;
     if (l.hostId.length == 0)
         l.hostId = l.endpointText;
@@ -93,12 +150,15 @@ RexCatalogSpec[] rexCatalogSpecs(const ref TerminalConfig cfg, string versionTex
         RexCatalogSpec spec;
         spec.endpoint = ep.value;
         spec.id = host.id.length ? host.id : ep.value.toString;
+        if (ep.value.scheme == RexScheme.ssh)
+            spec.endpoint.ssh = sshAccess(cfg, host, spec.id);
         spec.label = host.label.length ? host.label : spec.id;
         spec.versionText = versionText.length ? versionText : "dev";
         spec.timeoutMs = host.connectTimeoutMs > 0
             ? host.connectTimeoutMs : cfg.rex.connection.connectTimeoutMs;
         spec.requestTimeoutMs = cfg.rex.connection.requestTimeoutMs;
-        spec.reconnect = cfg.rex.connection.reconnect;
+        spec.reconnect = cfg.rex.connection.reconnect && !host.pauseRetries;
+        spec.isOnDemand = host.pauseRetries;
         spec.retryDelayMs = cfg.rex.connection.retryDelayMs;
         spec.takeControl = host.takeControl;
         specs ~= spec;
@@ -154,7 +214,7 @@ RexController makeRexController(const ref RexLaunch l, const ref TerminalConfig 
         l.label.length ? l.label : cfg.rex.clientLabel,
         versionText.length ? versionText : "dev",
         l.preferredSession.length ? l.preferredSession : null,
-        l.timeoutMs, cfg.rex.connection.requestTimeoutMs, cfg.rex.connection.reconnect,
+        l.timeoutMs, cfg.rex.connection.requestTimeoutMs, l.reconnect,
         cfg.rex.connection.retryDelayMs, l.takeControl);
 }
 
@@ -169,7 +229,7 @@ bool matchesRexController(const RexController ctl, const ref RexLaunch l,
     return ctl.endpoint == l.endpoint && ctl.hostId == hostId && ctl.label == label
         && ctl.timeoutMs == l.timeoutMs
         && ctl.requestTimeoutMs == cfg.rex.connection.requestTimeoutMs
-        && ctl.reconnect == cfg.rex.connection.reconnect
+        && ctl.reconnect == l.reconnect
         && ctl.retryDelayMs == cfg.rex.connection.retryDelayMs
         && ctl.takeControl == l.takeControl;
 }
@@ -212,6 +272,28 @@ string rexEnvironmentEndpoint() @system
 
     auto env = resolveRexLaunch(cfg, null, null, "tcp://127.0.0.1:9000");
     assert(env.enabled && env.endpoint.host == "127.0.0.1" && env.endpoint.port == 9000);
+
+    TerminalConfig distant;
+    RexHostConfig box = {id: "box", label: "Box", endpoint: "ssh://dev@box:2222/run/r.sock", sshUser: "other",
+        sshKey: "~/.ssh/box", sshHostKey: "SHA256:x"};
+    distant.rex.hosts = [box];
+    distant.rex.ssh.agent = "/run/agent";
+    auto ssh = resolveRexLaunch(distant, null, null, null);
+    assert(ssh.endpoint.ssh == RexSshAccess("box", "Box", "other", "~/.ssh/box", "SHA256:x", "/run/agent"));
+    assert(ssh.endpoint.user == "dev" && ssh.reconnect);
+    assert(rexCatalogSpecs(distant, "v")[0].endpoint == ssh.endpoint, "the connections are shared");
+    auto sshCtl = makeRexController(ssh, distant, "v");
+    assert(matchesRexController(sshCtl, ssh, distant));
+    distant.rex.hosts[0].sshHostKey = "SHA256:y";
+    const repinned = resolveRexLaunch(distant, null, null, null);
+    assert(!matchesRexController(sshCtl, repinned, distant));
+    // An address from the command line is no saved host: no key, no pin, nothing stored.
+    assert(resolveRexLaunch(distant, "ssh://dev@box:2222/run/r.sock", null, null).endpoint.ssh
+        == RexSshAccess(agent: "/run/agent"));
+    distant.rex.hosts[0].pauseRetries = true;
+    auto paused = resolveRexLaunch(distant, null, null, null);
+    assert(!paused.enabled && paused.isOnDemand && paused.warnings.length == 0);
+    assert(!rexCatalogSpecs(distant, "v")[0].reconnect && rexCatalogSpecs(distant, "v")[0].isOnDemand);
 
     auto bad = resolveRexLaunch(cfg, "http://host:80/extra", null, null);
     assert(!bad.enabled && bad.warnings.length == 1 && bad.warnings[0].length > 4);

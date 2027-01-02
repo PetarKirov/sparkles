@@ -437,7 +437,7 @@ struct DroidTerminal
         host.syncRexCatalogs(rexCatalogSpecs(config.effective, rexVersionText, launch));
         if (!launch.enabled)
         {
-            if (host.rex !is null)
+            if (host.rex !is null && !launch.isOnDemand)
                 host.detachRex();
             return;
         }

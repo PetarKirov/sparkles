@@ -242,6 +242,10 @@
         # `desktop_bus`) as a private bus with a fake notification server
         # and portal. Without it they skip, so `ci test` needs it.
         pkgs.dbus
+
+        # `sshd`, `ssh`, `ssh-agent` and `ssh-keygen`, exec'd by the SSH tests
+        # of libs/rex and apps/terminal on a loopback port. They skip without it.
+        pkgs.openssh
       ]
       ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
         # MoltenVK is Darwin's Vulkan ICD (Vulkan-on-Metal). The loader
