@@ -56,7 +56,14 @@ pipeline with no declaration, or one whose root is written by the GPU,
 **must** contribute _incomplete coverage_ (RHV8), reported once per
 pipeline, never an empty access set; for a root the GPU wrote, that
 coverage is for what the command reaches through the root, while its
-direct reads of the declared root ranges stay exact. A declaration is trusted as given: a
+direct reads of the declared root ranges stay exact. Where a declaration gives
+its bytes or slots by a function of the program's, that function **must** read
+nothing but the declared ranges of the root it is given, and is bound like the
+diagnostic callback ([RHG2](./SPEC.md#_4-requirements-that-span-the-topics)).
+The replay calls it with the bytes captured for the submission (RHV3), never
+for a root the GPU wrote, and never under the debug mode's lock
+([RHI-D281](./decisions.md#rhi-d281-the-debug-mode-s-lock-pins-only-while-held)).
+A declaration is trusted as given: a
 field of a declared root that the declaration leaves out is not tracked,
 and an access through it is outside the debug mode's view.
 

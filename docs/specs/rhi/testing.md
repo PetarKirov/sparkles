@@ -435,8 +435,15 @@ directory, produced by the code committed beside it; all were recorded between
     return `deviceLost` (RHQ5); heaps created and destroyed while another
     thread resolves ranges of an unrelated live heap. With the debug mode
     selected, its lock is never held at a native call, at a report to the
-    callback or as another lock is taken, and without it a recording call
-    takes none (RHG3, RHI-D273).
+    callback, in a function that gives a declaration's size or count, or as
+    another lock is taken, and without it a recording call takes none (RHG3,
+    RHI-D273). On a plain thread, a timestamp on a queue without valid bits
+    calls the callback, which waits on a `Condition` that another thread
+    signals: with the debug mode and without, the wait ends and the thread has
+    no pin as the callback begins, and so for a barrier that the debug mode
+    alone reports. While another thread holds the debug mode's lock, an
+    acquire with a timeout of zero and an image ready grants its lease, over a
+    stand-in and from R5 (RHW2, RHI-D281).
 13. **Pipeline state scenes** (planned). A strip and a list drawing the same
     quads to identical pixels; a blend-constant erase against a two-PSO
     reference; depth and stencil states switched per draw against the same

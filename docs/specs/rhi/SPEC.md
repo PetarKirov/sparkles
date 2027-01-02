@@ -347,10 +347,17 @@ it. It **must** be the last one taken: a call that holds any other may take
 it, and none **may** take another, make a native call or run program code
 while holding it. So it is never held for long, a wait for it needs no
 deadline whatever the rules below ask of the others, and it gives no call a
-result; what else this requirement asks of a lock and of a call that takes one
+result. An acquire that may not wait ([RHW2](./presentation.md#requirements))
+**must not** wait for it either: the tracker's record of a lease is reserved
+before, and filled without the lock. A call **must** pin its caller for it
+from before it takes it until it has released it, and one that no other rule
+pins **must not** be pinned for it while it runs program code, the diagnostic
+callback included: the debug mode forbids a callback nothing that the same
+call allows without it (RHG2). What else this requirement asks of a lock
 applies to it
-([RHI-D273](./decisions.md#rhi-d273-the-debug-mode-s-lock-is-the-last)). A
-wait
+([RHI-D273](./decisions.md#rhi-d273-the-debug-mode-s-lock-is-the-last),
+[RHI-D281](./decisions.md#rhi-d281-the-debug-mode-s-lock-pins-only-while-held)).
+A wait
 for one of these locks that counts against a timeout
 ([RHW2](./presentation.md#requirements)) **must** use its deadline form
 (SYM3), except when the time the timeout leaves exceeds the room left on the
@@ -374,7 +381,8 @@ reading is at the end of the range or past it, the call tries the lock without
 blocking and then reads the loss mark and the timeout again, as after any
 slice
 ([RHI-D164](./decisions.md#rhi-d164-a-presenter-s-lock-always-has-a-deadline)).
-Every call that may take one of these locks **must** pin its caller
+Every call that may take one of these locks, the debug mode's apart, **must**
+pin its caller
 ([SYK9](../base/sync/SPEC.md#_4-parkers)) for the whole call, so that a
 wait for a lock blocks the thread as a native wait does and no other fiber
 of that thread runs meanwhile; so **must** every call that runs the

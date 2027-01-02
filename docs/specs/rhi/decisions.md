@@ -5468,7 +5468,8 @@ It comes after every other lock, since a submission reaches the tracker with its
 queue's lock held. Nothing that can wait happens under it: no native call, no
 program code, a report to the diagnostic callback included, and no other lock.
 That is why a presenter's wait for it needs no deadline, unlike one for a lock
-that a native call may hold up. The caller is pinned for it as for the others.
+that a native call may hold up. The caller is pinned for it while it is held,
+and no longer (RHI-D281).
 
 ### RHI-D274: A barrier after a wait serves the host
 
@@ -5491,6 +5492,8 @@ not reach, it chains with nothing.
 
 What the CPU observes is the point of the barrier's submission. The writer's
 point says only that the write is over. Metal has one queue and no such case.
+The CPU needs no invalidate of its own, since every mapping of RHM2 is
+coherent.
 
 ### RHI-D275: Only a whole write subsumes
 
@@ -5601,6 +5604,30 @@ possible hazard it gives does not spend the error that a certain use owes. Nor
 does a use in a submission that is not replayed, or in a rejected one
 (RHI-D272). A texture that was never initialized has nothing to lose and is not
 replaced.
+
+### RHI-D281: The debug mode's lock pins only while held
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit with** RHI-D97 or RHI-D273.
+
+RHG3 pins a caller for the whole of a call that may take a lock, so that no
+other fiber of its thread runs inside the call. A recording call takes no lock
+and is not pinned, and RHI-D97 lets a callback in it wait on a `Condition` that
+another thread signals. With the debug mode the same call took a lock, was
+pinned, and the same callback failed an assertion. RHV1 promises that the mode
+changes no result.
+
+So this one lock pins while it is waited for and held, which is long enough to
+keep a fiber from suspending with it. What it guards is whole again at its
+release, and the callback runs after that. A call pinned for another reason
+stays pinned. Forbidding the wait everywhere would have been as sound, and
+would take away what RHI-D97 allows.
+
+Two more places needed a word. A declaration may give a size by a function of
+the program's, which is program code: the replay captures the root first, calls
+it without the lock, and then enters what it found. And an acquire with no time
+to wait, which RHW2 gives an image if one is ready, would have waited for a
+replay on another thread. Its tracker record is there beforehand.
 
 ## Open questions
 
