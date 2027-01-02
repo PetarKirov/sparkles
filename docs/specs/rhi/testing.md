@@ -193,8 +193,10 @@ directory, produced by the code committed beside it; all were recorded between
    from the swapchain image, is compared with a screenshot the compositor
    took. Covers RHW.
 8. **Injected loss.** A device marked lost on demand exercises every call
-   that must report it. Covers RHQ5–RHQ9, RHQ12 and RHQ15: a `waitIdle` made to fail repeatedly
-   must release nothing, and one that never succeeds must leave the device
+   that must report it. Covers RHQ5–RHQ9, RHQ12 and RHQ15: a `waitIdle` made
+   to fail repeatedly must return `outOfMemory` for a memory failure and
+   `driverError` for an unmapped one, release nothing, and one that never
+   succeeds must leave the device
    quarantined. Destroying between the loss and the drain must release no
    native object until the drain, then each once, children first (RHQ8). A heap, a texture placed in it and a view of the texture are destroyed in each of the six orders, with the drain in each gap and with and without a delayed callback: every order that destroys a parent before its child is reported (RHG4, RHV4), and every other one releases the view, the texture and the heap once each, in that order; under quarantine nothing native is released. A device destroyed after its drain with a child still alive is reported. A drain that keeps failing, with releases held by two independently owned retire queues, a texture and its slot among them: `quarantineDevice` runs no release; the next `releaseAfterDrain` on each queue runs one abandonment per held release and no completion, returns no extent to its parent and releases no native object; a second call runs nothing; the children and then the device are destroyed in order; and a later `waitIdle` that the driver would let succeed establishes no drain. The drained twin runs each completion once and no abandonment (RHQ10, RHQ12, RHQ15, RHM10). A presenter destroyed on a live device while its consuming submission's observation keeps failing marks the device lost and quarantined: admission closes, the private point is never waited for, and the presenter, the device's children and the device are destroyed releasing only host-side state; the same with a second presenter alive, whose window, like the first, stays alive for the rest of the process and is replaced by a new window on a new device (RHW7, RHW9, RHG4). Host quiescence (RHQ16): a waiter
    paused after the driver returns, and a native callback paused before it
@@ -246,13 +248,16 @@ directory, produced by the code committed beside it; all were recorded between
 10. **Fault injection** (planned). A backend hook makes the next native
     object creation fail: a view or sampler for a descriptor write, a heap
     past the live-heap limit, a depth-stencil state at its creation. The
-    caller must see the failure value and unchanged state. Failures inside a
-    recording poison it (RHC11), and failures at each step of a submission
+    caller must see `outOfMemory` from the write and the heap, null from the
+    state (RHD3, RHM5, RHP7), and unchanged state. Failures inside a recording
+    poison it with the value RHC11 names, and failures at each step of a
+    submission
     give the outcome RHQ14 names. Each exit of RHW9's table is injected,
     a repeated cleanup failure and a failed fence reset included, with the signal cycles, waits,
     releases and fence arms counted: progress resumes or the presenter is
-    quarantined. A reset that fails for memory rejects the submission with the
-    lease held, and one that fails in any other way loses the device (RHW9); a
+    quarantined. A reset that fails for memory rejects the submission with
+    `outOfMemory` and the lease held, and one that fails in any other way
+    loses the device (RHW9); a
     cleanup failure followed by a paused acquire makes no native call, and
     the next acquire that is not paused retries only the failed step on
     entry, waits for its consuming point within the acquire's timeout and
@@ -272,16 +277,18 @@ directory, produced by the code committed beside it; all were recorded between
 11. **Binary mismatch** (planned). PSO creation from a binary of each other
     path, from a truncated binary, and with a stated workgroup size that
     differs from the module's: a binary of another container, a truncated one,
-    and a module declaring the other Vulkan path's capabilities must fail
-    with a value (RHP1); a workgroup size the binary records must be
-    rejected when stated otherwise (RHP4); nothing may crash. A Metal workgroup mismatch, which the
+    and a module declaring the other Vulkan path's capabilities must give null
+    (RHP1), and so must a stated workgroup size that differs from the one the
+    binary records (RHP4); nothing may crash. A Metal workgroup mismatch,
+    which the
     binary does not record, is out of reach. Covers RHP1 and RHP4.
 12. **Callback and concurrency probes** (planned). A diagnostic callback that
     records its thread and attempts to re-enter the library under a debug
     check (RHG2). Recording from one pool per thread while other threads
     create and destroy objects, under ThreadSanitizer and the validation
     layer's thread checks (RHG3). Two queues submitting at once with one
-    injected failure on the Nth submission, which must fail exactly once; a
+    injected memory failure on the Nth submission, which must be rejected with
+    `outOfMemory` exactly once; a
     loss injected while another thread waits without a timeout, which must
     return `deviceLost` (RHQ5); heaps created and destroyed while another
     thread resolves ranges of an unrelated live heap.
@@ -292,12 +299,14 @@ directory, produced by the code committed beside it; all were recorded between
 14. **Retire-queue scripts.** Timelines advanced by hand through fake
     queries: releases run at, and only at, their points, in the order
     RHQ10 states, and a join runs exactly the releases due. A query that
-    fails, with `deviceLost` or another error, on one timeline must leave
-    no release that already ran on another in the queue. The same scripts
+    fails, with `deviceLost` or `outOfMemory`, on one timeline must leave no
+    release that already ran on another in the queue, and the collection
+    returns that value. The same scripts
     on a real device, and on an injected-lost one, check RHQ12. A retire
     call that queues a texture and two slots that name it, against a queue,
     and then a slot allocator, with room for one slot less than it needs, must
-    queue none of them and leave the texture, its views and both slots the
+    return `false`, queue none of them and leave the texture, its views and
+    both slots the
     caller's (RHM10); the leg with the slot allocator runs from R4, which
     brings it, and R2 checks the queue's own refusal with releases of the
     test's. Covers RHQ10–RHQ13. Planned, but for the fake-timeline
@@ -318,7 +327,8 @@ directory, produced by the code committed beside it; all were recorded between
     tested apart (RHB3): with the heap path's predicates hidden and the
     emulated path's intact it selects the emulated path, with only an
     emulated predicate hidden it keeps the heap path, and with both paths
-    missing a predicate it fails and names every missing predicate of the
+    missing a predicate it fails with `unsupported` and names every missing
+    predicate of the
     best candidate. Planned, but for the
     selection half and the Vulkan paths' failures with capabilities hidden
     by `hideCapabilities`, which T1 and T12 run.
@@ -604,7 +614,8 @@ directory, produced by the code committed beside it; all were recorded between
       lease, which the presenter consumes outside the job (RHW9, RHI-D136).
       Success: the native submission is made and
       the outcomes are RHQ14's and RHW9's. A memory failure: no native
-      submission, the submission rejected, the presentation not attempted, the
+      submission, the submission rejected with `outOfMemory`, the presentation
+      not attempted, the
       lease held and no fence armed; the retry succeeds, and under a
       cancellation the job does not retry and the lease is discarded.
       `VK_ERROR_UNKNOWN`, `VK_ERROR_VALIDATION_FAILED` or any other result: no
@@ -870,7 +881,8 @@ directory, produced by the code committed beside it; all were recorded between
       the command buffer still open, its pass closed, when the lease ends:
       ending it then succeeds, clean, with no native call on it; where a
       command after the pass has exhausted the pool's reservation before the
-      lease ends, ending it returns that error, and where a loss is injected
+      lease ends, ending it returns `outOfMemory` (RHC11), and where a loss is
+      injected
       and observed while it is open, `deviceLost`, each checked for its result
       and for the absence of a native recording call alone; a command recorded
       into it after the lease's end that names nothing of the lease is clean
@@ -1238,9 +1250,12 @@ directory, produced by the code committed beside it; all were recorded between
     the copy with the same results (RAL5, RAL11, RHI-D103).
 29. **Allocation instrumentation** (planned). Allocation hooks on every
     domain — the host allocator, `malloc`, the backend's pools — count what
-    recording, submission and presentation allocate, cold, warm and one
-    past each reservation; the last must fail before committing (RHG8,
-    RHC11).
+    recording, submission and presentation allocate, cold, warm and one past
+    each reservation; the last must fail with `outOfMemory` before committing
+    (RHG8). One command past a pool's reservation, on a live device, leaves
+    both `end` and the `submit` of its buffer returning that value and its
+    completion point free to be submitted again; a pool made larger records
+    the same commands and runs them (RHC11, RHQ14, RHI-D150).
 30. **Profile conformance** (planned). One field of a resumed pass changed
     at a time (render area, load operation, clear value); a texture description whose memory
     requirements exclude the texture heap's memory; and each feature of
@@ -1388,11 +1403,13 @@ directory, produced by the code committed beside it; all were recorded between
       feedback leaves the returned
       outcomes as they were (RHW4, RHI-D122).
     - _Two windows._ One with every drawable leased does not delay the other;
-      32 presenters on one device, the last refused (RHW1).
-    - _Loss._ A reattachment before the drain, refused at once with a request
-      held back and everything left as it was; one after it; one whose new
-      device offers no residency set, which leaves the presenter detached and
-      a later one working; destruction before the drain, with the release of
+      32 presenters on one device, the last refused with `outOfMemory` (RHW1).
+    - _Loss._ A reattachment before the drain, refused at once with
+      `deviceLost`, with a request held back and everything left as it was;
+      one after it; one whose new
+      device offers no residency set, which returns `unsupported` and leaves
+      the presenter detached and a later one working; destruction before the
+      drain, with the release of
       what it parked; and quarantine. Each has a lease held, a request
       outstanding and a submission running at the loss, and the outstanding
       answer is once a free drawable and once one whose texture that
@@ -1412,8 +1429,9 @@ directory, produced by the code committed beside it; all were recorded between
       delays neither this nor a discard, is clean when the pool is reset and
       gives one error when it is submitted, with no native commit; left open,
       its pass closed, `end` after the lease's end makes no native call and
-      returns success, the saved error of a command that failed or, after an
-      observed loss, `deviceLost`, as in P1. The pool's reset then ends the
+      returns success, `outOfMemory` where a command had exhausted the pool's
+      reservation or, after an observed loss, `deviceLost`, as in P1. The
+      pool's reset then ends the
       native encoding before it resets the allocator, and the pool records and
       submits again (RHI-D130, RHI-D138, RHI-D145).
     - _First use of a lease._ On a presenter created to allow copies, P1's
@@ -1489,7 +1507,7 @@ The runs are the T-numbers of [section 2](#_2-runs).
 | RHC6            | partial    | T1–T3       | `drawIndexed`, `drawIndirect`, `drawIndexedIndirect`, `dispatchIndirect` take GPU ranges: `nga.commandAddresses.indexedIndirectOffsetsAndStrides`; a range across heaps (RHM4) or off its argument's alignment is not checked; nothing reports a shader write over its own command's index data or indirect arguments (commands section 2); oracle 31                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | RHC7            | partial    | T1          | `copyMemory`, `copyMemoryToTexture`, `copyTextureToMemory`; no texture-to-texture copy or blit (P2's findings, item 5); P1 converts a byte pitch to texels by dividing by the block size, so a pitch that is not a whole number of blocks starts rows at the wrong byte, which RHC7 makes a programmer error (RHI-D65); oracle 30                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | RHC8–RHC9       | partial    | T2, T3      | `writeTimestamp`, `readTimestamps`; `probe.timestamps.insideRenderPass` reproduces KK's zeros; unwritten entries read back as times, and no precision class is reported; no prototype checks that a timestamp's stage is one its queue offers, or vertex or fragment inside a render pass, or refuses `host`, or resets a copy-only queue's slots from the host; P1's Vulkan backend lowers `depthStencilTests` to both test stages (RHI-D113)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| RHC10–RHC11     | unverified | —           | No prototype checks where a command is recorded, on which kind of queue included (RHI-D78), nor poisons a command buffer on failure; oracles 9, 10 and 25                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| RHC10–RHC11     | unverified | —           | No prototype checks where a command is recorded, on which kind of queue included (RHI-D78), nor poisons a command buffer on failure; oracles 9, 10, 25 and 29                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | RHS1, RHS3–RHS6 | partial    | T6          | `barrier`; every correct variant of [`scenarios.d`](../../research/rhi/experiments/p3-sync/src/scenarios.d) correct on RADV (200 iterations) and lavapipe (50, without the cross-queue scenarios: lavapipe has no compute-only queue); the corpus never ran on Metal or KK. The stage-exact visibility of RHS1, and a barrier ordering against an earlier submission to its queue (RHI-D68), are checked by no prototype; P3's `Tracker` chains barriers by intersecting scopes, as RHS1 requires (RHI-D56), and accepts a fragment read made visible to the vertex stage only (oracle 25); no prototype computes effective stages or access kinds, from the device or from the queue (RHI-D74, RHI-D78), and none checks what a timeline wait reaches in later submissions or across another timeline's prefix (RHI-D70, RHI-D75)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | RHS2            | partial    | T2          | The Metal backend asserts outside render passes; the Vulkan backend accepts a barrier inside one                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | RHS7            | partial    | T6          | As RHS1: RADV and lavapipe only; Metal and KK are the gap                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |

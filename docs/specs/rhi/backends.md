@@ -96,9 +96,9 @@ fences and the loads are written over `sparkles.base.sync`'s platform
 policy ([RHQ14](./submission.md#_1-queues-and-submissions)). The reader **must** apply the bound before RHQ14's raise of
 the maximum of attempted observations
 ([RHQ14](./submission.md#_1-queues-and-submissions)), so a value the bound
-rejects raises nothing. A
-failed read **must** be mapped as RHQ14 maps a native result, and the call
-returns that result. A present fence has
+rejects raises nothing. A counter read or a `vkWaitSemaphores` that fails
+**must** be mapped as RHQ14 maps a native result, and the call returns that
+result. A present fence has
 no counter: its signal replaces only a wait for it in the presenter's
 release ([RHW9](./presentation.md#requirements)).
 

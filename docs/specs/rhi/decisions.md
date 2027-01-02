@@ -2952,6 +2952,41 @@ RHI-D148 adopts it. How the same image is reached, which object a destruction
 names and what the stand-in covers were made definite without changing a
 verdict, and need no new reading.
 
+### RHI-D150: Every failure has a named value
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with the library's error type.
+
+RHC11 had a command past the pool's reservation return "the error" at `end`,
+and no page said which. One backend could report `outOfMemory` and another
+`invalidArgument`, and a program that makes its pool larger and records again
+on the first would give up on the second. A full table of heaps (RHM5) is
+already `outOfMemory`, so a full reservation is too, wherever RHG8 has one.
+
+Every place that said "the error", "fails" or "is refused" without a value was
+then read, and each now names one or points to where it is named:
+
+| Place                                                                                 | Value                                                                                                      |
+| ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| a request past a reservation (RHG8, RHC11)                                            | `outOfMemory`                                                                                              |
+| a native call that fails while recording (RHC11)                                      | as RHQ14 maps its result                                                                                   |
+| a texture description no heap memory fits (RHM7)                                      | a size and an alignment of zero, and null                                                                  |
+| a descriptor write (RHD3)                                                             | `outOfMemory`, the driver's limit on views or samplers included; any other native failure as RHQ14 maps it |
+| a workgroup size the binary contradicts (RHP4)                                        | null, as for any binary RHP1 refuses                                                                       |
+| `waitIdle` when the driver's wait fails (RHQ6)                                        | `outOfMemory`, or `driverError` for any other failure                                                      |
+| a native timeline wait that fails (RHB18)                                             | as RHQ14 maps its result, like a failed counter read                                                       |
+| a retirement the queue cannot hold, a collection whose query fails (RHQ10)            | `false`; what the query returned                                                                           |
+| a present fence's reset that fails for memory (RHW9)                                  | `outOfMemory`                                                                                              |
+| a creation that fails in the recovery's last step or a reattachment (RHW5, RHW7)      | `outOfMemory` for memory; what a presenter's creation returns                                              |
+| a mailbox asked of Metal (RHW8)                                                       | `unsupported`                                                                                              |
+| a free, a retirement, a bulk reset or an `expand` refused by a range allocator (RAL5) | `false`                                                                                                    |
+
+The values are the prototypes' where they have one: a full retire queue, a
+refused free, and the zero size of a texture the device cannot make. So is
+`driverError`, which the presentation prototype's `waitIdle` returns for a
+result it does not know. Everywhere else such a result is `deviceLost`, but
+from `waitIdle` that value means that the device has drained.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8), and Q8 (RHI-D119 to RHI-D125); the

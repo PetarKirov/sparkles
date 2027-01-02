@@ -132,7 +132,8 @@ submissions; an observation orders no device work.
 
 **RHP4: Workgroup size.** A compute PSO's workgroup size **must** equal the
 size the shader was compiled with. Where the binary records it, the backend
-**must** take it from the binary and reject a different stated size; where
+**must** take it from the binary and reject a different stated size, returning
+null as RHP1 does; where
 the binary does not record it (Metal), the stated size is authoritative and
 a mismatch is a programmer error the debug mode cannot see.
 

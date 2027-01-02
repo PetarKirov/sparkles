@@ -142,10 +142,11 @@ over them infers its attributes from them.
 **RAL5: Failure acquires nothing.** `allocate(0)` **must** return the empty
 extent. A request that cannot be met **must** return the empty extent,
 acquire no units, place no object, and leave every live extent as it was.
-A request whose placement throws is a failed request too. It **may** still
-return what a retiring allocator had due (RAL10), destroy
-a space an earlier `deallocate` emptied (RAL12), and update statistics
-(RAL14) and diagnostics.
+A request whose placement throws is a failed request too. A failed request
+**may** still return what a retiring allocator had due (RAL10), destroy
+a space an earlier `deallocate` emptied (RAL12), and update statistics (RAL14)
+and diagnostics. A free, a retirement, a bulk reset or an `expand` that this
+page says is refused, or fails, **must** return `false`.
 
 **RAL17: Ownership.** Every live extent **must** have exactly one owner
 among the allocators of a composition. A combinator that routes frees by

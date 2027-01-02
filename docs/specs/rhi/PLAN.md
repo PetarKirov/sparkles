@@ -324,8 +324,9 @@ complete search it requires, RHI-D101 that the search be exhaustive, and
 RHI-D92 what the bound's litmus test must show, and
 RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
 inside a render pass at a stage other than vertex or fragment, is a programmer
-error, RHI-D113 that its stage is a lower bound and never `host`, and RHI-D143
-what its tests can hold and probe. **Deliverable:** `sparkles:rhi` with the
+error, RHI-D113 that its stage is a lower bound and never `host`, RHI-D143
+what its tests can hold and probe, and RHI-D150 which value each failure
+gives. **Deliverable:** `sparkles:rhi` with the
 Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus

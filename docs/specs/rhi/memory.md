@@ -90,8 +90,8 @@ and leaves the texture inside the heap, given memory for the descriptor
 itself, and **must** return null for any other offset. A texture heap **must** be
 made of memory that every texture description the device accepts can be
 bound to; a description whose native memory requirements exclude it
-**must** be refused as unsupported by `getTextureSizeAlign` and
-`createTexture`, never placed.
+**must** be refused, by `getTextureSizeAlign` with a size and an alignment of
+zero and by `createTexture` with null, and never placed.
 
 **RHM8: First use of a texture.** A texture's contents are undefined after
 creation. Before any command reads it, writes any part of it or attaches it to

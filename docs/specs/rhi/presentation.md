@@ -331,8 +331,9 @@ is no observation
 ([RHQ4](./submission.md#_1-queues-and-submissions)).
 The presenter **must** prepare the present fence — reset it, unarmed —
 before the submission is accepted, and a reset is never counted as arming the
-fence. A memory failure there **must** reject the submission with that error,
-the lease held and nothing submitted, as in the table's first row. Any other
+fence. A memory failure there **must** reject the submission with
+`outOfMemory`, the lease held and nothing submitted, as in the table's first
+row. Any other
 failure, an unmapped native result such as `VK_ERROR_UNKNOWN`, **must** mark
 the device lost, as RHQ14 maps such a result: no native submission is made,
 the submission is uncertain, the presentation is device lost, the lease is
@@ -464,8 +465,8 @@ creation that names none can be refused while the window still has one, so it
    surface be destroyed. If the budget ends first it returns `timeout`, and the
    next acquire goes on from there.
 4. It destroys them all, and only then creates a swapchain that names none and
-   requests an image of it. A creation that fails now leaves the same state,
-   with nothing left to wait for.
+   requests an image of it. A creation that fails now, for memory with
+   `outOfMemory`, leaves the same state, with nothing left to wait for.
 
 A surface found lost in this state follows the table's second row instead. An
 out of date or suboptimal answer to a
@@ -559,8 +560,9 @@ surface and swapchain, or its layer, stay with the lost device until then; once 
 established, reattaching **must** rebuild that state for the same window, with the window, its event
 loop and the program's reference to the presenter untouched. A reattachment
 **must** release the whole old native state first and only then create the new
-one. A creation that then fails releases whatever it already created and
-leaves the presenter _detached_, with no native
+one. A creation that then fails returns what a presenter's creation returns
+for that failure (RHW1, RHW9), releases whatever it already created and leaves
+the presenter _detached_, with no native
 state and its window alive: a detached presenter makes no native call,
 its acquire, present and discard return `deviceLost` as on the lost
 device, `releaseParkedPresenters` finds nothing of it, its destruction
@@ -646,7 +648,8 @@ _On Vulkan_, the mode is changeable only by recreating the swapchain, which
 Vulkan bounds its progress by that mode's minimum image count (RHW2).
 
 _On Metal_, FIFO is `displaySyncEnabled` on and immediate is it off; a layer
-has no mailbox, which **must** be refused. Creation also takes the number of
+has no mailbox, which **must** be refused with `unsupported` as above.
+Creation also takes the number of
 drawables, `maximumDrawableCount`: 2 or 3, 3 if it is left out, and any other
 number **must** be refused with `invalidArgument`, since the layer throws an
 exception at one. The Vulkan presenter ignores that number: its count follows

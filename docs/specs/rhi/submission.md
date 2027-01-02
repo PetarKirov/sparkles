@@ -258,9 +258,11 @@ program: that return _establishes the drain_, as each backend defines it
 counter below the last accepted value or above the greatest value handed
 to the driver, or a counter read reporting loss
 ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)) — returns
-`deviceLost` and so establishes the drain as RHB17 defines it. If the driver's wait fails
-for another reason, `waitIdle` **must** return that error instead; the
-drain is then not established, the program **may** call `waitIdle` again,
+`deviceLost` and so establishes the drain as RHB17 defines it. If the driver's
+wait fails for another reason, `waitIdle` **must** return that failure
+instead, `outOfMemory` for a memory failure and `driverError` for any other,
+never `deviceLost`, which would report a drain; the drain is then not
+established, the program **may** call `waitIdle` again,
 and nothing the device may still read or write **may** be freed. No timeout
 and no other return establishes the drain. Once the device is quarantined
 (RHQ15), `waitIdle` **must** return `deviceLost` without calling the driver
@@ -377,7 +379,8 @@ between a child's destroy and a call on that child.
 
 **RHQ9: Injected loss.** Test builds **must** be able to mark a device lost
 on demand, with the same observable effects as a real loss, and to make
-`waitIdle` fail a chosen number of times. They **must** also be able to
+`waitIdle`'s native wait fail a chosen number of times, for memory or with an
+unmapped result (RHQ6). They **must** also be able to
 pause a waiter after the driver returns and a native callback before it
 publishes its status, so that a destroy, a failed drain and quarantine can
 be raced against each (RHQ16), and to withhold from the library, each until
@@ -440,11 +443,12 @@ pools, the timelines it waits for and signals, and their wrappers
 retired only after that call has returned, even when its point is
 observed earlier (RHQ16). Retiring **must**
 either queue every release of one call or none, and a call the queue cannot
-hold **must** fail and leave the releases the caller's. A collection
+hold **must** return `false` and leave the releases the caller's. A collection
 **must** query each timeline at most once, take the releases it finds due
 out of the queue before running any, run them in the order they were
 retired, outside any lock of the queue, and keep every other release queued
-when a query fails. Releases on one timeline, retired at points that do not
+when a query fails, returning what that query returned. Releases on one
+timeline, retired at points that do not
 decrease, therefore run in the order their points are reached. Across
 timelines the queue promises no order of reaching. A release **must not**
 call its own retire queue; the debug mode **must** report one that does.

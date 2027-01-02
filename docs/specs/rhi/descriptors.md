@@ -35,7 +35,10 @@ written, so overlapping ranges copy correctly.
 
 **RHD3: Failed writes are reported.** A write that cannot be performed — the
 backend could not create the view or sampler it needs — **must** report the
-failure to its caller and leave the slot's previous contents in place.
+failure to its caller and leave the slot's previous contents in place:
+`outOfMemory` for want of memory or past the driver's limit on views or
+samplers, and for any other native failure what
+[RHQ14](./submission.md#_1-queues-and-submissions) maps it to.
 
 _Rationale:_ The emulated backend creates a native view per write, which can
 fail for lack of memory or past the driver's sampler limit. A write that

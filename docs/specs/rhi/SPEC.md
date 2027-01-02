@@ -351,8 +351,8 @@ a barrier; on another queue, by waits for those points, which `desc.waits`
 
 **RHG8: What may allocate.** Recording and submission **must** be `nothrow @nogc`,
 and **must not** allocate beyond what pools and queues reserved at
-creation or by explicit reservation; a request past the reservation
-**must** fail before it commits anything
+creation or by explicit reservation; a request past the reservation **must**
+fail with `outOfMemory` before it commits anything
 ([RHC11](./commands.md#_1-recording),
 [RHQ14](./submission.md#_1-queues-and-submissions)). Object creation and
 presenter rebuilds **may** allocate; the acquisition thread, with everything
