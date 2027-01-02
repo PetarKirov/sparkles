@@ -1069,8 +1069,8 @@ directory, produced by the code committed beside it; all were recorded between
     a hazard. Its control, which gives each list a set of regions of its
     own, returns points that cover every use (RAL12, RHM10, RHI-D88). Two retiring
     allocators with a clock, each holding by pointer an allocator list
-    whose spaces are statistics collectors of one bitmap, shared by
-    reference, that defines no
+    whose spaces are statistics collectors of one bitmap, shared by reference,
+    that defines `busyMark`, so that RAL18 refuses nothing here, and no
     `retirementMark`, must not compile, though each list carries its own
     mark, and a retiring allocator over a marked statistics collector held
     by pointer over such a bitmap must not compile either; the controls, a list of plain bitmaps held by
@@ -1082,14 +1082,15 @@ directory, produced by the code committed beside it; all were recorded between
     pointer to its own type compiles, the search visiting each type once
     (RAL10, RHI-D94). A retiring allocator with a clock over a fallback
     allocator holding one bitmap by value and then, by pointer, a bitmap
-    of the same type, shared by reference, that defines no
+    of the same type, shared by reference, that defines `busyMark` and no
     `retirementMark`, must not compile, nor must the same members in the
     other order; and one over a combinator holding by pointer two parents
     of one marked type claims both, so a second retiring allocator with a
     clock over either is refused; one over a fallback holding by value two
     statistics collectors of one type, each over its own marked parent
-    held by pointer, neither collector defining `retirementMark`, claims
-    both parents too, the claims following values, not types (RAL10,
+    held by pointer, neither collector defining `retirementMark`, doubles that
+    break RAL10's rule for a combinator on purpose, claims both parents too,
+    the claims following values, not types (RAL10,
     RHI-D98). A segregator over two marked parents, one
     with a retired extent outstanding, and a statistics collector over a
     marked parent with one, are each reset with `deallocateAll`: each

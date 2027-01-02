@@ -87,8 +87,9 @@ allocator may pretend to reallocate.
 
 **RAL3: Capability by presence.** A range allocator **must** define an
 optional primitive only if it can perform it, and a combinator **must**
-define a primitive exactly when its parents' primitives let it. A capability
-check **must** count a primitive only when the type has a non-template
+define a primitive exactly when its parents' primitives let it. For every row
+of the table that is a function, a capability check **must** count a primitive
+only when the type has a non-template
 member function overload of the primitive's name whose signature, read by
 introspection, is exactly the protocol's: its parameter types (a value
 parameter may be `const` or `in`; none `ref`, `out` or `lazy`, except
@@ -97,7 +98,9 @@ parameter may be `const` or `in`; none `ref`, `out` or `lazy`, except
 `@disable`d, not variadic, not an `immutable` or `shared` method; and when
 a call of it on a mutable allocator with arguments of the protocol's types
 compiles to exactly that result. Templates **must not** count: a forwarding
-combinator declares exact forwarders. So an `owns` returning `bool`, a count
+combinator declares exact forwarders. `alignment`, the one row that is not a
+function, counts as RAL2 says: an `enum`, a field or a property. So an `owns`
+returning `bool`, a count
 narrower than 64 bits, a `double` or `ref` request, or an `expand` taking
 its extent by value or by `const` reference does not pass. Every type the
 concept (RAL2) accepts **must** have a usable extent type. A combinator
