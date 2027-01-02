@@ -105,8 +105,8 @@ at most 31 presenters, parked ones included, and one more **must** fail with
 `pixelFormat`, `framebufferOnly`, `drawableSize`, `maximumDrawableCount` and
 `displaySyncEnabled`, and leaves `allowsNextDrawableTimeout` on and
 `presentsWithTransaction` off; the window keeps the others, `contentsScale`
-among them, and the program changes none of the presenter's. A creation that
-fails leaves the layer with no device.
+among them, and the program changes none of the presenter's. Any other
+creation that fails leaves the layer with no device, as it found it.
 
 **RHW2: Acquire, and the lease.** Acquiring **must** take a timeout and
 return a lease: a render view and a texture for the next image of the window,
