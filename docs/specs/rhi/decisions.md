@@ -2272,8 +2272,10 @@ while the presenter holds no more than the swapchain's bound, so one swapchain
 has at most the bound plus one held at a time; leases of retired generations
 add to that without a limit of their own (RHI-D114). Each rebuild therefore
 reserves for its new swapchain beside what the older leases still need, and a
-program that keeps leases across many resizes meets `outOfMemory` at a rebuild,
-where it can act, and never at destruction.
+program that keeps leases across many resizes meets `outOfMemory` at a
+rebuild, where it can act, and never at destruction. What a failed reservation
+leaves usable is
+[RHI-D131](#rhi-d131-the-reservation-is-settled-once-the-images-are-counted)'s.
 
 ### RHI-D118: A scissor may be empty
 
@@ -2532,6 +2534,25 @@ the program's pool could wait for ever. The lease's end now lifts the hold of
 recordings nobody has submitted, on that lease's handles alone, and the
 recording is good only for discarding. The mistake left to make is submitting
 it, which is the ended-lease error RHW2 already had.
+
+### RHI-D131: The reservation is settled once the images are counted
+
+**State:** accepted (author, under the owner's delegation of 2027-01-02) ·
+**Revisit:** with RHI-D117.
+
+RHI-D117 reserved a new swapchain's cleanup memory first and promised that a
+failure leaves the old state usable. The size is not known then:
+[`vkCreateSwapchainKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkCreateSwapchainKHR.html)
+makes at least the images asked for and may make more, and a surface need not
+state a maximum. By the time the count is read, naming the old swapchain has
+retired it. So the reservation has two steps, and the promise holds for the
+first alone. The second fails only for a driver that makes more images than it
+was asked for and a host out of memory at that moment; the unused swapchain
+goes, older leases keep their rights, and the next acquire starts afresh.
+
+Capping what the presenter acquires at the smaller reservation would have
+avoided the second step, and would also have changed the bound of RHW2 into
+one that depends on the host's memory.
 
 ## Open questions
 

@@ -299,12 +299,24 @@ job: cancelling a job does not stop them
 submit its consuming submission itself. Presenter creation **must** reserve
 the library's memory that its destruction's consuming submissions need
 (RHQ14): one for each image the presenter can hold at once, which for one
-swapchain is its image bound (RHW2) plus one. A rebuild (RHW5) or reattachment
-(RHW7) **must** reserve the new swapchain's share first, beside the shares of
-the retired generations that still have a lease or an outstanding step,
-failing with `outOfMemory` and leaving the old state intact; so destruction
-never fails for want of the library's memory, however many generations the
-held leases span. A retired generation's share **may** be reused once it has
+swapchain is its image bound (RHW2) plus one. The number of images is known
+only once the swapchain exists, since a driver **may** make more than it is
+asked for, so every creation of a swapchain, a presenter's first, a rebuild's
+(RHW5) and a reattachment's (RHW7), reserves in two steps
+([RHI-D131](./decisions.md#rhi-d131-the-reservation-is-settled-once-the-images-are-counted)).
+Before any native creation it **must** reserve a share for the images it will
+ask for, beside the shares of the retired generations that still have a lease
+or an outstanding step; a failure there is `outOfMemory` and leaves everything
+as it was, an old swapchain that could still grant leases included. After it
+has read the image count, and before the new swapchain grants a lease, it
+**must** grow that share to fit; a failure there destroys the new swapchain,
+of which no image was acquired, and is `outOfMemory` too. The old swapchain is
+then retired (RHW5) and grants no lease, those already held keep what RHW5
+gives them, and the next acquire creates a swapchain that names none; a
+presenter's creation fails and a reattachment leaves the presenter detached.
+So destruction never fails for want of the library's memory, however many
+generations the held leases span. A retired generation's share **may** be
+reused once it has
 neither. Destruction takes the display borrow and, once the leases are
 discarded, **must** discharge every outstanding step;
 a step the driver refuses for memory, in a consuming
@@ -382,8 +394,9 @@ acquire does, depend on why the generation retired
 | it is out of date, or the swapchain was rebuilt | **may** be presented or discarded; a present's outcome is whatever the window system answers, out of date included, and says nothing of the current generation | creates a swapchain that names the old one as `oldSwapchain`, and requests an image of it                                                                                                                       |
 | the surface is lost                             | **must** be discarded: presenting it is refused with `invalidArgument`, nothing submitted and the lease held                                                   | runs its cleanup, returns surface lost and requests no image until every lease of that surface has ended and its swapchains **may** be destroyed; it then releases them and the surface, and creates both again |
 
-Creating a swapchain retires the one it names even when the creation fails, so
-the next attempt **must** name none. An out of date or suboptimal answer to a
+Creating a swapchain retires the one it names even when the creation fails, or
+when the new swapchain is destroyed for want of memory (RHW9), so the next
+attempt **must** name none. An out of date or suboptimal answer to a
 lease of a retired generation **must not** retire the current one; a lost
 surface retires every generation of that surface.
 
@@ -507,8 +520,9 @@ parked is a programmer error the debug mode reports. Under quarantine,
 parked state and its windows are retained for the rest of the process.
 `waitIdle` and `destroyDevice` never touch the window system.
 
-_On Vulkan_, a reattachment reserves its cleanup memory (RHW9) before it
-releases anything, and releases swapchains before the surface. It releases
+_On Vulkan_, a reattachment reserves its cleanup memory for the images it will
+ask for before it releases anything, and grows it once they are counted
+(RHW9), and releases swapchains before the surface. It releases
 before it creates because
 Vulkan allows a window at most one swapchain that is not retired (some
 window systems enforce it per surface) and the old one belongs to the lost
