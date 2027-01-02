@@ -140,7 +140,7 @@ The specification is a draft. Its gate requires:
       to count as the second reading; the fixtures RHI-D87 to RHI-D101 add
       have no second classification. The later fixtures are the
       next item's.
-- [x] Two readers classify each fixture of oracle 23 that is newer than that
+- [ ] Two readers classify each fixture of oracle 23 that is newer than that
       amendment, and agree. The eighteenth round's reader, astra, a GPT-6.3
       model and so the first that is not a Claude model, classified every
       trace at `3af473450` (RHI-D115). With the returning reader's tables of
@@ -172,8 +172,15 @@ The specification is a draft. Its gate requires:
       pass left open when the lease ended, a loss observed just before the
       present, and a texture that only a dropped copy names, were read at
       `e703b4e78` by both (`rhi-review-e703b4e78-astra-23/`,
-      `rhi-review-e703b4e78-traces/`), who agree (RHI-D158), so every variant
-      has its two readings. Oracle 33, which stands for P1
+      `rhi-review-e703b4e78-traces/`), who agree (RHI-D158). The item is open
+      again, for P1 and so for R5, by what RHI-D159 to RHI-D161 rewrote or
+      added: the recorded arguments of the longest and the 584-year timeouts,
+      now a slice beside the converted value; a loss or a quarantine between
+      two slices of each wait; an image acquired as the loss is marked; an
+      image that comes after several slices; a lost surface whose cleanup runs
+      out of time at the lock; and a loss on each side of the last reading
+      before the native present. F1 is unchanged. Oracle 33, which stands for
+      P1
       and F1 on
       Metal and is no trace of oracle 23, needs no second reading, though both
       read it. Oracle 23 requires two readers of a trace before a slice relies
@@ -285,8 +292,18 @@ The specification is a draft. Its gate requires:
       decisions RHI-D155 to RHI-D157, which the author took under the owner's
       delegation, answer the findings, and RHI-D158 the readings of the traces
       (`rhi-review-e703b4e78-astra-23/`).
-- [ ] The twenty-fourth independent round, of the RHI-D155 to RHI-D158
-      amendment, with a verdict for R3, for R5 and for R7.
+- [x] The twenty-fourth independent round, of the RHI-D155 to RHI-D158
+      amendment, at `2ae7c99c0` (2027-01-02), by astra, with three blocking
+      findings, all in older rules of presentation: R1, R2, R3 and R4 ready; R5
+      not ready, for a wait that a loss only the library marked cannot end and
+      for a lost surface whose cleanup runs out of time at a lock; R7 not
+      ready, for a loss while a drawable is presented; no verdict on R6 and R8.
+      The decisions RHI-D159 to RHI-D161, which the author took under the
+      owner's delegation, answer the findings
+      (`rhi-review-2ae7c99c0-astra-24/`).
+- [ ] The twenty-fifth independent round, of the RHI-D159 to RHI-D161
+      amendment, with a verdict for R5 and for R7, and a reading of P1's
+      variants named above.
 
 A slice **may** start once the independent reviewer's verdict clears it by
 name, and every slice it depends on too
