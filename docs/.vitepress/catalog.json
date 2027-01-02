@@ -849,6 +849,18 @@
     "title": "sparkles:test-utils"
   },
   {
+    "category": "graphics",
+    "id": "libs/range-alloc",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/range-alloc/"
+    },
+    "status": "active",
+    "summary": "Range allocators for GPU heaps, texture heaps and descriptor slots, with frees deferred to timeline points.",
+    "tags": ["@nogc", "GPU memory"],
+    "title": "sparkles:range-alloc"
+  },
+  {
     "category": "ui",
     "id": "libs/text-buffer",
     "kind": "library",

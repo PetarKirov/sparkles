@@ -793,6 +793,50 @@
         ]
       },
       {
+        "text": "range-alloc",
+        "link": "/libs/range-alloc/",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Tutorial",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "A texture heap",
+                "link": "/libs/range-alloc/tutorial/getting-started"
+              }
+            ]
+          },
+          {
+            "text": "How-to",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "Choose and combine",
+                "link": "/libs/range-alloc/how-to/compose-allocators"
+              }
+            ]
+          },
+          {
+            "text": "Reference",
+            "collapsed": true,
+            "items": [
+              { "text": "API", "link": "/libs/range-alloc/reference/api" }
+            ]
+          },
+          {
+            "text": "Explanation",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "Extents, retirement, marks",
+                "link": "/libs/range-alloc/explanation/design"
+              }
+            ]
+          }
+        ]
+      },
+      {
         "text": "text-buffer",
         "link": "/libs/text-buffer/",
         "collapsed": true,
